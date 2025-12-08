@@ -47,7 +47,7 @@ rand = "0.9"
 
 # development dependencies
 [dev-dependencies]
-criterion = { version = "0.7.0", features = ["html_reports"] }
+criterion = { version = "0.8.1", features = ["html_reports"] }
 proptest = "1.4"
 pretty_assertions = "1.4"
 approx = "0.5"

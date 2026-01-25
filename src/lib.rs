@@ -144,6 +144,8 @@ pub mod algorithms;
 pub mod arc;
 pub mod fst;
 pub mod io;
+#[macro_use]
+pub mod macros;
 pub mod optimization;
 pub mod properties;
 pub mod semiring;

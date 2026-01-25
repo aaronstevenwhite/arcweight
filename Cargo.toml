@@ -227,12 +227,6 @@ name = "binary_format"
 harness = false
 path = "benches/io/binary_format.rs"
 
-# Main benchmark harness
-[[bench]]
-name = "benchmarks"
-harness = false
-path = "benches/benchmarks.rs"
-
 # Example programs
 [[example]]
 name = "edit_distance"

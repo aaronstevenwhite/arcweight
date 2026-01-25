@@ -241,6 +241,30 @@ impl DivisibleSemiring for TropicalWeight {
     }
 }
 
+impl StarSemiring for TropicalWeight {
+    /// Star operation for tropical semiring: w* = min(0, w, 2w, 3w, ...)
+    ///
+    /// For tropical semiring:
+    /// - If w >= 0: w* = 0 (the identity, since 0 ≤ w ≤ 2w ≤ 3w ≤ ...)
+    /// - If w < 0: w* = w (since w < 2w < 3w < ... < 0, and w is the minimum)
+    /// - If w = ∞: w* = ∞ (infinity remains infinity)
+    ///
+    /// This implements the Kleene closure for the tropical semiring, which is
+    /// well-defined and idempotent, making it suitable for epsilon removal.
+    fn star(&self) -> Self {
+        if <Self as num_traits::Zero>::is_zero(self) {
+            // ∞* = ∞
+            Self::zero()
+        } else if *self.value() < 0.0 {
+            // For negative weights: w* = w (since w < 2w < 3w < ... < 0)
+            *self
+        } else {
+            // For non-negative weights: w* = 0 (the identity)
+            Self::one()
+        }
+    }
+}
+
 impl FromStr for TropicalWeight {
     type Err = std::num::ParseFloatError;
 
@@ -401,6 +425,34 @@ mod tests {
         // Annihilation by zero
         assert!(Semiring::is_zero(&(w * zero)));
         assert!(Semiring::is_zero(&(zero * w)));
+    }
+
+    #[test]
+    fn test_tropical_star_operation() {
+        use crate::semiring::StarSemiring;
+
+        // For non-negative weights: w* = 0 (identity)
+        let w1 = TropicalWeight::new(5.0);
+        assert_eq!(w1.star(), TropicalWeight::one()); // 0.0
+
+        let w2 = TropicalWeight::new(0.0);
+        assert_eq!(w2.star(), TropicalWeight::one()); // 0.0
+
+        // For negative weights: w* = w
+        let w3 = TropicalWeight::new(-2.0);
+        assert_eq!(w3.star(), w3);
+
+        // For infinity: ∞* = ∞
+        let w4 = TropicalWeight::zero();
+        assert_eq!(w4.star(), TropicalWeight::zero());
+
+        // Star operation properties
+        let w5 = TropicalWeight::new(3.0);
+        let star = w5.star();
+        // w* should be the identity (0.0) for non-negative weights
+        assert_eq!(star, TropicalWeight::one());
+        // w* ⊕ w should equal w* (idempotent property)
+        assert_eq!(star.plus(&w5), star);
     }
 
     #[test]

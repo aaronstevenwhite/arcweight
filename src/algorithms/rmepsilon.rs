@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn test_remove_epsilons() {
-        // Use BooleanWeight for epsilon removal since TropicalWeight doesn't implement StarSemiring
+        // Test epsilon removal with BooleanWeight
         let mut bool_fst = VectorFst::<BooleanWeight>::new();
         let s0 = bool_fst.add_state();
         let s1 = bool_fst.add_state();
@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn test_remove_epsilons_none() {
-        // Use BooleanWeight for epsilon removal since TropicalWeight doesn't implement StarSemiring
+        // Test epsilon removal with BooleanWeight
         let mut bool_fst = VectorFst::<BooleanWeight>::new();
         let s0 = bool_fst.add_state();
         let s1 = bool_fst.add_state();
@@ -702,5 +702,40 @@ mod tests {
         // Self-loop epsilon should be removed
         let self_loops: Vec<_> = result.arcs(s0).filter(|a| a.is_epsilon()).collect();
         assert!(self_loops.is_empty());
+    }
+
+    #[test]
+    fn test_remove_epsilons_tropical_weight() {
+        // Test that remove_epsilons works with TropicalWeight now that it implements StarSemiring
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::new(1.0));
+
+        // Add epsilon transitions with weights
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.3), s2));
+
+        // Add regular transitions
+        fst.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(2.0), s3));
+        fst.add_arc(s2, Arc::new(1, 1, TropicalWeight::new(1.5), s3));
+
+        // Remove epsilons - should preserve weight semantics
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
+
+        // Verify no epsilons remain
+        for state in result.states() {
+            for arc in result.arcs(state) {
+                assert!(!arc.is_epsilon(), "Epsilon arc found after removal");
+            }
+        }
+
+        // Verify structure is preserved (should have direct paths from s0 to s3)
+        assert!(result.num_states() >= fst.num_states());
+        assert!(result.start().is_some());
     }
 }

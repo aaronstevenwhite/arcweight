@@ -179,10 +179,14 @@
 //! 2. **Consistent tables:** Use same symbol table for related FSTs
 //! 3. **Persistence:** Save/load symbol tables with FSTs for reproducibility
 
+mod drawing;
 mod encode;
+mod path_iter;
 mod queue;
 mod symbol_table;
 
+pub use drawing::{draw_fst, draw_fst_default, DrawingConfig};
 pub use encode::{EncodeMapper, EncodeType};
+pub use path_iter::{FstPath, PathIterExt, PathsIterator, StringPath, StringPathsIterator};
 pub use queue::{FifoQueue, LifoQueue, Queue, StateQueue, TopOrderQueue};
 pub use symbol_table::SymbolTable;

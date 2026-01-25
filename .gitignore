@@ -11,3 +11,16 @@ Cargo.lock
 
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
+
+# Python cache and bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.so
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Python bindings build artifacts
+pyo3-bindings/target/

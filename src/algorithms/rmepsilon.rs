@@ -360,10 +360,226 @@ where
     Ok(result)
 }
 
+/// Find strongly connected components in epsilon subgraph using Tarjan's algorithm
+fn find_epsilon_sccs<W: StarSemiring, F: Fst<W>>(
+    fst: &F,
+) -> (HashMap<StateId, StateId>, HashMap<StateId, Vec<StateId>>) {
+    let n = fst.num_states();
+    let mut index_counter = 0;
+    let mut stack = Vec::new();
+    let mut indices = vec![None; n];
+    let mut lowlinks = vec![None; n];
+    let mut on_stack = vec![false; n];
+    let mut scc_map = HashMap::new();
+    let mut scc_id = 0;
+    let mut scc_states: HashMap<StateId, Vec<StateId>> = HashMap::new();
+
+    // Run DFS from each unvisited state
+    for state_idx in 0..n {
+        let state = state_idx as StateId;
+        if indices[state_idx].is_none() {
+            tarjan_epsilon_dfs(
+                fst,
+                state,
+                &mut index_counter,
+                &mut stack,
+                &mut indices,
+                &mut lowlinks,
+                &mut on_stack,
+                &mut scc_map,
+                &mut scc_id,
+                &mut scc_states,
+            );
+        }
+    }
+
+    (scc_map, scc_states)
+}
+
+/// Tarjan's DFS helper for epsilon subgraph
+#[allow(clippy::too_many_arguments)]
+fn tarjan_epsilon_dfs<W: StarSemiring, F: Fst<W>>(
+    fst: &F,
+    v: StateId,
+    index_counter: &mut usize,
+    stack: &mut Vec<StateId>,
+    indices: &mut Vec<Option<usize>>,
+    lowlinks: &mut Vec<Option<usize>>,
+    on_stack: &mut Vec<bool>,
+    scc_map: &mut HashMap<StateId, StateId>,
+    scc_id: &mut StateId,
+    scc_states: &mut HashMap<StateId, Vec<StateId>>,
+) {
+    let v_idx = v as usize;
+
+    // Set the depth index for v
+    indices[v_idx] = Some(*index_counter);
+    lowlinks[v_idx] = Some(*index_counter);
+    *index_counter += 1;
+    stack.push(v);
+    on_stack[v_idx] = true;
+
+    // Consider successors of v (only epsilon arcs)
+    for arc in fst.arcs(v) {
+        if arc.is_epsilon() {
+            let w = arc.nextstate;
+            let w_idx = w as usize;
+            if indices[w_idx].is_none() {
+                // Successor w has not yet been visited; recurse on it
+                tarjan_epsilon_dfs(
+                    fst,
+                    w,
+                    index_counter,
+                    stack,
+                    indices,
+                    lowlinks,
+                    on_stack,
+                    scc_map,
+                    scc_id,
+                    scc_states,
+                );
+                lowlinks[v_idx] = Some(lowlinks[v_idx].unwrap().min(lowlinks[w_idx].unwrap()));
+            } else if on_stack[w_idx] {
+                // Successor w is in stack and hence in the current SCC
+                lowlinks[v_idx] = Some(lowlinks[v_idx].unwrap().min(indices[w_idx].unwrap()));
+            }
+        }
+    }
+
+    // If v is a root node, pop the stack and create an SCC
+    if lowlinks[v_idx] == indices[v_idx] {
+        let current_scc = *scc_id;
+        *scc_id += 1;
+        let mut scc = Vec::new();
+
+        loop {
+            let w = stack.pop().unwrap();
+            let w_idx = w as usize;
+            on_stack[w_idx] = false;
+            scc_map.insert(w, current_scc);
+            scc.push(w);
+            if w == v {
+                break;
+            }
+        }
+        scc_states.insert(current_scc, scc);
+    }
+}
+
+/// Compute cycle weight for an SCC in epsilon subgraph
+/// Returns the star of the cycle weight if the SCC is cyclic
+fn compute_scc_cycle_weight<W: StarSemiring, F: Fst<W>>(
+    fst: &F,
+    scc_states: &[StateId],
+) -> Option<W> {
+    if scc_states.is_empty() {
+        return None;
+    }
+
+    // For single state, check for self-loop
+    if scc_states.len() == 1 {
+        let state = scc_states[0];
+        for arc in fst.arcs(state) {
+            if arc.is_epsilon() && arc.nextstate == state {
+                // Self-loop: apply star operation
+                return Some(arc.weight.star());
+            }
+        }
+        return None; // No self-loop, not a cycle
+    }
+
+    // For multi-state SCC, find a simple cycle
+    // Use the first state as starting point
+    let start = scc_states[0];
+    find_cycle_weight_from_state(fst, start, scc_states).map(|w| w.star())
+}
+
+/// Find the weight of a cycle starting from a given state within an SCC
+fn find_cycle_weight_from_state<W: StarSemiring, F: Fst<W>>(
+    fst: &F,
+    start: StateId,
+    scc_states: &[StateId],
+) -> Option<W> {
+    // Use BFS to find shortest cycle back to start
+    let mut queue = VecDeque::new();
+    // Track (state, accumulated_weight, path_length)
+    let mut visited: HashMap<(StateId, usize), W> = HashMap::new();
+
+    // Start BFS from start state's neighbors
+    for arc in fst.arcs(start) {
+        if arc.is_epsilon() && scc_states.contains(&arc.nextstate) {
+            let next = arc.nextstate;
+            if next == start {
+                // Direct self-loop (should have been caught in single-state case, but handle it)
+                return Some(arc.weight.clone());
+            }
+            queue.push_back((next, arc.weight.clone(), 1));
+            visited.insert((next, 1), arc.weight.clone());
+        }
+    }
+
+    // Limit search depth to prevent infinite loops
+    let max_depth = scc_states.len();
+
+    while let Some((state, weight, depth)) = queue.pop_front() {
+        if depth > max_depth {
+            continue;
+        }
+
+        for arc in fst.arcs(state) {
+            if arc.is_epsilon() && scc_states.contains(&arc.nextstate) {
+                let next = arc.nextstate;
+                let next_weight = weight.times(&arc.weight);
+                let next_depth = depth + 1;
+
+                // If we've returned to start, we found a cycle
+                if next == start {
+                    return Some(next_weight);
+                }
+
+                // Continue BFS if we haven't seen this state at this depth with better weight
+                let key = (next, next_depth);
+                let should_explore = match visited.get(&key) {
+                    Some(existing) => {
+                        let combined = existing.plus(&next_weight);
+                        if combined != *existing {
+                            visited.insert(key, combined.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    None => {
+                        visited.insert(key, next_weight.clone());
+                        true
+                    }
+                };
+
+                if should_explore && next_depth <= max_depth {
+                    queue.push_back((next, visited[&key].clone(), next_depth));
+                }
+            }
+        }
+    }
+
+    None
+}
+
 fn compute_epsilon_closure<W: StarSemiring, F: Fst<W>>(
     fst: &F,
     start: StateId,
 ) -> Result<Vec<(StateId, W)>> {
+    // Find SCCs in epsilon subgraph for cycle detection
+    let (scc_map, scc_states_map) = find_epsilon_sccs(fst);
+
+    // Compute star weights for cyclic SCCs
+    let mut scc_star_weights: HashMap<StateId, W> = HashMap::new();
+    for (scc_id, states) in &scc_states_map {
+        if let Some(star_weight) = compute_scc_cycle_weight(fst, states) {
+            scc_star_weights.insert(*scc_id, star_weight);
+        }
+    }
+
     let mut closure = HashMap::new();
     let mut queue = VecDeque::new();
 
@@ -371,37 +587,75 @@ fn compute_epsilon_closure<W: StarSemiring, F: Fst<W>>(
     closure.insert(start, W::one());
 
     while let Some((state, weight)) = queue.pop_front() {
-        // Skip if we've already processed this state with a better weight
-        if let Some(existing) = closure.get(&state) {
-            if existing != &weight {
-                continue;
+        // Update closure with current weight
+        let mut current_best = match closure.get(&state) {
+            Some(existing) => {
+                let combined = existing.plus(&weight);
+                if combined != *existing {
+                    // Weight improved, update closure
+                    closure.insert(state, combined.clone());
+                    combined
+                } else {
+                    // Weight didn't improve - for idempotent semirings, this means
+                    // we've already seen this path. But we should still process arcs
+                    // in case there are new arcs or the state was reached via a different path.
+                    // However, to avoid infinite loops, we only process if this is a new
+                    // state-weight combination we haven't fully explored.
+                    // For now, always process arcs - the should_update check will prevent
+                    // adding redundant states to queue
+                    existing.clone()
+                }
+            }
+            None => {
+                // New state, add to closure
+                closure.insert(state, weight.clone());
+                weight.clone()
+            }
+        };
+
+        // Handle cycles: if state is in a cyclic SCC, account for cycle traversal
+        // Only apply if this SCC actually has a cycle (not just an SCC)
+        let state_scc = scc_map.get(&state).copied();
+        if let Some(scc_id) = state_scc {
+            // Check if this is a cyclic SCC (has cycle weight computed)
+            if let Some(star_weight) = scc_star_weights.get(&scc_id) {
+                // We can traverse the cycle zero or more times
+                // Weight with cycle: current_best * star(cycle_weight)
+                let cycle_enhanced = current_best.times(star_weight);
+                // Take the best of direct path and cycle path
+                let best_with_cycle = current_best.plus(&cycle_enhanced);
+                if best_with_cycle != current_best {
+                    closure.insert(state, best_with_cycle.clone());
+                    current_best = best_with_cycle;
+                }
             }
         }
 
-        // follow epsilon transitions
+        // Follow epsilon transitions (normal BFS)
+        // Use current_best which accounts for cycles
         for arc in fst.arcs(state) {
             if arc.is_epsilon() {
-                let next_weight = weight.times(&arc.weight);
+                let next_state = arc.nextstate;
+                let next_weight = current_best.times(&arc.weight);
 
-                let should_update = match closure.get(&arc.nextstate) {
+                let should_update = match closure.get(&next_state) {
                     Some(existing) => {
-                        // Update if we found a better path (using semiring plus)
                         let combined = existing.plus(&next_weight);
                         if combined != *existing {
-                            closure.insert(arc.nextstate, combined.clone());
+                            closure.insert(next_state, combined.clone());
                             true
                         } else {
                             false
                         }
                     }
                     None => {
-                        closure.insert(arc.nextstate, next_weight.clone());
+                        closure.insert(next_state, next_weight.clone());
                         true
                     }
                 };
 
                 if should_update {
-                    queue.push_back((arc.nextstate, closure[&arc.nextstate].clone()));
+                    queue.push_back((next_state, closure[&next_state].clone()));
                 }
             }
         }
@@ -736,6 +990,196 @@ mod tests {
 
         // Verify structure is preserved (should have direct paths from s0 to s3)
         assert!(result.num_states() >= fst.num_states());
+        assert!(result.start().is_some());
+    }
+
+    #[test]
+    fn test_epsilon_closure_with_self_loop() {
+        // Test epsilon closure with self-loop (single state cycle)
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s2, TropicalWeight::one());
+
+        // Self-loop epsilon on s0
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s0));
+        // Path from s0 to s1
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(1.0), s1));
+        // Path from s1 to s2
+        fst.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(2.0), s2));
+
+        let closure = compute_epsilon_closure(&fst, s0).unwrap();
+
+        // Should include s0 (self), s1 (via epsilon), and potentially s0 again via cycle
+        let reached_states: Vec<_> = closure.iter().map(|(state, _)| *state).collect();
+        assert!(reached_states.contains(&s0));
+        assert!(reached_states.contains(&s1));
+
+        // Remove epsilons and verify correctness
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
+        assert!(result.start().is_some());
+        // Should have path from s0 to s2
+        let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
+        assert!(arcs_from_s0
+            .iter()
+            .any(|a| a.ilabel == 1 && a.nextstate == s2));
+    }
+
+    #[test]
+    fn test_epsilon_closure_with_multi_state_cycle() {
+        // Test epsilon closure with multi-state cycle
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::one());
+
+        // Cycle: s0 -> s1 -> s2 -> s0 (all epsilon)
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+        fst.add_arc(s1, Arc::epsilon(TropicalWeight::new(0.3), s2));
+        fst.add_arc(s2, Arc::epsilon(TropicalWeight::new(0.2), s0));
+        // Exit from cycle
+        fst.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(1.0), s3));
+
+        let closure = compute_epsilon_closure(&fst, s0).unwrap();
+
+        // Should reach all states in cycle
+        let reached_states: Vec<_> = closure.iter().map(|(state, _)| *state).collect();
+        assert!(reached_states.contains(&s0));
+        assert!(reached_states.contains(&s1));
+        assert!(reached_states.contains(&s2));
+
+        // Remove epsilons
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
+        assert!(result.start().is_some());
+        // Should have path from s0 to s3 (through cycle)
+        let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
+        assert!(arcs_from_s0
+            .iter()
+            .any(|a| a.ilabel == 1 && a.nextstate == s3));
+    }
+
+    #[test]
+    fn test_epsilon_closure_boolean_weight_cycle() {
+        // Test epsilon closure with BooleanWeight (trivial star operation)
+        let mut fst = VectorFst::<BooleanWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s2, BooleanWeight::one());
+
+        // Cycle: s0 -> s1 -> s0
+        fst.add_arc(s0, Arc::epsilon(BooleanWeight::one(), s1));
+        fst.add_arc(s1, Arc::epsilon(BooleanWeight::one(), s0));
+        // Exit
+        fst.add_arc(s0, Arc::new(1, 1, BooleanWeight::one(), s2));
+
+        let closure = compute_epsilon_closure(&fst, s0).unwrap();
+
+        // Should reach s0 and s1
+        let reached_states: Vec<_> = closure.iter().map(|(state, _)| *state).collect();
+        assert!(reached_states.contains(&s0));
+        assert!(reached_states.contains(&s1));
+
+        let result: VectorFst<BooleanWeight> = remove_epsilons(&fst).unwrap();
+        assert!(result.start().is_some());
+        assert!(result.is_final(s2));
+    }
+
+    #[test]
+    fn test_epsilon_closure_multiple_cycles() {
+        // Test FST with multiple epsilon cycles
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+        let s4 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s4, TropicalWeight::one());
+
+        // First cycle: s0 -> s1 -> s0
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+        fst.add_arc(s1, Arc::epsilon(TropicalWeight::new(0.3), s0));
+        // Second cycle: s2 -> s3 -> s2
+        fst.add_arc(s2, Arc::epsilon(TropicalWeight::new(0.2), s3));
+        fst.add_arc(s3, Arc::epsilon(TropicalWeight::new(0.4), s2));
+        // Connect cycles
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(1.0), s2));
+        // Exit
+        fst.add_arc(s2, Arc::new(1, 1, TropicalWeight::new(2.0), s4));
+
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
+        assert!(result.start().is_some());
+        // Should have path from s0 to s4
+        let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
+        assert!(arcs_from_s0
+            .iter()
+            .any(|a| a.ilabel == 1 && a.nextstate == s4));
+    }
+
+    #[test]
+    fn test_epsilon_closure_acyclic_path() {
+        // Test that acyclic epsilon paths still work correctly
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::one());
+
+        // Acyclic epsilon path: s0 -> s1 -> s2 (no cycles)
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+        fst.add_arc(s1, Arc::epsilon(TropicalWeight::new(0.3), s2));
+        fst.add_arc(s2, Arc::new(1, 1, TropicalWeight::new(1.0), s3));
+
+        let closure = compute_epsilon_closure(&fst, s0).unwrap();
+
+        // Should reach s0, s1, s2
+        let reached_states: Vec<_> = closure.iter().map(|(state, _)| *state).collect();
+        assert!(reached_states.contains(&s0));
+        assert!(reached_states.contains(&s1));
+        assert!(reached_states.contains(&s2));
+
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
+        // Should have direct path from s0 to s3
+        let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
+        assert!(arcs_from_s0
+            .iter()
+            .any(|a| a.ilabel == 1 && a.nextstate == s3));
+    }
+
+    #[test]
+    fn test_epsilon_closure_termination() {
+        // Test that epsilon closure terminates even with cycles
+        // This is especially important for non-idempotent semirings
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+
+        // Large cycle that would cause infinite loop without star operation
+        fst.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.1), s0)); // self-loop
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+
+        // This should terminate quickly with star operation
+        let closure = compute_epsilon_closure(&fst, s0).unwrap();
+        assert!(!closure.is_empty());
+
+        let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
         assert!(result.start().is_some());
     }
 }

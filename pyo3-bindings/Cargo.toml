@@ -1,6 +1,6 @@
 [package]
 name = "arcweight-pyo3"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
@@ -12,8 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 arcweight = { path = ".." }
-pyo3 = { version = "0.22", features = ["abi3-py38", "extension-module"] }
-numpy = { version = "0.22", optional = true }
+pyo3 = { version = "0.27", features = ["abi3-py38", "extension-module"] }
+numpy = { version = "0.27", optional = true }
 anyhow = "1.0"
 
 [features]
@@ -21,4 +21,4 @@ default = []
 numpy = ["dep:numpy"]
 
 [build-dependencies]
-pyo3-build-config = "0.22"
+pyo3-build-config = "0.27"

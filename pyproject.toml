@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "arcweight"
-version = "0.1.0"
+version = "0.2.0"
 description = "A high-performance Rust library for weighted finite-state transducers with Python bindings"
 readme = "README.md"
 requires-python = ">=3.8"

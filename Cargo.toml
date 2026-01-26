@@ -1,6 +1,6 @@
 [package]
 name = "arcweight"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
@@ -51,7 +51,6 @@ criterion = { version = "0.7.0", features = ["html_reports"] }
 proptest = "1.4"
 pretty_assertions = "1.4"
 approx = "0.5"
-rayon = "1.11"
 
 [features]
 default = ["parallel", "serde"]

@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-01-25
+
+### Added
+
+- `compose_with_lookahead()` with label and matcher lookahead filters
+- `decode_linear_fst()`, `decode_linear_fst_input()`, `decode_linear_fst_output()` for path extraction
+- `StreamingShortestPath` and `compose_bounded()` for streaming operations
+- `FailureFst` type implementing failure transition automata
+- `FarReader` and `FarWriter` for FST archive I/O
+- `draw_fst()` and `draw_fst_default()` for Graphviz output
+- `FstPath` iterator for path traversal
+- Macro definitions for common FST construction patterns
+- PyO3 bindings in `pyo3-bindings/` crate
+- Python package in `py/` with maturin build configuration
+- Python tests in `tests/python/`
+
+### Changed
+
+- Benchmarks split from single file into `benches/core/` and `benches/optimization/` modules
+- Integration tests split from monolithic files into per-module test files
+- `compose()` filter selection and arc matching logic
+- `remove_epsilons()` state and arc handling
+- `TropicalWeight` operations and trait implementations
+- CI matrix configuration and test scripts
+
+### Fixed
+
+- Epsilon closure computation in `remove_epsilons()` now correctly handles cycles using strongly connected component (SCC) detection and star semiring operations
+- Epsilon closure in `compose()` now includes cycle detection with iteration limits to prevent infinite loops for non-idempotent semirings
+- Determinize normalization now explicitly handles infinity weights (zero element) and returns `None` when all weights are infinity
+- Removed unnecessary `clone()` calls on `Copy` types in test code (clippy compliance)
+
 ## [0.1.0] - 2025-10-16
 
 Initial release of ArcWeight, a high-performance Rust library for weighted finite-state transducers.
@@ -145,4 +177,5 @@ Initial release of ArcWeight, a high-performance Rust library for weighted finit
 - OpenFST file format compatibility for easy migration
 - Apache 2.0 license
 
+[0.2.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.2.0
 [0.1.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.1.0

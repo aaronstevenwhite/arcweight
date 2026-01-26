@@ -7,16 +7,21 @@ This directory contains all tests for ArcWeight, organized following industry-st
 ```
 tests/
 ├── *_tests.rs            # Integration test files (Rust convention)
-├── *_integration.rs      # Integration tests for specific components
 ├── python/               # Python binding tests
 │   ├── conftest.py       # Pytest fixtures
 │   ├── test_basic.py     # Basic smoke tests
 │   ├── test_fst.py       # FST type tests
 │   ├── test_algorithms.py # Algorithm tests
 │   ├── test_utils.py     # Utility tests
-│   └── test_edge_cases.py # Edge case tests
-├── README.md             # This file
-└── TEST_SUMMARY.md       # Test coverage summary
+│   ├── test_edge_cases.py # Edge case tests
+│   ├── test_decode.py    # Decoding tests
+│   ├── test_drawing.py   # Drawing/visualization tests
+│   ├── test_failure_fst.py # Failure FST tests
+│   ├── test_far.py       # FST archive tests
+│   ├── test_path_iter.py # Path iteration tests
+│   ├── test_streaming.py # Streaming algorithm tests
+│   └── test_all_algorithms.py # Comprehensive algorithm tests
+└── README.md             # This file
 ```
 
 ## Test File Organization
@@ -35,19 +40,6 @@ Unit tests are located in source files (in `#[cfg(test)]` modules) and test indi
 
 ### Integration Tests
 Integration tests are in `tests/*.rs` files and test how components work together. They verify complete workflows and cross-component interactions.
-
-### Python Tests
-Python tests in `tests/python/` verify the PyO3 bindings work correctly from Python.
-
-## Test Types
-
-### Unit Tests
-Unit tests are located in the source files themselves (in `#[cfg(test)]` modules).
-They test individual functions and methods in isolation.
-
-### Integration Tests
-Integration tests are in `tests/integration/` and test how components work together.
-They verify complete workflows and cross-component interactions.
 
 ### Python Tests
 Python tests in `tests/python/` verify the PyO3 bindings work correctly from Python.

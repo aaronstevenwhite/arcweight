@@ -44,13 +44,13 @@ impl PyFarReader {
 /// Python wrapper for FarWriter
 #[pyclass]
 pub struct PyFarWriter {
-    inner: std::cell::RefCell<Option<FarWriter<std::io::BufWriter<std::fs::File>>>>,
+    inner: std::sync::RwLock<Option<FarWriter<std::io::BufWriter<std::fs::File>>>>,
 }
 
 #[pymethods]
 impl PyFarWriter {
     fn add(&self, name: &str, fst: &PyVectorFst) -> PyResult<()> {
-        let mut inner_opt = self.inner.borrow_mut();
+        let mut inner_opt = self.inner.write().unwrap();
         if let Some(ref mut writer) = *inner_opt {
             writer.add(name, &fst.inner)
                 .map_err(to_py_err)
@@ -60,7 +60,7 @@ impl PyFarWriter {
     }
     
     fn finish(&self) -> PyResult<()> {
-        let mut inner_opt = self.inner.borrow_mut();
+        let mut inner_opt = self.inner.write().unwrap();
         if let Some(writer) = inner_opt.take() {
             writer.finish().map_err(to_py_err)
         } else {
@@ -85,7 +85,7 @@ fn open_far_py(path: &str) -> PyResult<PyFarReader> {
 #[pyfunction]
 fn create_far_py(path: &str) -> PyResult<PyFarWriter> {
     create_far(Path::new(path))
-        .map(|writer| PyFarWriter { inner: std::cell::RefCell::new(Some(writer)) })
+        .map(|writer| PyFarWriter { inner: std::sync::RwLock::new(Some(writer)) })
         .map_err(to_py_err)
 }
 

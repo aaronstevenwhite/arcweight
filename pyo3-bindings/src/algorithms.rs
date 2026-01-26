@@ -520,7 +520,7 @@ fn replace(root: u32, rules_dict: &Bound<'_, pyo3::types::PyDict>, max_depth: Op
     
     for (key, value) in rules_dict.iter() {
         let label: u32 = key.extract()?;
-        let fst: &Bound<'_, PyVectorFst> = value.downcast()?;
+        let fst = value.cast::<PyVectorFst>()?;
         rules_map.insert(label, fst.borrow().inner.clone());
     }
     

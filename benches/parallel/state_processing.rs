@@ -1,5 +1,6 @@
 use arcweight::prelude::*;
 use criterion::{criterion_group, criterion_main, Criterion};
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::hint::black_box;
 use std::time::Duration;
@@ -77,12 +78,29 @@ pub fn bench_state_analysis(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("parallel_state_analysis", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let analysis: Vec<_> = states
                 .par_iter()
+                .map(|&state| {
+                    let arc_count = fst.num_arcs(state);
+                    let is_final = fst.is_final(state);
+                    (state, arc_count, is_final)
+                })
+                .collect();
+            black_box(analysis);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("parallel_state_analysis", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let analysis: Vec<_> = states
+                .iter()
                 .map(|&state| {
                     let arc_count = fst.num_arcs(state);
                     let is_final = fst.is_final(state);
@@ -115,12 +133,26 @@ pub fn bench_final_state_detection(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("parallel_final_detection", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let final_states: Vec<_> = states
                 .par_iter()
+                .filter(|&&state| fst.is_final(state))
+                .copied()
+                .collect();
+            black_box(final_states);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("parallel_final_detection", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let final_states: Vec<_> = states
+                .iter()
                 .filter(|&&state| fst.is_final(state))
                 .copied()
                 .collect();

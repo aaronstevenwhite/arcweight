@@ -1,5 +1,6 @@
 use arcweight::prelude::*;
 use criterion::{criterion_group, criterion_main, Criterion};
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::hint::black_box;
 use std::time::Duration;
@@ -46,11 +47,21 @@ pub fn bench_arc_count(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("arc_count_parallel", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let count: usize = states.par_iter().map(|state| fst.num_arcs(*state)).sum();
+            black_box(count);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("arc_count_parallel", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let count: usize = states.iter().map(|state| fst.num_arcs(*state)).sum();
             black_box(count);
         })
     });
@@ -77,12 +88,25 @@ pub fn bench_arc_iteration(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("arc_iter_parallel", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let count: usize = states
                 .par_iter()
+                .map(|state| fst.arcs(*state).count())
+                .sum();
+            black_box(count);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("arc_iter_parallel", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let count: usize = states
+                .iter()
                 .map(|state| fst.arcs(*state).count())
                 .sum();
             black_box(count);
@@ -111,12 +135,26 @@ pub fn bench_arc_weight_sum(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("weight_sum_parallel", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let sum: f32 = states
                 .par_iter()
+                .flat_map(|state| fst.arcs(*state).collect::<Vec<_>>())
+                .map(|arc| *arc.weight.value())
+                .sum();
+            black_box(sum);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("weight_sum_parallel", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let sum: f32 = states
+                .iter()
                 .flat_map(|state| fst.arcs(*state).collect::<Vec<_>>())
                 .map(|arc| *arc.weight.value())
                 .sum();

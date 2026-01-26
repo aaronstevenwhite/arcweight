@@ -134,10 +134,7 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
         b.iter(|| {
             let fst = black_box(&small_fst);
             let states: Vec<_> = fst.states().collect();
-            let counts: Vec<usize> = states
-                .iter()
-                .map(|state| fst.num_arcs(*state))
-                .collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
             black_box(counts);
         })
     });
@@ -159,10 +156,7 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
         b.iter(|| {
             let fst = black_box(&medium_fst);
             let states: Vec<_> = fst.states().collect();
-            let counts: Vec<usize> = states
-                .iter()
-                .map(|state| fst.num_arcs(*state))
-                .collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
             black_box(counts);
         })
     });
@@ -184,10 +178,7 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
         b.iter(|| {
             let fst = black_box(&large_fst);
             let states: Vec<_> = fst.states().collect();
-            let counts: Vec<usize> = states
-                .iter()
-                .map(|state| fst.num_arcs(*state))
-                .collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
             black_box(counts);
         })
     });

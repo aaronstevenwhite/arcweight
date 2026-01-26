@@ -105,10 +105,7 @@ pub fn bench_arc_iteration(c: &mut Criterion) {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
-            let count: usize = states
-                .iter()
-                .map(|state| fst.arcs(*state).count())
-                .sum();
+            let count: usize = states.iter().map(|state| fst.arcs(*state).count()).sum();
             black_box(count);
         })
     });

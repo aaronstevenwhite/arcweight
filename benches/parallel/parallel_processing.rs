@@ -160,10 +160,7 @@ pub fn bench_parallel_final_states(c: &mut Criterion) {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
-            let final_count = states
-                .iter()
-                .filter(|&&state| fst.is_final(state))
-                .count();
+            let final_count = states.iter().filter(|&&state| fst.is_final(state)).count();
             black_box(final_count);
         })
     });

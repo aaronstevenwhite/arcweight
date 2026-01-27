@@ -1,0 +1,55 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "arcweight"
+version = "0.2.0"
+description = "A high-performance Rust library for weighted finite-state transducers with Python bindings"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Aaron Steven White", email = "aaron.white@rochester.edu" }
+]
+keywords = ["fst", "transducer", "automata", "nlp", "speech", "finite-state"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "maturin>=1.0,<2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/aaronstevenwhite/arcweight"
+Documentation = "https://docs.rs/arcweight"
+Repository = "https://github.com/aaronstevenwhite/arcweight"
+
+[tool.maturin]
+module-name = "arcweight.arcweight"
+py-module = "arcweight"
+manylinux = "2014"
+python-source = "py"
+
+[tool.maturin.sdist]
+include = [
+    "py/**/*",
+    "pyo3-bindings/**/*",
+    "src/**/*",
+    "Cargo.toml",
+    "Cargo-workspace.toml",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+]

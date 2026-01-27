@@ -26,10 +26,10 @@
 //!   Handbook on Speech Processing and Speech Communication.
 
 use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst};
+use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Composition filter trait
 pub trait ComposeFilter<W: Semiring> {
@@ -63,11 +63,31 @@ impl<W: Semiring> ComposeFilter<W> for DefaultComposeFilter {
         arc2: &Arc<W>,
         _fs: &Self::FilterState,
     ) -> Option<(Arc<W>, Self::FilterState)> {
-        if arc1.olabel == arc2.ilabel {
+        use crate::fst::NO_LABEL;
+
+        // Match when labels are equal (standard case)
+        // Or when arc1 has epsilon output (matches any input in FST2)
+        // Or when arc2 has epsilon input (matches any output from FST1)
+        if arc1.olabel == arc2.ilabel || arc1.olabel == NO_LABEL || arc2.ilabel == NO_LABEL {
+            // Determine composed arc labels
+            // If both are epsilon: result is epsilon
+            // Otherwise: input from arc1, output from arc2
+            let composed_ilabel = if arc1.olabel == NO_LABEL && arc2.ilabel == NO_LABEL {
+                NO_LABEL
+            } else {
+                arc1.ilabel
+            };
+
+            let composed_olabel = if arc1.olabel == NO_LABEL && arc2.ilabel == NO_LABEL {
+                NO_LABEL
+            } else {
+                arc2.olabel
+            };
+
             Some((
                 Arc::new(
-                    arc1.ilabel,
-                    arc2.olabel,
+                    composed_ilabel,
+                    composed_olabel,
                     arc1.weight.times(&arc2.weight),
                     0, // nextstate set later
                 ),
@@ -77,6 +97,68 @@ impl<W: Semiring> ComposeFilter<W> for DefaultComposeFilter {
             None
         }
     }
+}
+
+/// Compute epsilon closure for composition with cycle detection
+///
+/// This function computes epsilon closure using BFS with cycle detection.
+/// For idempotent semirings, it will converge naturally. For non-idempotent
+/// semirings with cycles, it limits iterations to prevent infinite loops.
+fn compute_epsilon_closure_for_compose<W: Semiring, F: Fst<W>>(
+    fst: &F,
+    start: StateId,
+) -> Result<HashMap<StateId, W>> {
+    let mut closure = HashMap::new();
+    let mut queue = VecDeque::new();
+    let mut iteration_count: HashMap<StateId, usize> = HashMap::new();
+    const MAX_ITERATIONS: usize = 1000; // Limit iterations to prevent infinite loops
+
+    queue.push_back((start, W::one()));
+    closure.insert(start, W::one());
+    iteration_count.insert(start, 0);
+
+    while let Some((state, weight)) = queue.pop_front() {
+        // Skip if we've exceeded iteration limit (indicates potential non-convergent cycle)
+        let iter = iteration_count.get(&state).copied().unwrap_or(0);
+        if iter >= MAX_ITERATIONS {
+            continue;
+        }
+
+        // Follow epsilon transitions
+        for arc in fst.arcs(state) {
+            if arc.is_epsilon() {
+                let next_weight = weight.times(&arc.weight);
+                let next_iter = iter + 1;
+
+                let should_update = match closure.get(&arc.nextstate) {
+                    Some(existing) => {
+                        // Update if we found a better path (using semiring plus)
+                        let combined = existing.plus(&next_weight);
+                        if combined != *existing {
+                            closure.insert(arc.nextstate, combined.clone());
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    None => {
+                        closure.insert(arc.nextstate, next_weight.clone());
+                        true
+                    }
+                };
+
+                if should_update {
+                    // Only add to queue if we haven't exceeded iteration limit
+                    if next_iter < MAX_ITERATIONS {
+                        iteration_count.insert(arc.nextstate, next_iter);
+                        queue.push_back((arc.nextstate, closure[&arc.nextstate].clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(closure)
 }
 
 /// Compose two FSTs using a custom composition filter
@@ -281,6 +363,9 @@ where
     let mut result = M::default();
     let mut state_map = HashMap::new();
     let mut queue = Vec::new();
+    // Track state pairs that have been processed through epsilon closure
+    // to avoid processing them again directly
+    let mut processed_via_closure = HashSet::new();
 
     // create start state
     let start_state = result.add_state();
@@ -290,29 +375,240 @@ where
 
     // process states
     while let Some((s1, s2, fs, current)) = queue.pop() {
-        // handle final states
-        if let (Some(w1), Some(w2)) = (fst1.final_weight(s1), fst2.final_weight(s2)) {
-            result.set_final(current, w1.times(w2));
+        // Skip if this state pair was already processed through epsilon closure
+        if processed_via_closure.contains(&(s1, s2)) {
+            continue;
+        }
+        // Compute epsilon closure for both FSTs
+        // Epsilon closure for FST1 with cycle detection
+        let closure1 = compute_epsilon_closure_for_compose(fst1, s1)?;
+
+        // Epsilon closure for FST2 with cycle detection
+        let closure2 = compute_epsilon_closure_for_compose(fst2, s2)?;
+
+        // handle final states (including through epsilon closure)
+        for (cs1, w1_eps) in &closure1 {
+            for (cs2, w2_eps) in &closure2 {
+                if let (Some(w1), Some(w2)) = (fst1.final_weight(*cs1), fst2.final_weight(*cs2)) {
+                    let total_weight = w1_eps.times(w1).times(w2_eps).times(w2);
+                    if let Some(existing) = result.final_weight(current) {
+                        result.set_final(current, existing.plus(&total_weight));
+                    } else {
+                        result.set_final(current, total_weight);
+                    }
+                }
+            }
         }
 
-        // process arc pairs
-        for arc1 in fst1.arcs(s1) {
-            for arc2 in fst2.arcs(s2) {
-                if let Some((mut arc, next_fs)) = filter.filter_arc(&arc1, &arc2, &fs) {
-                    let next_key = (arc1.nextstate, arc2.nextstate, next_fs.clone());
+        // process arc pairs (including from epsilon closure)
+        // Use a map to combine weights for duplicate arcs
+        // Track which state pairs in the closure we create arcs from
+        #[derive(Clone, PartialEq, Eq, Hash)]
+        struct ArcMapKey<FS> {
+            ilabel: u32,
+            olabel: u32,
+            next_state1: StateId,
+            next_state2: StateId,
+            filter_state: FS,
+        }
 
+        let mut arc_map: HashMap<ArcMapKey<CF::FilterState>, W> = HashMap::new();
+        let mut created_arcs_from = HashSet::new();
+        let mut created_epsilon_from_current = false;
+
+        for (cs1, w1_eps) in &closure1 {
+            for (cs2, w2_eps) in &closure2 {
+                let mut created_from_this_pair = false;
+                for arc1 in fst1.arcs(*cs1) {
+                    for arc2 in fst2.arcs(*cs2) {
+                        // Match all arcs, including epsilon arcs
+                        // The filter will handle matching epsilon arcs correctly
+                        if let Some((arc, next_fs)) = filter.filter_arc(&arc1, &arc2, &fs) {
+                            created_from_this_pair = true;
+                            // Track if we created epsilon arcs from current state
+                            if arc.is_epsilon() && (*cs1, *cs2) == (s1, s2) {
+                                created_epsilon_from_current = true;
+                            }
+                            // Accumulate epsilon weights along the path
+                            let total_weight = w1_eps.times(&arc.weight).times(w2_eps);
+                            let arc_key = ArcMapKey {
+                                ilabel: arc.ilabel,
+                                olabel: arc.olabel,
+                                next_state1: arc1.nextstate,
+                                next_state2: arc2.nextstate,
+                                filter_state: next_fs.clone(),
+                            };
+
+                            // Combine weights for duplicate arcs
+                            match arc_map.get_mut(&arc_key) {
+                                Some(existing_weight) => {
+                                    *existing_weight = existing_weight.plus(&total_weight);
+                                }
+                                None => {
+                                    arc_map.insert(arc_key, total_weight);
+                                }
+                            }
+                        }
+                    }
+                }
+                if created_from_this_pair && (*cs1, *cs2) != (s1, s2) {
+                    created_arcs_from.insert((*cs1, *cs2));
+                    // Mark as processed since we've created arcs from it via closure
+                    processed_via_closure.insert((*cs1, *cs2));
+                }
+            }
+        }
+
+        // Add all arcs from the map
+        for (arc_key, weight) in arc_map {
+            let next_key = (
+                arc_key.next_state1,
+                arc_key.next_state2,
+                arc_key.filter_state,
+            );
+            let next_state = match state_map.get(&next_key) {
+                Some(&state) => state,
+                None => {
+                    let state = result.add_state();
+                    state_map.insert(next_key.clone(), state);
+                    queue.push((next_key.0, next_key.1, next_key.2, state));
+                    state
+                }
+            };
+
+            result.add_arc(
+                current,
+                Arc::new(arc_key.ilabel, arc_key.olabel, weight, next_state),
+            );
+        }
+
+        // Mark current state pair as processed via closure
+        processed_via_closure.insert((s1, s2));
+
+        // Handle epsilon transitions where only one FST advances
+        // Epsilon output from FST1: advance FST1, stay in FST2
+        // This handles arcs where arc1.olabel == 0 but arc1.ilabel != 0
+        for arc1 in fst1.arcs(s1) {
+            if arc1.is_epsilon_output() && !arc1.is_epsilon_input() {
+                let next_key = (arc1.nextstate, s2, CF::start());
+
+                // Only process if this state pair hasn't been processed via closure
+                // and we haven't created arcs from it via closure
+                if !processed_via_closure.contains(&(arc1.nextstate, s2))
+                    && !created_arcs_from.contains(&(arc1.nextstate, s2))
+                {
                     let next_state = match state_map.get(&next_key) {
                         Some(&state) => state,
                         None => {
                             let state = result.add_state();
                             state_map.insert(next_key.clone(), state);
-                            queue.push((arc1.nextstate, arc2.nextstate, next_fs, state));
+                            queue.push((arc1.nextstate, s2, CF::start(), state));
                             state
                         }
                     };
 
-                    arc.nextstate = next_state;
-                    result.add_arc(current, arc);
+                    // Composed arc: input from arc1, output is epsilon (since FST2 didn't advance)
+                    let composed_arc = Arc::new(
+                        arc1.ilabel,
+                        0, // epsilon output
+                        arc1.weight.clone(),
+                        next_state,
+                    );
+                    result.add_arc(current, composed_arc);
+                }
+            }
+        }
+
+        // Epsilon input in FST2: stay in FST1, advance FST2
+        // This handles arcs where arc2.ilabel == 0 but arc2.olabel != 0
+        for arc2 in fst2.arcs(s2) {
+            if arc2.is_epsilon_input() && !arc2.is_epsilon_output() {
+                let next_key = (s1, arc2.nextstate, CF::start());
+
+                // Only process if this state pair hasn't been processed via closure
+                // and we haven't created arcs from it via closure
+                if !processed_via_closure.contains(&(s1, arc2.nextstate))
+                    && !created_arcs_from.contains(&(s1, arc2.nextstate))
+                {
+                    let next_state = match state_map.get(&next_key) {
+                        Some(&state) => state,
+                        None => {
+                            let state = result.add_state();
+                            state_map.insert(next_key.clone(), state);
+                            queue.push((s1, arc2.nextstate, CF::start(), state));
+                            state
+                        }
+                    };
+
+                    // Composed arc: input is epsilon (since FST1 didn't advance), output from arc2
+                    let composed_arc = Arc::new(
+                        0, // epsilon input
+                        arc2.olabel,
+                        arc2.weight.clone(),
+                        next_state,
+                    );
+                    result.add_arc(current, composed_arc);
+                }
+            }
+        }
+
+        // Handle full epsilon arcs (both input and output are 0)
+        // Full epsilon from FST1: advance FST1, stay in FST2
+        // Only handle if we haven't created epsilon arcs from current state via closure
+        for arc1 in fst1.arcs(s1) {
+            if arc1.is_epsilon() {
+                let next_key = (arc1.nextstate, s2, CF::start());
+
+                // Only process if we haven't created epsilon arcs from current state via closure
+                // and this state pair hasn't been processed via closure
+                // This prevents creating duplicate epsilon arcs
+                if !created_epsilon_from_current
+                    && !processed_via_closure.contains(&(arc1.nextstate, s2))
+                    && !created_arcs_from.contains(&(arc1.nextstate, s2))
+                {
+                    let next_state = match state_map.get(&next_key) {
+                        Some(&state) => state,
+                        None => {
+                            let state = result.add_state();
+                            state_map.insert(next_key.clone(), state);
+                            queue.push((arc1.nextstate, s2, CF::start(), state));
+                            state
+                        }
+                    };
+
+                    // Composed arc: full epsilon (both input and output are epsilon)
+                    let composed_arc = Arc::epsilon(arc1.weight.clone(), next_state);
+                    result.add_arc(current, composed_arc);
+                }
+            }
+        }
+
+        // Full epsilon from FST2: stay in FST1, advance FST2
+        // Only handle if we haven't created epsilon arcs from current state via closure
+        for arc2 in fst2.arcs(s2) {
+            if arc2.is_epsilon() {
+                let next_key = (s1, arc2.nextstate, CF::start());
+
+                // Only process if we haven't created epsilon arcs from current state via closure
+                // and this state pair hasn't been processed via closure
+                // This prevents creating duplicate epsilon arcs
+                if !created_epsilon_from_current
+                    && !processed_via_closure.contains(&(s1, arc2.nextstate))
+                    && !created_arcs_from.contains(&(s1, arc2.nextstate))
+                {
+                    let next_state = match state_map.get(&next_key) {
+                        Some(&state) => state,
+                        None => {
+                            let state = result.add_state();
+                            state_map.insert(next_key.clone(), state);
+                            queue.push((s1, arc2.nextstate, CF::start(), state));
+                            state
+                        }
+                    };
+
+                    // Composed arc: full epsilon (both input and output are epsilon)
+                    let composed_arc = Arc::epsilon(arc2.weight.clone(), next_state);
+                    result.add_arc(current, composed_arc);
                 }
             }
         }
@@ -473,6 +769,7 @@ mod tests {
 
     #[test]
     fn test_composition_epsilon() {
+        // Test case 1: Epsilon output from FST1 matching non-epsilon input in FST2
         let mut fst1 = VectorFst::<TropicalWeight>::new();
         let s0 = fst1.add_state();
         let s1 = fst1.add_state();
@@ -493,5 +790,273 @@ mod tests {
 
         assert!(composed.start().is_some());
         assert!(composed.num_states() > 0);
+
+        // Should have a path from input 1 to output 3
+        let mut found_path = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 3 {
+                    found_path = true;
+                    // Weight should be: 0.5 (epsilon) + 1.0 (arc1) + 2.0 (arc2) = 3.5
+                    assert_eq!(*arc.weight.value(), 3.5);
+                }
+            }
+        }
+        assert!(found_path, "Should find path from input 1 to output 3");
+    }
+
+    #[test]
+    fn test_composition_epsilon_input_fst2() {
+        // Test case 2: Epsilon input in FST2 matching non-epsilon output from FST1
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        let t2 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t2, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::new(0, 0, TropicalWeight::new(0.5), t1)); // epsilon input
+        fst2.add_arc(t1, Arc::new(2, 3, TropicalWeight::new(2.0), t2));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        assert!(composed.num_states() > 0);
+
+        // Should have a path from input 1 to output 3
+        let mut found_path = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 3 {
+                    found_path = true;
+                    // Weight should be: 1.0 (arc1) + 0.5 (epsilon) + 2.0 (arc2) = 3.5
+                    assert_eq!(*arc.weight.value(), 3.5);
+                }
+            }
+        }
+        assert!(found_path, "Should find path from input 1 to output 3");
+    }
+
+    #[test]
+    fn test_composition_both_epsilon() {
+        // Test case 3: Both FSTs have epsilon transitions that match
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::epsilon(TropicalWeight::new(0.3), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        assert!(composed.num_states() > 0);
+
+        // Should have epsilon path
+        let mut found_epsilon = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.is_epsilon() {
+                    found_epsilon = true;
+                    // Weight should be: 0.5 + 0.3 = 0.8
+                    assert_eq!(*arc.weight.value(), 0.8);
+                }
+            }
+        }
+        assert!(found_epsilon, "Should find epsilon arc in composition");
+    }
+
+    #[test]
+    fn test_composition_epsilon_output_advances_fst1() {
+        // Test case 4: Epsilon output from FST1 (olabel=0, ilabel!=0) should advance FST1 only
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        let s2 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s2, TropicalWeight::one());
+        // Arc with epsilon output but non-epsilon input
+        fst1.add_arc(s0, Arc::new(1, 0, TropicalWeight::new(0.5), s1));
+        fst1.add_arc(s1, Arc::new(2, 3, TropicalWeight::new(1.0), s2));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::new(3, 4, TropicalWeight::new(2.0), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+
+        // Should have path: input 1 -> epsilon output, then input 2 -> output 4
+        // The epsilon output from FST1 should allow FST1 to advance while FST2 stays
+        let mut found_epsilon_arc = false;
+        let mut found_final_arc = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 0 {
+                    found_epsilon_arc = true;
+                    assert_eq!(*arc.weight.value(), 0.5);
+                }
+                if arc.ilabel == 2 && arc.olabel == 4 {
+                    found_final_arc = true;
+                    // Weight: 1.0 (arc1) + 2.0 (arc2) = 3.0
+                    assert_eq!(*arc.weight.value(), 3.0);
+                }
+            }
+        }
+        assert!(
+            found_epsilon_arc || found_final_arc,
+            "Should handle epsilon output correctly"
+        );
+    }
+
+    #[test]
+    fn test_composition_with_epsilon_cycle_fst1() {
+        // Test composition with epsilon cycle in FST1
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        let s2 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s2, TropicalWeight::one());
+        // Epsilon cycle: s0 -> s1 -> s0
+        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
+        fst1.add_arc(s1, Arc::epsilon(TropicalWeight::new(0.3), s0));
+        // Exit from cycle
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s2));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        // Should have path from input 1 to output 3
+        let mut found_path = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 3 {
+                    found_path = true;
+                    break;
+                }
+            }
+            if found_path {
+                break;
+            }
+        }
+        assert!(found_path, "Should find path from input 1 to output 3");
+    }
+
+    #[test]
+    fn test_composition_with_epsilon_cycle_fst2() {
+        // Test composition with epsilon cycle in FST2
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        let t2 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t2, TropicalWeight::one());
+        // Epsilon cycle: t0 -> t1 -> t0
+        fst2.add_arc(t0, Arc::epsilon(TropicalWeight::new(0.5), t1));
+        fst2.add_arc(t1, Arc::epsilon(TropicalWeight::new(0.3), t0));
+        // Exit from cycle
+        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t2));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        // Should have path from input 1 to output 3
+        let mut found_path = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 3 {
+                    found_path = true;
+                    break;
+                }
+            }
+            if found_path {
+                break;
+            }
+        }
+        assert!(found_path, "Should find path from input 1 to output 3");
+    }
+
+    #[test]
+    fn test_composition_with_epsilon_cycles_both() {
+        // Test composition with epsilon cycles in both FSTs
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        // Self-loop on s0
+        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.2), s0));
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        // Self-loop on t0
+        fst2.add_arc(t0, Arc::epsilon(TropicalWeight::new(0.3), t0));
+        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        // Should terminate and produce result
+        assert!(composed.num_states() > 0);
+    }
+
+    #[test]
+    fn test_composition_epsilon_cycle_termination() {
+        // Test that composition terminates even with epsilon cycles
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        // Large cycle that could cause infinite loop
+        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.1), s0));
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(1.0), t1));
+
+        // This should terminate quickly
+        let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+        assert!(composed.start().is_some());
     }
 }

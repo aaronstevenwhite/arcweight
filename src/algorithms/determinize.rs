@@ -92,16 +92,56 @@ impl<W: Semiring> WeightedSubset<W> {
             .or_insert(weight);
     }
 
+    /// Normalize weights by dividing by the minimum weight
+    ///
+    /// This prevents exponential weight growth during subset construction.
+    /// Returns the normalization factor (minimum weight) if successful.
+    ///
+    /// # Edge Cases
+    ///
+    /// - If all weights are infinity (zero element), returns `None` because
+    ///   division by infinity is undefined. This indicates that there are
+    ///   no valid paths from this subset, so the transition should be skipped.
+    /// - If the subset is empty, returns `None`.
+    ///
+    /// # Examples
+    ///
+    /// For tropical semiring:
+    /// - If weights are [5.0, 3.0, 7.0], min is 3.0
+    /// - After normalization: [2.0, 0.0, 4.0] (5-3, 3-3, 7-3)
+    /// - Returns Some(3.0)
+    ///
+    /// If all weights are infinity:
+    /// - Returns None (no valid path)
     fn normalize(&mut self) -> Option<W>
     where
         W: DivisibleSemiring + Ord,
     {
-        // find minimum weight
+        // Check if subset is empty
+        if self.states.is_empty() {
+            return None;
+        }
+
+        // Find minimum weight
         let min_weight = self.states.values().min()?.clone();
 
-        // divide all weights by minimum
+        // Check if minimum weight is infinity (zero element)
+        // For tropical semiring, this is f32::INFINITY
+        // Division by infinity is undefined, so return None
+        if <W as num_traits::Zero>::is_zero(&min_weight) {
+            return None;
+        }
+
+        // Divide all weights by minimum
         for weight in self.states.values_mut() {
-            *weight = weight.divide(&min_weight)?;
+            match weight.divide(&min_weight) {
+                Some(normalized) => *weight = normalized,
+                None => {
+                    // Division failed (shouldn't happen if min_weight is not zero)
+                    // But handle gracefully by returning None
+                    return None;
+                }
+            }
         }
 
         Some(min_weight)
@@ -381,6 +421,87 @@ mod tests {
             let mut seen_labels = std::collections::HashSet::new();
             for arc in det.arcs(state) {
                 assert!(seen_labels.insert(arc.ilabel));
+            }
+        }
+    }
+
+    #[test]
+    fn test_determinize_normalization_all_infinity() {
+        // Test normalization when all weights are infinity (zero element)
+        let mut subset = WeightedSubset::<TropicalWeight>::new();
+        let zero = TropicalWeight::zero(); // infinity
+        subset.insert(0, zero);
+        subset.insert(1, zero);
+        subset.insert(2, zero);
+
+        // Normalization should return None when all weights are infinity
+        let result = subset.normalize();
+        assert!(
+            result.is_none(),
+            "Normalization should return None for all-infinity weights"
+        );
+    }
+
+    #[test]
+    fn test_determinize_normalization_mixed_weights() {
+        // Test normalization with mixed infinity and finite weights
+        let mut subset = WeightedSubset::<TropicalWeight>::new();
+        subset.insert(0, TropicalWeight::new(5.0));
+        subset.insert(1, TropicalWeight::new(3.0));
+        subset.insert(2, TropicalWeight::zero()); // infinity
+
+        // Normalization should work (min is 3.0, not infinity)
+        let result = subset.normalize();
+        assert!(
+            result.is_some(),
+            "Normalization should work with finite minimum"
+        );
+
+        if let Some(norm_weight) = result {
+            // Normalized weights: 5.0-3.0=2.0, 3.0-3.0=0.0, infinity stays infinity
+            // But actually, infinity divided by 3.0 is still infinity
+            // So subset should have: 2.0, 0.0, infinity
+            assert_eq!(norm_weight, TropicalWeight::new(3.0));
+        }
+    }
+
+    #[test]
+    fn test_determinize_normalization_empty_subset() {
+        // Test normalization on empty subset
+        let mut subset = WeightedSubset::<TropicalWeight>::new();
+        let result = subset.normalize();
+        assert!(
+            result.is_none(),
+            "Normalization should return None for empty subset"
+        );
+    }
+
+    #[test]
+    fn test_determinize_with_infinity_weights() {
+        // Test determinization when FST has infinity weights
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s2, TropicalWeight::one());
+
+        // Add arcs with some infinity weights
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::zero(), s2)); // infinity weight
+
+        // Determinization should handle this correctly
+        let det: VectorFst<TropicalWeight> = determinize(&fst).unwrap();
+        assert!(det.start().is_some());
+        // Should still produce deterministic result
+        for state in det.states() {
+            let mut seen_labels = std::collections::HashSet::new();
+            for arc in det.arcs(state) {
+                assert!(
+                    seen_labels.insert(arc.ilabel),
+                    "Found duplicate input label"
+                );
             }
         }
     }

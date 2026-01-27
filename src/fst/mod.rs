@@ -66,6 +66,7 @@ mod cache_fst;
 mod compact_fst;
 mod const_fst;
 mod conversion;
+mod failure_fst;
 mod lazy_fst;
 mod traits;
 mod vector_fst;
@@ -82,6 +83,7 @@ pub use conversion::{
     convert_to_evicting_cache, convert_to_lazy, convert_to_vector, estimate_conversion_metrics,
     BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst,
 };
+pub use failure_fst::FailureFst;
 pub use lazy_fst::{
     CacheConfig, CacheStats, EvictingCacheFst, EvictionPolicy, LazyFstImpl, LazyState,
     LazyStreamingConfig, MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,

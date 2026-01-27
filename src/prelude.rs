@@ -106,7 +106,8 @@ pub use crate::{
     // algorithms
     algorithms::{
         arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_default, concat,
-        condense, connect, decode, determinize, encode, isomorphic, minimize, partition,
+        condense, connect, decode, decode_linear_fst, decode_linear_fst_input,
+        decode_linear_fst_output, determinize, encode, isomorphic, minimize, partition,
         project_input, project_output, prune, remove_epsilons, reverse, reweight,
         shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
         weight_convert, ArcSortType, ComposeFilter, DefaultComposeFilter, EncodeTable,
@@ -140,7 +141,7 @@ pub use crate::{
     },
 
     // utilities
-    utils::SymbolTable,
+    utils::{FstPath, PathIterExt, SymbolTable},
 
     // error handling
     Error,

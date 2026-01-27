@@ -109,7 +109,7 @@
 //! ### Core Modules
 //!
 //! - [`arc`] - Arc types representing FST transitions
-//! - [`fst`] - FST implementations and traits
+//! - [`mod@fst`] - FST implementations and traits
 //! - [`semiring`] - Weight types and algebraic operations
 //!
 //! ### Algorithm Modules
@@ -144,6 +144,8 @@ pub mod algorithms;
 pub mod arc;
 pub mod fst;
 pub mod io;
+#[macro_use]
+pub mod macros;
 pub mod optimization;
 pub mod properties;
 pub mod semiring;

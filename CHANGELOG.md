@@ -5,6 +5,152 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-01-26
+
+Major update expanding ArcWeight's capabilities with new algorithms, FST types, Python bindings, and improved infrastructure.
+
+### Added
+
+#### Core FST Types
+
+- `FailureFst` - Failure transition automata for memory-efficient representation of large automata, supporting failure transitions similar to Aho-Corasick automata
+
+#### Core Algorithms
+
+**Composition Algorithms**
+- `compose_with_lookahead()` - Composition with label and matcher lookahead filters for more efficient composition operations, reducing unnecessary arc exploration
+
+**Path Extraction Algorithms**
+- `decode_linear_fst()` - Extract complete paths from linear FSTs (single path automata)
+- `decode_linear_fst_input()` - Extract input label sequences from linear FSTs
+- `decode_linear_fst_output()` - Extract output label sequences from linear FSTs
+
+**Streaming Algorithms**
+- `StreamingShortestPath` - Iterator for memory-efficient streaming of shortest paths from FSTs
+- `compose_bounded()` - Bounded composition for memory-efficient processing of large FSTs with configurable memory limits
+
+#### I/O and Serialization
+
+- `FarReader` - Reader for FST Archive (FAR) format, enabling efficient batch reading of multiple FSTs from a single archive file
+- `FarWriter` - Writer for FST Archive (FAR) format, enabling efficient batch writing of multiple FSTs to a single archive file
+- FAR format support for OpenFST-compatible archive files
+
+#### Utilities
+
+**Visualization**
+- `draw_fst()` - Generate Graphviz DOT format output for FST visualization with customizable options
+- `draw_fst_default()` - Generate Graphviz DOT format output with default styling
+
+**Path Iteration**
+- `FstPath` - Iterator type for convenient traversal of paths through FSTs, providing access to states, arcs, and weights along paths
+
+**Macros**
+- `fst!()` - Macro for convenient FST construction from arc definitions, reducing boilerplate code
+- `symt![]` - Macro for creating symbol tables from symbol lists
+- `fst_path!()` - Macro for creating FstPath instances from path definitions
+
+#### Python Bindings
+
+**PyO3 Integration**
+- Complete Python bindings in `pyo3-bindings/` crate using PyO3 0.27
+- Full-featured Python API with comprehensive bindings for:
+  - All FST types (`VectorFst`, `ConstFst`, `CompactFst`, `LazyFst`, `CacheFst`, `FailureFst`)
+  - All core algorithms (composition, determinization, minimization, etc.)
+  - All semiring types (`TropicalWeight`, `LogWeight`, `ProbabilityWeight`, etc.)
+  - I/O operations (binary format, text format, FAR archives)
+  - Utility functions (drawing, path iteration, symbol tables)
+
+**Python Package**
+- Maturin-based build configuration in `py/` directory
+- Python package structure with `__init__.py` and comprehensive README
+- Installable via `pip install arcweight` (after release)
+
+**Python Testing**
+- Comprehensive Python test suite in `tests/python/` covering:
+  - Basic FST operations (`test_basic.py`)
+  - All algorithms (`test_algorithms.py`, `test_all_algorithms.py`)
+  - Decode operations (`test_decode.py`)
+  - Drawing utilities (`test_drawing.py`)
+  - Edge cases (`test_edge_cases.py`)
+  - Failure FST (`test_failure_fst.py`)
+  - FAR archive I/O (`test_far.py`)
+  - FST types (`test_fst.py`)
+  - Path iteration (`test_path_iter.py`)
+  - Streaming operations (`test_streaming.py`)
+  - Utility functions (`test_utils.py`)
+
+#### Development
+
+**Test Organization**
+- Reorganized integration tests from monolithic files into focused per-module test files:
+  - `algorithms_tests.rs` - Core algorithm tests
+  - `compose_lookahead_tests.rs` - Compose lookahead algorithm tests
+  - `decode_tests.rs` - Decode operation tests
+  - `distance_and_arc_ops_tests.rs` - Distance and arc operation tests
+  - `drawing_tests.rs` - Drawing utility tests
+  - `encode_decode_tests.rs` - Encode/decode tests
+  - `failure_fst_tests.rs` - Failure FST tests
+  - `fst_tests.rs` - FST type tests
+  - `integer_semiring_tests.rs` - Integer semiring tests
+  - `io_tests.rs` - I/O operation tests
+  - `isomorphic_tests.rs` - Isomorphism tests
+  - `macros_tests.rs` - Macro tests
+  - `path_iter_tests.rs` - Path iteration tests
+  - `semiring_tests.rs` - Semiring tests
+  - `state_sort_tests.rs` - State sorting tests
+  - `streaming_tests.rs` - Streaming algorithm tests
+
+**Benchmark Organization**
+- Reorganized benchmarks from single file into modular structure:
+  - `benches/core/` - Core algorithm benchmarks (composition, determinization, minimization, etc.)
+  - `benches/optimization/` - Optimization algorithm benchmarks (connect, prune, etc.)
+  - `benches/parallel/` - Parallel processing benchmarks
+  - `benches/memory/` - Memory usage and management benchmarks
+  - `benches/io/` - I/O operation benchmarks
+  - `benches/semirings/` - Semiring operation benchmarks
+  - `benches/fst_types/` - FST type comparison benchmarks
+
+**Workspace Configuration**
+- Added `Cargo-workspace.toml` for better multi-crate management
+- Configured workspace for `pyo3-bindings` crate
+
+**CI/CD**
+- Enhanced CI workflow with improved matrix configuration
+- Added automated publish workflow for releases
+- Updated test scripts for better coverage
+
+#### Documentation
+
+- Updated README with Python bindings quick start guide and examples
+- Added comprehensive Python bindings README (`py/arcweight/README.md`) with full API documentation
+- Updated CHANGELOG with detailed version 0.2.0 changes
+
+### Changed
+
+**Algorithm Improvements**
+- `compose()` - Enhanced filter selection and arc matching logic for better performance
+- `remove_epsilons()` - Improved state and arc handling with better cycle detection
+
+**Semiring Enhancements**
+- `TropicalWeight` - Enhanced operations and trait implementations for better performance and correctness
+
+**Infrastructure**
+- Benchmarks split from single file into modular structure (`benches/core/`, `benches/optimization/`, etc.)
+- Integration tests split from monolithic files into focused per-module test files
+- CI matrix configuration updated with better test coverage
+- Test scripts enhanced with additional checks
+
+### Fixed
+
+**Critical Bug Fixes**
+- Epsilon closure computation in `remove_epsilons()` now correctly handles cycles using strongly connected component (SCC) detection with Tarjan's algorithm and star semiring operations, preventing infinite loops and incorrect weight calculations
+- Epsilon closure in `compose()` now includes cycle detection with iteration limits to prevent infinite loops for non-idempotent semirings
+- Determinize normalization now explicitly handles infinity weights (zero element) and returns `None` when all weights are infinity, preventing incorrect normalization results
+
+**Code Quality**
+- Removed unnecessary `clone()` calls on `Copy` types in test code (clippy compliance)
+- Fixed PyO3 0.27 compatibility by replacing `RefCell` with `RwLock` in `PyFarWriter` to satisfy `Sync` requirement for `PyClass` types
+
 ## [0.1.0] - 2025-10-16
 
 Initial release of ArcWeight, a high-performance Rust library for weighted finite-state transducers.
@@ -145,4 +291,5 @@ Initial release of ArcWeight, a high-performance Rust library for weighted finit
 - OpenFST file format compatibility for easy migration
 - Apache 2.0 license
 
+[0.2.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.2.0
 [0.1.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.1.0

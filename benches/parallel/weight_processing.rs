@@ -1,5 +1,6 @@
 use arcweight::prelude::*;
 use criterion::{criterion_group, criterion_main, Criterion};
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::hint::black_box;
 use std::time::Duration;
@@ -51,12 +52,26 @@ pub fn bench_weight_calculation(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("parallel_weight_sum", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let total: f32 = states
                 .par_iter()
+                .flat_map(|state| fst.arcs(*state).collect::<Vec<_>>())
+                .map(|arc| *arc.weight.value())
+                .sum();
+            black_box(total);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("parallel_weight_sum", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let total: f32 = states
+                .iter()
                 .flat_map(|state| fst.arcs(*state).collect::<Vec<_>>())
                 .map(|arc| *arc.weight.value())
                 .sum();
@@ -89,6 +104,7 @@ pub fn bench_weight_analysis(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("parallel_weight_stats", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
@@ -107,6 +123,22 @@ pub fn bench_weight_analysis(c: &mut Criterion) {
                 .cloned()
                 .reduce(|| f32::NEG_INFINITY, f32::max);
             let sum: f32 = weights.par_iter().sum();
+            black_box((min, max, sum));
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("parallel_weight_stats", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let weights: Vec<f32> = states
+                .iter()
+                .flat_map(|state| fst.arcs(*state).collect::<Vec<_>>())
+                .map(|arc| *arc.weight.value())
+                .collect();
+            let min = weights.iter().fold(f32::INFINITY, |a, &b| a.min(b));
+            let max = weights.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b));
+            let sum: f32 = weights.iter().sum();
             black_box((min, max, sum));
         })
     });
@@ -133,12 +165,25 @@ pub fn bench_final_weight_processing(c: &mut Criterion) {
         })
     });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("parallel_final_weights", |b| {
         b.iter(|| {
             let fst = black_box(&fst);
             let states: Vec<_> = fst.states().collect();
             let final_weights: Vec<f32> = states
                 .par_iter()
+                .filter_map(|&state| fst.final_weight(state).map(|w| *w.value()))
+                .collect();
+            black_box(final_weights);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("parallel_final_weights", |b| {
+        b.iter(|| {
+            let fst = black_box(&fst);
+            let states: Vec<_> = fst.states().collect();
+            let final_weights: Vec<f32> = states
+                .iter()
                 .filter_map(|&state| fst.final_weight(state).map(|w| *w.value()))
                 .collect();
             black_box(final_weights);

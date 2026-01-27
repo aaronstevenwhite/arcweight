@@ -1,5 +1,6 @@
 use arcweight::prelude::*;
 use criterion::{criterion_group, criterion_main, Criterion};
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use std::hint::black_box;
 use std::time::Duration;
@@ -48,6 +49,7 @@ pub fn bench_parallel_state_processing(c: &mut Criterion) {
     let medium_fst = create_parallel_state_test_fst(500);
     let large_fst = create_parallel_state_test_fst(1000);
 
+    #[cfg(feature = "parallel")]
     group.bench_function("small_fst_parallel_state_count", |b| {
         b.iter(|| {
             let fst = black_box(&small_fst);
@@ -56,7 +58,17 @@ pub fn bench_parallel_state_processing(c: &mut Criterion) {
             black_box(count);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("small_fst_parallel_state_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&small_fst);
+            let states: Vec<_> = fst.states().collect();
+            let count = states.len();
+            black_box(count);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("medium_fst_parallel_state_count", |b| {
         b.iter(|| {
             let fst = black_box(&medium_fst);
@@ -65,12 +77,31 @@ pub fn bench_parallel_state_processing(c: &mut Criterion) {
             black_box(count);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("medium_fst_parallel_state_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&medium_fst);
+            let states: Vec<_> = fst.states().collect();
+            let count = states.len();
+            black_box(count);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("large_fst_parallel_state_count", |b| {
         b.iter(|| {
             let fst = black_box(&large_fst);
             let states: Vec<_> = fst.states().collect();
             let count = states.par_iter().count();
+            black_box(count);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("large_fst_parallel_state_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&large_fst);
+            let states: Vec<_> = fst.states().collect();
+            let count = states.len();
             black_box(count);
         })
     });
@@ -86,6 +117,7 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
     let medium_fst = create_parallel_state_test_fst(500);
     let large_fst = create_parallel_state_test_fst(1000);
 
+    #[cfg(feature = "parallel")]
     group.bench_function("small_fst_parallel_state_arc_count", |b| {
         b.iter(|| {
             let fst = black_box(&small_fst);
@@ -97,7 +129,17 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
             black_box(counts);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("small_fst_parallel_state_arc_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&small_fst);
+            let states: Vec<_> = fst.states().collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
+            black_box(counts);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("medium_fst_parallel_state_arc_count", |b| {
         b.iter(|| {
             let fst = black_box(&medium_fst);
@@ -109,7 +151,17 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
             black_box(counts);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("medium_fst_parallel_state_arc_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&medium_fst);
+            let states: Vec<_> = fst.states().collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
+            black_box(counts);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("large_fst_parallel_state_arc_count", |b| {
         b.iter(|| {
             let fst = black_box(&large_fst);
@@ -118,6 +170,15 @@ pub fn bench_parallel_state_arc_count(c: &mut Criterion) {
                 .par_iter()
                 .map(|state| fst.num_arcs(*state))
                 .collect();
+            black_box(counts);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("large_fst_parallel_state_arc_count", |b| {
+        b.iter(|| {
+            let fst = black_box(&large_fst);
+            let states: Vec<_> = fst.states().collect();
+            let counts: Vec<usize> = states.iter().map(|state| fst.num_arcs(*state)).collect();
             black_box(counts);
         })
     });
@@ -133,6 +194,7 @@ pub fn bench_parallel_state_weight_sum(c: &mut Criterion) {
     let medium_fst = create_parallel_state_test_fst(500);
     let large_fst = create_parallel_state_test_fst(1000);
 
+    #[cfg(feature = "parallel")]
     group.bench_function("small_fst_parallel_state_weight_sum", |b| {
         b.iter(|| {
             let fst = black_box(&small_fst);
@@ -144,7 +206,20 @@ pub fn bench_parallel_state_weight_sum(c: &mut Criterion) {
             black_box(sums);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("small_fst_parallel_state_weight_sum", |b| {
+        b.iter(|| {
+            let fst = black_box(&small_fst);
+            let states: Vec<_> = fst.states().collect();
+            let sums: Vec<f32> = states
+                .iter()
+                .map(|state| fst.arcs(*state).map(|arc| *arc.weight.value()).sum())
+                .collect();
+            black_box(sums);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("medium_fst_parallel_state_weight_sum", |b| {
         b.iter(|| {
             let fst = black_box(&medium_fst);
@@ -156,13 +231,38 @@ pub fn bench_parallel_state_weight_sum(c: &mut Criterion) {
             black_box(sums);
         })
     });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("medium_fst_parallel_state_weight_sum", |b| {
+        b.iter(|| {
+            let fst = black_box(&medium_fst);
+            let states: Vec<_> = fst.states().collect();
+            let sums: Vec<f32> = states
+                .iter()
+                .map(|state| fst.arcs(*state).map(|arc| *arc.weight.value()).sum())
+                .collect();
+            black_box(sums);
+        })
+    });
 
+    #[cfg(feature = "parallel")]
     group.bench_function("large_fst_parallel_state_weight_sum", |b| {
         b.iter(|| {
             let fst = black_box(&large_fst);
             let states: Vec<_> = fst.states().collect();
             let sums: Vec<f32> = states
                 .par_iter()
+                .map(|state| fst.arcs(*state).map(|arc| *arc.weight.value()).sum())
+                .collect();
+            black_box(sums);
+        })
+    });
+    #[cfg(not(feature = "parallel"))]
+    group.bench_function("large_fst_parallel_state_weight_sum", |b| {
+        b.iter(|| {
+            let fst = black_box(&large_fst);
+            let states: Vec<_> = fst.states().collect();
+            let sums: Vec<f32> = states
+                .iter()
                 .map(|state| fst.arcs(*state).map(|arc| *arc.weight.value()).sum())
                 .collect();
             black_box(sums);

@@ -252,7 +252,7 @@ jobs:
       run: maturin build --release --manifest-path pyo3-bindings/Cargo.toml
 
     - name: Install Python bindings
-      run: pip install target/wheels/*.whl
+      run: pip install $(find pyo3-bindings/target/wheels target/wheels -name "*.whl" 2>/dev/null | head -1)
 
     - name: Run Python tests
       run: |

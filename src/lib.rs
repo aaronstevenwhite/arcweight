@@ -109,7 +109,7 @@
 //! ### Core Modules
 //!
 //! - [`arc`] - Arc types representing FST transitions
-//! - [`fst`] - FST implementations and traits
+//! - [`mod@fst`] - FST implementations and traits
 //! - [`semiring`] - Weight types and algebraic operations
 //!
 //! ### Algorithm Modules

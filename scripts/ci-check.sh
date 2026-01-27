@@ -207,7 +207,8 @@ if [[ $START_AT -le 16 ]]; then
     fi
 
     # Use maturin build to match CI workflow (builds wheels)
-    maturin build --release --manifest-path pyo3-bindings/Cargo.toml || {
+    # Use --manylinux off for local testing (CI also uses this)
+    maturin build --release --manifest-path pyo3-bindings/Cargo.toml --manylinux off || {
         echo "❌ ERROR: Failed to build Python bindings"
         exit 1
     }

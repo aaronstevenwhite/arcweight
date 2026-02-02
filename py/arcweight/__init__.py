@@ -39,4 +39,4 @@ write_text = write_text_py
 read_openfst = read_openfst_py
 write_openfst = write_openfst_py
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

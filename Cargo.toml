@@ -1,6 +1,6 @@
 [package]
 name = "arcweight"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
@@ -36,7 +36,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 thiserror = "2.0"
 anyhow = "1.0"
 num-traits = "0.2"
-ordered-float = "5.1"
+ordered-float = { version = "5.1", features = ["std"] }
 indexmap = "2.13"
 rayon = { version = "1.11", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
@@ -44,6 +44,20 @@ bincode = { version = "2.0", optional = true, features = ["serde"] }
 byteorder = "1.5"
 bitflags = "2.10"
 rand = "0.9"
+
+# performance optimizations
+smallvec = "1.15"
+rustc-hash = "2.1"
+mimalloc = { version = "0.1", default-features = false, optional = true }
+
+# zero-copy serialization
+rkyv = { version = "0.8", optional = true }
+memmap2 = { version = "0.9", optional = true }
+
+# GPU acceleration
+wgpu = { version = "24.0", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1.25", features = ["derive"], optional = true }
 
 # development dependencies
 [dev-dependencies]
@@ -56,6 +70,26 @@ approx = "0.5"
 default = ["parallel", "serde"]
 parallel = ["rayon"]
 serde = ["dep:serde", "bincode", "ordered-float/serde"]
+fast-alloc = ["mimalloc"]
+zero-copy = ["rkyv", "memmap2"]
+gpu = ["wgpu", "pollster", "bytemuck"]
+
+# Release profile optimizations for maximum performance
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+opt-level = 3
+strip = "symbols"
+
+[profile.release-with-debug]
+inherits = "release"
+debug = true
+strip = "none"
+
+[profile.bench]
+inherits = "release"
+debug = false
 
 [[bench]]
 name = "basic_operations"
@@ -225,6 +259,57 @@ path = "benches/fst_types/fst_type_comparison.rs"
 name = "binary_format"
 harness = false
 path = "benches/io/binary_format.rs"
+
+# SIMD optimization benchmarks
+[[bench]]
+name = "simd_weight_operations"
+harness = false
+path = "benches/simd/weight_operations.rs"
+
+# Memory layout benchmarks
+[[bench]]
+name = "smallvec_arcs"
+harness = false
+path = "benches/memory_layout/smallvec_arcs.rs"
+
+# Hashing benchmarks
+[[bench]]
+name = "hashmap_comparison"
+harness = false
+path = "benches/hashing/hashmap_comparison.rs"
+
+# Algorithm optimization benchmarks
+[[bench]]
+name = "parallel_composition"
+harness = false
+path = "benches/algorithms/parallel_composition.rs"
+
+[[bench]]
+name = "hopcroft_minimization"
+harness = false
+path = "benches/algorithms/hopcroft_minimization.rs"
+
+[[bench]]
+name = "acyclic_shortest_path"
+harness = false
+path = "benches/algorithms/acyclic_shortest_path.rs"
+
+# Serialization benchmarks
+[[bench]]
+name = "rkyv_zerocopy"
+harness = false
+path = "benches/serialization/rkyv_zerocopy.rs"
+
+# Cache optimization benchmarks
+[[bench]]
+name = "prefetching"
+harness = false
+path = "benches/cache/prefetching.rs"
+
+[[bench]]
+name = "state_reordering"
+harness = false
+path = "benches/cache/state_reordering.rs"
 
 # Example programs
 [[example]]

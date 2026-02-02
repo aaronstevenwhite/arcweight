@@ -77,12 +77,13 @@
 //!
 //! ## References
 //!
-//! - Moore, E. F. (1959). "The shortest path through a maze." Proceedings of
-//!   the International Symposium on the Theory of Switching.
-//! - Kahn, A. B. (1962). "Topological sorting of large networks." Communications
-//!   of the ACM, 5(11): 558-562.
-//! - Tarjan, R. E. (1972). "Depth-first search and linear graph algorithms."
-//!   SIAM Journal on Computing, 1(2): 146-160.
+//! - Moore, E. F. (1959). The shortest path through a maze. In *Proceedings of
+//!   the International Symposium on the Theory of Switching* (pp. 285-292).
+//!   Harvard University Press.
+//! - Kahn, A. B. (1962). Topological sorting of large networks. *Communications
+//!   of the ACM*, 5(11), 558-562. <https://doi.org/10.1145/368996.369025>
+//! - Tarjan, R. E. (1972). Depth-first search and linear graph algorithms.
+//!   *SIAM Journal on Computing*, 1(2), 146-160. <https://doi.org/10.1137/0201010>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId, VectorFst};

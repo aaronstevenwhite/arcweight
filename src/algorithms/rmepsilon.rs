@@ -1,33 +1,103 @@
-//! Epsilon removal algorithm
+//! Epsilon transition removal for weighted FSTs.
 //!
-//! Removes epsilon (empty) transitions from weighted FSTs while preserving semantics.
+//! This module implements epsilon removal, which eliminates $`\varepsilon`$-transitions
+//! from a weighted FST while preserving the weighted language. The resulting FST has
+//! no epsilon arcs but accepts the same input-output pairs with the same weights.
+//!
+//! # Mathematical Foundation
+//!
+//! For an FST $`T`$ with epsilon transitions, the epsilon-free equivalent $`T'`$
+//! is constructed by computing epsilon closures:
+//!
+//! ```text
+//! ε*(q) = {(p, w) : q →ε* p with total weight w}
+//! ```
+//!
+//! For each non-epsilon arc $`q \xrightarrow{a:b/w} r`$, we add arcs
+//! $`p \xrightarrow{a:b/w' \otimes w} r`$ for all $`(p, w') \in \varepsilon^*(q)`$.
+//!
+//! # Complexity
+//!
+//! | Operation | Time | Space |
+//! |-----------|------|-------|
+//! | Epsilon closure | $`O(V^2)`$ worst | $`O(V)`$ |
+//! | Full algorithm | $`O(V^2 + VE)`$ | $`O(V^2)`$ |
+//!
+//! For sparse FSTs, the practical complexity is often much better.
 //!
 //! # Semiring Requirements
 //!
-//! Epsilon removal benefits from the **star operation** for guaranteed termination:
-//! - `StarSemiring` trait provides Kleene star: w* = 1 ⊕ w ⊕ w² ⊕ ...
-//! - K-closed property ensures convergence for epsilon cycles
-//! - Without star operation, may not terminate on epsilon cycles with non-convergent weights
+//! Requires [`StarSemiring`] for handling epsilon cycles:
 //!
-//! # Supported Semirings
+//! | Semiring | Supported | Convergence |
+//! |----------|-----------|-------------|
+//! | [`TropicalWeight`] | Yes | Idempotent plus guarantees convergence |
+//! | [`BooleanWeight`] | Yes | Trivial star: $`w^* = \bar{1}`$ |
+//! | [`LogWeight`] | Yes | Converges for bounded cycles |
+//! | [`ProbabilityWeight`] | Caution | May diverge for cycles with $`w \geq 1`$ |
 //!
-//! - ✅ `TropicalWeight` - Star operation well-defined (idempotent)
-//! - ✅ `BooleanWeight` - Star operation trivial (always converges)
-//! - ⚠️  `ProbabilityWeight` - May not converge for epsilon cycles
-//! - ⚠️  `LogWeight` - Convergence depends on cycle weights
+//! # Termination
 //!
-//! # Termination Guarantees
+//! The algorithm terminates when:
+//! - FST is epsilon-acyclic (no epsilon cycles)
+//! - Semiring is k-closed ($`w^* = \bigoplus_{i=0}^{k} w^i`$ for some finite $`k`$)
+//! - Epsilon cycles converge (idempotent semirings always do)
 //!
-//! Algorithm terminates when:
-//! - FST is acyclic (no epsilon cycles)
-//! - Semiring is k-closed (star operation converges)
-//! - Epsilon cycle weights converge to a fixed point
+//! # Algorithm
+//!
+//! 1. For each state $`q`$, compute epsilon closure using BFS
+//! 2. For epsilon cycles, apply star operation to bound accumulated weight
+//! 3. For each non-epsilon arc from closure states, create direct arc
+//! 4. Propagate final weights through closures
+//!
+//! # Example
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//!
+//! let mut fst = VectorFst::<BooleanWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s2, BooleanWeight::one());
+//!
+//! // Path: s0 --ε--> s1 --a--> s2
+//! fst.add_arc(s0, Arc::epsilon(BooleanWeight::one(), s1));
+//! fst.add_arc(s1, Arc::new(1, 1, BooleanWeight::one(), s2));
+//!
+//! // Remove epsilon transitions
+//! let no_eps: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
+//!
+//! // Now has direct arc: s0 --a--> s2
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
+//!     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
+//!
+//! \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
+//!     DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
+//!
+//! \[3\] Allauzen, C. and Mohri, M. 2006. Efficient algorithms for the composition
+//!     of weighted finite-state transducers. In *Implementation and Application
+//!     of Automata (CIAA 2006)*, Springer, 161-173.
+//!
+//! [`StarSemiring`]: crate::semiring::StarSemiring
+//! [`TropicalWeight`]: crate::semiring::TropicalWeight
+//! [`BooleanWeight`]: crate::semiring::BooleanWeight
+//! [`LogWeight`]: crate::semiring::LogWeight
+//! [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::StarSemiring;
 use crate::Result;
-use std::collections::{HashMap, VecDeque};
+use rustc_hash::FxHashMap;
+use std::collections::VecDeque;
 
 /// Remove epsilon (empty) transitions from an FST while preserving language semantics
 ///
@@ -283,13 +353,20 @@ use std::collections::{HashMap, VecDeque};
 /// - The semiring does not properly support required star operations
 /// - Weight computation overflows or produces invalid results
 ///
+/// # References
+///
+/// \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
+///     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
+///
+/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+///     Automata*, Springer, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
+///
 /// # See Also
 ///
-/// - [`determinize()`](crate::algorithms::determinize()) for algorithms that benefit from epsilon removal
-/// - [`minimize()`](crate::algorithms::minimize()) for state reduction after epsilon removal
-/// - [`connect()`](crate::algorithms::connect()) for removing unreachable states
-/// - [Working with FSTs](../../docs/working-with-fsts/README.md) for FST manipulation patterns
-/// - [Core Concepts](../../docs/core-concepts/algorithms.md#epsilon-removal) for mathematical theory
+/// - [`determinize`](crate::algorithms::determinize()) - Often applied after epsilon removal
+/// - [`minimize`](crate::algorithms::minimize()) - State reduction after epsilon removal
+/// - [`connect`](crate::algorithms::connect()) - Remove unreachable states
+/// - [`StarSemiring`] - Required trait for epsilon cycles
 pub fn remove_epsilons<W, F, M>(fst: &F) -> Result<M>
 where
     W: StarSemiring,
@@ -363,16 +440,19 @@ where
 /// Find strongly connected components in epsilon subgraph using Tarjan's algorithm
 fn find_epsilon_sccs<W: StarSemiring, F: Fst<W>>(
     fst: &F,
-) -> (HashMap<StateId, StateId>, HashMap<StateId, Vec<StateId>>) {
+) -> (
+    FxHashMap<StateId, StateId>,
+    FxHashMap<StateId, Vec<StateId>>,
+) {
     let n = fst.num_states();
     let mut index_counter = 0;
     let mut stack = Vec::new();
     let mut indices = vec![None; n];
     let mut lowlinks = vec![None; n];
     let mut on_stack = vec![false; n];
-    let mut scc_map = HashMap::new();
+    let mut scc_map = FxHashMap::default();
     let mut scc_id = 0;
-    let mut scc_states: HashMap<StateId, Vec<StateId>> = HashMap::new();
+    let mut scc_states: FxHashMap<StateId, Vec<StateId>> = FxHashMap::default();
 
     // Run DFS from each unvisited state
     for state_idx in 0..n {
@@ -406,9 +486,9 @@ fn tarjan_epsilon_dfs<W: StarSemiring, F: Fst<W>>(
     indices: &mut Vec<Option<usize>>,
     lowlinks: &mut Vec<Option<usize>>,
     on_stack: &mut Vec<bool>,
-    scc_map: &mut HashMap<StateId, StateId>,
+    scc_map: &mut FxHashMap<StateId, StateId>,
     scc_id: &mut StateId,
-    scc_states: &mut HashMap<StateId, Vec<StateId>>,
+    scc_states: &mut FxHashMap<StateId, Vec<StateId>>,
 ) {
     let v_idx = v as usize;
 
@@ -503,7 +583,7 @@ fn find_cycle_weight_from_state<W: StarSemiring, F: Fst<W>>(
     // Use BFS to find shortest cycle back to start
     let mut queue = VecDeque::new();
     // Track (state, accumulated_weight, path_length)
-    let mut visited: HashMap<(StateId, usize), W> = HashMap::new();
+    let mut visited: FxHashMap<(StateId, usize), W> = FxHashMap::default();
 
     // Start BFS from start state's neighbors
     for arc in fst.arcs(start) {
@@ -518,8 +598,10 @@ fn find_cycle_weight_from_state<W: StarSemiring, F: Fst<W>>(
         }
     }
 
-    // Limit search depth to prevent infinite loops
-    let max_depth = scc_states.len();
+    // Limit search depth to prevent infinite loops.
+    // A simple cycle can have at most |SCC| edges, but complex graphs may need
+    // more exploration to find all cycle paths. Use 2*|SCC| as a conservative limit.
+    let max_depth = scc_states.len() * 2;
 
     while let Some((state, weight, depth)) = queue.pop_front() {
         if depth > max_depth {
@@ -573,14 +655,14 @@ fn compute_epsilon_closure<W: StarSemiring, F: Fst<W>>(
     let (scc_map, scc_states_map) = find_epsilon_sccs(fst);
 
     // Compute star weights for cyclic SCCs
-    let mut scc_star_weights: HashMap<StateId, W> = HashMap::new();
+    let mut scc_star_weights: FxHashMap<StateId, W> = FxHashMap::default();
     for (scc_id, states) in &scc_states_map {
         if let Some(star_weight) = compute_scc_cycle_weight(fst, states) {
             scc_star_weights.insert(*scc_id, star_weight);
         }
     }
 
-    let mut closure = HashMap::new();
+    let mut closure = FxHashMap::default();
     let mut queue = VecDeque::new();
 
     queue.push_back((start, W::one()));
@@ -661,7 +743,7 @@ fn compute_epsilon_closure<W: StarSemiring, F: Fst<W>>(
         }
     }
 
-    // Convert HashMap to Vec for compatibility
+    // Convert FxHashMap to Vec for compatibility
     let mut result: Vec<(StateId, W)> = closure.into_iter().collect();
     result.sort_by_key(|(state, _)| *state);
     Ok(result)

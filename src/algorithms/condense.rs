@@ -41,12 +41,14 @@
 //! - **Minimization:** Preprocessing step for certain minimization algorithms
 //! - **Visualization:** Simplify FST representation by hiding internal SCC structure
 //!
-//! ## References
+//! # References
 //!
-//! - Robert Tarjan (1972). "Depth-First Search and Linear Graph Algorithms."
-//!   SIAM Journal on Computing, 1(2):146-160.
-//! - Thomas H. Cormen et al. (2009). "Introduction to Algorithms," 3rd Edition.
-//!   Section 22.5: Strongly Connected Components.
+//! - Tarjan, R. E. (1972). Depth-first search and linear graph algorithms.
+//!   *SIAM Journal on Computing*, 1(2), 146-160.
+//!   <https://doi.org/10.1137/0201010>
+//! - Cormen, T. H., Leiserson, C. E., Rivest, R. L., and Stein, C. (2009).
+//!   *Introduction to Algorithms* (3rd ed.). MIT Press. Section 22.5:
+//!   Strongly Connected Components.
 //!
 //! ## Examples
 //!

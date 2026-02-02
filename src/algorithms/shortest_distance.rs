@@ -1,59 +1,92 @@
-//! Shortest distance algorithm for computing path weight sums
+//! Shortest distance computation for weighted FSTs.
 //!
-//! ## Overview
+//! This module computes the generalized "shortest distance" from the start state to
+//! each state, where "distance" is defined by the semiring's addition operation $`\oplus`$.
+//! The semantics depend on the semiring:
 //!
-//! Computes the sum of weights of all successful paths from the start state to
-//! each state in an FST. The "sum" is defined by the semiring's addition operation (⊕),
-//! so for tropical semirings this computes minimum distances, while for probability
-//! semirings it computes total probabilities.
+//! | Semiring | $`\oplus`$ | Distance Semantics |
+//! |----------|-----------|-------------------|
+//! | Tropical | min | Minimum path cost |
+//! | Log | $`-\log(e^{-a} + e^{-b})`$ | Log of sum of probabilities |
+//! | Probability | + | Sum of probabilities |
+//! | Boolean | $`\lor`$ | Reachability |
 //!
-//! ## Algorithm
+//! # Mathematical Definition
 //!
-//! Based on Mohri (2002) "Semiring frameworks and algorithms for shortest-distance problems."
-//! The algorithm has two cases:
+//! For an FST $`A`$ with start state $`q_0`$, the shortest distance to state $`q`$ is:
 //!
-//! **Acyclic FSTs:**
-//! - Uses topological ordering for single-pass computation
-//! - Processes states in dependency order
-//! - Guaranteed O(|V| + |E|) time complexity
-//!
-//! **Cyclic FSTs (k-closed semirings):**
-//! - Iterative relaxation until convergence
-//! - Requires k-closed semiring property
-//! - Converges when distances stabilize
-//! - O(k × (|V| + |E|)) where k is iterations to converge
-//!
-//! ## Complexity
-//!
-//! - **Acyclic case:**
-//!   - Time: O(|V| + |E|) - topological sort + single pass
-//!   - Space: O(|V|) - distance vector
-//!
-//! - **Cyclic case:**
-//!   - Time: O(k × (|V| + |E|)) - k iterations of relaxation
-//!   - Space: O(|V|) - distance vector
-//!
-//! ## References
-//!
-//! - Mehryar Mohri (2002). "Semiring frameworks and algorithms for shortest-distance problems."
-//!   Journal of Automata, Languages and Combinatorics.
-//!
-//! ## Examples
-//!
+//! ```text
+//! d[q] = ⊕_{π: q₀ →* q} w[π]
 //! ```
+//!
+//! where $`\pi`$ ranges over all paths from $`q_0`$ to $`q`$, and $`w[\pi]`$ is the
+//! path weight (product of arc weights along the path).
+//!
+//! # Complexity
+//!
+//! | Case | Time | Space |
+//! |------|------|-------|
+//! | Acyclic | $`O(V + E)`$ | $`O(V)`$ |
+//! | Cyclic | $`O(k(V + E))`$ | $`O(V)`$ |
+//!
+//! where $`k`$ is the number of iterations until convergence (bounded by `MAX_ITERATIONS`).
+//!
+//! # Algorithm
+//!
+//! Based on Mohri's generic shortest-distance algorithm (2002):
+//!
+//! ## Acyclic Case
+//!
+//! 1. Compute topological order via DFS
+//! 2. Initialize $`d[q_0] = \bar{1}`$, $`d[q] = \bar{0}`$ for $`q \neq q_0`$
+//! 3. For each state $`q`$ in topological order:
+//!    - For each arc $`q \xrightarrow{w} r`$: $`d[r] \leftarrow d[r] \oplus (d[q] \otimes w)`$
+//!
+//! ## Cyclic Case
+//!
+//! Uses iterative relaxation (Bellman-Ford style):
+//!
+//! 1. Initialize distances as above
+//! 2. Repeat until convergence (or max iterations):
+//!    - For each arc $`q \xrightarrow{w} r`$: $`d[r] \leftarrow d[r] \oplus (d[q] \otimes w)`$
+//!    - Check if any distance changed
+//!
+//! Convergence is guaranteed for **k-closed** semirings where the star operation
+//! $`w^* = \bigoplus_{i=0}^{\infty} w^i`$ converges.
+//!
+//! # Example
+//!
+//! ```rust
 //! use arcweight::prelude::*;
 //!
 //! let mut fst = VectorFst::<TropicalWeight>::new();
 //! let s0 = fst.add_state();
 //! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
 //! fst.set_start(s0);
-//! fst.set_final(s1, TropicalWeight::new(0.5));
+//! fst.set_final(s2, TropicalWeight::one());
+//!
 //! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+//! fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(2.0), s2));
 //!
 //! let distances = shortest_distance(&fst)?;
-//! // distances[s1] contains min weight from start to s1
+//! // d[s0] = 0.0 (tropical one)
+//! // d[s1] = 1.0
+//! // d[s2] = 3.0 (1.0 + 2.0)
 //! # Ok::<(), arcweight::Error>(())
 //! ```
+//!
+//! # References
+//!
+//! \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
+//!     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
+//!
+//! \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
+//!     <https://doi.org/10.1007/978-3-642-01492-5_6>
+//!
+//! \[3\] Aho, A. V., Hopcroft, J. E., and Ullman, J. D. 1974. *The Design and
+//!     Analysis of Computer Algorithms*. Addison-Wesley.
 
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
@@ -176,13 +209,19 @@ const MAX_ITERATIONS: usize = 1000;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
+/// # References
+///
+/// \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
+///     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
+///
+/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
+///
 /// # See Also
 ///
-/// - [`connect`](crate::algorithms::connect::connect) - Remove unreachable and non-coaccessible states before computing distances
-/// - [`TropicalWeight`](crate::semiring::TropicalWeight) - Semiring for shortest path problems (min-plus)
-/// - [`LogWeight`](crate::semiring::LogWeight) - Semiring for probabilistic computations in log domain
-/// - [`ProbabilityWeight`](crate::semiring::ProbabilityWeight) - Semiring for direct probability computations
-/// - [`BooleanWeight`](crate::semiring::BooleanWeight) - Semiring for reachability analysis
+/// - [`shortest_distance_acyclic`](crate::algorithms::shortest_distance_acyclic()) - $`O(V+E)`$ for DAGs
+/// - [`shortest_path`](crate::algorithms::shortest_path()) - Find actual shortest paths
+/// - [`connect`](crate::algorithms::connect()) - Remove unreachable states first
 /// - [Semiring trait](crate::semiring::Semiring) - Mathematical foundation
 ///
 /// # Errors

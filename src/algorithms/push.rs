@@ -1,44 +1,53 @@
-//! Weight and label pushing algorithms
+//! Weight and label pushing algorithms.
 //!
-//! Pushes weights toward the initial state or final states to enable optimization.
+//! Pushes weights toward the initial state or final states to redistribute arc weights
+//! while preserving the total weight of all paths. Weight pushing is fundamental to
+//! FST normalization and optimization.
+//!
+//! Weight pushing transforms an FST by computing shortest-distance potentials and
+//! redistributing weights so that they accumulate at either the initial state
+//! (forward pushing) or final states (backward pushing). This can improve numerical
+//! stability and enable more efficient composition.
 //!
 //! # Semiring Requirements
 //!
-//! Weight pushing requires the semiring to be **weakly left divisible** and **zero-sum-free:**
-//! - `DivisibleSemiring` trait enables division for potential computation
+//! Weight pushing requires the semiring to be **weakly left divisible** and **zero-sum-free**
+//! (implemented via [`DivisibleSemiring`]):
+//! - Division enables potential computation for weight redistribution
 //! - Zero-sum-free property prevents division by zero during normalization
-//! - Required for both initial-state and final-state weight pushing
 //!
-//! # Supported Semirings
+//! **Supported semirings:**
+//! - [`TropicalWeight`] - Implements [`DivisibleSemiring`], zero-sum-free
+//! - [`LogWeight`] - Implements [`DivisibleSemiring`], zero-sum-free
 //!
-//! - ✅ `TropicalWeight` - Implements `DivisibleSemiring`, zero-sum-free
-//! - ✅ `LogWeight` - Implements `DivisibleSemiring`, zero-sum-free
-//! - ❌ `ProbabilityWeight` - Not weakly left divisible
-//! - ❌ String semirings - Generally not zero-sum-free
+//! **Unsupported semirings:**
+//! - `ProbabilityWeight` - Not weakly left divisible
+//! - String semirings - Generally not zero-sum-free
 //!
-//! # Algorithm Complexity
+//! # Complexity
 //!
-//! Weight pushing performance depends on whether the input FST is acyclic or cyclic:
+//! **Acyclic FSTs:**
+//! - **Time:** $`O(|V| + |E|)`$ via topological sort and single forward pass
+//! - **Guaranteed termination:** Always terminates in linear time
 //!
-//! ## Acyclic FSTs
-//! - **Time Complexity:** O(|V| + |E|)
-//! - **Method:** Topological sort + single forward pass
-//! - **Guaranteed Termination:** Yes, always terminates in linear time
-//!
-//! ## Cyclic FSTs
-//! - **Time Complexity:** O(max_iterations × (|V| + |E|))
+//! **Cyclic FSTs:**
+//! - **Time:** $`O(k \times (|V| + |E|))`$ where $`k`$ is the iteration count
 //! - **Method:** Bellman-Ford style iterative algorithm
-//! - **Default max_iterations:** 1000
-//! - **Convergence:** Depends on semiring properties (k-closed, etc.)
-//! - **Termination:** May not converge in polynomial time for arbitrary semirings
+//! - **Convergence:** Requires k-closed semiring property for guaranteed convergence
 //!
-//! # Convergence Requirements
+//! # References
 //!
-//! For cyclic FSTs, weight pushing requires:
-//! - Convergent weight sequences for global pushing
-//! - K-closed semiring property ensures convergence
-//! - Iteration limit prevents infinite loops but may not guarantee correctness
-//! - For guaranteed correctness, use acyclic FSTs or ensure k-closed semiring
+//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech processing.
+//!   *Computational Linguistics* 23, 2 (1997), 269-311.
+//! - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
+//!   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
+//!   Berlin, Heidelberg, 213-254.
+//!
+//! [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
+//! [`TropicalWeight`]: crate::semiring::TropicalWeight
+//! [`LogWeight`]: crate::semiring::LogWeight
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
@@ -47,18 +56,44 @@ use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::Result;
 use std::collections::{HashMap, VecDeque};
 
-/// Configuration for weight pushing algorithm
+/// Configuration for the weight pushing algorithm.
+///
+/// Controls the direction of pushing, convergence parameters for cyclic FSTs,
+/// and optional post-processing operations.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::algorithms::PushConfig;
+///
+/// // Push weights toward initial state (default)
+/// let forward_config = PushConfig::default();
+///
+/// // Push weights toward final states
+/// let backward_config = PushConfig {
+///     push_to_initial: false,
+///     ..Default::default()
+/// };
+///
+/// // Full pipeline with label pushing and epsilon removal
+/// let full_config = PushConfig {
+///     push_to_initial: true,
+///     push_labels: true,
+///     remove_epsilon: true,
+///     ..Default::default()
+/// };
+/// ```
 #[derive(Debug, Clone)]
 pub struct PushConfig {
-    /// Push direction: true for initial, false for final
+    /// Push direction: `true` for initial state, `false` for final states.
     pub push_to_initial: bool,
-    /// Maximum iterations for cyclic FSTs
+    /// Maximum iterations for cyclic FSTs (default: 1000).
     pub max_iterations: usize,
-    /// Convergence threshold for iterative algorithms
+    /// Convergence threshold for iterative algorithms (default: 1e-6).
     pub delta: f64,
-    /// Remove epsilon transitions after pushing
+    /// Remove epsilon transitions after pushing.
     pub remove_epsilon: bool,
-    /// Enable label pushing (in addition to weight pushing)
+    /// Enable label pushing (in addition to weight pushing).
     pub push_labels: bool,
 }
 
@@ -74,7 +109,60 @@ impl Default for PushConfig {
     }
 }
 
-/// Push weights and/or labels in an FST with configuration
+/// Pushes weights and/or labels in an FST according to the given configuration.
+///
+/// Redistributes weights throughout the FST while preserving the total weight of all
+/// paths. The direction of pushing (toward initial or final states) is controlled by
+/// the configuration.
+///
+/// # Arguments
+///
+/// * `fst` - The input FST to transform
+/// * `config` - Configuration controlling push direction and options
+///
+/// # Type Parameters
+///
+/// * `W` - Weight type implementing [`DivisibleSemiring`]
+/// * `F` - Input FST type implementing [`Fst<W>`]
+/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
+///
+/// # Returns
+///
+/// A new FST with weights redistributed according to the configuration.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
+/// - Weight pushing does not converge within `max_iterations` (cyclic FSTs)
+/// - Division by zero occurs during potential computation
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{push, PushConfig};
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.set_final(s1, TropicalWeight::new(2.0));
+/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(3.0), s1));
+///
+/// let config = PushConfig {
+///     push_to_initial: true,
+///     ..Default::default()
+/// };
+/// let pushed: VectorFst<TropicalWeight> = push(&fst, config)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # References
+///
+/// - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
+///   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
+///
+/// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
 pub fn push<W, F, M>(fst: &F, config: PushConfig) -> Result<M>
 where
     W: DivisibleSemiring,
@@ -98,7 +186,27 @@ where
     Ok(result)
 }
 
-/// Push weights toward initial state (forward pushing)
+/// Pushes weights toward the initial state using default configuration.
+///
+/// This is a convenience function equivalent to calling [`push`] with default
+/// configuration. Weights are redistributed toward the initial state while
+/// preserving total path weights.
+///
+/// # Type Parameters
+///
+/// * `W` - Weight type implementing [`DivisibleSemiring`]
+/// * `F` - Input FST type implementing [`Fst<W>`]
+/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
+///
+/// # Returns
+///
+/// A new FST with weights pushed toward the initial state.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if pushing fails.
+///
+/// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
 pub fn push_weights<W, F, M>(fst: &F) -> Result<M>
 where
     W: DivisibleSemiring,
@@ -435,7 +543,27 @@ where
     Ok(result)
 }
 
-/// Push labels toward initial state
+/// Pushes labels toward the initial state.
+///
+/// Analyzes common label prefixes at each state and redistributes labels to
+/// appear as early as possible in the FST paths, which can improve composition
+/// efficiency.
+///
+/// # Type Parameters
+///
+/// * `W` - Weight type implementing [`Semiring`]
+/// * `F` - Input FST type implementing [`Fst<W>`]
+/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
+///
+/// # Returns
+///
+/// A new FST with labels pushed toward the initial state.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if the operation fails.
+///
+/// [`Semiring`]: crate::semiring::Semiring
 pub fn push_labels<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring,

@@ -1,43 +1,90 @@
-//! Minimization algorithm
+//! State minimization for weighted finite-state transducers.
 //!
-//! ## Overview
+//! This module implements FST minimization using Brzozowski's double-reversal algorithm,
+//! producing the unique canonical minimal automaton for a given weighted language.
 //!
-//! Reduces a deterministic FST to its unique canonical minimal form using Brzozowski's
-//! algorithm. Produces the FST with the minimum number of states that accepts the same
-//! weighted language as the input.
+//! # Overview
 //!
-//! ## Complexity
+//! Minimization finds the smallest FST that recognizes the same weighted language:
 //!
-//! - **Time:** O(2^V) worst case, O(V + E) typical case
-//!   - V = number of states in input FST
-//!   - E = number of arcs in input FST
-//!   - Four determinization steps dominate complexity
-//!   - Worst case rare; requires extensive nondeterminism after reversal
-//! - **Space:** O(2^V) for subset construction during determinization
+//! ```text
+//! minimize(A) = A_min where |Q_min| is minimal and L(A_min) = L(A)
+//! ```
 //!
-//! ## Algorithm
+//! # Complexity
+//!
+//! | Case | Time | Space |
+//! |------|------|-------|
+//! | Worst | $`O(2^V)`$ | $`O(2^V)`$ |
+//! | Typical | $`O(V + E)`$ | $`O(V + E)`$ |
+//!
+//! The exponential case occurs when reversal creates extensive nondeterminism,
+//! which is rare for FSTs from practical applications.
+//!
+//! # Algorithm
 //!
 //! Brzozowski's minimization (1962):
-//! 1. Reverse the FST
-//! 2. Determinize (merges states with identical suffixes)
-//! 3. Reverse again
-//! 4. Determinize again (merges states with identical prefixes)
-//! 5. Remove unreachable/non-coaccessible states
 //!
-//! Result: Unique canonical minimal FST for the language
+//! ```text
+//! minimize(A) = det(rev(det(rev(A))))
+//! ```
 //!
-//! ## Use Cases
+//! 1. **Reverse:** Swap initial/final states, reverse all arcs
+//! 2. **Determinize:** Merge states with identical suffix languages
+//! 3. **Reverse:** Swap initial/final states again
+//! 4. **Determinize:** Merge states with identical prefix languages
+//! 5. **Connect:** Remove unreachable and non-coaccessible states
 //!
-//! - **After construction:** Minimize hand-built or programmatically generated FSTs
-//! - **After union/concatenation:** These operations often create redundant states
-//! - **Storage optimization:** Before serializing FSTs for deployment
-//! - **Composition preprocessing:** Smaller FSTs compose more efficiently
+//! The key insight is that determinization of a reversed automaton merges
+//! states that are equivalent with respect to suffix languages, and the
+//! double application achieves canonical minimization.
 //!
-//! ## References
+//! # Alternative: Hopcroft's Algorithm
 //!
-//! - J. A. Brzozowski (1962). "Canonical regular expressions and minimal state graphs
-//!   for definite events." Mathematical Theory of Automata, 12:529-561.
-//! - Mehryar Mohri (2009). "Weighted Automata Algorithms." Handbook of Weighted Automata.
+//! For guaranteed $`O(n \log n)`$ performance, see [`minimize_hopcroft`].
+//! Brzozowski's algorithm is often faster in practice but has worse worst-case
+//! complexity.
+//!
+//! # Applications
+//!
+//! - **Memory optimization:** Reduce FST size before deployment
+//! - **Compilation:** Final optimization step in FST construction
+//! - **Composition:** Smaller FSTs compose more efficiently
+//! - **Comparison:** Minimal FSTs enable canonical comparison
+//!
+//! # Example
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//!
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s2, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
+//! fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::one(), s2));
+//!
+//! let minimized: VectorFst<TropicalWeight> = minimize(&fst)?;
+//! println!("Reduced from {} to {} states", fst.num_states(), minimized.num_states());
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Brzozowski, J. A. 1962. Canonical regular expressions and minimal state
+//!     graphs for definite events. In *Proceedings of the Symposium on Mathematical
+//!     Theory of Automata*, Vol. 12. Polytechnic Press, Brooklyn, NY, 529-561.
+//!
+//! \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
+//!     <https://doi.org/10.1007/978-3-642-01492-5_6>
+//!
+//! \[3\] Watson, B. W. 1995. *Taxonomies and Toolkits of Regular Language Algorithms*.
+//!     Ph.D. thesis, Eindhoven University of Technology.
+//!
+//! [`minimize_hopcroft`]: crate::algorithms::minimize_hopcroft()
 
 use crate::algorithms::{connect, determinize, reverse};
 use crate::fst::{Fst, MutableFst};
@@ -203,8 +250,17 @@ use core::hash::Hash;
 /// - Reversal, determinization, or connection operations fail
 /// - Intermediate FSTs become too large to process
 ///
+/// # References
+///
+/// \[1\] Brzozowski, J. A. 1962. Canonical regular expressions and minimal state
+///     graphs for definite events. *Mathematical Theory of Automata* 12, 529-561.
+///
+/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
+///
 /// # See Also
 ///
+/// - [`minimize_hopcroft`] - $`O(n \log n)`$ alternative using partition refinement
 /// - [`determinize`] - Core operation used internally (applied twice)
 /// - [`reverse`] - Reversal operation used internally (applied twice)
 /// - [`connect`] - Final cleanup step to remove unreachable states
@@ -213,6 +269,7 @@ use core::hash::Hash;
 /// - [`LogWeight`] - Compatible semiring for probabilistic computations
 /// - [`compose`] - Often benefits from minimization preprocessing
 ///
+/// [`minimize_hopcroft`]: crate::algorithms::minimize_hopcroft()
 /// [`determinize`]: crate::algorithms::determinize::determinize
 /// [`reverse`]: crate::algorithms::reverse::reverse
 /// [`connect`]: crate::algorithms::connect::connect

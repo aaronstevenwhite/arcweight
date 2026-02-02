@@ -80,13 +80,15 @@
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
-//! ## References
+//! # References
 //!
-//! - Mohri, M., Pereira, F., and Riley, M. (2008). "Speech Recognition with Weighted
-//!   Finite-State Transducers." Springer Handbook of Speech Processing, pp. 559-584.
+//! - Mohri, M., Pereira, F., and Riley, M. (2008). Speech recognition with weighted
+//!   finite-state transducers. In *Springer Handbook of Speech Processing*
+//!   (pp. 559-584). Springer. <https://doi.org/10.1007/978-3-540-49127-9_28>
 //! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., and Mohri, M. (2007).
-//!   "OpenFst: A General and Efficient Weighted Finite-State Transducer Library."
-//!   Implementation and Application of Automata, LNCS 4783, pp. 11-23.
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *International Conference on Implementation and Application of Automata*
+//!   (pp. 11-23). Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 use crate::arc::Arc;
 use crate::fst::{MutableFst, StateId};

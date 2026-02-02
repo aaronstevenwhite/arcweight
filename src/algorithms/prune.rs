@@ -1,35 +1,83 @@
-//! Pruning algorithm
+//! FST pruning algorithm.
 //!
-//! Removes paths from weighted FSTs that exceed a weight threshold.
+//! Removes paths from weighted FSTs that exceed a weight threshold, producing a smaller
+//! FST that preserves only the "best" paths according to the semiring ordering.
+//!
+//! Pruning is fundamental to beam search and other efficient search algorithms in speech
+//! recognition, machine translation, and natural language processing. It enables trading
+//! completeness for efficiency by discarding low-probability or high-cost paths early.
 //!
 //! # Semiring Requirements
 //!
-//! Pruning requires a **naturally ordered semiring** for meaningful weight comparison:
-//! - `NaturallyOrderedSemiring` trait enables weight threshold comparison
+//! Pruning requires a **naturally ordered semiring** ([`NaturallyOrderedSemiring`]) for
+//! meaningful weight comparison:
 //! - Total ordering defines which paths are "worse" than the threshold
-//! - Without natural ordering, pruning concept is not well-defined
+//! - Without natural ordering, the pruning concept is not well-defined
 //!
-//! # Supported Semirings
+//! **Supported semirings:**
+//! - [`TropicalWeight`] - Natural ordering by cost (prune high-cost paths)
+//! - [`LogWeight`] - Natural ordering by log probability
 //!
-//! - ✅ `TropicalWeight` - Natural ordering by cost (prune high-cost paths)
-//! - ✅ `LogWeight` - Natural ordering by log probability
-//! - ❌ `ProbabilityWeight` - No natural ordering defined
-//! - ❌ `BooleanWeight` - No meaningful weight comparison
+//! **Unsupported semirings:**
+//! - `ProbabilityWeight` - No natural ordering defined
+//! - `BooleanWeight` - No meaningful weight comparison
 //!
-//! # Pruning Strategies
+//! # Complexity
 //!
-//! - **Forward pruning:** Remove paths based on forward weights
-//! - **Backward pruning:** Remove paths based on backward weights  
-//! - **Global pruning:** Remove paths based on total path weight
+//! - **Weight-based:** $`O(|V| \times |E|)`$ using Bellman-Ford shortest distances
+//! - **Forward-backward:** $`O(|V| \times |E|)`$ with two Bellman-Ford passes
+//! - **N-best paths:** $`O(|V| \times |E| \times \log N)`$ with priority queue
+//!
+//! # References
+//!
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted finite-state
+//!   transducers in speech recognition. *Computer Speech & Language* 16, 1 (2002),
+//!   69-88. DOI: <https://doi.org/10.1006/csla.2001.0184>
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
+//!   Berlin, Heidelberg, 213-254.
+//!
+//! [`NaturallyOrderedSemiring`]: crate::semiring::NaturallyOrderedSemiring
+//! [`TropicalWeight`]: crate::semiring::TropicalWeight
+//! [`LogWeight`]: crate::semiring::LogWeight
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
 use crate::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, VecDeque};
 
-/// Pruning configuration
+/// Configuration for the pruning algorithm.
+///
+/// Controls the pruning strategy and thresholds used to filter paths in the FST.
+/// Multiple pruning criteria can be combined for fine-grained control.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::algorithms::PruneConfig;
+///
+/// // Weight-based pruning with threshold of 5.0
+/// let config = PruneConfig {
+///     weight_threshold: 5.0,
+///     ..Default::default()
+/// };
+///
+/// // Forward-backward pruning for beam search
+/// let beam_config = PruneConfig {
+///     weight_threshold: 3.0,
+///     use_forward_backward: true,
+///     ..Default::default()
+/// };
+///
+/// // N-best paths pruning
+/// let nbest_config = PruneConfig {
+///     npath: Some(10),
+///     ..Default::default()
+/// };
+/// ```
 #[derive(Debug, Clone)]
 pub struct PruneConfig {
     /// Weight threshold for pruning
@@ -87,48 +135,67 @@ impl<W: PartialOrd> PartialOrd for PriorityState<W> {
     }
 }
 
-/// Prune an FST by removing paths and states that exceed weight thresholds
+/// Prunes an FST by removing paths and states that exceed weight thresholds.
 ///
 /// Removes paths from the FST that have weights exceeding the specified threshold,
 /// producing a smaller FST that accepts a subset of the original language.
 ///
-/// # Correctness
+/// **Correctness guarantee:** $`L(\text{prune}(T)) \subseteq L(T)`$ -- pruning only
+/// removes paths, never adds them.
 ///
-/// **Guarantee:** L(prune(T)) ⊆ L(T)
-/// - Pruning only removes paths, never adds them
-/// - The output FST's language is always a subset of the input
+/// # Arguments
 ///
-/// # Complexity
+/// * `fst` - The input FST to prune
+/// * `config` - Configuration specifying pruning thresholds and strategy
 ///
-/// - **Weight-based:** O(|V| × |E|) - Bellman-Ford shortest distances
-/// - **Forward-backward:** O(|V| × |E|) - Two Bellman-Ford passes
-/// - **N-best paths:** O(|V| × |E| × log N) - Priority queue with N-best tracking
+/// # Type Parameters
 ///
-/// # Pruning Strategies
+/// * `W` - Weight type implementing [`NaturallyOrderedSemiring`]
+/// * `F` - Input FST type implementing [`Fst<W>`]
+/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
 ///
-/// Selected automatically based on `config`:
-/// - If `use_forward_backward`: Uses forward-backward pruning (best for beam search)
-/// - If `npath` is set: Keeps only N-best paths
-/// - Otherwise: Uses simple weight-based pruning (fastest)
+/// # Returns
+///
+/// A new FST containing only paths within the specified weight thresholds.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
+/// - The input FST has invalid structure
+/// - Memory allocation fails during construction
 ///
 /// # Examples
 ///
-/// ```
+/// ```rust
 /// use arcweight::prelude::*;
 /// use arcweight::algorithms::{prune, PruneConfig};
 ///
 /// let mut fst = VectorFst::<TropicalWeight>::new();
-/// // ... build FST ...
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.set_final(s1, TropicalWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(2.0), s1));
 ///
 /// let config = PruneConfig {
 ///     weight_threshold: 5.0,
 ///     ..Default::default()
 /// };
-/// let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+/// let pruned: VectorFst<TropicalWeight> = prune(&fst, config)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # References
+///
+/// - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted finite-state
+///   transducers in speech recognition. *Computer Speech & Language* 16, 1 (2002),
+///   69-88.
+///
+/// [`NaturallyOrderedSemiring`]: crate::semiring::NaturallyOrderedSemiring
 pub fn prune<W, F, M>(fst: &F, config: PruneConfig) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
+    W::Value: Into<f64> + Copy,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
@@ -151,6 +218,7 @@ where
 fn prune_forward_backward<W, F, M>(fst: &F, config: &PruneConfig) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
+    W::Value: Into<f64> + Copy,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
@@ -166,7 +234,7 @@ where
     }
 
     let mut result = M::default();
-    let mut state_map = HashMap::new();
+    let mut state_map = FxHashMap::default();
 
     // First pass: select states based on forward-backward weights
     let zero_weight = W::zero();
@@ -231,6 +299,7 @@ where
 fn prune_nbest_paths<W, F, M>(fst: &F, npath: usize, config: &PruneConfig) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
+    W::Value: Into<f64> + Copy,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
@@ -244,7 +313,7 @@ where
 
     // Find n-best paths using priority queue
     let mut heap = BinaryHeap::new();
-    let mut best_weights: HashMap<StateId, Vec<W>> = HashMap::new();
+    let mut best_weights: FxHashMap<StateId, Vec<W>> = FxHashMap::default();
 
     // Initialize with start state
     heap.push(PriorityState {
@@ -301,11 +370,12 @@ where
 fn prune_by_weight<W, F, M>(fst: &F, config: &PruneConfig) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
+    W::Value: Into<f64> + Copy,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
     let mut result = M::default();
-    let mut state_map = HashMap::new();
+    let mut state_map = FxHashMap::default();
 
     // Compute shortest distances from start
     let distances = compute_shortest_distances(fst)?;
@@ -379,14 +449,14 @@ where
 ///
 /// For graphs with negative (improving) cycles in the weight space, this may not
 /// find true shortest distances but will terminate and return approximate values.
-fn compute_forward_weights<W, F>(fst: &F) -> Result<HashMap<StateId, W>>
+fn compute_forward_weights<W, F>(fst: &F) -> Result<FxHashMap<StateId, W>>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    let mut weights = HashMap::new();
+    let mut weights = FxHashMap::default();
     let mut queue = VecDeque::new();
-    let mut in_queue = HashSet::new();
+    let mut in_queue = FxHashSet::default();
 
     if let Some(start) = fst.start() {
         weights.insert(start, W::one());
@@ -395,8 +465,10 @@ where
     }
 
     // Bellman-Ford style relaxation with iteration limit
+    // Bellman-Ford requires at most n-1 iterations for graphs without negative cycles.
+    // Using n iterations allows detecting if we're still making progress (indicating cycles).
     let num_states = fst.num_states();
-    let max_iterations = num_states * num_states; // Safety limit for cyclic graphs
+    let max_iterations = num_states;
     let mut iterations = 0;
 
     while let Some(state) = queue.pop_front() {
@@ -459,13 +531,13 @@ where
 /// # Termination
 ///
 /// Similar to forward weights, uses iteration limit for cyclic graphs.
-fn compute_backward_weights<W, F>(fst: &F) -> Result<HashMap<StateId, W>>
+fn compute_backward_weights<W, F>(fst: &F) -> Result<FxHashMap<StateId, W>>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    let mut weights = HashMap::new();
-    let mut reverse_arcs: HashMap<StateId, Vec<(StateId, W)>> = HashMap::new();
+    let mut weights = FxHashMap::default();
+    let mut reverse_arcs: FxHashMap<StateId, Vec<(StateId, W)>> = FxHashMap::default();
 
     // Build reverse arc index
     for state in fst.states() {
@@ -479,7 +551,7 @@ where
 
     // Initialize with final states
     let mut queue = VecDeque::new();
-    let mut in_queue = HashSet::new();
+    let mut in_queue = FxHashSet::default();
     for state in fst.states() {
         if let Some(final_weight) = fst.final_weight(state) {
             weights.insert(state, final_weight.clone());
@@ -489,8 +561,9 @@ where
     }
 
     // Backward relaxation with iteration limit
+    // Bellman-Ford requires at most n-1 iterations; use n to detect cycles.
     let num_states = fst.num_states();
-    let max_iterations = num_states * num_states;
+    let max_iterations = num_states;
     let mut iterations = 0;
 
     while let Some(state) = queue.pop_front() {
@@ -536,7 +609,7 @@ where
 }
 
 /// Compute shortest distances from start state
-fn compute_shortest_distances<W, F>(fst: &F) -> Result<HashMap<StateId, W>>
+fn compute_shortest_distances<W, F>(fst: &F) -> Result<FxHashMap<StateId, W>>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
@@ -547,7 +620,7 @@ where
 /// Build FST from n-best paths
 fn build_nbest_fst<W, F, M>(
     fst: &F,
-    best_weights: &HashMap<StateId, Vec<W>>,
+    best_weights: &FxHashMap<StateId, Vec<W>>,
     _npath: usize,
     _config: &PruneConfig,
 ) -> Result<M>
@@ -557,7 +630,7 @@ where
     M: MutableFst<W> + Default,
 {
     let mut result = M::default();
-    let mut state_map = HashMap::new();
+    let mut state_map = FxHashMap::default();
 
     // Create states that appear in best paths
     for &state in best_weights.keys() {
@@ -592,27 +665,172 @@ where
 }
 
 /// Apply state threshold by selecting best states
+///
+/// This function implements state limiting by ranking states based on their
+/// contribution to the best paths and keeping only the top `threshold` states.
+///
+/// # Algorithm
+///
+/// 1. Compute forward weights (shortest distance from start to each state)
+/// 2. Compute backward weights (shortest distance from each state to final states)
+/// 3. Compute importance for each state: forward_weight × backward_weight
+///    (represents the weight of the best path going through this state)
+/// 4. Rank states by importance (lower is better for naturally ordered semirings)
+/// 5. Keep the `threshold` states with lowest importance values
+/// 6. Build a new FST containing only the selected states and their connecting arcs
+///
+/// # Complexity
+///
+/// - **Time:** O(V × E) for forward/backward weight computation + O(V log V) for sorting
+/// - **Space:** O(V + E) for weight maps and result FST
+///
+/// # Notes
+///
+/// - The start state is always included in the selection (if it has paths to final states)
+///   even if it's not among the most important states, to ensure the FST remains functional
+/// - States unreachable from start or unable to reach final states are excluded
+/// - The resulting FST may have fewer than `threshold` states if the original
+///   FST has fewer reachable states
+/// - After the start state is included, remaining states are selected by importance
+/// - Ties in importance are broken by state ID (lower IDs preferred for stability)
 fn apply_state_threshold<W, M>(fst: M, config: &PruneConfig) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
-    M: MutableFst<W>,
+    W::Value: Into<f64> + Copy,
+    M: MutableFst<W> + Default,
 {
-    if let Some(threshold) = config.state_threshold {
-        if fst.num_states() <= threshold {
-            return Ok(fst);
-        }
+    let threshold = match config.state_threshold {
+        Some(t) => t,
+        None => return Ok(fst),
+    };
 
-        // For now, return the FST as-is
-        // A full implementation would rank states and keep only the best
+    if fst.num_states() <= threshold {
+        return Ok(fst);
     }
 
-    Ok(fst)
+    // Need start state for forward weights
+    let start = match fst.start() {
+        Some(s) => s,
+        None => return Ok(fst), // No start state, return as-is
+    };
+
+    // Compute forward weights (shortest distance from start to each state)
+    let forward_weights = compute_forward_weights(&fst)?;
+
+    // Compute backward weights (shortest distance from each state to final states)
+    let backward_weights = compute_backward_weights(&fst)?;
+
+    // Compute importance for each state: forward × backward
+    // This represents the weight of the best path going through this state
+    // Lower importance = better (for tropical/log semirings)
+    let mut state_importance: Vec<(StateId, f64)> = Vec::new();
+
+    for state in fst.states() {
+        let forward = forward_weights.get(&state);
+        let backward = backward_weights.get(&state);
+
+        match (forward, backward) {
+            (Some(fw), Some(bw)) => {
+                // State is on at least one complete path (start -> state -> final)
+                // Skip if either weight is semiring zero (infinity in tropical/log = unreachable)
+                // Note: We use Semiring::is_zero, not num_traits::Zero::is_zero, because
+                // TropicalWeight's semiring zero is infinity, not 0.0
+                if Semiring::is_zero(fw) || Semiring::is_zero(bw) {
+                    continue;
+                }
+
+                let importance = fw.times(bw);
+                let importance_val = convert_weight_to_f64(&importance);
+
+                // Only include states with finite importance
+                if importance_val.is_finite() {
+                    state_importance.push((state, importance_val));
+                }
+            }
+            _ => {
+                // State is not on any complete path (unreachable or dead-end)
+                // Skip it - it contributes nothing to the language
+            }
+        }
+    }
+
+    // Handle edge case: no states on complete paths
+    if state_importance.is_empty() {
+        return Ok(M::default());
+    }
+
+    // Sort by importance (lower is better), with state ID as tiebreaker for stability
+    state_importance.sort_by(|a, b| match a.1.partial_cmp(&b.1) {
+        Some(std::cmp::Ordering::Equal) | None => a.0.cmp(&b.0),
+        Some(ord) => ord,
+    });
+
+    // Select top `threshold` states (those with lowest importance values)
+    // Always include the start state to ensure the FST remains functional
+    let mut selected_states: FxHashSet<StateId> = FxHashSet::default();
+
+    // First, add the start state if it has finite importance
+    let start_in_importance = state_importance.iter().any(|(s, _)| *s == start);
+    if !start_in_importance {
+        // Start state has infinite importance (no path to final), return empty FST
+        return Ok(M::default());
+    }
+    selected_states.insert(start);
+
+    // Then add remaining states by importance until we reach threshold
+    for (state, _) in &state_importance {
+        if selected_states.len() >= threshold {
+            break;
+        }
+        selected_states.insert(*state);
+    }
+
+    // Build new FST with selected states
+    let mut result = M::default();
+    let mut state_map: FxHashMap<StateId, StateId> = FxHashMap::default();
+
+    // Create new states for all selected states
+    for &old_state in &selected_states {
+        let new_state = result.add_state();
+        state_map.insert(old_state, new_state);
+    }
+
+    // Set start state
+    if let Some(&new_start) = state_map.get(&start) {
+        result.set_start(new_start);
+    }
+
+    // Copy final weights and arcs for selected states
+    for &old_state in &selected_states {
+        let new_state = match state_map.get(&old_state) {
+            Some(&s) => s,
+            None => continue,
+        };
+
+        // Copy final weight if present
+        if let Some(weight) = fst.final_weight(old_state) {
+            result.set_final(new_state, weight.clone());
+        }
+
+        // Copy arcs that connect to other selected states
+        for arc in fst.arcs(old_state) {
+            if let Some(&new_nextstate) = state_map.get(&arc.nextstate) {
+                result.add_arc(
+                    new_state,
+                    Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_nextstate),
+                );
+            }
+        }
+    }
+
+    Ok(result)
 }
 
 /// Check if weight should be kept based on pruning criteria
 fn should_keep_weight<W>(weight: &W, best: &Option<W>, config: &PruneConfig) -> bool
 where
     W: NaturallyOrderedSemiring,
+    W::Value: Into<f64> + Copy,
 {
     // Check against absolute threshold
     if convert_weight_to_f64(weight) > config.weight_threshold {
@@ -633,35 +851,21 @@ where
 }
 
 /// Convert weight to f64 for threshold comparison
-fn convert_weight_to_f64<W: Semiring>(weight: &W) -> f64 {
-    // Extract numeric value from weight
-    let weight_str = format!("{weight:?}");
-
-    if weight_str.contains("∞") || weight_str.contains("inf") {
-        return f64::INFINITY;
-    }
-
-    // Try to parse different weight formats
-    if let Some(start) = weight_str.find('(') {
-        if let Some(end) = weight_str.find(')') {
-            if let Ok(val) = weight_str[start + 1..end].parse::<f64>() {
-                return val;
-            }
-        }
-    }
-
-    // Try direct parsing
-    if let Ok(val) = weight_str.parse::<f64>() {
-        return val;
-    }
-
-    0.0
+///
+/// Uses the `Semiring::value()` method to extract the underlying numeric value
+/// and converts it to f64 for comparison with threshold values.
+fn convert_weight_to_f64<W>(weight: &W) -> f64
+where
+    W: Semiring,
+    W::Value: Into<f64> + Copy,
+{
+    (*weight.value()).into()
 }
 
 /// Compute reachable states from a given start state
 #[allow(dead_code)]
-fn compute_reachable_states<F: Fst<W>, W: Semiring>(fst: &F, start: StateId) -> HashSet<StateId> {
-    let mut reachable = HashSet::new();
+fn compute_reachable_states<F: Fst<W>, W: Semiring>(fst: &F, start: StateId) -> FxHashSet<StateId> {
+    let mut reachable = FxHashSet::default();
     let mut stack = vec![start];
 
     while let Some(state) = stack.pop() {
@@ -922,5 +1126,297 @@ mod tests {
             let reachable = compute_reachable_states(&pruned, start);
             assert!(reachable.iter().any(|&s| pruned.is_final(s)));
         }
+    }
+
+    #[test]
+    fn test_state_threshold_limits_states() {
+        // Create FST with 10 states in a chain
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let states: Vec<_> = (0..10).map(|_| fst.add_state()).collect();
+
+        fst.set_start(states[0]);
+        fst.set_final(states[9], TropicalWeight::one());
+
+        // Chain: s0 -> s1 -> s2 -> ... -> s9
+        for i in 0..9 {
+            fst.add_arc(
+                states[i],
+                Arc::new(
+                    (i + 1) as u32,
+                    (i + 1) as u32,
+                    TropicalWeight::new(1.0),
+                    states[i + 1],
+                ),
+            );
+        }
+
+        // Limit to 5 states
+        let config = PruneConfig {
+            state_threshold: Some(5),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should have at most 5 states
+        assert!(
+            pruned.num_states() <= 5,
+            "Expected at most 5 states, got {}",
+            pruned.num_states()
+        );
+        assert!(pruned.start().is_some());
+    }
+
+    #[test]
+    fn test_state_threshold_keeps_best_states() {
+        // Create FST with diamond pattern - two paths with different costs
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state(); // start
+        let s1 = fst.add_state(); // good path intermediate
+        let s2 = fst.add_state(); // bad path intermediate
+        let s3 = fst.add_state(); // final
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::one());
+
+        // Good path: s0 -> s1 -> s3 (weight 1.0 + 1.0 = 2.0)
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(1.0), s3));
+
+        // Bad path: s0 -> s2 -> s3 (weight 5.0 + 5.0 = 10.0)
+        fst.add_arc(s0, Arc::new(3, 3, TropicalWeight::new(5.0), s2));
+        fst.add_arc(s2, Arc::new(4, 4, TropicalWeight::new(5.0), s3));
+
+        // Limit to 3 states (should exclude s2 as it's on the worse path)
+        let config = PruneConfig {
+            state_threshold: Some(3),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should have exactly 3 states
+        assert_eq!(pruned.num_states(), 3);
+
+        // Should have path to final
+        assert!(pruned.start().is_some());
+        let start = pruned.start().unwrap();
+        let reachable = compute_reachable_states(&pruned, start);
+        assert!(
+            reachable.iter().any(|&s| pruned.is_final(s)),
+            "Pruned FST should still have a path to a final state"
+        );
+    }
+
+    #[test]
+    fn test_state_threshold_preserves_final_weights() {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::new(0.5));
+
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+
+        let config = PruneConfig {
+            state_threshold: Some(5), // More than we have
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should preserve the structure
+        assert_eq!(pruned.num_states(), 2);
+
+        // Should preserve final weight
+        let mut has_final = false;
+        for state in pruned.states() {
+            if let Some(w) = pruned.final_weight(state) {
+                has_final = true;
+                assert_eq!(*w.value(), 0.5);
+            }
+        }
+        assert!(has_final, "Should have preserved final state with weight");
+    }
+
+    #[test]
+    fn test_state_threshold_excludes_dead_ends() {
+        // Create FST with a dead-end state (no path to final)
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state(); // start
+        let s1 = fst.add_state(); // leads to final
+        let s2 = fst.add_state(); // dead end
+        let s3 = fst.add_state(); // final
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::one());
+
+        // Good path: s0 -> s1 -> s3
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(1.0), s3));
+
+        // Dead end: s0 -> s2 (s2 has no path to any final state)
+        fst.add_arc(s0, Arc::new(3, 3, TropicalWeight::new(0.1), s2));
+
+        // Limit to 3 states
+        let config = PruneConfig {
+            state_threshold: Some(3),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Dead-end state s2 should be excluded even though its forward weight is low
+        // because it has infinite backward weight (no path to final)
+        assert_eq!(pruned.num_states(), 3);
+
+        // All states in result should be on complete paths
+        let start = pruned.start().unwrap();
+        let reachable = compute_reachable_states(&pruned, start);
+        assert!(reachable.iter().any(|&s| pruned.is_final(s)));
+    }
+
+    #[test]
+    fn test_state_threshold_with_multiple_finals() {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s2, TropicalWeight::new(0.5)); // Better final
+        fst.set_final(s3, TropicalWeight::new(2.0)); // Worse final
+
+        // Path to s2: weight 1.0
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(0.5), s2));
+
+        // Path to s3: weight 3.0
+        fst.add_arc(s1, Arc::new(3, 3, TropicalWeight::new(2.5), s3));
+
+        // Limit to 3 states - should prefer path to better final
+        let config = PruneConfig {
+            state_threshold: Some(3),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        assert!(pruned.num_states() <= 3);
+        assert!(pruned.start().is_some());
+    }
+
+    #[test]
+    fn test_state_threshold_no_start() {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        // No start state set
+        fst.set_final(s0, TropicalWeight::one());
+
+        let config = PruneConfig {
+            state_threshold: Some(1),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should return empty FST since there's no start state for weight-based pruning
+        // (the default prune_by_weight handles no-start case)
+        assert!(pruned.start().is_none() || pruned.num_states() == 0);
+    }
+
+    #[test]
+    fn test_state_threshold_all_states_on_best_path() {
+        // When all states contribute equally to the best path
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s2, TropicalWeight::one());
+
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(1.0), s2));
+
+        // Request 2 states from a 3-state chain
+        let config = PruneConfig {
+            state_threshold: Some(2),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should have at most 2 states
+        assert!(pruned.num_states() <= 2);
+    }
+
+    #[test]
+    fn test_state_threshold_below_current_count() {
+        // Test when threshold is below current state count
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let states: Vec<_> = (0..20).map(|_| fst.add_state()).collect();
+
+        fst.set_start(states[0]);
+        fst.set_final(states[19], TropicalWeight::one());
+
+        // Create a chain
+        for i in 0..19 {
+            fst.add_arc(
+                states[i],
+                Arc::new(1, 1, TropicalWeight::new(0.5), states[i + 1]),
+            );
+        }
+
+        // Request only 5 states from a 20-state chain
+        let config = PruneConfig {
+            state_threshold: Some(5),
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should have at most 5 states
+        assert!(
+            pruned.num_states() <= 5,
+            "Expected at most 5 states, got {}",
+            pruned.num_states()
+        );
+    }
+
+    #[test]
+    fn test_state_threshold_equal_to_current() {
+        // Test when threshold equals current state count
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
+
+        let config = PruneConfig {
+            state_threshold: Some(2), // Exactly the number of states
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should preserve all states
+        assert_eq!(pruned.num_states(), 2);
+    }
+
+    #[test]
+    fn test_state_threshold_larger_than_current() {
+        // Test when threshold is larger than current state count
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
+
+        let config = PruneConfig {
+            state_threshold: Some(100), // Much larger than state count
+            ..Default::default()
+        };
+        let pruned: VectorFst<TropicalWeight> = prune(&fst, config).unwrap();
+
+        // Should preserve all states
+        assert_eq!(pruned.num_states(), 2);
     }
 }

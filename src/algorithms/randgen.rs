@@ -1,7 +1,83 @@
-//! Random path generation algorithm
+//! Random path generation algorithm for FST sampling.
 //!
 //! Generates random paths through weighted finite-state transducers for testing,
 //! data generation, and stochastic sampling applications.
+//!
+//! # Overview
+//!
+//! Random generation samples paths from an FST using stochastic traversal.
+//! Starting from the initial state, the algorithm repeatedly selects random
+//! outgoing arcs until reaching a final state or the maximum path length.
+//! This is useful for testing, data augmentation, and Monte Carlo methods.
+//!
+//! # Algorithm
+//!
+//! The random walk algorithm:
+//! 1. Start from the FST's initial state
+//! 2. At each state, randomly select an outgoing arc (uniform or weighted)
+//! 3. Follow the selected arc to the next state
+//! 4. If at a final state, randomly decide whether to terminate
+//! 5. Continue until termination or maximum path length
+//! 6. Repeat for the specified number of paths
+//!
+//! # Complexity
+//!
+//! - **Time:** $`O(\text{npath} \times \text{max\_length} \times \text{avg\_branching})`$
+//! - **Space:** $`O(\text{npath} \times \text{max\_length})`$ for storing generated paths
+//!
+//! # Sampling Strategies
+//!
+//! - **Uniform:** Each outgoing arc has equal selection probability
+//! - **Weighted:** Selection probability proportional to arc weight (not yet implemented)
+//!
+//! # Use Cases
+//!
+//! - **Testing:** Generate diverse inputs for algorithm testing
+//! - **Data Augmentation:** Create synthetic training data
+//! - **Monte Carlo Estimation:** Sample paths for statistical analysis
+//! - **Fuzzing:** Generate random inputs for robustness testing
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::{randgen, RandGenConfig};
+//!
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s2, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
+//! fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::one(), s2));
+//!
+//! let config = RandGenConfig {
+//!     max_length: 10,
+//!     npath: 5,
+//!     weighted: false,
+//!     seed: Some(42),
+//! };
+//!
+//! let paths: VectorFst<TropicalWeight> = randgen(&fst, config)?;
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # Reproducibility
+//!
+//! Use the `seed` configuration option for deterministic, reproducible results.
+//! When `seed` is `None`, the system random number generator is used.
+//!
+//! # References
+//!
+//! - Mohri, M., and Pereira, F. (1998). Dynamic compilation of weighted
+//!   context-free grammars. In *Proceedings of the 36th Annual Meeting of the
+//!   Association for Computational Linguistics* (pp. 891-897).
+//!   <https://doi.org/10.3115/980845.980955>
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., and Mohri, M. (2007).
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *International Conference on Implementation and Application of Automata*
+//!   (pp. 11-23). Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};

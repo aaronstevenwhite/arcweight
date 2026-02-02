@@ -1,7 +1,86 @@
-//! FST synchronization algorithm for aligned input/output processing
+//! FST synchronization algorithm for aligned input/output processing.
 //!
 //! Synchronizes finite-state transducers to ensure input and output labels
 //! are properly aligned for efficient processing and composition operations.
+//!
+//! # Overview
+//!
+//! An FST is *synchronized* if every successful path has the same number of
+//! input and output labels at every prefix. This property is important for
+//! certain algorithms that require input-output alignment, such as some
+//! composition variants and incremental processing.
+//!
+//! # Algorithm
+//!
+//! The synchronization algorithm transforms an FST by:
+//! 1. Tracking input and output label buffers at each state
+//! 2. Creating new states representing (original_state, input_buffer, output_buffer) tuples
+//! 3. Emitting synchronized symbols when both buffers are non-empty
+//! 4. Only marking states as final when both buffers are empty
+//!
+//! # Complexity
+//!
+//! - **Time:** $`O(|V| \times B^2 + |E| \times B)`$ where B is the maximum buffer size
+//! - **Space:** $`O(|V| \times B^2)`$ for synchronized states with buffer configurations
+//!
+//! # Mathematical Foundation
+//!
+//! For a transducer T, the synchronization operation creates a new transducer T'
+//! such that:
+//! - $`L(T') = L(T)`$ (language preservation)
+//! - Every path prefix in T' has balanced input/output label counts
+//! - Buffer states track the "debt" between input and output sequences
+//!
+//! # Use Cases
+//!
+//! - **Composition Preparation:** Prepare FSTs for algorithms requiring alignment
+//! - **Incremental Processing:** Enable streaming/incremental transduction
+//! - **Debugging:** Identify alignment issues in transducer construction
+//! - **Constraint Enforcement:** Ensure transducers meet synchronization requirements
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::synchronize;
+//!
+//! // Create an unsynchronized FST with more inputs than outputs initially
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
+//! let s3 = fst.add_state();
+//!
+//! fst.set_start(s0);
+//! fst.set_final(s3, TropicalWeight::one());
+//!
+//! // Input-only arc
+//! fst.add_arc(s0, Arc::new(1, 0, TropicalWeight::one(), s1));
+//! // Both input and output
+//! fst.add_arc(s1, Arc::new(2, 1, TropicalWeight::one(), s2));
+//! // Output-only arc
+//! fst.add_arc(s2, Arc::new(0, 2, TropicalWeight::one(), s3));
+//!
+//! // Synchronize the FST
+//! let synced: VectorFst<TropicalWeight> = synchronize(&fst)?;
+//!
+//! assert!(synced.start().is_some());
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # Warnings
+//!
+//! - Synchronization can cause significant state explosion for highly unbalanced FSTs
+//! - Not all FSTs can be meaningfully synchronized (e.g., those with infinite buffer requirements)
+//! - The algorithm may not terminate for FSTs with unbounded input-output imbalance
+//!
+//! # References
+//!
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
+//! - Frougny, C., and Sakarovitch, J. (1993). Synchronized rational relations
+//!   of finite and infinite words. *Theoretical Computer Science*, 108(1), 45-82.
+//!   <https://doi.org/10.1016/0304-3975(93)90230-Q>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};

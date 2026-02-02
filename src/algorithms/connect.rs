@@ -1,36 +1,37 @@
-//! FST connection algorithm
+//! FST connection algorithm.
 //!
 //! Removes unreachable and non-productive states from weighted finite-state transducers,
 //! ensuring all remaining states are both accessible from the start and can reach final states.
 //!
-//! ## References
+//! The connection algorithm performs two reachability analyses: forward from the start state
+//! to identify accessible states, and backward from final states to identify coaccessible
+//! (productive) states. Only states that are both accessible and coaccessible are retained.
 //!
-//! - Hopcroft, J. E., and Ullman, J. D. (1979). "Introduction to Automata Theory,
-//!   Languages, and Computation." Addison-Wesley.
-//! - Mohri, M. (2009). "Weighted Automata Algorithms." Handbook of Weighted
-//!   Automata, Springer, pp. 213-254.
+//! # Complexity
+//!
+//! - **Time:** $`O(|V| + |E|)`$ where $`|V|`$ is the number of states and $`|E|`$ is the
+//!   number of arcs
+//! - **Space:** $`O(|V| + |E|)`$ for state tracking, reverse index, and result construction
+//!
+//! # References
+//!
+//! - John E. Hopcroft and Jeffrey D. Ullman. 1979. *Introduction to Automata Theory,
+//!   Languages, and Computation*. Addison-Wesley, Reading, MA.
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
+//!   Berlin, Heidelberg, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Remove non-accessible and non-coaccessible states from an FST
+/// Removes non-accessible and non-coaccessible states from an FST.
 ///
 /// Creates a new FST containing only states that are both accessible (reachable from
 /// the start state) and coaccessible (can reach a final state). This operation removes
 /// dead code and unreachable parts of the automaton while preserving the language.
-///
-/// # Algorithm Details
-///
-/// - **Accessibility Analysis:** Forward search from start state using DFS
-/// - **Coaccessibility Analysis:** Backward search from final states using reverse arc index
-/// - **Time Complexity:** O(|V| + |E|) for both forward and backward traversals
-/// - **Space Complexity:** O(|V| + |E|) for state tracking, reverse index, and result construction
-/// - **Language Preservation:** L(connect(T)) = L(T) (language unchanged)
-///
-/// # Mathematical Foundation
 ///
 /// For an FST T, a state q is:
 /// - **Accessible:** There exists a path from start state to q
@@ -38,15 +39,29 @@ use std::collections::{HashMap, HashSet};
 /// - **Useful:** Both accessible and coaccessible
 ///
 /// The connected FST contains only useful states, eliminating unreachable
-/// computation paths while maintaining the same accepted language.
+/// computation paths while maintaining the same accepted language:
+/// $`L(\text{connect}(T)) = L(T)`$.
 ///
-/// # Algorithm Steps
+/// # Type Parameters
 ///
-/// 1. **Forward Reachability:** Find all states accessible from start state
-/// 2. **Backward Reachability:** Find all states that can reach final states
-/// 3. **Intersection:** Keep only states that are both accessible and coaccessible
-/// 4. **Reconstruction:** Build new FST with only useful states and their arcs
-/// 5. **Preservation:** Maintain all weights, labels, and structural relationships
+/// - `W` - The semiring weight type
+/// - `F` - The input FST type implementing [`Fst<W>`]
+/// - `M` - The output FST type implementing [`MutableFst<W>`] and [`Default`]
+///
+/// # Returns
+///
+/// A new FST containing only useful (accessible and coaccessible) states and their
+/// connecting arcs.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`] if:
+/// - The input FST has no start state
+/// - Memory allocation fails during construction
+///
+/// # Panics
+///
+/// This function does not panic under normal operation.
 ///
 /// # Examples
 ///
@@ -109,182 +124,13 @@ use std::collections::{HashMap, HashSet};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
-/// ## FST Optimization Pipeline
+/// # References
 ///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // Build complex FST that might have unreachable states
-/// let mut fst = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
-/// let s3 = fst.add_state();
-/// let s4 = fst.add_state(); // Will become unreachable after operations
-///
-/// fst.set_start(s0);
-/// fst.set_final(s2, TropicalWeight::one());
-///
-/// fst.add_arc(s0, Arc::new('a' as u32, 'a' as u32, TropicalWeight::one(), s1));
-/// fst.add_arc(s1, Arc::new('b' as u32, 'b' as u32, TropicalWeight::one(), s2));
-/// fst.add_arc(s0, Arc::new('c' as u32, 'c' as u32, TropicalWeight::one(), s3));
-/// // s3 and s4 have no path to final states
-///
-/// // Optimization pipeline with connection
-/// let connected: VectorFst<TropicalWeight> = connect(&fst)?;
-/// let determinized: VectorFst<TropicalWeight> = determinize(&connected)?;
-/// let minimized: VectorFst<TropicalWeight> = minimize(&determinized)?;
-///
-/// // Clean, optimized FST with only useful states
-/// println!("Original: {} states, Optimized: {} states",
-///          fst.num_states(), minimized.num_states());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Complex Graph Cleanup
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // Create FST with mixed reachable/unreachable components
-/// fn create_complex_fst() -> VectorFst<TropicalWeight> {
-///     let mut fst = VectorFst::new();
-///     
-///     // Main component (reachable)
-///     let s0 = fst.add_state(); // start
-///     let s1 = fst.add_state();
-///     let s2 = fst.add_state(); // final
-///     
-///     // Isolated component (unreachable)
-///     let s3 = fst.add_state();
-///     let s4 = fst.add_state();
-///     
-///     fst.set_start(s0);
-///     fst.set_final(s2, TropicalWeight::one());
-///     
-///     // Main component arcs
-///     fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
-///     fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::one(), s2));
-///     
-///     // Isolated component arcs (unreachable from start)
-///     fst.add_arc(s3, Arc::new(3, 3, TropicalWeight::one(), s4));
-///     
-///     fst
-/// }
-///
-/// let complex_fst = create_complex_fst();
-/// let cleaned: VectorFst<TropicalWeight> = connect(&complex_fst)?;
-///
-/// // Only main component remains
-/// assert!(cleaned.num_states() <= 3);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Empty Result Handling
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // FST where no state can reach a final state
-/// let mut fst = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-///
-/// fst.set_start(s0);
-/// // Note: no final states set!
-///
-/// fst.add_arc(s0, Arc::new('a' as u32, 'a' as u32, TropicalWeight::one(), s1));
-///
-/// // Connection removes all states (no coaccessible states)
-/// let connected: VectorFst<TropicalWeight> = connect(&fst)?;
-///
-/// // Result is empty FST
-/// assert_eq!(connected.num_states(), 0);
-/// assert!(connected.start().is_none());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// # Use Cases
-///
-/// ## FST Optimization
-/// - **Construction Cleanup:** Remove artifacts from FST construction algorithms
-/// - **Composition Cleanup:** Clean up after compose operations that create unreachable states
-/// - **Union Cleanup:** Remove isolated components after union operations
-/// - **Preprocessing:** Prepare FSTs for other algorithms by ensuring connectivity
-///
-/// ## Compiler Optimization
-/// - **Dead Code Elimination:** Remove unreachable states representing dead code paths
-/// - **Control Flow Analysis:** Identify reachable program states
-/// - **Data Flow Optimization:** Focus analysis on productive computation paths
-/// - **Resource Cleanup:** Remove unused computational resources
-///
-/// ## Natural Language Processing
-/// - **Grammar Cleanup:** Remove unreachable grammar rules and states
-/// - **Lexicon Optimization:** Eliminate unused vocabulary entries
-/// - **Parse Forest Pruning:** Remove non-productive parse paths
-/// - **Model Compression:** Reduce language model size by removing unused states
-///
-/// ## Graph Analysis
-/// - **Component Analysis:** Identify strongly connected components
-/// - **Reachability Analysis:** Determine node accessibility in directed graphs
-/// - **Network Optimization:** Remove isolated network components
-/// - **Workflow Validation:** Ensure all workflow states are useful
-///
-/// # Performance Characteristics
-///
-/// - **Time Complexity:** O(|V| + |E|) for both forward and backward graph traversals
-/// - **Space Complexity:** O(|V| + |E|) for state sets, reverse arc index, and mappings
-/// - **Memory Efficiency:** Reverse index uses O(|E|) space for optimal time complexity
-/// - **State Reduction:** Can significantly reduce FST size for sparse graphs
-/// - **Cache Friendly:** Sequential access patterns in both forward and backward traversals
-///
-/// # Mathematical Properties
-///
-/// Connection preserves key FST properties:
-/// - **Language Preservation:** L(connect(T)) = L(T) exactly
-/// - **Weight Preservation:** All weights and structural relationships maintained
-/// - **Determinism:** connect(deterministic) remains deterministic
-/// - **Idempotency:** connect(connect(T)) = connect(T)
-/// - **Monotonicity:** If T₁ ⊆ T₂, then connect(T₁) ⊆ connect(T₂)
-///
-/// # Implementation Details
-///
-/// The algorithm uses optimized two-phase reachability analysis:
-/// 1. **Forward Phase:** DFS from start state to find all accessible states in O(|V| + |E|)
-/// 2. **Reverse Index Construction:** Build predecessor mapping for efficient backward search in O(|V| + |E|)
-/// 3. **Backward Phase:** DFS from final states using reverse index to find coaccessible states in O(|V| + |E|)
-/// 4. **Intersection:** Keep only states appearing in both sets
-/// 5. **Reconstruction:** Build new FST preserving all original relationships
-///
-/// The backward search uses a reverse arc index (`HashMap<StateId, Vec<StateId>>`) that maps each
-/// state to its predecessors. This index is built in O(|E|) time by examining each arc once, then
-/// enables O(1) predecessor lookup during the backward traversal, achieving overall O(|V| + |E|)
-/// complexity. The trade-off is O(|E|) additional space for the reverse index.
-///
-/// # Optimization Opportunities
-///
-/// After connection, consider these follow-up optimizations:
-/// - **Determinization:** Resolve any remaining nondeterminism
-/// - **Minimization:** Further reduce state count through equivalence merging
-/// - **Epsilon Removal:** Eliminate epsilon transitions for efficiency
-/// - **Weight Pushing:** Optimize weight distribution
-///
-/// # Errors
-///
-/// Returns [`Error::Algorithm`] if:
-/// - The input FST is invalid, corrupted, or has no start state
-/// - Memory allocation fails during state set computation or result construction
-/// - State mapping operations encounter invalid state references
-/// - Arc creation fails due to invalid labels or weights
-/// - The reachability analysis encounters cyclic dependencies in state enumeration
-///
-/// # See Also
-///
-/// - [`minimize`] - Further state reduction after connection
-/// - [`determinize`] - Resolving nondeterminism
-///
-/// [`minimize`]: crate::algorithms::minimize::minimize
-/// [`determinize`]: crate::algorithms::determinize::determinize
+/// - John E. Hopcroft and Jeffrey D. Ullman. 1979. *Introduction to Automata Theory,
+///   Languages, and Computation*. Addison-Wesley, Reading, MA.
+/// - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
+///   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
+///   Berlin, Heidelberg, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
 pub fn connect<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring,
@@ -302,7 +148,7 @@ where
     let coaccessible = find_coaccessible_states(fst);
 
     // keep only states that are both accessible and coaccessible
-    let keep: HashSet<StateId> = accessible.intersection(&coaccessible).cloned().collect();
+    let keep: FxHashSet<StateId> = accessible.intersection(&coaccessible).cloned().collect();
 
     if keep.is_empty() {
         return Ok(M::default());
@@ -348,8 +194,8 @@ where
     Ok(result)
 }
 
-fn find_accessible_states<W: Semiring, F: Fst<W>>(fst: &F, start: StateId) -> HashSet<StateId> {
-    let mut accessible = HashSet::new();
+fn find_accessible_states<W: Semiring, F: Fst<W>>(fst: &F, start: StateId) -> FxHashSet<StateId> {
+    let mut accessible = FxHashSet::default();
     let mut stack = vec![start];
 
     while let Some(state) = stack.pop() {
@@ -363,16 +209,16 @@ fn find_accessible_states<W: Semiring, F: Fst<W>>(fst: &F, start: StateId) -> Ha
     accessible
 }
 
-fn find_coaccessible_states<W: Semiring, F: Fst<W>>(fst: &F) -> HashSet<StateId> {
+fn find_coaccessible_states<W: Semiring, F: Fst<W>>(fst: &F) -> FxHashSet<StateId> {
     // Build reverse arc index mapping each state to its predecessors: O(|V| + |E|)
-    let mut predecessors: HashMap<StateId, Vec<StateId>> = HashMap::new();
+    let mut predecessors: FxHashMap<StateId, Vec<StateId>> = FxHashMap::default();
     for state in fst.states() {
         for arc in fst.arcs(state) {
             predecessors.entry(arc.nextstate).or_default().push(state);
         }
     }
 
-    let mut coaccessible = HashSet::new();
+    let mut coaccessible = FxHashSet::default();
     let mut stack = Vec::new();
 
     // Start from all final states: O(|V|)

@@ -1,17 +1,142 @@
-//! Lookahead composition filters
+//! Lookahead composition filters for optimized FST composition.
 //!
-//! Lookahead composition filters optimize composition by examining future
-//! arcs before committing to a transition, reducing the state space
-//! of the composed FST.
+//! Lookahead filters examine future paths during composition to prune non-productive
+//! state pairs early, significantly reducing the composed FST's state space. This is
+//! particularly effective when the input FSTs have many arcs that cannot lead to
+//! successful paths.
+//!
+//! # Overview
+//!
+//! Standard composition explores all matching arc pairs, even when they lead to
+//! dead ends. Lookahead filters precompute reachability information to skip
+//! non-productive compositions:
+//!
+//! ```text
+//! Standard:   Creates state pair (q₁, q₂) → discovers dead end later
+//! Lookahead:  Checks future paths → skips (q₁, q₂) immediately
+//! ```
+//!
+//! # Filter Types
+//!
+//! | Filter | Description | Best For |
+//! |--------|-------------|----------|
+//! | [`LabelLookaheadFilter`] | Match by label compatibility | Simple compositions |
+//! | [`LabelPairLookaheadFilter`] | Examine future (input, output) pairs | Complex pipelines |
+//! | [`MatcherLookaheadFilter`] | Custom matching function | Special requirements |
+//!
+//! # Complexity
+//!
+//! Lookahead adds preprocessing cost but typically provides substantial savings:
+//!
+//! - **Preprocessing:** $`O(V + E)`$ per FST for reachability computation
+//! - **Per-state overhead:** $`O(1)`$ lookup per state pair
+//! - **Space:** $`O(|\Sigma|)`$ for label sets
+//!
+//! # When to Use
+//!
+//! Lookahead composition is most effective when:
+//! - FSTs have large label alphabets with low overlap
+//! - Standard composition produces many unreachable states
+//! - Memory is constrained and state count must be minimized
+//!
+//! # Example
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::{compose_with_lookahead, LabelPairLookaheadFilter};
+//!
+//! let mut fst1 = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst1.add_state();
+//! let s1 = fst1.add_state();
+//! fst1.set_start(s0);
+//! fst1.set_final(s1, TropicalWeight::one());
+//! fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
+//!
+//! let mut fst2 = VectorFst::<TropicalWeight>::new();
+//! let t0 = fst2.add_state();
+//! let t1 = fst2.add_state();
+//! fst2.set_start(t0);
+//! fst2.set_final(t1, TropicalWeight::one());
+//! fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::one(), t1));
+//!
+//! // Use lookahead to optimize composition
+//! let filter = LabelPairLookaheadFilter::with_max_depth(2);
+//! let composed: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Allauzen, C. and Mohri, M. 2009. N-way composition of weighted finite-state
+//!     transducers. *International Journal of Foundations of Computer Science*
+//!     20, 4 (August 2009), 613-627. <https://doi.org/10.1142/S0129054109006784>
+//!
+//! \[2\] Mohri, M., Pereira, F., and Riley, M. 2000. The design principles of a
+//!     weighted finite-state transducer library. *Theoretical Computer Science*
+//!     231, 1 (January 2000), 17-32. <https://doi.org/10.1016/S0304-3975(99)00014-6>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
 use crate::Result;
 
-/// Trait for lookahead composition filters
+/// Trait for lookahead composition filters that prune non-productive state pairs.
+///
+/// Lookahead filters extend basic composition by examining future paths before
+/// creating composed states. This enables early pruning of state pairs that
+/// cannot lead to accepting paths.
+///
+/// # Required Methods
+///
+/// - [`filter_arc`](Self::filter_arc) - Determines if two arcs can be composed
+///
+/// # Optional Methods
+///
+/// - [`lookahead_path`](Self::lookahead_path) - Checks if destination states have
+///   productive future paths (default: always returns `true`)
+///
+/// # Implementing Custom Filters
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::LookaheadComposeFilter;
+///
+/// struct WeightThresholdFilter {
+///     threshold: f32,
+/// }
+///
+/// impl<W: Semiring> LookaheadComposeFilter<W> for WeightThresholdFilter {
+///     fn filter_arc(
+///         &self,
+///         _fst1_state: StateId,
+///         _fst2_state: StateId,
+///         arc1: &Arc<W>,
+///         arc2: &Arc<W>,
+///     ) -> bool {
+///         // Match labels
+///         arc1.olabel == arc2.ilabel
+///     }
+/// }
+/// ```
+///
+/// # See Also
+///
+/// - [`LabelLookaheadFilter`] - Basic label matching
+/// - [`LabelPairLookaheadFilter`] - Future path examination
+/// - [`compose_with_lookahead`] - Main composition entry point
 pub trait LookaheadComposeFilter<W: Semiring> {
-    /// Check if an arc should be included based on lookahead
+    /// Determines if two arcs can be composed based on label compatibility.
+    ///
+    /// # Arguments
+    ///
+    /// * `fst1_state` - Source state in FST1
+    /// * `fst2_state` - Source state in FST2
+    /// * `arc1` - Arc from FST1
+    /// * `arc2` - Arc from FST2
+    ///
+    /// # Returns
+    ///
+    /// `true` if the arcs should be composed, `false` to skip.
     fn filter_arc(
         &self,
         fst1_state: StateId,
@@ -20,13 +145,27 @@ pub trait LookaheadComposeFilter<W: Semiring> {
         arc2: &Arc<W>,
     ) -> bool;
 
-    /// Perform lookahead to determine if a composed state should be created
+    /// Performs lookahead to check if destination states have productive paths.
     ///
-    /// This method examines future paths from the destination states to determine
-    /// if there are productive paths forward. Returns true if the composed state
-    /// should be created, false otherwise.
+    /// This method is called after `filter_arc` returns `true` to determine
+    /// whether to actually create the composed state. Implementations can
+    /// examine future arcs to detect dead ends early.
     ///
-    /// The default implementation returns true (no lookahead filtering).
+    /// # Arguments
+    ///
+    /// * `fst1` - First FST
+    /// * `fst2` - Second FST
+    /// * `next1` - Destination state in FST1
+    /// * `next2` - Destination state in FST2
+    ///
+    /// # Returns
+    ///
+    /// `true` if the state pair should be created, `false` to prune.
+    ///
+    /// # Default Implementation
+    ///
+    /// Returns `true` (no pruning), suitable for filters that only check
+    /// immediate arc compatibility.
     fn lookahead_path<F1: Fst<W>, F2: Fst<W>>(
         &self,
         fst1: &F1,
@@ -39,26 +178,99 @@ pub trait LookaheadComposeFilter<W: Semiring> {
     }
 }
 
-/// Label lookahead filter
+/// Simple label-matching lookahead filter.
 ///
-/// This filter uses label matching to determine if arcs should be composed.
-#[derive(Debug)]
+/// Matches arcs when the output label of the first arc equals the input label
+/// of the second arc, with standard epsilon handling.
+///
+/// # Matching Rules
+///
+/// | `arc1.olabel` | `arc2.ilabel` | Match? |
+/// |---------------|---------------|--------|
+/// | `a` | `a` | Yes |
+/// | `a` | `b` | No |
+/// | `0` (epsilon) | any | Yes |
+/// | any | `0` (epsilon) | Yes |
+///
+/// # Example
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{compose_with_lookahead, LabelLookaheadFilter};
+///
+/// let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// let s = fst1.add_state();
+/// fst1.set_start(s);
+/// fst1.set_final(s, TropicalWeight::one());
+///
+/// let mut fst2 = VectorFst::<TropicalWeight>::new();
+/// let t = fst2.add_state();
+/// fst2.set_start(t);
+/// fst2.set_final(t, TropicalWeight::one());
+///
+/// let filter = LabelLookaheadFilter;
+/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
 pub struct LabelLookaheadFilter;
 
-/// Label pair lookahead filter with comprehensive path examination
+/// Lookahead filter with future path examination.
 ///
-/// This filter implements sophisticated lookahead optimization by examining
-/// future (input, output) label pairs along paths from destination states.
-/// It only creates composed states when there are productive paths forward,
-/// significantly reducing the state space of the composed FST.
+/// Extends basic label matching by examining future (input, output) label pairs
+/// along paths from destination states. Only creates composed states when
+/// productive paths exist forward, significantly reducing the composed FST's
+/// state space.
 ///
-/// The lookahead examines:
-/// - Label pairs (ilabel, olabel) from destination states
-/// - Compatibility of future paths between the two FSTs
-/// - Whether paths lead to final states
-#[derive(Debug)]
+/// # Algorithm
+///
+/// For each potential composed state pair $`(q_1, q_2)`$:
+///
+/// 1. Check immediate label compatibility (same as [`LabelLookaheadFilter`])
+/// 2. Collect output labels reachable from $`q_1`$
+/// 3. Collect input labels reachable from $`q_2`$
+/// 4. Verify non-empty intersection (productive paths exist)
+/// 5. Optionally recurse to `max_depth` for deeper analysis
+///
+/// # Complexity
+///
+/// - **Per-state check:** $`O(E)`$ for collecting reachable labels
+/// - **With recursion:** $`O(E^d)`$ where $`d`$ is `max_depth`
+///
+/// # Configuration
+///
+/// - `max_depth` - Maximum recursion depth (default: 2)
+///   - Higher values catch more dead ends but increase overhead
+///   - Recommended: 1-3 for most applications
+///
+/// # Example
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{compose_with_lookahead, LabelPairLookaheadFilter};
+///
+/// let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst1.add_state();
+/// let s1 = fst1.add_state();
+/// fst1.set_start(s0);
+/// fst1.set_final(s1, TropicalWeight::one());
+/// fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
+///
+/// let mut fst2 = VectorFst::<TropicalWeight>::new();
+/// let t0 = fst2.add_state();
+/// let t1 = fst2.add_state();
+/// fst2.set_start(t0);
+/// fst2.set_final(t1, TropicalWeight::one());
+/// fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::one(), t1));
+///
+/// // Deeper lookahead for complex FSTs
+/// let filter = LabelPairLookaheadFilter::with_max_depth(3);
+/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+#[derive(Debug, Clone)]
 pub struct LabelPairLookaheadFilter {
-    /// Maximum depth to look ahead (default: 2)
+    /// Maximum depth to examine future paths (default: 2).
     pub max_depth: usize,
 }
 
@@ -235,9 +447,46 @@ impl<W: Semiring> LookaheadComposeFilter<W> for LabelPairLookaheadFilter {
     }
 }
 
-/// Matcher lookahead filter
+/// Custom matcher lookahead filter using a user-provided function.
 ///
-/// This filter uses a matcher function to determine arc compatibility.
+/// Enables custom arc matching logic beyond simple label comparison.
+/// Useful for specialized composition requirements such as:
+///
+/// - Weight-based filtering
+/// - Multi-tape transducer composition
+/// - Constraint propagation
+///
+/// # Type Parameters
+///
+/// * `W` - Weight type (must implement [`Semiring`])
+/// * `F` - Matcher function type: `Fn(&Arc<W>, &Arc<W>) -> bool`
+///
+/// # Example
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{compose_with_lookahead, MatcherLookaheadFilter};
+///
+/// // Only compose arcs with matching weights
+/// let filter = MatcherLookaheadFilter::new(
+///     |arc1: &Arc<TropicalWeight>, arc2: &Arc<TropicalWeight>| {
+///         arc1.olabel == arc2.ilabel && arc1.weight == arc2.weight
+///     }
+/// );
+///
+/// let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// let s = fst1.add_state();
+/// fst1.set_start(s);
+/// fst1.set_final(s, TropicalWeight::one());
+///
+/// let mut fst2 = VectorFst::<TropicalWeight>::new();
+/// let t = fst2.add_state();
+/// fst2.set_start(t);
+/// fst2.set_final(t, TropicalWeight::one());
+///
+/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
+/// # Ok::<(), arcweight::Error>(())
+/// ```
 #[derive(Debug)]
 pub struct MatcherLookaheadFilter<W: Semiring, F: Fn(&Arc<W>, &Arc<W>) -> bool> {
     matcher: F,
@@ -269,13 +518,49 @@ impl<W: Semiring, F: Fn(&Arc<W>, &Arc<W>) -> bool> LookaheadComposeFilter<W>
     // Default lookahead_path implementation (returns true) is used
 }
 
-/// Compose two FSTs with lookahead filter
+/// Composes two FSTs using a lookahead filter for optimization.
 ///
-/// This function performs composition with a lookahead filter to optimize
-/// the composition process for large FSTs. The lookahead filter is applied
-/// during arc matching to reduce the state space of the composed FST.
+/// Performs FST composition while applying a lookahead filter to prune
+/// non-productive state pairs during construction. This can significantly
+/// reduce the composed FST's size when the input FSTs have many incompatible
+/// label combinations.
+///
+/// # Type Parameters
+///
+/// * `W` - Weight type implementing [`Semiring`]
+/// * `F1` - First FST type
+/// * `F2` - Second FST type
+/// * `M` - Output FST type (mutable)
+/// * `Filter` - Lookahead filter implementing [`LookaheadComposeFilter`]
+///
+/// # Arguments
+///
+/// * `fst1` - First FST (provides input labels)
+/// * `fst2` - Second FST (provides output labels)
+/// * `filter` - Lookahead filter for arc matching and path pruning
+///
+/// # Returns
+///
+/// The composed FST $`T_1 \circ T_2`$, potentially smaller than standard
+/// composition due to lookahead pruning.
+///
+/// # Complexity
+///
+/// - **Time:** $`O(V_1 V_2 (E_1 + E_2) + L)`$ where $`L`$ is lookahead cost
+/// - **Space:** $`O(V_1 V_2)`$ for state pair tracking
+///
+/// # Algorithm
+///
+/// 1. Initialize with start state pair $`(q_{01}, q_{02})`$
+/// 2. For each state pair in queue:
+///    a. For each arc pair, apply `filter.filter_arc()`
+///    b. For matching arcs, apply `filter.lookahead_path()`
+///    c. Create composed arc only if both checks pass
+/// 3. Handle epsilon transitions with special lookahead
 ///
 /// # Examples
+///
+/// ## Basic Usage
 ///
 /// ```rust
 /// use arcweight::prelude::*;
@@ -296,9 +581,44 @@ impl<W: Semiring, F: Fn(&Arc<W>, &Arc<W>) -> bool> LookaheadComposeFilter<W>
 /// fst2.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
 ///
 /// let filter = LabelLookaheadFilter;
-/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter).unwrap();
+/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
 /// assert!(result.num_states() > 0);
+/// # Ok::<(), arcweight::Error>(())
 /// ```
+///
+/// ## With Path Lookahead
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{compose_with_lookahead, LabelPairLookaheadFilter};
+///
+/// # let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// # let s = fst1.add_state();
+/// # fst1.set_start(s);
+/// # fst1.set_final(s, TropicalWeight::one());
+/// # let mut fst2 = fst1.clone();
+/// // Use deeper lookahead for better pruning
+/// let filter = LabelPairLookaheadFilter::with_max_depth(3);
+/// let result: VectorFst<TropicalWeight> = compose_with_lookahead(&fst1, &fst2, filter)?;
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
+/// - Either FST has no start state
+/// - Memory allocation fails during composition
+///
+/// # References
+///
+/// \[1\] Allauzen, C. and Mohri, M. 2009. N-way composition of weighted finite-state
+///     transducers. *International Journal of Foundations of Computer Science*
+///     20, 4, 613-627. <https://doi.org/10.1142/S0129054109006784>
+///
+/// # See Also
+///
+/// - [`compose`](crate::algorithms::compose()) - Standard composition without lookahead
+/// - [`LookaheadComposeFilter`] - Trait for custom filters
 pub fn compose_with_lookahead<W, F1, F2, M, Filter>(
     fst1: &F1,
     fst2: &F2,

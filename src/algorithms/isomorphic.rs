@@ -83,10 +83,14 @@
 //!
 //! ## References
 //!
-//! - Hopcroft, J. E., and Karp, R. M. (1971). "An n^5/2 algorithm for maximum matchings
-//!   in bipartite graphs." SIAM Journal on Computing, 2(4): 225-231.
-//! - Booth, K. S., and Colbourn, C. J. (1977). "Problems polynomially equivalent to
-//!   graph isomorphism." Technical Report CS-77-04, University of Waterloo.
+//! - Hopcroft, J. E., and Karp, R. M. (1971). An n^(5/2) algorithm for maximum matchings
+//!   in bipartite graphs. *SIAM Journal on Computing*, 2(4), 225-231.
+//!   <https://doi.org/10.1137/0202019>
+//! - Booth, K. S., and Colbourn, C. J. (1977). Problems polynomially equivalent to
+//!   graph isomorphism. Technical Report CS-77-04, Computer Science Department,
+//!   University of Waterloo.
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;

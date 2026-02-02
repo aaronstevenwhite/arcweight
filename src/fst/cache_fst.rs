@@ -1,4 +1,36 @@
-//! Caching wrapper for FSTs to optimize repeated access patterns
+//! Caching wrapper for FSTs to optimize repeated access patterns.
+//!
+//! This module provides [`CacheFst`], a thread-safe caching wrapper that transparently
+//! caches arc and weight data from any underlying FST implementation. The cache
+//! improves performance for workloads with repeated access to the same states,
+//! particularly when wrapping expensive lazy or composition-based FSTs.
+//!
+//! # Cache Architecture
+//!
+//! ```text
+//! CacheFst<W, F>
+//! +-------------------+
+//! | fst: Arc<F>       |---> Underlying FST (shared ownership)
+//! +-------------------+
+//! | arc_cache         |     HashMap<StateId, Vec<Arc<W>>>
+//! | (RwLock)          |---> Cached arcs per state
+//! +-------------------+
+//! | weight_cache      |     HashMap<StateId, Option<W>>
+//! | (RwLock)          |---> Cached final weights
+//! +-------------------+
+//! ```
+//!
+//! # Thread Safety
+//!
+//! The cache uses reader-writer locks (`RwLock`) to allow concurrent reads while
+//! serializing cache updates. This design follows the read-optimized pattern common
+//! in concurrent data structures.
+//!
+//! # References
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2000). The Design Principles of a
+//!   Weighted Finite-State Transducer Library. *Theoretical Computer Science*,
+//!   231(1), 17-32.
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};
@@ -307,17 +339,23 @@ use std::sync::{Arc as SyncArc, RwLock};
 /// - Cache invalidation requires manual intervention
 /// - Lock-based synchronization (not lock-free)
 ///
+/// # References
+///
+/// - Mohri, M., Pereira, F., & Riley, M. (2000). The Design Principles of a
+///   Weighted Finite-State Transducer Library. *Theoretical Computer Science*,
+///   231(1), 17-32.
+///
 /// # See Also
 ///
 /// - [`VectorFst`] for the primary mutable FST implementation
 /// - [`ConstFst`] for memory-optimized read-only FSTs
 /// - [`LazyFstImpl`] for on-demand FST computation
-/// - [Performance Guide](../../docs/architecture/performance.md) for optimization strategies
-/// - [Memory Management](../../docs/architecture/memory-management.md) for cache management techniques
+/// - [`EvictingCacheFst`] for cache with eviction policies
 ///
 /// [`VectorFst`]: crate::fst::VectorFst
 /// [`ConstFst`]: crate::fst::ConstFst
 /// [`LazyFstImpl`]: crate::fst::LazyFstImpl
+/// [`EvictingCacheFst`]: crate::fst::EvictingCacheFst
 #[derive(Debug)]
 pub struct CacheFst<W: Semiring, F: Fst<W>> {
     /// Shared reference to the wrapped FST for thread-safe access

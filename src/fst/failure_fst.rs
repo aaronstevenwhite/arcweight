@@ -1,35 +1,87 @@
-//! Failure transitions for compact FST representation
+//! Failure transitions for compact FST representation using Aho-Corasick semantics.
 //!
-//! Failure FSTs use failure transitions (fallback arcs) to compactly represent
-//! large automata, similar to Aho-Corasick automata. This is useful for very
-//! large FSTs where memory is a concern.
+//! This module provides [`FailureFst`], a wrapper that adds failure (fallback) transitions
+//! to any FST implementation. Failure transitions enable compact representation of large
+//! automata by sharing common suffix states, following the pattern established by the
+//! Aho-Corasick string matching algorithm.
 //!
-//! **Aho-Corasick Semantics:**
-//! This implementation uses true Aho-Corasick semantics where failure transitions
-//! are only used when no matching arc exists for a given input label. This preserves
-//! the exact language of the inner FST: L(FailureFst) = L(inner FST).
+//! # Failure Transition Semantics
 //!
-//! **Conditional Failure Transitions:**
-//! - When querying arcs with `arcs(state)`, returns all arcs from the current state
-//! - When querying arcs matching a specific input label with `arcs_matching(state, ilabel)`,
-//!   returns arcs from the current state first, and only follows failure transitions
-//!   if no matching arc is found in the current state
+//! This implementation uses true Aho-Corasick semantics where failure transitions are
+//! only traversed when no matching arc exists for a given input label. This preserves
+//! the exact language of the underlying FST: $`L(\text{FailureFst}) = L(\text{inner FST})`$.
 //!
-//! **Mathematical Model:**
-//! For state `s` and input label `l`:
-//! - If `s` has an arc with `ilabel == l`, return that arc
-//! - Otherwise, follow failure chain until finding an arc with `ilabel == l` or reaching root
-//! - This ensures deterministic matching while preserving language exactly
+//! # Algorithm
+//!
+//! For state $`s`$ and input label $`\sigma`$:
+//!
+//! 1. If $`s`$ has an arc with input label $`\sigma`$, use that arc
+//! 2. Otherwise, let $`s' = \text{failure}(s)`$ and repeat from step 1 with $`s'`$
+//! 3. If failure chain is exhausted with no match, no transition exists
+//!
+//! This conditional semantics ensures deterministic matching while allowing significant
+//! state sharing for prefix/suffix-closed languages.
+//!
+//! # Complexity
+//!
+//! - **Space**: $`O(V)`$ additional storage for failure map
+//! - **Arc lookup with `arcs_matching`**: $`O(d \cdot h)`$ where $`d`$ is average out-degree
+//!   and $`h`$ is failure chain height
+//! - **Arc iteration with `arcs`**: Returns all arcs from state plus failure chain
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::fst::FailureFst;
+//!
+//! // Create base FST
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
+//!
+//! // Wrap with failure transitions
+//! let mut failure_fst = FailureFst::new(fst);
+//! failure_fst.set_failure(s1, s0); // s1 fails back to s0
+//!
+//! // Query arcs matching specific label (uses failure semantics)
+//! let matching: Vec<_> = failure_fst.arcs_matching(s1, 1).collect();
+//! ```
+//!
+//! # References
+//!
+//! - Aho, A. V., & Corasick, M. J. (1975). Efficient String Matching: An Aid to
+//!   Bibliographic Search. *Communications of the ACM*, 18(6), 333-340.
+//!
+//! - Mohri, M. (1997). Finite-State Transducers in Language and Speech Processing.
+//!   *Computational Linguistics*, 23(2), 269-311.
+//!
+//! - Allauzen, C., & Mohri, M. (2006). Efficient Algorithms for Testing the Twins
+//!   Property. *Journal of Automata, Languages and Combinatorics*, 8(2), 117-144.
 
 use crate::arc::{Arc, ArcIterator};
 use crate::fst::{Fst, Label, StateId};
 use crate::semiring::Semiring;
 use std::collections::{HashMap, HashSet};
 
-/// FST with failure transitions
+/// FST wrapper with Aho-Corasick style failure transitions.
 ///
-/// This wrapper adds failure transition support to an existing FST,
-/// allowing more compact representation of large automata.
+/// This wrapper adds failure transition support to an existing FST, enabling
+/// compact representation of large automata through state sharing. Failure
+/// transitions are followed only when no matching arc exists at the current
+/// state, preserving the language of the underlying FST.
+///
+/// # Type Parameters
+///
+/// - `F`: The underlying FST type
+/// - `W`: The semiring weight type
+///
+/// # References
+///
+/// - Aho, A. V., & Corasick, M. J. (1975). Efficient String Matching: An Aid to
+///   Bibliographic Search. *Communications of the ACM*, 18(6), 333-340.
 #[derive(Debug)]
 pub struct FailureFst<F: Fst<W>, W: Semiring> {
     inner: F,

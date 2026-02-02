@@ -1,29 +1,43 @@
-//! Conversion functions between FST types
+//! Conversion functions between FST types.
 //!
 //! This module provides efficient conversion functions between different FST
-//! implementations, allowing users to transform FSTs based on
-//! their performance and memory requirements.
+//! implementations, enabling users to transform FSTs based on performance,
+//! memory, and access pattern requirements. The conversions follow a uniform
+//! interface pattern for consistent usage.
 //!
 //! # Conversion Matrix
 //!
-//! | From / To | VectorFst | ConstFst | CompactFst | CacheFst | LazyFstImpl | EvictingCacheFst |
-//! |-----------|-----------|----------|------------|----------|-------------|------------------|
-//! | VectorFst | Identity  | ✓        | ✓          | ✓        | ✓           | ✓                |
-//! | ConstFst  | ✓         | Identity | ✓          | ✓        | ✓           | ✓                |
-//! | CompactFst| ✓         | ✓        | Identity   | ✓        | ✓           | ✓                |
-//! | CacheFst  | ✓         | ✓        | ✓          | Identity | ✓           | ✓                |
-//! | LazyFstImpl | ✓       | ✓        | ✓          | ✓        | Identity    | ✓                |
-//! | EvictingCacheFst | ✓  | ✓        | ✓          | ✓        | ✓           | Identity         |
+//! | From / To | VectorFst | ConstFst | CompactFst | CacheFst | LazyFstImpl |
+//! |-----------|-----------|----------|------------|----------|-------------|
+//! | VectorFst | Identity  | $`O(V+E)`$ | $`O(V+E)`$ | $`O(1)`$ | $`O(V+E)`$ |
+//! | ConstFst  | $`O(V+E)`$ | Identity | $`O(V+E)`$ | $`O(1)`$ | $`O(V+E)`$ |
+//! | CompactFst| $`O(V+E)`$ | $`O(V+E)`$ | Identity | $`O(1)`$ | $`O(V+E)`$ |
+//! | CacheFst  | $`O(V+E)`$ | $`O(V+E)`$ | $`O(V+E)`$ | Identity | $`O(V+E)`$ |
+//! | LazyFstImpl | $`O(V+E)`$ | $`O(V+E)`$ | $`O(V+E)`$ | $`O(1)`$ | Identity |
 //!
-//! # Performance Characteristics
+//! # Conversion Strategies
 //!
-//! Different conversions have different performance characteristics:
+//! The [`ConversionStrategy`] enum provides high-level guidance for automatic
+//! format selection based on use case:
 //!
-//! - **Memory-to-Memory:** Direct copying (VectorFst → ConstFst)
-//! - **Compression:** Space reduction with time cost (VectorFst → CompactFst)
-//! - **Decompression:** Time cost for space restoration (CompactFst → VectorFst)
-//! - **Wrapping:** Minimal overhead for behavior change (Any → CacheFst)
-//! - **Materialization:** Full computation of lazy structures (LazyFstImpl → VectorFst)
+//! - **ForConstruction**: Mutable format for building FSTs
+//! - **ForProduction**: Optimized read-only format for deployment
+//! - **ForMemoryConstraints**: Compressed format for limited memory
+//! - **ForRepeatedAccess**: Cached format for access locality
+//! - **ForSparseAccess**: Lazy format for partial exploration
+//!
+//! # Complexity Analysis
+//!
+//! - **Materialization** (LazyFst → VectorFst): $`O(V + E)`$ time and space
+//! - **Optimization** (VectorFst → ConstFst): $`O(V + E)`$ with memory spike
+//! - **Compression** (Any → CompactFst): $`O(V + E)`$ with compression overhead
+//! - **Wrapping** (Any → CacheFst): $`O(1)`$ wrapper creation
+//!
+//! # References
+//!
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+//!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+//!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 //!
 //! # Examples
 //!

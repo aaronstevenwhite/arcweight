@@ -1,4 +1,54 @@
-//! Lazy FST implementation for on-demand computation of large automata
+//! Lazy FST implementation for on-demand computation of large automata.
+//!
+//! This module provides [`LazyFstImpl`], an FST implementation where states and arcs
+//! are computed dynamically through a user-provided function rather than being stored
+//! explicitly. This enables working with very large or even infinite state spaces that
+//! cannot be materialized in memory.
+//!
+//! # Lazy Evaluation Model
+//!
+//! The lazy FST follows a demand-driven computation model where states are computed
+//! only when first accessed. This approach is fundamental to efficient FST composition
+//! and other operations on large automata, as described in the OpenFst design principles.
+//!
+//! ```text
+//! LazyFstImpl<W, F>
+//! +---------------------+
+//! | compute_fn: F       |---> Fn(StateId) -> Option<LazyState<W>>
+//! +---------------------+
+//! | state_cache         |     HashMap<StateId, LazyState<W>>
+//! | (RwLock)            |---> Computed states (grows on demand)
+//! +---------------------+
+//! | final_weight_cache  |     HashMap<StateId, W>
+//! | (RwLock)            |---> For reference returns
+//! +---------------------+
+//! | cache_config        |---> Eviction policies, memory limits
+//! +---------------------+
+//! ```
+//!
+//! # Use Cases
+//!
+//! - **On-the-fly composition**: State pairs computed during traversal
+//! - **Grammar intersection**: Parse forest exploration
+//! - **Search algorithms**: A*/beam search over large state spaces
+//! - **External data**: States backed by databases or network services
+//!
+//! # Cache Management
+//!
+//! The [`CacheConfig`] structure controls caching behavior:
+//! - `max_cached_states`: Maximum states to retain
+//! - `memory_limit`: Byte-based memory threshold
+//! - `eviction_policy`: LRU, LFU, or Random eviction
+//!
+//! # References
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2000). The Design Principles of a
+//!   Weighted Finite-State Transducer Library. *Theoretical Computer Science*,
+//!   231(1), 17-32.
+//!
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+//!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+//!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};

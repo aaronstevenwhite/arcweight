@@ -1,26 +1,88 @@
-//! Convenience macros for FST construction
+//! # Macros
 //!
-//! This module provides macros that make it easier to construct FSTs
-//! programmatically, similar to rustfst's macros.
+//! Convenience macros for FST construction.
+//!
+//! ## Overview
+//!
+//! This module provides declarative macros that simplify the construction of
+//! FSTs by allowing inline specification of states, arcs, and properties.
+//! These macros reduce boilerplate compared to imperative construction while
+//! maintaining type safety.
+//!
+//! ## Available Macros
+//!
+//! | Macro | Purpose |
+//! |-------|---------|
+//! | `fst!` | Create a complete [`VectorFst`] with states and arcs |
+//! | `symt!` | Create a [`SymbolTable`] from symbol strings |
+//! | `fst_path!` | Create an [`FstPath`] for path representation |
+//!
+//! ## Examples
+//!
+//! ### Building an FST
+//!
+//! ```
+//! use arcweight::fst;
+//! use arcweight::prelude::*;
+//!
+//! // Create a simple two-state acceptor
+//! let acceptor = fst!(
+//!     start: 0,
+//!     finals: [1],
+//!     arcs: [
+//!         (0, 1, 1, 1, 0.5),
+//!     ]
+//! );
+//!
+//! assert_eq!(acceptor.num_states(), 2);
+//! ```
+//!
+//! ### Creating Symbol Tables
+//!
+//! ```
+//! use arcweight::symt;
+//!
+//! let symbols = symt!["a", "b", "c"];
+//! assert_eq!(symbols.find_id("a"), Some(1));
+//! ```
+//!
+//! [`VectorFst`]: crate::fst::VectorFst
+//! [`SymbolTable`]: crate::utils::SymbolTable
+//! [`FstPath`]: crate::utils::FstPath
 
-/// Create a VectorFst from a series of arc definitions
+/// Creates a [`VectorFst<TropicalWeight>`] from a declarative specification.
+///
+/// This macro provides a concise syntax for constructing FSTs by specifying
+/// the start state, final states, and arcs in a structured format.
 ///
 /// # Syntax
 ///
-/// ```rust,ignore
+/// ```text
 /// fst!(
-///     start: 0,
-///     finals: [1, 2],
+///     start: <state_id>,
+///     finals: [<state_id>, ...],
 ///     arcs: [
-///         (0, 1, 1, 1, 0.5),  // (from, to, ilabel, olabel, weight)
-///         (0, 2, 2, 2, 0.3),
+///         (<from>, <to>, <ilabel>, <olabel>, <weight>),
+///         ...
 ///     ]
 /// )
 /// ```
 ///
+/// # Arguments
+///
+/// * `start` - The initial state ID (states are created automatically)
+/// * `finals` - A list of final state IDs (all receive weight `TropicalWeight::one()`)
+/// * `arcs` - A list of arc tuples: `(from_state, to_state, input_label, output_label, weight)`
+///
+/// # Returns
+///
+/// A [`VectorFst<TropicalWeight>`] containing all specified states and arcs.
+///
 /// # Examples
 ///
-/// ```rust
+/// Basic acceptor:
+///
+/// ```
 /// use arcweight::fst;
 /// use arcweight::prelude::*;
 ///
@@ -31,9 +93,32 @@
 ///         (0, 1, 1, 1, 1.0),
 ///     ]
 /// );
+///
 /// assert_eq!(fst.num_states(), 2);
 /// assert_eq!(fst.start(), Some(0));
+/// assert!(fst.is_final(1));
 /// ```
+///
+/// Multi-path transducer:
+///
+/// ```
+/// use arcweight::fst;
+/// use arcweight::prelude::*;
+///
+/// let fst = fst!(
+///     start: 0,
+///     finals: [2, 3],
+///     arcs: [
+///         (0, 1, 1, 10, 0.5),  // Transform 1 -> 10
+///         (1, 2, 2, 20, 0.3),  // Transform 2 -> 20
+///         (1, 3, 3, 30, 0.7),  // Transform 3 -> 30
+///     ]
+/// );
+///
+/// assert_eq!(fst.num_states(), 4);
+/// ```
+///
+/// [`VectorFst<TropicalWeight>`]: crate::fst::VectorFst
 #[macro_export]
 macro_rules! fst {
     (
@@ -88,16 +173,50 @@ macro_rules! fst {
     }};
 }
 
-/// Create a SymbolTable from a list of symbols
+/// Creates a [`SymbolTable`] from a list of symbol strings.
+///
+/// Symbol IDs are assigned sequentially starting from 1, with ID 0 reserved
+/// for epsilon (the empty symbol). This is consistent with OpenFST conventions.
+///
+/// # Arguments
+///
+/// * `symbols` - A comma-separated list of string literals or expressions
+///
+/// # Returns
+///
+/// A [`SymbolTable`] with symbols assigned sequential IDs starting from 1.
 ///
 /// # Examples
 ///
-/// ```rust
+/// Basic usage:
+///
+/// ```
 /// use arcweight::symt;
 ///
 /// let symbols = symt!["hello", "world", "test"];
+///
 /// assert_eq!(symbols.find_id("hello"), Some(1));
+/// assert_eq!(symbols.find_id("world"), Some(2));
+/// assert_eq!(symbols.find_id("test"), Some(3));
+/// assert_eq!(symbols.find_key(1), Some("hello"));
 /// ```
+///
+/// With trailing comma:
+///
+/// ```
+/// use arcweight::symt;
+///
+/// let symbols = symt![
+///     "cat",
+///     "dog",
+///     "bird",
+/// ];
+///
+/// // Note: len() includes the epsilon symbol at index 0
+/// assert_eq!(symbols.len(), 4);
+/// ```
+///
+/// [`SymbolTable`]: crate::utils::SymbolTable
 #[macro_export]
 macro_rules! symt {
     [$($symbol:expr),* $(,)?] => {{
@@ -109,12 +228,42 @@ macro_rules! symt {
     }};
 }
 
-/// Create an FstPath from arc definitions
+/// Creates an [`FstPath`] representing a path through an FST.
+///
+/// This macro constructs a path object containing the sequence of states,
+/// arcs traversed, and total path weight. Useful for testing and representing
+/// specific paths through an FST.
+///
+/// # Syntax
+///
+/// ```text
+/// fst_path!(
+///     states: [<state_id>, ...],
+///     arcs: [
+///         (<ilabel>, <olabel>, <weight>),
+///         ...
+///     ],
+///     weight: <total_weight>
+/// )
+/// ```
+///
+/// # Arguments
+///
+/// * `states` - Ordered list of state IDs in the path
+/// * `arcs` - Arc labels and weights for each transition (one fewer than states)
+/// * `weight` - Total accumulated weight of the path
+///
+/// # Returns
+///
+/// An [`FstPath<TropicalWeight>`] containing the specified path information.
 ///
 /// # Examples
 ///
-/// ```rust
+/// Simple path:
+///
+/// ```
 /// use arcweight::fst_path;
+/// use arcweight::prelude::*;
 ///
 /// let path = fst_path!(
 ///     states: [0, 1, 2],
@@ -124,7 +273,32 @@ macro_rules! symt {
 ///     ],
 ///     weight: 1.5
 /// );
+///
+/// assert_eq!(path.states.len(), 3);
+/// assert_eq!(path.arcs.len(), 2);
+/// assert_eq!(path.final_state, 2);
 /// ```
+///
+/// Single-arc path:
+///
+/// ```
+/// use arcweight::fst_path;
+/// use arcweight::prelude::*;
+///
+/// let path = fst_path!(
+///     states: [0, 1],
+///     arcs: [
+///         (10, 20, 0.25),
+///     ],
+///     weight: 0.25
+/// );
+///
+/// assert_eq!(path.arcs[0].ilabel, 10);
+/// assert_eq!(path.arcs[0].olabel, 20);
+/// ```
+///
+/// [`FstPath`]: crate::utils::FstPath
+/// [`FstPath<TropicalWeight>`]: crate::utils::FstPath
 #[macro_export]
 macro_rules! fst_path {
     (

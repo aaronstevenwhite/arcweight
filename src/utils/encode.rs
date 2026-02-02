@@ -1,21 +1,26 @@
-//! Arc encoding utilities for memory-efficient FST representation
+//! Arc encoding utilities for memory-efficient FST representation.
 //!
 //! This module provides arc encoding functionality to reduce memory footprint
 //! of FSTs by mapping frequent label pairs and weights to compact integer IDs.
 //! This is particularly useful for large FSTs with many repeated patterns.
 //!
-//! ## Overview
+//! # Overview
 //!
 //! Arc encoding transforms FST arcs by replacing their components with compact
 //! integer representations:
-//! - **Label encoding:** Maps (input, output) label pairs to single integers
-//! - **Weight encoding:** Maps unique weights to integer IDs
-//! - **Combined encoding:** Encodes both labels and weights
 //!
-//! ## Encoding Strategies
+//! | Encoding Mode | What's Encoded | Compression Benefit |
+//! |---------------|----------------|---------------------|
+//! | Labels only | (ilabel, olabel) pairs | Repeated label pairs |
+//! | Weights only | Unique weight values | Limited weight vocabulary |
+//! | Labels + Weights | Both components | Maximum compression |
 //!
-//! ### Label Encoding
+//! # Encoding Strategies
+//!
+//! ## Label Encoding
+//!
 //! Useful when FSTs have many repeated label pairs:
+//!
 //! ```
 //! use arcweight::utils::{EncodeMapper, EncodeType};
 //! use arcweight::prelude::*;
@@ -32,8 +37,10 @@
 //! assert_eq!(encoded.weight, TropicalWeight::new(0.5)); // Weight unchanged
 //! ```
 //!
-//! ### Weight Encoding
+//! ## Weight Encoding
+//!
 //! Useful for FSTs with limited weight vocabulary:
+//!
 //! ```
 //! use arcweight::utils::{EncodeMapper, EncodeType};
 //! use arcweight::prelude::*;
@@ -47,32 +54,60 @@
 //! let enc1 = encoder.encode(&arc1);
 //! let enc2 = encoder.encode(&arc2);
 //!
-//! // Same weight gets same ID
+//! // Same weight maps to same ID
 //! assert_eq!(enc1.olabel, enc2.olabel);
 //! assert_eq!(enc1.weight, TropicalWeight::one()); // Weight replaced by one
 //! ```
 //!
-//! ## Use Cases
+//! # Use Cases
 //!
-//! 1. **Compact FST Storage:** Reduce memory usage for large FSTs
-//! 2. **FST Compression:** Prepare FSTs for efficient serialization
-//! 3. **Cache Optimization:** Improve cache locality with smaller arcs
-//! 4. **Network Transfer:** Reduce bandwidth for distributed FST processing
+//! - **Compact FST Storage**: Reduce memory usage for large FSTs
+//! - **FST Compression**: Prepare FSTs for efficient serialization
+//! - **Cache Optimization**: Improve cache locality with smaller arcs
+//! - **Network Transfer**: Reduce bandwidth for distributed FST processing
+//!
+//! # Complexity
+//!
+//! | Operation | Time | Space |
+//! |-----------|------|-------|
+//! | `encode` | O(1) average | O(unique pairs) total |
+//! | `decode` | O(1) | - |
+//! | Total mapper | - | O(unique labels + unique weights) |
+//!
+//! # References
+//!
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2008. Speech
+//!   recognition with weighted finite-state transducers. In *Springer
+//!   Handbook of Speech Processing*, 559-584.
 
 use crate::arc::Arc;
 use crate::fst::Label;
 use crate::semiring::Semiring;
 use std::collections::HashMap;
 
-/// Arc encoding strategies
+/// Arc encoding strategies.
 ///
-/// Determines which components of arcs are encoded for compression.
+/// Determines which components of arcs are encoded for compression. The choice
+/// of encoding strategy depends on the characteristics of your FST.
 ///
-/// ## Variants
+/// # Variants
 ///
-/// - `EncodeLabelsAndWeights`: Encode both label pairs and weights (maximum compression)
-/// - `EncodeWeightsOnly`: Encode only weights, preserve original labels
-/// - `EncodeLabelsOnly`: Encode only label pairs, preserve original weights
+/// | Variant | Labels Encoded | Weights Encoded | Best For |
+/// |---------|----------------|-----------------|----------|
+/// | `EncodeLabelsAndWeights` | Yes | Yes | Maximum compression |
+/// | `EncodeLabelsOnly` | Yes | No | Repeated label pairs |
+/// | `EncodeWeightsOnly` | No | Yes | Limited weight vocabulary |
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::utils::EncodeType;
+///
+/// // Choose strategy based on FST characteristics
+/// let strategy = EncodeType::EncodeLabelsOnly;  // For lexicon FSTs
+/// let strategy = EncodeType::EncodeWeightsOnly; // For quantized weights
+/// let strategy = EncodeType::EncodeLabelsAndWeights; // Maximum compression
+/// ```
 ///
 /// The aliased variants (`LabelsAndWeights`, `Weights`, `Labels`) are provided
 /// for convenience and backward compatibility.
@@ -92,15 +127,32 @@ pub enum EncodeType {
     Labels,
 }
 
-/// Arc encoder for FST compression
+/// Arc encoder for FST compression.
 ///
 /// Maps arc components (labels and/or weights) to compact integer representations
-/// to reduce memory usage. The encoding is deterministic - identical inputs always
+/// to reduce memory usage. The encoding is deterministic: identical inputs always
 /// produce identical outputs.
 ///
-/// ## Type Parameters
+/// # Type Parameters
 ///
-/// - `W`: Semiring type for arc weights (must be hashable for weight encoding)
+/// - `W`: Semiring type for arc weights (must implement [`Eq`] + [`Hash`](std::hash::Hash)
+///   for weight encoding)
+///
+/// # Encoding Process
+///
+/// 1. **First encounter**: New label pair/weight assigned next available ID
+/// 2. **Subsequent encounters**: Same ID returned from lookup table
+/// 3. **Decoding**: Reverse mapping recovers original values
+///
+/// # Memory Layout
+///
+/// ```text
+/// EncodeMapper
+/// +-- label_map: HashMap<(Label, Label), Label>    // Forward label mapping
+/// +-- weight_map: HashMap<W, u32>                  // Forward weight mapping
+/// +-- reverse_label_map: HashMap<Label, (Label, Label)>  // For decoding
+/// +-- reverse_weight_map: HashMap<u32, W>         // For decoding
+/// ```
 ///
 /// ## Examples
 ///
@@ -178,7 +230,21 @@ pub struct EncodeMapper<W: Semiring + Eq + std::hash::Hash> {
 }
 
 impl<W: Semiring + Eq + std::hash::Hash> EncodeMapper<W> {
-    /// Create a new encoder
+    /// Creates a new encoder with the specified encoding strategy.
+    ///
+    /// # Arguments
+    ///
+    /// * `encode_type` - The encoding strategy to use
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::utils::{EncodeMapper, EncodeType};
+    /// use arcweight::prelude::*;
+    ///
+    /// let encoder = EncodeMapper::<TropicalWeight>::new(EncodeType::EncodeLabelsOnly);
+    /// assert_eq!(encoder.size(), 0);
+    /// ```
     pub fn new(encode_type: EncodeType) -> Self {
         Self {
             encode_type,
@@ -194,17 +260,43 @@ impl<W: Semiring + Eq + std::hash::Hash> EncodeMapper<W> {
         }
     }
 
-    /// Get encoding type
+    /// Returns the encoding type used by this encoder.
     pub fn encode_type(&self) -> EncodeType {
         self.encode_type
     }
 
-    /// Get number of encoded elements
+    /// Returns the number of unique encoded elements (labels + weights).
     pub fn size(&self) -> usize {
         self.label_map.len() + self.weight_map.len()
     }
 
-    /// Encode an arc
+    /// Encodes an arc by replacing its components with compact integer IDs.
+    ///
+    /// # Arguments
+    ///
+    /// * `arc` - The arc to encode
+    ///
+    /// # Returns
+    ///
+    /// A new arc with encoded labels and/or weights depending on the encoding type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::utils::{EncodeMapper, EncodeType};
+    /// use arcweight::prelude::*;
+    ///
+    /// let mut encoder = EncodeMapper::<TropicalWeight>::new(EncodeType::EncodeLabelsOnly);
+    ///
+    /// let arc1 = Arc::new(97, 98, TropicalWeight::new(0.5), 1);
+    /// let arc2 = Arc::new(97, 98, TropicalWeight::new(1.0), 2);
+    ///
+    /// let enc1 = encoder.encode(&arc1);
+    /// let enc2 = encoder.encode(&arc2);
+    ///
+    /// // Same label pair maps to same encoded label
+    /// assert_eq!(enc1.ilabel, enc2.ilabel);
+    /// ```
     pub fn encode(&mut self, arc: &Arc<W>) -> Arc<W> {
         match self.encode_type {
             EncodeType::EncodeLabelsAndWeights | EncodeType::LabelsAndWeights => {

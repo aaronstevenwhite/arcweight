@@ -1,30 +1,35 @@
-//! Queue implementations for FST state exploration algorithms
+//! Queue implementations for FST state exploration algorithms.
 //!
 //! This module provides various queue types used in FST algorithms for managing
 //! the order of state exploration. Different queue types implement different
 //! traversal strategies, affecting algorithm behavior and performance.
 //!
-//! ## Queue Types
+//! # Overview
 //!
-//! ### [`FifoQueue`] - First-In-First-Out (Breadth-First)
-//! - **Traversal:** Level-by-level exploration
-//! - **Properties:** Finds shortest paths, explores nearby states first
-//! - **Use cases:** Shortest path algorithms, reachability analysis
+//! The choice of queue determines the exploration order in FST algorithms:
 //!
-//! ### [`LifoQueue`] - Last-In-First-Out (Depth-First)
-//! - **Traversal:** Deep exploration before backtracking
-//! - **Properties:** Memory efficient, explores one path completely
-//! - **Use cases:** Cycle detection, path enumeration
+//! | Queue | Order | Best For | Complexity |
+//! |-------|-------|----------|------------|
+//! | [`FifoQueue`] | FIFO | BFS, shortest unweighted paths | O(1) |
+//! | [`LifoQueue`] | LIFO | DFS, cycle detection | O(1) |
+//! | [`StateQueue`] | Priority | Dijkstra, A* search | O(log n) |
+//! | [`TopOrderQueue`] | Topological | DP on acyclic FSTs | O(1) |
 //!
-//! ### [`StateQueue`] - Priority-Based
-//! - **Traversal:** States processed by priority/cost
-//! - **Properties:** Optimal for weighted problems
-//! - **Use cases:** Dijkstra's algorithm, A* search
+//! # Queue Selection Guidelines
 //!
-//! ### [`TopOrderQueue`] - Topological Order
-//! - **Traversal:** Respects state dependencies
-//! - **Properties:** Efficient for acyclic FSTs
-//! - **Use cases:** Dynamic programming, weight pushing
+//! - **Unweighted shortest path**: Use [`FifoQueue`] for $`O(V + E)`$ BFS
+//! - **Weighted shortest path**: Use [`StateQueue`] for Dijkstra's algorithm
+//! - **Cycle detection**: Use [`LifoQueue`] for DFS-based detection
+//! - **Acyclic FST optimization**: Use [`TopOrderQueue`] for single-pass DP
+//!
+//! # References
+//!
+//! - Thomas H. Cormen, Charles E. Leiserson, Ronald L. Rivest, and Clifford
+//!   Stein. 2009. *Introduction to Algorithms* (3rd ed.). MIT Press,
+//!   Cambridge, MA. Chapter 22 (Elementary Graph Algorithms).
+//!
+//! - Mehryar Mohri. 2002. Semiring frameworks and algorithms for
+//!   shortest-distance problems. *J. Autom. Lang. Comb.* 7, 3 (2002), 321-350.
 //!
 //! ## Examples
 //!
@@ -135,22 +140,37 @@ use crate::fst::StateId;
 use core::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};
 
-/// Common interface for state exploration queues
+/// Common interface for state exploration queues.
 ///
 /// This trait provides a uniform interface for different queue implementations,
-/// allowing algorithms to be generic over the traversal strategy.
+/// allowing FST algorithms to be generic over the traversal strategy.
 ///
-/// ## Implementation Requirements
+/// # Required Methods
 ///
-/// - `enqueue`: Add state to queue (order depends on implementation)
-/// - `dequeue`: Remove and return next state (order depends on implementation)
-/// - `is_empty`: Check if queue has no states
-/// - `clear`: Remove all states from queue
+/// - [`enqueue`](Queue::enqueue): Add state to queue (order depends on implementation)
+/// - [`dequeue`](Queue::dequeue): Remove and return next state (order depends on implementation)
+/// - [`is_empty`](Queue::is_empty): Check if queue has no states
+/// - [`clear`](Queue::clear): Remove all states from queue
 ///
-/// ## Design Notes
+/// # Examples
 ///
-/// The trait uses `StateId` (u32) for efficiency. For priority queues that need
-/// additional data, use the specific type's methods like `enqueue_with_priority`.
+/// ```
+/// use arcweight::utils::{Queue, FifoQueue};
+///
+/// let mut queue = FifoQueue::new();
+/// queue.enqueue(0);
+/// queue.enqueue(1);
+/// assert_eq!(queue.dequeue(), Some(0));
+/// assert!(!queue.is_empty());
+/// queue.clear();
+/// assert!(queue.is_empty());
+/// ```
+///
+/// # Design Notes
+///
+/// The trait uses [`StateId`] (u32) for efficiency. For priority
+/// queues that need additional data, use the specific type's methods like
+/// [`StateQueue::enqueue_with_priority`].
 pub trait Queue {
     /// Add a state to the queue
     ///
@@ -170,19 +190,28 @@ pub trait Queue {
     fn clear(&mut self);
 }
 
-/// First-In-First-Out queue for breadth-first traversal
+/// First-In-First-Out queue for breadth-first traversal.
 ///
-/// States are processed in the order they were discovered, exploring
-/// the FST level by level. This is optimal for finding shortest paths
-/// in unweighted FSTs.
+/// States are processed in the order they were discovered, exploring the FST
+/// level by level. This is optimal for finding shortest paths in unweighted
+/// FSTs and for algorithms requiring level-order traversal.
 ///
-/// ## Performance
+/// # Complexity
 ///
-/// - `enqueue`: O(1) amortized
-/// - `dequeue`: O(1) amortized
-/// - Space: O(n) where n is the number of enqueued states
+/// | Operation | Time | Space |
+/// |-----------|------|-------|
+/// | `enqueue` | O(1) amortized | - |
+/// | `dequeue` | O(1) amortized | - |
+/// | Total | - | O(n) where n = enqueued states |
 ///
-/// ## Example
+/// # Algorithm Applications
+///
+/// - **BFS traversal**: Explores all states at distance k before distance k+1
+/// - **Unweighted shortest path**: Finds minimum-hop paths
+/// - **Reachability analysis**: Tests accessibility of states
+/// - **Level-order processing**: Processes states by distance from start
+///
+/// # Examples
 ///
 /// ```
 /// use arcweight::utils::{Queue, FifoQueue};
@@ -192,6 +221,7 @@ pub trait Queue {
 /// queue.enqueue(1);
 /// queue.enqueue(2);
 ///
+/// // FIFO order: first in, first out
 /// assert_eq!(queue.dequeue(), Some(0));
 /// assert_eq!(queue.dequeue(), Some(1));
 /// assert_eq!(queue.size(), 1);
@@ -241,19 +271,28 @@ impl Queue for FifoQueue {
     }
 }
 
-/// Last-In-First-Out queue (stack) for depth-first traversal
+/// Last-In-First-Out queue (stack) for depth-first traversal.
 ///
-/// States are processed in reverse order of discovery, exploring
-/// one path completely before backtracking. This is memory efficient
-/// and useful for finding any path or detecting cycles.
+/// States are processed in reverse order of discovery, exploring one path
+/// completely before backtracking. This is memory efficient for deep FSTs
+/// and enables cycle detection during traversal.
 ///
-/// ## Performance
+/// # Complexity
 ///
-/// - `enqueue`: O(1) amortized
-/// - `dequeue`: O(1)
-/// - Space: O(n) where n is the maximum depth
+/// | Operation | Time | Space |
+/// |-----------|------|-------|
+/// | `enqueue` | O(1) amortized | - |
+/// | `dequeue` | O(1) | - |
+/// | Total | - | O(d) where d = maximum depth |
 ///
-/// ## Example
+/// # Algorithm Applications
+///
+/// - **DFS traversal**: Explores paths to completion before backtracking
+/// - **Cycle detection**: Maintains recursion stack for back-edge detection
+/// - **Topological sorting**: Enables post-order state numbering
+/// - **Path enumeration**: Efficiently generates all paths to final states
+///
+/// # Examples
 ///
 /// ```
 /// use arcweight::utils::{Queue, LifoQueue};
@@ -263,7 +302,7 @@ impl Queue for FifoQueue {
 /// stack.enqueue(1);
 /// stack.enqueue(2);
 ///
-/// // States come out in reverse order
+/// // LIFO order: last in, first out
 /// assert_eq!(stack.dequeue(), Some(2));
 /// assert_eq!(stack.dequeue(), Some(1));
 /// assert_eq!(stack.size(), 1);
@@ -303,21 +342,31 @@ impl Queue for LifoQueue {
     }
 }
 
-/// Priority queue for best-first state exploration
+/// Priority queue for best-first state exploration.
 ///
-/// States are processed in order of their priority values, making this
-/// ideal for algorithms like Dijkstra's shortest path or A* search.
-/// Lower priority values are processed first (using `std::cmp::Reverse`).
+/// States are processed in order of their priority values, making this ideal
+/// for algorithms like Dijkstra's shortest path or A* search. Uses a binary
+/// heap internally with highest-priority-first ordering.
 ///
-/// ## Type Parameters
+/// # Type Parameters
 ///
-/// - `P`: Priority type (must implement `Ord`)
+/// - `P`: Priority type (must implement [`Ord`])
 ///
-/// ## Performance
+/// # Complexity
 ///
-/// - `enqueue_with_priority`: O(log n)
-/// - `dequeue`: O(log n)
-/// - Space: O(n) where n is the number of enqueued states
+/// | Operation | Time | Space |
+/// |-----------|------|-------|
+/// | `enqueue_with_priority` | O(log n) | - |
+/// | `dequeue` | O(log n) | - |
+/// | `size` | O(1) | - |
+/// | Total | - | O(n) where n = enqueued states |
+///
+/// # Algorithm Applications
+///
+/// - **Dijkstra's algorithm**: Process states by shortest known distance
+/// - **A* search**: Process states by f-score = g-score + heuristic
+/// - **Best-first search**: Explore most promising states first
+/// - **Pruning algorithms**: Process states by potential for improvement
 ///
 /// ## Example
 ///
@@ -463,21 +512,31 @@ impl<P: Ord> Queue for StateQueue<P> {
     }
 }
 
-/// Queue that processes states in topological order
+/// Queue that processes states in topological order.
 ///
 /// For acyclic FSTs, this queue visits states in an order that respects
-/// dependencies - a state is only visited after all its predecessors.
-/// This enables efficient dynamic programming algorithms.
+/// dependencies: a state is only visited after all its predecessors. This
+/// enables efficient single-pass dynamic programming algorithms.
 ///
-/// ## Requirements
+/// # Requirements
 ///
-/// The FST must be acyclic and topologically sorted. Use the
-/// [`topsort()`](crate::algorithms::topsort) algorithm first if needed.
+/// The FST must be acyclic. Use the [`topsort()`](crate::algorithms::topsort)
+/// algorithm to compute the topological ordering before creating this queue.
 ///
-/// ## Performance
+/// # Complexity
 ///
-/// - `dequeue`: O(1)
-/// - Space: O(n) where n is the number of states
+/// | Operation | Time | Space |
+/// |-----------|------|-------|
+/// | `from_order` | O(1) | O(n) |
+/// | `dequeue` | O(1) | - |
+/// | Total | - | O(n) where n = number of states |
+///
+/// # Algorithm Applications
+///
+/// - **Shortest distance on DAGs**: Single-pass $`O(V + E)`$ algorithm
+/// - **Weight pushing**: Process states in dependency order
+/// - **Dynamic programming**: Compute values with no redundant work
+/// - **Forward-backward algorithms**: Process states in correct order
 ///
 /// ## Example
 ///

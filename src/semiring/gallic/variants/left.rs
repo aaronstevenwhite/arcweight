@@ -1,10 +1,18 @@
-//! Left Gallic semiring variant
+//! Left Gallic semiring variant.
+//!
+//! This module provides the Left Gallic variant which uses longest common prefix
+//! (LCP) semantics for the addition operation: $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$.
+//!
+//! # References
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
 use crate::fst::Label;
 use crate::semiring::gallic::variant::{longest_common_prefix, GallicVariant};
 use crate::semiring::{Semiring, SemiringProperties};
 
-/// Left Gallic semiring variant
+/// Left Gallic semiring variant.
 ///
 /// The Left Gallic variant uses left-to-right label accumulation with longest
 /// common prefix (LCP) semantics for the addition operation. This is the standard
@@ -12,29 +20,24 @@ use crate::semiring::{Semiring, SemiringProperties};
 ///
 /// # Mathematical Definition
 ///
-/// For label sequences s₁, s₂ and weights w₁, w₂:
+/// For label sequences $`s_1, s_2`$ and weights $`w_1, w_2`$:
 ///
-/// **Addition (⊕):**
-/// ```text
-/// (s₁, w₁) ⊕ (s₂, w₂) = (lcp(s₁, s₂), w₁ ⊕ w₂)
-/// ```
-///
-/// **Multiplication (⊗):**
-/// ```text
-/// (s₁, w₁) ⊗ (s₂, w₂) = (s₁ · s₂, w₁ ⊗ w₂)
-/// ```
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`(s_1, w_1) \oplus (s_2, w_2)`$ | $`(\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$ |
+/// | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
 ///
 /// Where:
-/// - `lcp(s₁, s₂)` is the longest common prefix of the label sequences
-/// - `·` denotes label sequence concatenation
+/// - $`\mathrm{lcp}(s_1, s_2)`$ is the longest common prefix of the label sequences
+/// - $`\cdot`$ denotes label sequence concatenation
 /// - Weight operations use the underlying semiring
 ///
-/// # Properties
+/// # Algebraic Properties
 ///
-/// - **Not commutative**: Label order matters
-/// - **Idempotent addition**: If underlying semiring is idempotent and labels match
-/// - **Associative**: Both operations are associative
-/// - **Has identity elements**: ([], 0̄) and ([], 1̄)
+/// - **Not Commutative:** Label order matters for concatenation
+/// - **Idempotent Addition:** If underlying semiring is idempotent and labels match
+/// - **Associative:** Both operations are associative
+/// - **Identity Elements:** $`(\varepsilon, \bar{0})`$ and $`(\varepsilon, \bar{1})`$
 ///
 /// # Use Cases
 ///

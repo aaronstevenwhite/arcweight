@@ -1,10 +1,18 @@
-//! Min Gallic semiring variant
+//! Min Gallic semiring variant.
+//!
+//! This module provides the Min Gallic variant which selects the label sequence
+//! associated with the minimum weight: $`(s_1, w_1) \oplus (s_2, w_2) = (s_i, w_i)`$ where $`w_i = \min(w_1, w_2)`$.
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
 
 use crate::fst::Label;
 use crate::semiring::gallic::variant::GallicVariant;
 use crate::semiring::{Semiring, SemiringProperties};
 
-/// Min Gallic semiring variant
+/// Min Gallic semiring variant.
 ///
 /// The Min Gallic variant implements optimization-based selection: the addition
 /// operation selects the label sequence associated with the minimum weight. This
@@ -12,33 +20,24 @@ use crate::semiring::{Semiring, SemiringProperties};
 ///
 /// # Mathematical Definition
 ///
-/// For label sequences s₁, s₂ and weights w₁, w₂:
+/// For label sequences $`s_1, s_2`$ and weights $`w_1, w_2`$:
 ///
-/// **Addition (⊕):**
-/// ```text
-/// (s₁, w₁) ⊕ (s₂, w₂) = {
-///     if w₁ < w₂  { (s₁, w₁) }
-///     else if w₂ < w₁ { (s₂, w₂) }
-///     else { (s₁, w₁) }  // Tie-breaking: choose first
-/// }
-/// ```
-///
-/// **Multiplication (⊗):**
-/// ```text
-/// (s₁, w₁) ⊗ (s₂, w₂) = (s₁ · s₂, w₁ ⊗ w₂)
-/// ```
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`(s_1, w_1) \oplus (s_2, w_2)`$ | $`\begin{cases} (s_1, w_1) & \text{if } w_1 \leq w_2 \\ (s_2, w_2) & \text{otherwise} \end{cases}`$ |
+/// | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
 ///
 /// Where:
-/// - `·` denotes label sequence concatenation
+/// - $`\cdot`$ denotes label sequence concatenation
 /// - Weight comparison uses the underlying semiring's ordering
 /// - Tie-breaking is deterministic (first operand wins)
 ///
-/// # Properties
+/// # Algebraic Properties
 ///
-/// - **Path semiring**: Selects one of the operands
-/// - **Deterministic**: Consistent tie-breaking
-/// - **Optimization-friendly**: Natural for shortest-path algorithms
-/// - **Commutative** (with consistent tie-breaking)
+/// - **Path Semiring:** Selects one of the operands (path property)
+/// - **Idempotent:** $`a \oplus a = a`$
+/// - **Commutative:** With consistent tie-breaking
+/// - **Optimization-Friendly:** Natural for shortest-path algorithms
 ///
 /// # Use Cases
 ///

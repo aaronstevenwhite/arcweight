@@ -1,4 +1,21 @@
-//! Gallic variant trait defining behavior for different Gallic semiring types
+//! Gallic variant trait defining behavior for different Gallic semiring types.
+//!
+//! This module defines the `GallicVariant` trait that enables type-level selection
+//! of Gallic semiring behavior through zero-cost abstractions.
+//!
+//! # Mathematical Background
+//!
+//! Different Gallic variants implement different semantics for the addition
+//! ($`\oplus`$) operation while sharing the same multiplication ($`\otimes`$) logic
+//! (label concatenation and weight multiplication).
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//!
+//! - Allauzen, C., & Mohri, M. (2003). Efficient algorithms for testing the twins property.
+//!   *Journal of Automata, Languages and Combinatorics*, 8(2), 117-144.
 
 use crate::fst::Label;
 use crate::semiring::{Semiring, SemiringProperties};
@@ -43,7 +60,7 @@ use core::fmt::Debug;
 ///
 /// # Implementing Custom Variants
 ///
-/// ```rust,ignore
+/// ```
 /// use arcweight::semiring::gallic::GallicVariant;
 /// use arcweight::semiring::{Semiring, SemiringProperties};
 /// use arcweight::fst::Label;
@@ -233,14 +250,15 @@ mod tests {
         );
 
         // No overlap
-        assert_eq!(longest_common_prefix(&[1, 2], &[3, 4]), vec![]);
+        assert_eq!(longest_common_prefix(&[1, 2], &[3, 4]), Vec::<u32>::new());
 
         // One empty
-        assert_eq!(longest_common_prefix(&[], &[1, 2]), vec![]);
-        assert_eq!(longest_common_prefix(&[1, 2], &[]), vec![]);
+        assert_eq!(longest_common_prefix(&[], &[1, 2]), Vec::<u32>::new());
+        assert_eq!(longest_common_prefix(&[1, 2], &[]), Vec::<u32>::new());
 
         // Both empty
-        assert_eq!(longest_common_prefix(&[], &[]), vec![]);
+        let empty: &[u32] = &[];
+        assert_eq!(longest_common_prefix(empty, empty), Vec::<u32>::new());
 
         // One is prefix of other
         assert_eq!(longest_common_prefix(&[1, 2], &[1, 2, 3, 4]), vec![1, 2]);
@@ -258,14 +276,15 @@ mod tests {
         );
 
         // No overlap
-        assert_eq!(longest_common_suffix(&[1, 2], &[3, 4]), vec![]);
+        assert_eq!(longest_common_suffix(&[1, 2], &[3, 4]), Vec::<u32>::new());
 
         // One empty
-        assert_eq!(longest_common_suffix(&[], &[1, 2]), vec![]);
-        assert_eq!(longest_common_suffix(&[1, 2], &[]), vec![]);
+        assert_eq!(longest_common_suffix(&[], &[1, 2]), Vec::<u32>::new());
+        assert_eq!(longest_common_suffix(&[1, 2], &[]), Vec::<u32>::new());
 
         // Both empty
-        assert_eq!(longest_common_suffix(&[], &[]), vec![]);
+        let empty: &[u32] = &[];
+        assert_eq!(longest_common_suffix(empty, empty), Vec::<u32>::new());
 
         // One is suffix of other
         assert_eq!(longest_common_suffix(&[3, 4], &[1, 2, 3, 4]), vec![3, 4]);

@@ -1,4 +1,13 @@
-//! Real number semiring implementation with multiplicative inverses
+//! Real number semiring implementation with multiplicative inverses.
+//!
+//! This module provides the real semiring $`(\mathbb{R}, +, \times, 0, 1)`$ for
+//! algebraic computations requiring full field-like structure with multiplicative
+//! inverses.
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS
+//!   Monographs on Theoretical Computer Science, Vol. 5. Springer-Verlag.
 
 use super::traits::*;
 use core::fmt;
@@ -7,22 +16,40 @@ use num_traits::{One, Zero};
 use ordered_float::OrderedFloat;
 use std::str::FromStr;
 
-/// Real number weight for algebraic computations requiring multiplicative inverses
+/// Real number weight for algebraic computations requiring multiplicative inverses.
 ///
 /// The Real semiring provides a mathematical framework for computations over real numbers
 /// where multiplicative inverses are required. Unlike tropical or log semirings that use
-/// specialized operations, this semiring uses standard arithmetic with addition for ⊕
-/// and multiplication for ⊗, making it suitable for linear algebraic computations,
+/// specialized operations, this semiring uses standard arithmetic with addition for $`\oplus`$
+/// and multiplication for $`\otimes`$, making it suitable for linear algebraic computations,
 /// normalization procedures, and algorithms requiring division operations.
+///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`a + b`$ |
+/// | $`a \otimes b`$ | $`a \times b`$ |
+/// | $`\bar{0}`$ | $`0`$ |
+/// | $`\bar{1}`$ | $`1`$ |
+/// | $`a^{-1}`$ | $`1/a`$ for $`a \neq 0`$ |
+///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Not Idempotent:** $`a \oplus a \neq a`$ (except for $`\bar{0}`$)
+/// - **Not Path:** $`a \oplus b \notin \{a, b\}`$ in general
+/// - **Invertible:** Non-zero elements have multiplicative inverses
+/// - **Divisible:** Supports weight pushing algorithms
 ///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Real numbers ℝ
-/// - **Addition (⊕):** `a + b` - standard real number addition
-/// - **Multiplication (⊗):** `a × b` - standard real number multiplication
-/// - **Zero (0̄):** `0.0` - additive identity
-/// - **One (1̄):** `1.0` - multiplicative identity
-/// - **Inverse:** `1/a` for `a ≠ 0` - multiplicative inverse
+/// - **Value Range:** Real numbers $`\mathbb{R}`$
+/// - **Addition ($`\oplus`$):** Standard real number addition $`a + b`$
+/// - **Multiplication ($`\otimes`$):** Standard real number multiplication $`a \times b`$
+/// - **Zero ($`\bar{0}`$):** $`0.0`$ (additive identity)
+/// - **One ($`\bar{1}`$):** $`1.0`$ (multiplicative identity)
+/// - **Inverse:** $`1/a`$ for $`a \neq 0`$ (multiplicative inverse)
 ///
 /// # Key Properties
 ///

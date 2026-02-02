@@ -1,18 +1,31 @@
-//! Gallic semiring: combining labels with weights for advanced FST composition
+//! Gallic semiring: combining labels with weights for advanced FST composition.
 //!
 //! The Gallic semiring provides a sophisticated algebraic structure that pairs
 //! label sequences with semiring weights. This enables advanced finite-state
 //! transducer algorithms, particularly composition operations that need to track
 //! output labels as part of the weight structure.
 //!
+//! # Mathematical Definition
+//!
+//! A Gallic weight $`(s, w)`$ combines:
+//! - $`s \in \Sigma^*`$: A sequence of labels (output string)
+//! - $`w \in K`$: A weight from an underlying semiring $`K`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`(s_1, w_1) \oplus (s_2, w_2)`$ | Variant-dependent (see below) |
+//! | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
+//! | $`\bar{0}`$ | $`(\varepsilon, \bar{0}_K)`$ with zero weight |
+//! | $`\bar{1}`$ | $`(\varepsilon, \bar{1}_K)`$ (empty string, one weight) |
+//!
 //! # Overview
 //!
-//! A Gallic weight `(s, w)` combines:
+//! A Gallic weight $`(s, w)`$ combines:
 //! - **s**: A sequence of labels (`Vec<Label>`)
 //! - **w**: A weight from an arbitrary semiring W
 //!
 //! The Gallic semiring is parameterized by a **variant** that determines how
-//! two weights are combined during addition (⊕). Multiplication (⊗) always
+//! two weights are combined during addition ($`\oplus`$). Multiplication ($`\otimes`$) always
 //! concatenates label sequences and multiplies weights.
 //!
 //! # Architecture
@@ -50,30 +63,35 @@
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = (lcp(s₁, s₂), w₁ ⊕ w₂)
 //! ```
+//! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$
 //!
 //! ## [`RightGallic`]
 //! Uses longest common suffix (LCS) for addition:
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = (lcs(s₁, s₂), w₁ ⊕ w₂)
 //! ```
+//! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcs}(s_1, s_2), w_1 \oplus w_2)`$
 //!
 //! ## [`RestrictGallic`]
 //! Enforces functional transducer property (labels must match):
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = if s₁ == s₂ { (s₁, w₁ ⊕ w₂) } else { zero }
 //! ```
+//! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = \begin{cases} (s_1, w_1 \oplus w_2) & \text{if } s_1 = s_2 \\ \bar{0} & \text{otherwise} \end{cases}`$
 //!
 //! ## [`MinGallic`]
 //! Selects label sequence with minimum weight:
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = if w₁ ≤ w₂ { (s₁, w₁) } else { (s₂, w₂) }
 //! ```
+//! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = \begin{cases} (s_1, w_1) & \text{if } w_1 \leq w_2 \\ (s_2, w_2) & \text{otherwise} \end{cases}`$
 //!
 //! ## [`UnionGallic`]
 //! General union semantics (default):
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = (lcp(s₁, s₂), w₁ ⊕ w₂)
 //! ```
+//! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$
 //!
 //! # Examples
 //!
@@ -232,9 +250,14 @@
 //!
 //! # References
 //!
-//! - Mohri, M. (2002). "Semiring Frameworks and Algorithms for Shortest-Distance Problems"
-//! - Allauzen, C., & Mohri, M. (2009). "Linear-Space Composition of Finite-State Transducers"
-//! - Cognetta, M., & Allauzen, C. (2025). "Tutorial: φ-Transductions in OpenFst via the Gallic Semiring"
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//!
+//! - Allauzen, C., & Mohri, M. (2009). Linear-space computation of the edit-distance between
+//!   a string and a finite automaton. In *Computing and Combinatorics* (pp. 103-114). Springer.
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
 pub mod variant;
 pub mod variants;

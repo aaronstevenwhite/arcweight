@@ -1,4 +1,13 @@
-//! Boolean semiring implementation
+//! Boolean semiring implementation.
+//!
+//! This module provides the Boolean semiring $`(\{0, 1\}, \vee, \wedge, 0, 1)`$
+//! for unweighted automata and recognition problems where addition is logical OR
+//! and multiplication is logical AND.
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS
+//!   Monographs on Theoretical Computer Science, Vol. 5. Springer-Verlag.
 
 use super::traits::*;
 use core::fmt;
@@ -6,20 +15,38 @@ use core::ops::{Add, Mul};
 use core::str::FromStr;
 use num_traits::{One, Zero};
 
-/// Boolean weight for recognition and reachability analysis
+/// Boolean weight for recognition and reachability analysis.
 ///
 /// The Boolean semiring provides the simplest non-trivial semiring structure,
 /// corresponding to unweighted finite state automata and basic recognition problems.
 /// In this semiring, "addition" implements logical OR (path existence), while
 /// "multiplication" implements logical AND (path conjunction).
 ///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`a \vee b`$ (logical OR) |
+/// | $`a \otimes b`$ | $`a \wedge b`$ (logical AND) |
+/// | $`\bar{0}`$ | $`\mathrm{false}`$ |
+/// | $`\bar{1}`$ | $`\mathrm{true}`$ |
+/// | $`a^*`$ | $`\mathrm{true}`$ |
+///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Idempotent:** $`a \oplus a = a`$ and $`a \otimes a = a`$
+/// - **Path:** $`a \oplus b \in \{a, b\}`$
+/// - **Naturally Ordered:** Forms a complete Boolean lattice
+/// - **Star Semiring:** Kleene closure is always $`\bar{1}`$
+///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Boolean values {false, true} ≅ {⊥, ⊤}
-/// - **Addition (⊕):** `a ∨ b` (logical OR) - combines alternative paths
-/// - **Multiplication (⊗):** `a ∧ b` (logical AND) - requires all conditions
-/// - **Zero (0̄):** `false` - represents rejection/failure/no path
-/// - **One (1̄):** `true` - represents acceptance/success/valid path
+/// - **Value Range:** Boolean values $`\{0, 1\} \cong \{\bot, \top\}`$
+/// - **Addition ($`\oplus`$):** $`a \vee b`$ (logical OR) - combines alternative paths
+/// - **Multiplication ($`\otimes`$):** $`a \wedge b`$ (logical AND) - requires all conditions
+/// - **Zero ($`\bar{0}`$):** $`\mathrm{false}`$ - represents rejection/failure/no path
+/// - **One ($`\bar{1}`$):** $`\mathrm{true}`$ - represents acceptance/success/valid path
 ///
 /// # Use Cases
 ///

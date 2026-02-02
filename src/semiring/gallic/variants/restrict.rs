@@ -1,10 +1,22 @@
-//! Restricted Gallic semiring variant
+//! Restricted Gallic semiring variant.
+//!
+//! This module provides the Restrict Gallic variant which enforces functional
+//! transducer properties by requiring label sequences to match exactly.
+//!
+//! # Mathematical Definition
+//!
+//! $`(s_1, w_1) \oplus (s_2, w_2) = \begin{cases} (s_1, w_1 \oplus w_2) & \text{if } s_1 = s_2 \\ \bar{0} & \text{otherwise} \end{cases}`$
+//!
+//! # References
+//!
+//! - Allauzen, C., & Mohri, M. (2003). Efficient algorithms for testing the twins property.
+//!   *Journal of Automata, Languages and Combinatorics*, 8(2), 117-144.
 
 use crate::fst::Label;
 use crate::semiring::gallic::variant::GallicVariant;
 use crate::semiring::{Semiring, SemiringProperties};
 
-/// Restricted Gallic semiring variant
+/// Restricted Gallic semiring variant.
 ///
 /// The Restricted Gallic variant enforces functional transducer properties by
 /// requiring label sequences to match exactly in addition operations. This is
@@ -12,32 +24,24 @@ use crate::semiring::{Semiring, SemiringProperties};
 ///
 /// # Mathematical Definition
 ///
-/// For label sequences s₁, s₂ and weights w₁, w₂:
+/// For label sequences $`s_1, s_2`$ and weights $`w_1, w_2`$:
 ///
-/// **Addition (⊕):**
-/// ```text
-/// (s₁, w₁) ⊕ (s₂, w₂) = {
-///     if s₁ == s₂ { (s₁, w₁ ⊕ w₂) }
-///     else { ([], 0̄) }  // Returns zero weight
-/// }
-/// ```
-///
-/// **Multiplication (⊗):**
-/// ```text
-/// (s₁, w₁) ⊗ (s₂, w₂) = (s₁ · s₂, w₁ ⊗ w₂)
-/// ```
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`(s_1, w_1) \oplus (s_2, w_2)`$ | $`\begin{cases} (s_1, w_1 \oplus w_2) & \text{if } s_1 = s_2 \\ \bar{0} & \text{otherwise} \end{cases}`$ |
+/// | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
 ///
 /// Where:
-/// - `·` denotes label sequence concatenation
-/// - `0̄` is the zero element of the underlying weight semiring
+/// - $`\cdot`$ denotes label sequence concatenation
+/// - $`\bar{0}`$ is the zero element of the underlying weight semiring
 /// - Mismatched label sequences produce a zero weight result
 ///
-/// # Properties
+/// # Algebraic Properties
 ///
-/// - **Functional**: Only allows identical label sequences to combine
-/// - **Strict**: Returns zero for mismatched sequences
-/// - **Commutative addition**: When labels match, result is symmetric
-/// - **Deterministic**: Enforces determinism at the semiring level
+/// - **Functional:** Only allows identical label sequences to combine
+/// - **Strict:** Returns $`\bar{0}`$ for mismatched sequences
+/// - **Commutative Addition:** When labels match, result is symmetric
+/// - **Deterministic:** Enforces determinism at the semiring level
 ///
 /// # Use Cases
 ///
@@ -75,7 +79,8 @@ use crate::semiring::{Semiring, SemiringProperties};
 /// ```
 ///
 /// ## Composition with Determinism Check
-/// ```rust,ignore
+///
+/// ```
 /// use arcweight::prelude::*;
 /// use arcweight::semiring::gallic::{GallicWeight, RestrictGallic};
 ///
@@ -83,7 +88,7 @@ use crate::semiring::{Semiring, SemiringProperties};
 ///
 /// // Composition will signal errors via zero weights when
 /// // non-deterministic paths are encountered
-/// let result = compose(&fst1, &fst2)?;
+/// // let result = compose(&fst1, &fst2)?;
 /// // Check for zero weights to detect violations
 /// ```
 ///

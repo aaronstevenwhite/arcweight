@@ -14,13 +14,16 @@ ArcWeight provides efficient algorithms for constructing, combining, and optimiz
 
 - **Core FST Operations**: Composition, determinization, minimization, closure, union, concatenation
 - **Advanced Algorithms**: Shortest path, weight pushing, epsilon removal, pruning, synchronization
+- **High-Performance Minimization**: Hopcroft's O(n log n) algorithm and Brzozowski's algorithm
 - **Rich Semiring Support**: Tropical, log, probability, boolean, integer, product, and Gallic weights
-- **Multiple FST Implementations**: Vector-based, constant, compact, lazy evaluation, and cached
+- **Multiple FST Implementations**: Vector-based, constant, compact, lazy evaluation, CSR format, and cached
 - **Type-Safe Design**: Zero-cost abstractions with trait-based polymorphism
 - **OpenFST Compatible**: Read and write OpenFST format files
 - **Python Bindings**: Full-featured Python API via PyO3 for easy integration
 - **Pure Rust**: Memory-safe implementation with no C++ dependencies
-- **Parallel Processing**: Optional Rayon-based parallelization for large FSTs
+- **Parallel Processing**: Rayon-based parallelization with work-stealing for large FSTs
+- **SIMD Optimizations**: AVX2/AVX-512 vectorized weight operations (where available)
+- **Custom Allocators**: Optional mimalloc support via `fast-alloc` feature
 
 ## Quick Start
 
@@ -28,7 +31,7 @@ Add ArcWeight to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-arcweight = "0.2"
+arcweight = "0.3"
 ```
 
 ### Basic Example
@@ -136,15 +139,33 @@ The MSRV is explicitly tested in CI and will only be increased in minor version 
 ArcWeight is designed for high performance:
 
 - Zero-copy arc iteration minimizes allocations
-- Cache-friendly data structures optimize memory access
-- Optional parallel algorithms leverage multi-core processors
+- Cache-friendly data structures optimize memory access (CSR format, SmallVec inline storage)
+- Optional parallel algorithms leverage multi-core processors with work-stealing
 - Automatic algorithm selection based on FST properties
+- SIMD-accelerated weight operations (AVX2/AVX-512)
+- Custom allocator support (mimalloc via `fast-alloc` feature)
+- FxHashMap for faster hash operations in composition and determinization
+- LTO and single-codegen-unit builds for release optimization
 
 Run benchmarks on your system:
 
 ```bash
 cargo bench
 ```
+
+### Performance Features
+
+Enable additional optimizations:
+
+```toml
+[dependencies]
+arcweight = { version = "0.3", features = ["fast-alloc", "parallel"] }
+```
+
+Available performance features:
+- `fast-alloc` - Use mimalloc allocator for reduced allocation overhead
+- `parallel` - Enable Rayon-based parallel algorithms (enabled by default)
+- `gpu` - Experimental GPU acceleration via wgpu
 
 ## Contributing
 

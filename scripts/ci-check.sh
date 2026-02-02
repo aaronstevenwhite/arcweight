@@ -275,7 +275,7 @@ if [[ $START_AT -le 18 ]]; then
         exit 1
     fi
 
-    python -m pytest tests/python/ -v || {
+    python -m pytest pyo3-bindings/tests/ -v || {
         echo "❌ ERROR: Python tests failed"
         exit 1
     }

@@ -1,35 +1,57 @@
-//! Native binary format for FST serialization
+//! Native binary format for FST serialization.
 //!
-//! This module provides efficient binary serialization and deserialization
-//! of FSTs using Rust's native serialization capabilities. The format is
-//! optimized for speed and preserves all FST properties exactly.
+//! This module provides efficient binary serialization and deserialization of FSTs
+//! using Rust's native serialization capabilities via serde and bincode. The format
+//! is optimized for speed and type safety, preserving all FST properties exactly.
 //!
-//! ## Features
+//! # Features
 //!
 //! - **Type-safe:** Preserves exact semiring types and properties
-//! - **Versioned:** Format includes version information for compatibility
-//! - **Efficient:** Uses compact binary representation with compression
-//! - **Complete:** Serializes all FST data including properties and metadata
+//! - **Versioned:** Format includes version information for forward compatibility
+//! - **Efficient:** Uses compact binary representation via bincode
+//! - **Complete:** Serializes all FST data including structure and weights
+//! - **Streaming:** Single-pass I/O minimizes memory usage
 //!
-//! ## Format Specification
+//! # Format Specification
 //!
-//! The binary format consists of:
-//! 1. **Header:** Magic number (0x46535442 = "FSTB") and version
-//! 2. **Metadata:** Number of states, start state
-//! 3. **State data:** Final weights and arcs for each state
-//! 4. **Arc data:** Labels, weights, and next states
+//! The binary format uses little-endian byte ordering and consists of:
 //!
-//! ## Requirements
-//!
-//! This module requires the `serde` feature to be enabled:
-//! ```toml
-//! [dependencies]
-//! arcweight = { version = "*", features = ["serde"] }
+//! ```text
+//! +----------------+----------------+
+//! | Magic (4B)     | Version (4B)   |  Header
+//! +----------------+----------------+
+//! | Num States (4B)| Start State(4B)|  Metadata
+//! +----------------+----------------+
+//! | State 0 Data   | ...            |  States
+//! +----------------+----------------+
 //! ```
 //!
-//! ## Examples
+//! Each state contains:
+//! - Final weight flag (1 byte): 0 = non-final, 1 = final
+//! - Final weight (if final): bincode-encoded semiring weight
+//! - Arc count (4 bytes): number of outgoing arcs
+//! - Arc data: ilabel, olabel, weight, nextstate for each arc
 //!
-//! ### Basic Serialization
+//! ## Header Constants
+//!
+//! - **Magic number:** `0x46535442` ("FSTB" in ASCII)
+//! - **Version:** `1` (current)
+//!
+//! # Requirements
+//!
+//! This module requires the `serde` feature:
+//!
+//! ```toml
+//! [dependencies]
+//! arcweight = { version = "0.3", features = ["serde"] }
+//! ```
+//!
+//! The semiring weight type must implement `serde::Serialize` and
+//! `serde::Deserialize`.
+//!
+//! # Examples
+//!
+//! ## Basic Serialization
 //!
 //! ```
 //! # #[cfg(feature = "serde")]
@@ -61,41 +83,50 @@
 //! # }
 //! ```
 //!
-//! ### In-Memory Serialization
+//! ## File I/O
 //!
-//! ```
+//! ```no_run
 //! # #[cfg(feature = "serde")]
 //! # {
 //! use arcweight::prelude::*;
 //! use arcweight::io::{write_binary, read_binary};
+//! use std::fs::File;
+//! use std::io::{BufReader, BufWriter};
 //!
 //! # fn example() -> Result<()> {
-//! // Serialize to bytes
-//! let fst = VectorFst::<LogWeight>::new();
-//! let mut buffer = Vec::new();
-//! write_binary(&fst, &mut buffer)?;
+//! let fst = VectorFst::<TropicalWeight>::new();
 //!
-//! // Deserialize from bytes
-//! let loaded: VectorFst<LogWeight> = read_binary(&mut &buffer[..])?;
+//! // Write to file with buffering for performance
+//! let file = File::create("model.fstb")?;
+//! let mut writer = BufWriter::new(file);
+//! write_binary(&fst, &mut writer)?;
+//!
+//! // Read from file with buffering
+//! let file = File::open("model.fstb")?;
+//! let mut reader = BufReader::new(file);
+//! let loaded: VectorFst<TropicalWeight> = read_binary(&mut reader)?;
 //! # Ok(())
 //! # }
 //! # }
 //! ```
 //!
-//! ## Performance
+//! # Performance
 //!
-//! - **Write speed:** Limited by I/O and weight serialization
-//! - **Read speed:** Limited by I/O and FST construction
-//! - **Compression:** Weight values are compressed using bincode
-//! - **Memory:** Streaming design minimizes memory usage
+//! | Operation | Time Complexity | Space Complexity |
+//! |-----------|-----------------|------------------|
+//! | Write     | O(\|V\| + \|E\|)    | O(1) streaming   |
+//! | Read      | O(\|V\| + \|E\|)    | O(\|V\| + \|E\|) output |
 //!
-//! ## Error Handling
+//! For optimal performance:
+//! - Use `BufReader`/`BufWriter` for file I/O
+//! - Pre-allocate buffers when serializing to `Vec<u8>`
 //!
-//! Operations return [`Result<T, Error>`](crate::Result) with specific error types:
-//! - Invalid magic number or version
-//! - Corrupted data during deserialization
-//! - I/O errors from the underlying reader/writer
-//! - Weight serialization failures
+//! # Compatibility
+//!
+//! - Files are portable across platforms with the same endianness
+//! - Version 1 format is stable; future versions will be backward compatible
+//! - Not compatible with OpenFST binary format (use [`read_openfst`](super::read_openfst)/[`write_openfst`](super::write_openfst)
+//!   for interoperability)
 
 #[cfg(feature = "serde")]
 mod inner {
@@ -109,19 +140,61 @@ mod inner {
     const MAGIC: u32 = 0x4653_5442; // "FSTB"
     const VERSION: u32 = 1;
 
-    /// Write FST in binary format
+    /// Writes an FST to binary format.
     ///
-    /// # Complexity
+    /// Serializes the FST structure including all states, arcs, and weights to a
+    /// compact binary representation. The format is versioned and includes a magic
+    /// number for validation during deserialization.
     ///
-    /// **Time:** O(|V| + |E|) - Single pass through all states and arcs
-    /// **Space:** O(1) - Streaming write, no additional storage
+    /// # Type Parameters
+    ///
+    /// * `W` - The semiring weight type, must implement `Semiring + Serialize`
+    /// * `F` - The FST type, must implement `Fst<W>`
+    /// * `Writer` - The output writer type, must implement `Write`
+    ///
+    /// # Arguments
+    ///
+    /// * `fst` - Reference to the FST to serialize
+    /// * `writer` - Mutable reference to the output writer
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on successful serialization.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - The writer encounters an I/O error during writing
-    /// - Weight serialization fails due to invalid weight data
-    /// - Memory allocation fails during the write operation
+    /// Returns [`Error::Io`] if the writer encounters an I/O error.
+    ///
+    /// Returns [`Error::Serialization`] if weight
+    /// serialization fails (e.g., for custom weight types with invalid data).
+    ///
+    /// # Complexity
+    ///
+    /// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+    ///   the number of arcs
+    /// - **Space:** O(1) additional space (streaming write)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "serde")]
+    /// # {
+    /// use arcweight::prelude::*;
+    /// use arcweight::io::write_binary;
+    ///
+    /// # fn example() -> Result<()> {
+    /// let mut fst = VectorFst::<TropicalWeight>::new();
+    /// let s0 = fst.add_state();
+    /// fst.set_start(s0);
+    /// fst.set_final(s0, TropicalWeight::one());
+    ///
+    /// let mut buffer = Vec::new();
+    /// write_binary(&fst, &mut buffer)?;
+    /// assert!(buffer.len() > 0);
+    /// # Ok(())
+    /// # }
+    /// # }
+    /// ```
     pub fn write_binary<W, F, Writer>(fst: &F, writer: &mut Writer) -> Result<()>
     where
         W: Semiring + serde::Serialize,
@@ -161,27 +234,74 @@ mod inner {
         Ok(())
     }
 
-    /// Read FST from binary format
+    /// Reads an FST from binary format.
     ///
-    /// # Complexity
+    /// Deserializes an FST from the native binary format, reconstructing the
+    /// complete FST structure including all states, arcs, and weights. Validates
+    /// the magic number and version before parsing.
     ///
-    /// **Time:** O(|V| + |E|) - Single pass creating states and arcs
-    /// **Space:** O(|V| + |E|) - Storage for the output FST
+    /// # Type Parameters
     ///
-    /// # Correctness
+    /// * `W` - The semiring weight type, must implement `Semiring + DeserializeOwned`
+    /// * `M` - The mutable FST type to construct, must implement `MutableFst<W> + Default`
+    /// * `Reader` - The input reader type, must implement `Read`
     ///
-    /// **Guarantee:** deserialize(serialize(T)) = T
-    /// - All FST properties preserved exactly
-    /// - State IDs preserved (created in order 0..n-1)
-    /// - Language preserved: L(read(write(T))) = L(T)
+    /// # Arguments
+    ///
+    /// * `reader` - Mutable reference to the input reader
+    ///
+    /// # Returns
+    ///
+    /// Returns the deserialized FST on success.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - The reader encounters an I/O error during reading
-    /// - The binary data is malformed or corrupted (invalid magic number or version)
-    /// - Weight deserialization fails due to corrupted weight data
-    /// - Memory allocation fails during FST construction
+    /// Returns [`Error::Serialization`] if:
+    /// - The magic number is invalid (not `0x46535442`)
+    /// - The format version is unsupported
+    /// - Weight deserialization fails
+    ///
+    /// Returns [`Error::Io`] if the reader encounters an I/O error.
+    ///
+    /// # Complexity
+    ///
+    /// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+    ///   the number of arcs
+    /// - **Space:** O(|V| + |E|) for the output FST
+    ///
+    /// # Correctness
+    ///
+    /// This function guarantees round-trip correctness:
+    /// - `deserialize(serialize(fst)) == fst`
+    /// - State IDs are preserved (created in order 0..n-1)
+    /// - All weights are preserved exactly
+    /// - Language is preserved: L(read(write(T))) = L(T)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[cfg(feature = "serde")]
+    /// # {
+    /// use arcweight::prelude::*;
+    /// use arcweight::io::{write_binary, read_binary};
+    /// use std::io::Cursor;
+    ///
+    /// # fn example() -> Result<()> {
+    /// let mut original = VectorFst::<TropicalWeight>::new();
+    /// let s0 = original.add_state();
+    /// original.set_start(s0);
+    ///
+    /// let mut buffer = Vec::new();
+    /// write_binary(&original, &mut buffer)?;
+    ///
+    /// let mut cursor = Cursor::new(buffer);
+    /// let loaded: VectorFst<TropicalWeight> = read_binary(&mut cursor)?;
+    ///
+    /// assert_eq!(original.num_states(), loaded.num_states());
+    /// # Ok(())
+    /// # }
+    /// # }
+    /// ```
     pub fn read_binary<W, M, Reader>(reader: &mut Reader) -> Result<M>
     where
         W: Semiring + serde::de::DeserializeOwned,

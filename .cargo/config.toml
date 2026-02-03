@@ -6,10 +6,17 @@
 # Enable target-cpu=native for maximum performance on the local machine
 # This enables all CPU features available (AVX2, AVX-512, etc.)
 
-[target.'cfg(target_arch = "x86_64")']
+# Use specific target triples to avoid cross-compilation issues with target-cpu=native
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.aarch64-apple-darwin]
 rustflags = ["-C", "target-cpu=native"]
 
-[target.'cfg(target_arch = "aarch64")']
+[target.aarch64-unknown-linux-gnu]
 rustflags = ["-C", "target-cpu=native"]
 
 # ============================================================================

@@ -1385,7 +1385,7 @@ mod log_simd {
         result: &mut [LogWeight],
     ) {
         use std::arch::x86_64::{
-            _mm256_add_pd, _mm256_andnot_pd, _mm256_castsi256_pd, _mm256_loadu_pd, _mm256_max_pd,
+            _mm256_add_pd, _mm256_and_pd, _mm256_castsi256_pd, _mm256_loadu_pd, _mm256_max_pd,
             _mm256_set1_epi64x, _mm256_storeu_pd, _mm256_sub_pd,
         };
 
@@ -1434,7 +1434,7 @@ mod log_simd {
 
             // |a - b|
             let diff = _mm256_sub_pd(a, b);
-            let abs_diff = _mm256_andnot_pd(abs_mask, diff);
+            let abs_diff = _mm256_and_pd(abs_mask, diff);
 
             // Store intermediate results and compute log(1 + exp(-|diff|)) using scalar
             let mut max_array = [0.0f64; 4];

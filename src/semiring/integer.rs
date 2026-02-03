@@ -1,16 +1,29 @@
-//! Integer semiring for exact arithmetic
+//! Integer semiring for exact arithmetic.
 //!
-//! The integer semiring provides exact integer arithmetic without the precision
-//! issues associated with floating-point operations. This makes it particularly
-//! useful for counting, combinatorial, and exact arithmetic applications.
+//! This module provides the integer semiring $`(\mathbb{Z}, +, \times, 0, 1)`$
+//! for exact arithmetic without floating-point precision issues.
+//!
+//! # Mathematical Definition
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`a + b`$ |
+//! | $`a \otimes b`$ | $`a \times b`$ |
+//! | $`\bar{0}`$ | $`0`$ |
+//! | $`\bar{1}`$ | $`1`$ |
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS
+//!   Monographs on Theoretical Computer Science, Vol. 5. Springer-Verlag.
 //!
 //! # Mathematical Semantics
 //!
-//! - **Value Range:** Signed 64-bit integers (-2^63 to 2^63-1)
-//! - **Addition (⊕):** Standard addition `a + b`
-//! - **Multiplication (⊗):** Standard multiplication `a × b`
-//! - **Zero (0̄):** 0 (additive identity)
-//! - **One (1̄):** 1 (multiplicative identity)
+//! - **Value Range:** Signed 64-bit integers $`(-2^{63}, 2^{63}-1)`$
+//! - **Addition ($`\oplus`$):** Standard addition $`a + b`$
+//! - **Multiplication ($`\otimes`$):** Standard multiplication $`a \times b`$
+//! - **Zero ($`\bar{0}`$):** $`0`$ (additive identity)
+//! - **One ($`\bar{1}`$):** $`1`$ (multiplicative identity)
 //!
 //! # Use Cases
 //!

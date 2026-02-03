@@ -90,7 +90,8 @@ FST with failure transitions for efficient matching.
 - `reverse(fst) -> VectorFst`: Reverse an FST
 
 #### Optimization Algorithms
-- `minimize(fst) -> VectorFst`: Minimize an FST
+- `minimize(fst) -> VectorFst`: Minimize an FST using Brzozowski's algorithm
+- `minimize_hopcroft(fst) -> VectorFst`: Minimize using Hopcroft's O(n log n) algorithm
 - `determinize(fst) -> VectorFst`: Determinize an FST
 - `remove_epsilons(fst) -> VectorFst`: Remove epsilon transitions
 - `connect(fst) -> VectorFst`: Remove non-accessible and non-coaccessible states
@@ -100,6 +101,10 @@ FST with failure transitions for efficient matching.
 - `shortest_path(fst, nshortest=None, unique=None) -> VectorFst`: Find k-shortest paths
 - `shortest_path_single(fst) -> VectorFst`: Find single shortest path
 - `shortest_distance(fst) -> List[float]`: Compute shortest distances from start
+- `shortest_distance_acyclic(fst) -> List[float]`: O(V+E) shortest distances for DAGs
+- `shortest_distance_acyclic_reverse(fst) -> List[float]`: Reverse shortest distances for DAGs
+- `shortest_distance_auto(fst) -> List[float]`: Auto-select algorithm based on FST structure
+- `is_acyclic(fst) -> bool`: Check if FST is acyclic
 - `randgen(fst, n=None) -> VectorFst`: Generate random paths
 
 #### Transformation Algorithms
@@ -134,6 +139,12 @@ FST with failure transitions for efficient matching.
 #### Specialized Composition
 - `compose_with_lookahead(fst1, fst2) -> VectorFst`: Composition with lookahead filters
 - `compose_bounded(fst1, fst2, max_states) -> VectorFst`: Bounded composition for streaming
+
+#### Parallel Algorithms
+- `compose_parallel(fst1, fst2) -> VectorFst`: Parallel composition with work-stealing
+- `determinize_parallel(fst) -> VectorFst`: Parallel determinization
+- `minimize_parallel(fst) -> VectorFst`: Parallel minimization
+- `shortest_distance_parallel(fst) -> List[float]`: Parallel shortest distances
 
 ### Semiring Types
 

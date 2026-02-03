@@ -206,9 +206,21 @@ if [[ $START_AT -le 16 ]]; then
         exit 1
     fi
 
+    # Detect Python architecture to build the correct wheel
+    # This handles cases where Python runs under Rosetta (x86_64) on ARM Macs
+    PYTHON_ARCH=$(python3 -c "import platform; print(platform.machine())")
+    MATURIN_TARGET=""
+    if [[ "$(uname)" == "Darwin" ]]; then
+        if [[ "$PYTHON_ARCH" == "x86_64" ]]; then
+            MATURIN_TARGET="--target x86_64-apple-darwin"
+        elif [[ "$PYTHON_ARCH" == "arm64" ]]; then
+            MATURIN_TARGET="--target aarch64-apple-darwin"
+        fi
+    fi
+
     # Use maturin build to match CI workflow (builds wheels)
     # Use --manylinux off for local testing (CI also uses this)
-    maturin build --release --manifest-path pyo3-bindings/Cargo.toml --manylinux off || {
+    maturin build --release --manifest-path pyo3-bindings/Cargo.toml --manylinux off $MATURIN_TARGET || {
         echo "❌ ERROR: Failed to build Python bindings"
         exit 1
     }
@@ -220,6 +232,17 @@ fi
 echo ""
 echo "📋 17. Installing Python bindings..."
 if [[ $START_AT -le 17 ]]; then
+    # Detect Python architecture for maturin develop fallback
+    PYTHON_ARCH=$(python3 -c "import platform; print(platform.machine())")
+    MATURIN_TARGET=""
+    if [[ "$(uname)" == "Darwin" ]]; then
+        if [[ "$PYTHON_ARCH" == "x86_64" ]]; then
+            MATURIN_TARGET="--target x86_64-apple-darwin"
+        elif [[ "$PYTHON_ARCH" == "arm64" ]]; then
+            MATURIN_TARGET="--target aarch64-apple-darwin"
+        fi
+    fi
+
     # If step 16 was skipped, use maturin develop for local development
     # This avoids platform tag issues that can occur with wheels
     if [[ $START_AT -gt 16 ]]; then
@@ -228,7 +251,7 @@ if [[ $START_AT -le 17 ]]; then
             echo "❌ ERROR: maturin not found. Please run step 15 first to install dependencies."
             exit 1
         fi
-        maturin develop --release --manifest-path pyo3-bindings/Cargo.toml || {
+        maturin develop --release --manifest-path pyo3-bindings/Cargo.toml $MATURIN_TARGET || {
             echo "❌ ERROR: Failed to install Python bindings with maturin develop"
             exit 1
         }
@@ -238,10 +261,10 @@ if [[ $START_AT -le 17 ]]; then
         # Maturin builds wheels relative to the manifest path, so check both locations
         # Find the newest wheel file (most recently modified) to avoid using stale wheels
         WHEEL_FILE=$(find pyo3-bindings/target/wheels target/wheels -name "*.whl" -type f 2>/dev/null | xargs ls -t 2>/dev/null | head -1)
-        
+
         if [ -z "$WHEEL_FILE" ]; then
             echo "⚠️  WARNING: No wheel file found, falling back to maturin develop..."
-            maturin develop --release --manifest-path pyo3-bindings/Cargo.toml || {
+            maturin develop --release --manifest-path pyo3-bindings/Cargo.toml $MATURIN_TARGET || {
                 echo "❌ ERROR: Failed to install Python bindings"
                 exit 1
             }
@@ -253,7 +276,7 @@ if [[ $START_AT -le 17 ]]; then
                 echo "✅ Python bindings installed successfully"
             else
                 echo "⚠️  WARNING: Wheel installation failed, trying maturin develop instead..."
-                maturin develop --release --manifest-path pyo3-bindings/Cargo.toml || {
+                maturin develop --release --manifest-path pyo3-bindings/Cargo.toml $MATURIN_TARGET || {
                     echo "❌ ERROR: Failed to install Python bindings"
                     echo "   Wheel file: $WHEEL_FILE"
                     echo "   This might be a platform compatibility issue."
@@ -275,7 +298,7 @@ if [[ $START_AT -le 18 ]]; then
         exit 1
     fi
 
-    python -m pytest tests/python/ -v || {
+    python -m pytest pyo3-bindings/tests/ -v || {
         echo "❌ ERROR: Python tests failed"
         exit 1
     }
@@ -292,8 +315,8 @@ if [[ $START_AT -le 19 ]]; then
         echo "   Install with: cargo install cargo-llvm-cov"
         echo "   Or use: cargo install --git https://github.com/taiki-e/cargo-llvm-cov"
     else
-        # Check if llvm-tools-preview is installed
-        if rustup component list --toolchain stable 2>/dev/null | grep -q "llvm-tools-preview.*installed"; then
+        # Check if llvm-tools is installed (may be listed as llvm-tools-preview or llvm-tools-<target>)
+        if rustup component list --toolchain stable 2>/dev/null | grep -q "llvm-tools.*installed"; then
             cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info || {
                 echo "⚠️  WARNING: Coverage generation failed (non-blocking)"
             }

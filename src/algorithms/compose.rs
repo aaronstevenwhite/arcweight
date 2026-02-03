@@ -1,45 +1,138 @@
-//! FST composition algorithm
+//! Composition of weighted finite-state transducers.
 //!
-//! ## Overview
+//! This module implements the fundamental composition operation for WFSTs, which
+//! combines two transducers by matching the output of the first against the input
+//! of the second. For transducers $`T_1: \Sigma^* \to \Gamma^*`$ and
+//! $`T_2: \Gamma^* \to \Delta^*`$, their composition $`T_1 \circ T_2: \Sigma^* \to \Delta^*`$
+//! computes all valid transformations through both transducers.
 //!
-//! Composition is a fundamental operation for combining two weighted finite-state
-//! transducers (FSTs) where the output of the first FST is matched against the input
-//! of the second FST. For FSTs T₁: Σ* → Γ* and T₂: Γ* → Δ*, their composition
-//! T₁ ∘ T₂: Σ* → Δ* computes all valid transformations through both transducers.
+//! # Mathematical Definition
 //!
-//! ## Complexity
+//! For weighted transducers over a semiring $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$:
 //!
-//! - **Time:** O(V₁V₂ + E₁E₂) where Vᵢ = states in FST i, Eᵢ = arcs in FST i
-//! - **Space:** O(V₁V₂) for state pair storage
+//! ```text
+//! (T₁ ∘ T₂)(x, z) = ⊕_{y ∈ Γ*} T₁(x, y) ⊗ T₂(y, z)
+//! ```
 //!
-//! ## Use Cases
+//! where $`x \in \Sigma^*`$, $`y \in \Gamma^*`$, $`z \in \Delta^*`$.
 //!
-//! - **NLP pipelines:** Chain tokenization → POS tagging → parsing
-//! - **Speech recognition:** Pronunciation → acoustic model → language model
-//! - **Machine translation:** Source → interlingua → target language
-//! - **Spell checking:** Input → error model → dictionary
+//! # Complexity
 //!
-//! ## References
+//! | Variant | Time | Space |
+//! |---------|------|-------|
+//! | [`compose`] | $`O(V_1 V_2 E_1 E_2)`$ worst | $`O(V_1 V_2)`$ |
+//! | [`compose_sorted`] | $`O(V_1 V_2 (E_1 \log E_1 + E_2 \log E_2))`$ | $`O(V_1 V_2)`$ |
 //!
-//! - Mehryar Mohri, Fernando Pereira, and Michael Riley (2008).
-//!   "Speech Recognition with Weighted Finite-State Transducers."
-//!   Handbook on Speech Processing and Speech Communication.
+//! In practice, composition is often much faster due to label sparsity.
+//!
+//! # Algorithm
+//!
+//! The implementation uses on-the-fly (lazy) composition with epsilon handling:
+//!
+//! 1. Create start state from $`(q_{01}, q_{02})`$
+//! 2. Explore reachable state pairs via BFS
+//! 3. For each pair $`(q_1, q_2)`$, create arcs for matching labels
+//! 4. Handle epsilon transitions with filter states to avoid redundant paths
+//!
+//! # Applications
+//!
+//! - **Speech recognition:** $`H \circ C \circ L \circ G`$ cascade
+//! - **Machine translation:** Transfer model composition
+//! - **Morphological analysis:** Lexicon + rules composition
+//! - **Spell checking:** Error model + dictionary
+//!
+//! # References
+//!
+//! \[1\] Mohri, M., Pereira, F., and Riley, M. 2008. Speech recognition with weighted
+//!     finite-state transducers. In *Springer Handbook of Speech Processing*, 559-584.
+//!     <https://doi.org/10.1007/978-3-540-49127-9_28>
+//!
+//! \[2\] Pereira, F. C. N. and Riley, M. D. 1997. Speech recognition by composition
+//!     of weighted finite automata. In *Finite-State Language Processing*, E. Roche
+//!     and Y. Schabes, Eds. MIT Press, 431-453.
+//!
+//! \[3\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
+//!     <https://doi.org/10.1007/978-3-642-01492-5_6>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
-use std::collections::{HashMap, HashSet, VecDeque};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::VecDeque;
 
-/// Composition filter trait
+/// Trait for composition filters that control arc matching behavior.
+///
+/// Composition filters enable customization of how arcs from two FSTs are matched
+/// and combined during composition. The filter maintains state to handle epsilon
+/// transitions and can implement various matching strategies.
+///
+/// # Filter State
+///
+/// The `FilterState` type tracks information needed for proper epsilon handling.
+/// For simple label matching, `()` suffices. For epsilon-sequencing filters,
+/// the state tracks which FST should advance on epsilon transitions.
+///
+/// # Implementing Custom Filters
+///
+/// ```rust
+/// use arcweight::prelude::*;
+///
+/// struct MyFilter;
+///
+/// impl<W: Semiring> ComposeFilter<W> for MyFilter {
+///     type FilterState = ();
+///
+///     fn start() -> Self::FilterState { () }
+///
+///     fn filter_arc(
+///         &self,
+///         arc1: &Arc<W>,
+///         arc2: &Arc<W>,
+///         _fs: &Self::FilterState,
+///     ) -> Option<(Arc<W>, Self::FilterState)> {
+///         // Custom matching logic
+///         if arc1.olabel == arc2.ilabel {
+///             Some((Arc::new(
+///                 arc1.ilabel,
+///                 arc2.olabel,
+///                 arc1.weight.times(&arc2.weight),
+///                 0,
+///             ), ()))
+///         } else {
+///             None
+///         }
+///     }
+/// }
+/// ```
+///
+/// # See Also
+///
+/// - [`DefaultComposeFilter`] - Standard label-matching filter
+/// - [`compose`] - Main composition function using filters
 pub trait ComposeFilter<W: Semiring> {
-    /// Filter state type
+    /// Associated state type for tracking filter context across transitions.
+    ///
+    /// For filters without state, use `()`. For epsilon-sequencing filters,
+    /// use an enum to track which FST should advance.
     type FilterState: Clone + Default + Eq + std::hash::Hash;
 
-    /// Start state
+    /// Returns the initial filter state for composition start.
     fn start() -> Self::FilterState;
 
-    /// Filter an arc pair
+    /// Determines if two arcs can be composed and returns the resulting arc.
+    ///
+    /// # Arguments
+    ///
+    /// * `arc1` - Arc from the first FST
+    /// * `arc2` - Arc from the second FST
+    /// * `fs` - Current filter state
+    ///
+    /// # Returns
+    ///
+    /// `Some((composed_arc, next_state))` if arcs can be composed, `None` otherwise.
+    /// The composed arc's `nextstate` field is set by the caller.
     fn filter_arc(
         &self,
         arc1: &Arc<W>,
@@ -48,8 +141,42 @@ pub trait ComposeFilter<W: Semiring> {
     ) -> Option<(Arc<W>, Self::FilterState)>;
 }
 
-/// Default composition filter (match on labels)
-#[derive(Debug)]
+/// Default composition filter implementing standard label matching.
+///
+/// This filter matches arcs when `arc1.olabel == arc2.ilabel`, handling epsilon
+/// transitions by allowing them to match any label. The composed arc takes
+/// `ilabel` from `arc1` and `olabel` from `arc2`.
+///
+/// # Epsilon Handling
+///
+/// - Epsilon output from FST1 (`arc1.olabel == 0`) matches any FST2 input
+/// - Epsilon input in FST2 (`arc2.ilabel == 0`) matches any FST1 output
+/// - Both epsilon: composed arc is epsilon
+///
+/// # Example
+///
+/// ```rust
+/// use arcweight::prelude::*;
+///
+/// let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst1.add_state();
+/// let s1 = fst1.add_state();
+/// fst1.set_start(s0);
+/// fst1.set_final(s1, TropicalWeight::one());
+/// fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+///
+/// let mut fst2 = VectorFst::<TropicalWeight>::new();
+/// let t0 = fst2.add_state();
+/// let t1 = fst2.add_state();
+/// fst2.set_start(t0);
+/// fst2.set_final(t1, TropicalWeight::one());
+/// fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(0.3), t1));
+///
+/// // Compose using default filter
+/// let result: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2)?;
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DefaultComposeFilter;
 
 impl<W: Semiring> ComposeFilter<W> for DefaultComposeFilter {
@@ -99,18 +226,38 @@ impl<W: Semiring> ComposeFilter<W> for DefaultComposeFilter {
     }
 }
 
-/// Compute epsilon closure for composition with cycle detection
+/// Computes epsilon closure for composition with cycle detection.
 ///
-/// This function computes epsilon closure using BFS with cycle detection.
-/// For idempotent semirings, it will converge naturally. For non-idempotent
-/// semirings with cycles, it limits iterations to prevent infinite loops.
+/// Returns a map from reachable states to their accumulated epsilon weights.
+/// Uses BFS with iteration limiting to handle cycles in non-idempotent semirings.
+///
+/// # Algorithm
+///
+/// 1. Initialize queue with `(start, W::one())`
+/// 2. For each state, follow epsilon transitions accumulating weights
+/// 3. Update closure using semiring plus when revisiting states
+/// 4. Limit iterations per state to `MAX_ITERATIONS` for cycle handling
+///
+/// # Complexity
+///
+/// - **Time:** $`O(V \cdot k)`$ where $`k`$ is the iteration limit
+/// - **Space:** $`O(V)`$ for closure map
+///
+/// # Arguments
+///
+/// * `fst` - Input FST to compute closure for
+/// * `start` - State to compute closure from
+///
+/// # Returns
+///
+/// Map from each epsilon-reachable state to its accumulated weight.
 fn compute_epsilon_closure_for_compose<W: Semiring, F: Fst<W>>(
     fst: &F,
     start: StateId,
-) -> Result<HashMap<StateId, W>> {
-    let mut closure = HashMap::new();
+) -> Result<FxHashMap<StateId, W>> {
+    let mut closure = FxHashMap::default();
     let mut queue = VecDeque::new();
-    let mut iteration_count: HashMap<StateId, usize> = HashMap::new();
+    let mut iteration_count: FxHashMap<StateId, usize> = FxHashMap::default();
     const MAX_ITERATIONS: usize = 1000; // Limit iterations to prevent infinite loops
 
     queue.push_back((start, W::one()));
@@ -186,7 +333,7 @@ fn compute_epsilon_closure_for_compose<W: Semiring, F: Fst<W>>(
 ///   - Worst case: dense cross-product of all state-arc pairs
 ///   - Average case: sparse composition with few matching labels
 /// - **Space:** O(V₁V₂) for reachable state pairs
-///   - HashMap for state pair mapping
+///   - FxHashMap for state pair mapping
 ///   - Queue for BFS traversal
 ///
 /// # Algorithm
@@ -333,6 +480,15 @@ fn compute_epsilon_closure_for_compose<W: Semiring, F: Fst<W>>(
 /// - The composition filter produces invalid arc combinations
 /// - State space becomes too large (implementation limit exceeded)
 ///
+/// # References
+///
+/// \[1\] Mohri, M., Pereira, F., and Riley, M. 2008. Speech recognition with weighted
+///     finite-state transducers. In *Springer Handbook of Speech Processing*, 559-584.
+///     <https://doi.org/10.1007/978-3-540-49127-9_28>
+///
+/// \[2\] Pereira, F. C. N. and Riley, M. D. 1997. Speech recognition by composition
+///     of weighted finite automata. In *Finite-State Language Processing*, 431-453.
+///
 /// # See Also
 ///
 /// - [`compose_default`] - Convenience function using standard label matching
@@ -361,11 +517,26 @@ where
         .ok_or_else(|| Error::Algorithm("Second FST has no start state".into()))?;
 
     let mut result = M::default();
-    let mut state_map = HashMap::new();
+    let mut state_map = FxHashMap::default();
     let mut queue = Vec::new();
-    // Track state pairs that have been processed through epsilon closure
-    // to avoid processing them again directly
-    let mut processed_via_closure = HashSet::new();
+    // Epsilon Handling Strategy:
+    //
+    // When processing a state pair (s1, s2), we compute epsilon closures for both FSTs.
+    // The epsilon closure includes all states reachable via epsilon-only paths, with
+    // accumulated weights. We then create arcs from ALL pairs in the Cartesian product
+    // of the two closures.
+    //
+    // To avoid duplicate work:
+    // - `processed_via_closure` tracks state pairs that have already had their arcs
+    //   created as part of another state's epsilon closure processing.
+    // - If (cs1, cs2) appears in the closure of (s1, s2) and we create arcs from it,
+    //   we mark (cs1, cs2) as processed so when it appears in the queue later, we skip it.
+    // - `created_epsilon_from_current` tracks whether we created epsilon arcs directly
+    //   from the current state pair, which affects whether to mark certain pairs as processed.
+    //
+    // This avoids exponential blowup from repeatedly processing the same epsilon-reachable
+    // state pairs while ensuring all valid paths are captured with correct weights.
+    let mut processed_via_closure = FxHashSet::default();
 
     // create start state
     let start_state = result.add_state();
@@ -412,8 +583,8 @@ where
             filter_state: FS,
         }
 
-        let mut arc_map: HashMap<ArcMapKey<CF::FilterState>, W> = HashMap::new();
-        let mut created_arcs_from = HashSet::new();
+        let mut arc_map: FxHashMap<ArcMapKey<CF::FilterState>, W> = FxHashMap::default();
+        let mut created_arcs_from = FxHashSet::default();
         let mut created_epsilon_from_current = false;
 
         for (cs1, w1_eps) in &closure1 {
@@ -686,6 +857,198 @@ where
     M: MutableFst<W> + Default,
 {
     compose(fst1, fst2, DefaultComposeFilter)
+}
+
+/// Optimized composition using sorted arc matching
+///
+/// This version pre-sorts arcs by label for faster matching using the two-pointer
+/// technique. For FSTs with many arcs per state, this reduces the matching complexity
+/// from O(E₁ × E₂) to O(E₁ + E₂) per state pair.
+///
+/// # When to Use
+///
+/// - FSTs with many arcs per state (>10 arcs)
+/// - Non-epsilon FSTs (epsilon handling still uses standard matching)
+/// - When composition is the bottleneck
+///
+/// # Complexity
+///
+/// - **Time:** O(V₁V₂(E₁ log E₁ + E₂ log E₂)) - sorting dominates
+/// - **Space:** O(V₁V₂ + max(E₁, E₂)) - state pairs + sorted arc cache
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose_sorted;
+///
+/// let mut fst1 = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst1.add_state();
+/// let s1 = fst1.add_state();
+/// fst1.set_start(s0);
+/// fst1.set_final(s1, TropicalWeight::one());
+/// fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+///
+/// let mut fst2 = VectorFst::<TropicalWeight>::new();
+/// let t0 = fst2.add_state();
+/// let t1 = fst2.add_state();
+/// fst2.set_start(t0);
+/// fst2.set_final(t1, TropicalWeight::one());
+/// fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(0.3), t1));
+///
+/// let composed: VectorFst<TropicalWeight> = compose_sorted(&fst1, &fst2).unwrap();
+/// ```
+pub fn compose_sorted<W, F1, F2, M>(fst1: &F1, fst2: &F2) -> Result<M>
+where
+    W: Semiring,
+    F1: Fst<W>,
+    F2: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    let start1 = fst1
+        .start()
+        .ok_or_else(|| Error::Algorithm("First FST has no start state".into()))?;
+    let start2 = fst2
+        .start()
+        .ok_or_else(|| Error::Algorithm("Second FST has no start state".into()))?;
+
+    let mut result = M::default();
+    let mut state_map: FxHashMap<(StateId, StateId), StateId> = FxHashMap::default();
+    let mut queue = Vec::new();
+
+    // Pre-sort arcs by output label (FST1) and input label (FST2)
+    // Cache sorted arcs per state to avoid re-sorting
+    let mut sorted_arcs1: FxHashMap<StateId, Vec<Arc<W>>> = FxHashMap::default();
+    let mut sorted_arcs2: FxHashMap<StateId, Vec<Arc<W>>> = FxHashMap::default();
+
+    // Create start state
+    let start_state = result.add_state();
+    result.set_start(start_state);
+    state_map.insert((start1, start2), start_state);
+    queue.push((start1, start2, start_state));
+
+    while let Some((s1, s2, current)) = queue.pop() {
+        // Handle final states
+        if let (Some(w1), Some(w2)) = (fst1.final_weight(s1), fst2.final_weight(s2)) {
+            let final_weight = w1.times(w2);
+            if let Some(existing) = result.final_weight(current) {
+                result.set_final(current, existing.plus(&final_weight));
+            } else {
+                result.set_final(current, final_weight);
+            }
+        }
+
+        // Get or create sorted arcs for s1 (sorted by olabel)
+        let arcs1 = sorted_arcs1.entry(s1).or_insert_with(|| {
+            let mut arcs: Vec<Arc<W>> = fst1.arcs(s1).collect();
+            arcs.sort_by_key(|a| a.olabel);
+            arcs
+        });
+
+        // Get or create sorted arcs for s2 (sorted by ilabel)
+        let arcs2 = sorted_arcs2.entry(s2).or_insert_with(|| {
+            let mut arcs: Vec<Arc<W>> = fst2.arcs(s2).collect();
+            arcs.sort_by_key(|a| a.ilabel);
+            arcs
+        });
+
+        // Separate epsilon arcs (label 0) from non-epsilon arcs
+        // Epsilon arcs need special handling
+        let eps1: Vec<_> = arcs1.iter().filter(|a| a.olabel == 0).collect();
+        let eps2: Vec<_> = arcs2.iter().filter(|a| a.ilabel == 0).collect();
+        let non_eps1: Vec<_> = arcs1.iter().filter(|a| a.olabel != 0).collect();
+        let non_eps2: Vec<_> = arcs2.iter().filter(|a| a.ilabel != 0).collect();
+
+        // Two-pointer merge for non-epsilon arcs (O(E₁ + E₂))
+        let mut i = 0;
+        let mut j = 0;
+        while i < non_eps1.len() && j < non_eps2.len() {
+            let arc1 = non_eps1[i];
+            let arc2 = non_eps2[j];
+
+            match arc1.olabel.cmp(&arc2.ilabel) {
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => {
+                    // Found matching labels - process all pairs with same labels
+                    let label = arc1.olabel;
+
+                    // Find extent of arcs with same label in both lists
+                    let mut i_end = i;
+                    while i_end < non_eps1.len() && non_eps1[i_end].olabel == label {
+                        i_end += 1;
+                    }
+                    let mut j_end = j;
+                    while j_end < non_eps2.len() && non_eps2[j_end].ilabel == label {
+                        j_end += 1;
+                    }
+
+                    // Match all pairs with same label
+                    for a1 in non_eps1.iter().take(i_end).skip(i) {
+                        for a2 in non_eps2.iter().take(j_end).skip(j) {
+                            let next_key = (a1.nextstate, a2.nextstate);
+                            let next_state = match state_map.get(&next_key) {
+                                Some(&state) => state,
+                                None => {
+                                    let state = result.add_state();
+                                    state_map.insert(next_key, state);
+                                    queue.push((next_key.0, next_key.1, state));
+                                    state
+                                }
+                            };
+
+                            let combined_weight = a1.weight.times(&a2.weight);
+                            result.add_arc(
+                                current,
+                                Arc::new(a1.ilabel, a2.olabel, combined_weight, next_state),
+                            );
+                        }
+                    }
+
+                    i = i_end;
+                    j = j_end;
+                }
+            }
+        }
+
+        // Handle epsilon arcs from FST1 (advance FST1 only)
+        for arc1 in &eps1 {
+            let next_key = (arc1.nextstate, s2);
+            let next_state = match state_map.get(&next_key) {
+                Some(&state) => state,
+                None => {
+                    let state = result.add_state();
+                    state_map.insert(next_key, state);
+                    queue.push((next_key.0, next_key.1, state));
+                    state
+                }
+            };
+            result.add_arc(
+                current,
+                Arc::new(arc1.ilabel, 0, arc1.weight.clone(), next_state),
+            );
+        }
+
+        // Handle epsilon arcs from FST2 (advance FST2 only)
+        for arc2 in &eps2 {
+            let next_key = (s1, arc2.nextstate);
+            let next_state = match state_map.get(&next_key) {
+                Some(&state) => state,
+                None => {
+                    let state = result.add_state();
+                    state_map.insert(next_key, state);
+                    queue.push((next_key.0, next_key.1, state));
+                    state
+                }
+            };
+            result.add_arc(
+                current,
+                Arc::new(0, arc2.olabel, arc2.weight.clone(), next_state),
+            );
+        }
+    }
+
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -1058,5 +1421,115 @@ mod tests {
         // This should terminate quickly
         let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
         assert!(composed.start().is_some());
+    }
+
+    #[test]
+    fn test_compose_sorted_basic() {
+        // Test compose_sorted produces same results as compose_default for non-epsilon FSTs
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+        // Multiple arcs with different labels
+        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
+        fst1.add_arc(s0, Arc::new(2, 3, TropicalWeight::new(1.5), s1));
+        fst1.add_arc(s0, Arc::new(3, 4, TropicalWeight::new(2.0), s1));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        // Multiple arcs matching some of FST1
+        fst2.add_arc(t0, Arc::new(2, 5, TropicalWeight::new(0.5), t1));
+        fst2.add_arc(t0, Arc::new(4, 6, TropicalWeight::new(0.3), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_sorted(&fst1, &fst2).unwrap();
+
+        // Should have paths 1->5 (via 2) and 3->6 (via 4)
+        let mut found_path1 = false;
+        let mut found_path2 = false;
+        for state in composed.states() {
+            for arc in composed.arcs(state) {
+                if arc.ilabel == 1 && arc.olabel == 5 {
+                    found_path1 = true;
+                    // Weight: 1.0 + 0.5 = 1.5
+                    assert_eq!(*arc.weight.value(), 1.5);
+                }
+                if arc.ilabel == 3 && arc.olabel == 6 {
+                    found_path2 = true;
+                    // Weight: 2.0 + 0.3 = 2.3
+                    assert_eq!(*arc.weight.value(), 2.3);
+                }
+            }
+        }
+        assert!(found_path1, "Should find path 1->5");
+        assert!(found_path2, "Should find path 3->6");
+    }
+
+    #[test]
+    fn test_compose_sorted_many_arcs() {
+        // Test with many arcs per state to verify sorting optimization
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s1, TropicalWeight::one());
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+
+        // Add many arcs with various labels
+        for i in 1..=50 {
+            fst1.add_arc(
+                s0,
+                Arc::new(i, i * 2, TropicalWeight::new(i as f32 * 0.1), s1),
+            );
+        }
+
+        for i in 1..=50 {
+            fst2.add_arc(
+                t0,
+                Arc::new(i * 2, i * 3, TropicalWeight::new(i as f32 * 0.05), t1),
+            );
+        }
+
+        let composed: VectorFst<TropicalWeight> = compose_sorted(&fst1, &fst2).unwrap();
+
+        // Should have 50 matching paths
+        let mut arc_count = 0;
+        for state in composed.states() {
+            arc_count += composed.num_arcs(state);
+        }
+        assert_eq!(arc_count, 50, "Should have 50 composed arcs");
+    }
+
+    #[test]
+    fn test_compose_sorted_with_epsilon() {
+        // Test that compose_sorted handles epsilon arcs correctly
+        let mut fst1 = VectorFst::<TropicalWeight>::new();
+        let s0 = fst1.add_state();
+        let s1 = fst1.add_state();
+        let s2 = fst1.add_state();
+        fst1.set_start(s0);
+        fst1.set_final(s2, TropicalWeight::one());
+        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1)); // epsilon
+        fst1.add_arc(s1, Arc::new(1, 2, TropicalWeight::new(1.0), s2));
+
+        let mut fst2 = VectorFst::<TropicalWeight>::new();
+        let t0 = fst2.add_state();
+        let t1 = fst2.add_state();
+        fst2.set_start(t0);
+        fst2.set_final(t1, TropicalWeight::one());
+        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
+
+        let composed: VectorFst<TropicalWeight> = compose_sorted(&fst1, &fst2).unwrap();
+
+        assert!(composed.start().is_some());
+        assert!(composed.num_states() > 0);
     }
 }

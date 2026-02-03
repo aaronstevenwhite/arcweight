@@ -1,121 +1,159 @@
-//! OpenFST binary format compatibility layer
+//! OpenFST binary format compatibility layer.
 //!
 //! This module provides read/write support for the OpenFST binary format,
 //! enabling interoperability with the widely-used OpenFST C++ library and
-//! its ecosystem of tools.
+//! its extensive ecosystem of tools.
 //!
-//! ## Overview
+//! # Overview
 //!
-//! OpenFST is the de facto standard for FST manipulation, used extensively in:
-//! - **Speech recognition:** Kaldi, ESPnet, wav2vec2
+//! OpenFST is the de facto standard library for weighted finite-state transducer
+//! manipulation, used extensively in:
+//!
+//! - **Speech recognition:** Kaldi, ESPnet, wav2vec2, Whisper pipelines
 //! - **Natural language processing:** Pronunciation lexicons, G2P models
-//! - **Machine translation:** Phrase-based and syntax-based systems
+//! - **Machine translation:** Phrase-based and neural hybrid systems
 //! - **Text processing:** Tokenization, normalization, transliteration
 //!
-//! This module ensures ArcWeight FSTs can seamlessly integrate with existing
-//! OpenFST-based pipelines and tools.
+//! This module ensures seamless integration between ArcWeight and existing
+//! OpenFST-based pipelines.
 //!
-//! ## Format Details
+//! # Format Specification
 //!
-//! The OpenFST binary format consists of:
-//! - **Header:** Magic number (2125659606), FST type, arc type, version, flags
-//! - **Properties:** 64-bit property flags for optimization hints
-//! - **State table:** Final weights and arc counts for each state
-//! - **Arc table:** Packed arc data with labels, weights, and destinations
+//! The OpenFST binary format uses little-endian byte ordering:
 //!
-//! ## Limitations
+//! ```text
+//! +------------------+------------------+
+//! | Magic (4B)       | FST Type (8B)    |  Header
+//! +------------------+------------------+
+//! | Arc Type (16B)   | Version (4B)     |
+//! +------------------+------------------+
+//! | Flags (4B)       | Properties (8B)  |
+//! +------------------+------------------+
+//! | Start State (8B) | Num States (8B)  |
+//! +------------------+------------------+
+//! | Num Arcs (8B)    |                  |
+//! +------------------+------------------+
+//! | State 0: final_weight (4B)         |  States
+//! |          num_arcs (8B)             |
+//! |          arc_0 ... arc_n           |
+//! +------------------------------------+
+//! | State 1: ...                       |
+//! +------------------------------------+
+//! ```
 //!
-//! Currently supports:
-//! - **FST Type:** Vector FSTs only
-//! - **Arc Type:** Tropical semiring only
-//! - **Features:** Basic FST structure (no symbol tables or auxiliary data)
+//! Each arc contains:
+//! - Input label (4 bytes, i32)
+//! - Output label (4 bytes, i32)
+//! - Weight (4 bytes, f32 for tropical)
+//! - Next state (4 bytes, i32)
 //!
-//! ## Examples
+//! ## Header Constants
 //!
-//! ### Reading OpenFST Files
+//! - **Magic number:** 2125659606
+//! - **FST type:** "vector" (null-padded to 8 bytes)
+//! - **Arc type:** "tropical" (null-padded to 16 bytes)
+//! - **Version:** 1
+//!
+//! # Current Limitations
+//!
+//! | Feature | Status |
+//! |---------|--------|
+//! | Vector FSTs | Supported |
+//! | Const FSTs | Not supported |
+//! | Tropical semiring | Supported |
+//! | Log semiring | Not supported |
+//! | Symbol tables | Not supported |
+//! | Property flags | Written as 0 |
+//!
+//! # Examples
+//!
+//! ## Reading OpenFST Files
 //!
 //! ```no_run
 //! use arcweight::prelude::*;
 //! use arcweight::io::read_openfst;
-//! use arcweight::algorithms::PruneConfig;
 //! use std::fs::File;
 //!
-//! // Read FST created by OpenFST tools
+//! // Read FST created by OpenFST tools (fstcompile, fstdeterminize, etc.)
 //! let mut file = File::open("model.fst")?;
 //! let fst: VectorFst<TropicalWeight> = read_openfst(&mut file)?;
 //!
-//! // Use with ArcWeight algorithms
-//! let pruned: VectorFst<TropicalWeight> = prune(&fst, PruneConfig {
-//!     weight_threshold: 10.0,
-//!     state_threshold: Some(1000),
-//!     npath: None,
-//!     use_forward_backward: false,
-//!     delta: 1e-6,
-//! })?;
+//! println!("Loaded FST with {} states", fst.num_states());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! ### Writing OpenFST Files
+//! ## Writing OpenFST Files
 //!
 //! ```no_run
 //! use arcweight::prelude::*;
 //! use arcweight::io::write_openfst;
 //! use std::fs::File;
 //!
-//! // Create FST with ArcWeight
 //! let mut fst = VectorFst::<TropicalWeight>::new();
-//! // ... build FST ...
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
 //!
 //! // Write in OpenFST format
 //! let mut file = File::create("output.fst")?;
 //! write_openfst(&fst, &mut file)?;
 //!
-//! // Now usable with OpenFST tools:
+//! // Now usable with OpenFST command-line tools:
 //! // $ fstinfo output.fst
 //! // $ fstdraw output.fst | dot -Tpng > fst.png
+//! // $ fstprint output.fst
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! ### Pipeline Integration
+//! ## Pipeline Integration with Kaldi
 //!
 //! ```no_run
 //! use arcweight::prelude::*;
 //! use arcweight::io::{read_openfst, write_openfst};
 //! use std::fs::File;
-//! use std::process::Command;
 //!
-//! // Read FST from Kaldi
+//! // Read lexicon FST from Kaldi
 //! let mut file = File::open("L.fst")?;
 //! let lexicon: VectorFst<TropicalWeight> = read_openfst(&mut file)?;
 //!
-//! // Process with ArcWeight
+//! // Optimize with ArcWeight
 //! let optimized: VectorFst<TropicalWeight> = minimize(&lexicon)?;
 //!
-//! // Write back for Kaldi
-//! let mut out = File::create("L_min.fst")?;
+//! // Write back for use in Kaldi
+//! let mut out = File::create("L_opt.fst")?;
 //! write_openfst(&optimized, &mut out)?;
-//!
-//! // Use in Kaldi pipeline
-//! Command::new("compile-train-graphs")
-//!     .args(&["tree", "L_min.fst", "text", "ark:graphs.ark"])
-//!     .status()?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! ## Compatibility Notes
+//! # Weight Representation
 //!
-//! ### Weight Representation
-//! - Tropical weights use IEEE 754 single precision (f32)
-//! - Infinity represents the zero element (no path)
-//! - Zero represents the one element (identity)
+//! The tropical semiring in OpenFST uses IEEE 754 single-precision floats:
 //!
-//! ### State Numbering
+//! | Semiring Element | OpenFST Representation |
+//! |------------------|------------------------|
+//! | Zero (annihilator) | `+inf` (positive infinity) |
+//! | One (identity) | `0.0` |
+//! | General weight | float value (lower = better) |
+//!
+//! # State Numbering
+//!
 //! - States are numbered consecutively from 0
-//! - State IDs are preserved during read/write
+//! - State IDs are preserved exactly during read/write
+//! - The special value -1 indicates "no start state"
 //!
-//! ### Property Flags
-//! - Currently writes 0 for properties (forces recomputation)
-//! - Future versions may preserve property flags
+//! # References
+//!
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *Implementation and Application of Automata* (CIAA 2007), pp. 11-23.
+//!   Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
+//!
+//! - OpenFST Library. <https://www.openfst.org/>
+//!
+//! - Povey, D., et al. (2011). The Kaldi speech recognition toolkit.
+//!   In *IEEE Workshop on Automatic Speech Recognition and Understanding*.
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
@@ -135,26 +173,69 @@ enum FstType {
     Const = 2,
 }
 
-/// Write FST in OpenFST format
+/// Writes an FST in OpenFST binary format.
 ///
-/// # Complexity
+/// Serializes the FST to the standard OpenFST binary format, making it compatible
+/// with OpenFST command-line tools (`fstinfo`, `fstdraw`, `fstprint`, etc.) and
+/// other libraries that read OpenFST files (Kaldi, ESPnet, etc.).
 ///
-/// **Time:** O(|V| + |E|) - Single pass through states and arcs
-/// **Space:** O(1) - Streaming write
+/// # Type Parameters
 ///
-/// # Format Compatibility
+/// * `F` - The FST type, must implement `Fst<TropicalWeight>`
+/// * `Writer` - The output writer type, must implement `Write + Seek`
 ///
-/// - **Magic:** 2125659606 (OpenFST standard)
-/// - **Type:** Vector FST with Tropical semiring
-/// - **Endianness:** Little-endian
-/// - **Weight:** IEEE 754 f32 (infinity = zero element)
+/// # Arguments
+///
+/// * `fst` - Reference to the FST to serialize
+/// * `writer` - Mutable reference to the output writer (must support seeking)
+///
+/// # Returns
+///
+/// Returns `Ok(())` on successful serialization.
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - The writer encounters an I/O error during writing
-/// - The FST contains weights that cannot be represented in OpenFST tropical format
-/// - Seeking operations fail on the writer
+/// Returns [`Error::Io`] if the writer encounters an I/O error
+/// during writing or seeking.
+///
+/// # Complexity
+///
+/// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+///   the number of arcs
+/// - **Space:** O(1) additional space (streaming write)
+///
+/// # Format Details
+///
+/// The output file uses:
+/// - Magic number: 2125659606
+/// - FST type: "vector"
+/// - Arc type: "tropical"
+/// - Little-endian byte order
+/// - IEEE 754 f32 for weights (+inf = zero element)
+///
+/// # Examples
+///
+/// ```no_run
+/// use arcweight::prelude::*;
+/// use arcweight::io::write_openfst;
+/// use std::fs::File;
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.set_final(s1, TropicalWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+///
+/// let mut file = File::create("output.fst")?;
+/// write_openfst(&fst, &mut file)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # See Also
+///
+/// - [`read_openfst`] - Read FSTs in OpenFST format
+/// - [`write_binary`](super::write_binary) - Native binary format (Rust-only)
 pub fn write_openfst<F, Writer>(fst: &F, writer: &mut Writer) -> Result<()>
 where
     F: Fst<TropicalWeight>,
@@ -195,27 +276,73 @@ where
     Ok(())
 }
 
-/// Read FST from OpenFST format
+/// Reads an FST from OpenFST binary format.
 ///
-/// # Complexity
+/// Parses the standard OpenFST binary format, enabling loading of FSTs created
+/// by OpenFST command-line tools (`fstcompile`, `fstdeterminize`, etc.) or other
+/// compatible libraries.
 ///
-/// **Time:** O(|V| + |E|) - Single pass creating states and arcs
-/// **Space:** O(|V| + |E|) - Storage for the output FST
+/// # Type Parameters
 ///
-/// # Correctness
+/// * `M` - The mutable FST type to construct, must implement
+///   `MutableFst<TropicalWeight> + Default`
+/// * `Reader` - The input reader type, must implement `Read`
 ///
-/// **Guarantee:** Compatible with OpenFST vector FSTs
-/// - Reads files written by OpenFST tools (fstcompile, etc.)
-/// - Writes files readable by OpenFST tools (fstinfo, fstdraw, etc.)
-/// - Language preserved: L(read(write(T))) = L(T)
+/// # Arguments
+///
+/// * `reader` - Mutable reference to the input reader
+///
+/// # Returns
+///
+/// Returns the parsed FST on success.
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - The reader encounters an I/O error during reading
-/// - The OpenFST data is malformed or corrupted (invalid magic number)
-/// - The file format version is unsupported
-/// - Memory allocation fails during FST construction
+/// Returns [`Error::Serialization`] if the magic
+/// number is invalid (file is not in OpenFST format).
+///
+/// Returns [`Error::Io`] if the reader encounters an I/O error.
+///
+/// # Complexity
+///
+/// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+///   the number of arcs
+/// - **Space:** O(|V| + |E|) for the output FST
+///
+/// # Correctness
+///
+/// This function guarantees compatibility with OpenFST:
+/// - Reads files written by OpenFST tools
+/// - Produces FSTs that can be written back in OpenFST format
+/// - Language is preserved: L(read(write(T))) = L(T)
+/// - State IDs are preserved exactly
+///
+/// # Limitations
+///
+/// - Only supports vector FSTs (not const FSTs)
+/// - Only supports tropical semiring weights
+/// - Does not read symbol tables (use separate `.syms` files)
+/// - Does not preserve property flags
+///
+/// # Examples
+///
+/// ```no_run
+/// use arcweight::prelude::*;
+/// use arcweight::io::read_openfst;
+/// use std::fs::File;
+///
+/// let mut file = File::open("model.fst")?;
+/// let fst: VectorFst<TropicalWeight> = read_openfst(&mut file)?;
+///
+/// println!("States: {}", fst.num_states());
+/// println!("Start: {:?}", fst.start());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # See Also
+///
+/// - [`write_openfst`] - Write FSTs in OpenFST format
+/// - [`read_binary`](super::read_binary) - Native binary format (faster, Rust-only)
 pub fn read_openfst<M, Reader>(reader: &mut Reader) -> Result<M>
 where
     M: MutableFst<TropicalWeight> + Default,

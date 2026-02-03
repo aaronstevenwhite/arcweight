@@ -1,12 +1,73 @@
-//! FST projection algorithms
+//! FST projection algorithms.
 //!
 //! Extracts input or output labels from weighted finite-state transducers,
 //! converting transducers into acceptors that recognize single label sequences.
 //!
-//! ## References
+//! # Overview
 //!
-//! - Mohri, M., Pereira, F., and Riley, M. (2008). "Speech Recognition with Weighted
-//!   Finite-State Transducers." Springer Handbook of Speech Processing, pp. 559-584.
+//! Projection is a fundamental operation that converts a transducer (FST) into
+//! an acceptor (FSA) by selecting either the input or output labels. The
+//! resulting acceptor recognizes the domain (input projection) or range
+//! (output projection) of the original transducer.
+//!
+//! # Algorithm
+//!
+//! For each arc in the FST:
+//! - **Input projection:** Set both labels to the original input label
+//! - **Output projection:** Set both labels to the original output label
+//!
+//! All weights and structural properties are preserved.
+//!
+//! # Complexity
+//!
+//! - **Time:** $`O(|V| + |E|)`$ for linear state and arc processing
+//! - **Space:** $`O(|V| + |E|)`$ for the result FST
+//!
+//! # Mathematical Foundation
+//!
+//! For a transducer $`T`$ mapping strings $`x`$ to $`y`$ with weight $`w`$:
+//! - **Input projection:** $`\text{Domain}(T) = \{x : \exists y, w \text{ such that } T(x,y) = w\}`$
+//! - **Output projection:** $`\text{Range}(T) = \{y : \exists x, w \text{ such that } T(x,y) = w\}`$
+//!
+//! # Use Cases
+//!
+//! - **Language Extraction:** Extract source or target language from translation models
+//! - **Vocabulary Analysis:** Determine input/output vocabulary coverage
+//! - **Cascade Preparation:** Create acceptors for composition pipelines
+//! - **Validation:** Build input validators from transducer specifications
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//!
+//! // Create a simple transducer: 'a' -> 'x', 'b' -> 'y'
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s2, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new('a' as u32, 'x' as u32, TropicalWeight::one(), s1));
+//! fst.add_arc(s1, Arc::new('b' as u32, 'y' as u32, TropicalWeight::one(), s2));
+//!
+//! // Project to input labels: acceptor for "ab"
+//! let input_fsa: VectorFst<TropicalWeight> = arcweight::algorithms::project_input(&fst)?;
+//! assert_eq!(input_fsa.num_states(), 3);
+//!
+//! // Project to output labels: acceptor for "xy"
+//! let output_fsa: VectorFst<TropicalWeight> = arcweight::algorithms::project_output(&fst)?;
+//! assert_eq!(output_fsa.num_states(), 3);
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! - Mohri, M., Pereira, F., and Riley, M. (2008). Speech recognition with weighted
+//!   finite-state transducers. In *Springer Handbook of Speech Processing*
+//!   (pp. 559-584). Springer. <https://doi.org/10.1007/978-3-540-49127-9_28>
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};

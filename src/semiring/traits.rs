@@ -1,44 +1,78 @@
-//! Core semiring traits for weight types
+//! Core semiring traits for weight types.
+//!
+//! This module defines the fundamental algebraic abstractions for FST weight systems.
+//! The traits here form the foundation for all semiring implementations and enable
+//! generic algorithms that work across different weight types.
+//!
+//! # Overview
+//!
+//! The core traits are:
+//!
+//! - [`Semiring`]: Base trait for all weight types with $`\oplus`$ and $`\otimes`$ operations
+//! - [`SemiringProperties`]: Characterizes algebraic properties for algorithm optimization
+//! - [`DivisibleSemiring`]: Adds division operation for weight pushing
+//! - [`StarSemiring`]: Adds Kleene closure for epsilon removal
+//! - [`NaturallyOrderedSemiring`]: Provides compatible ordering
+//! - [`InvertibleSemiring`]: Provides multiplicative inverses
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS Monographs
+//!   on Theoretical Computer Science, Vol. 5. Springer-Verlag.
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 
 use core::fmt::{Debug, Display};
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
-/// Core semiring trait defining algebraic operations for weights
+/// Core semiring trait defining algebraic operations for weights.
 ///
-/// A semiring is an algebraic structure (S, ⊕, ⊗, 0̄, 1̄) consisting of:
-/// - A set S of elements (weights)
-/// - Binary operation ⊕ (addition, for combining alternative paths)
-/// - Binary operation ⊗ (multiplication, for path concatenation)  
-/// - Additive identity 0̄ (represents "no path" or impossible transition)
-/// - Multiplicative identity 1̄ (represents "free" or zero-cost transition)
+/// A **semiring** is an algebraic structure $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ that
+/// generalizes arithmetic while relaxing some requirements. In the context of weighted
+/// FSTs, semirings provide the mathematical framework for combining weights along paths
+/// and across alternative paths.
+///
+/// # Mathematical Definition
+///
+/// A semiring consists of:
+/// - A set $`K`$ of elements (weights)
+/// - Binary operation $`\oplus : K \times K \to K`$ (addition, combining alternatives)
+/// - Binary operation $`\otimes : K \times K \to K`$ (multiplication, extending paths)
+/// - Additive identity $`\bar{0} \in K`$ (represents impossibility or "no path")
+/// - Multiplicative identity $`\bar{1} \in K`$ (represents free/zero-cost transition)
 ///
 /// # Semiring Axioms
 ///
-/// 1. **(S, ⊕, 0̄) is a commutative monoid**
-///    - Associativity: (a ⊕ b) ⊕ c = a ⊕ (b ⊕ c)
-///    - Commutativity: a ⊕ b = b ⊕ a
-///    - Identity: a ⊕ 0̄ = 0̄ ⊕ a = a
+/// For all $`a, b, c \in K`$:
 ///
-/// 2. **(S, ⊗, 1̄) is a monoid**
-///    - Associativity: (a ⊗ b) ⊗ c = a ⊗ (b ⊗ c)
-///    - Identity: a ⊗ 1̄ = 1̄ ⊗ a = a
+/// 1. **$(K, \oplus, \bar{0})$ is a commutative monoid:**
+///    - Associativity: $`(a \oplus b) \oplus c = a \oplus (b \oplus c)`$
+///    - Commutativity: $`a \oplus b = b \oplus a`$
+///    - Identity: $`a \oplus \bar{0} = \bar{0} \oplus a = a`$
 ///
-/// 3. **⊗ distributes over ⊕**
-///    - Left: a ⊗ (b ⊕ c) = (a ⊗ b) ⊕ (a ⊗ c)
-///    - Right: (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c)
+/// 2. **$(K, \otimes, \bar{1})$ is a monoid:**
+///    - Associativity: $`(a \otimes b) \otimes c = a \otimes (b \otimes c)`$
+///    - Identity: $`a \otimes \bar{1} = \bar{1} \otimes a = a`$
 ///
-/// 4. **0̄ is an annihilator**
-///    - a ⊗ 0̄ = 0̄ ⊗ a = 0̄
+/// 3. **$\otimes$ distributes over $\oplus$:**
+///    - Left: $`a \otimes (b \oplus c) = (a \otimes b) \oplus (a \otimes c)`$
+///    - Right: $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
+///
+/// 4. **$\bar{0}$ is an annihilator for $\otimes$:**
+///    - $`a \otimes \bar{0} = \bar{0} \otimes a = \bar{0}`$
 ///
 /// # Implementation Guidelines
 ///
 /// When implementing a custom semiring:
-/// 1. Ensure all semiring axioms are satisfied
-/// 2. Use efficient implementations for `plus()` and `times()`
-/// 3. Override `approx_eq()` for floating-point weights
-/// 4. Set appropriate `SemiringProperties` for optimizations
-/// 5. Consider numerical stability for probabilistic semirings
+///
+/// 1. **Verify all semiring axioms** are satisfied (associativity, commutativity of $`\oplus`$,
+///    distributivity, identity elements, annihilation)
+/// 2. **Use efficient implementations** for `plus()` and `times()` as they are called frequently
+/// 3. **Override `approx_eq()`** for floating-point weights to handle numerical precision
+/// 4. **Set appropriate `SemiringProperties`** to enable algorithm optimizations
+/// 5. **Consider numerical stability** for probabilistic semirings (use log domain when needed)
 ///
 /// # Examples
 ///
@@ -179,10 +213,18 @@ use num_traits::{One, Zero};
 ///
 /// # See Also
 ///
-/// - [Core Concepts - Semiring Theory](../../docs/core-concepts/semirings.md) for mathematical background
-/// - [API Reference - Semirings](../../docs/api-reference.md#semirings) for complete semiring catalog
 /// - [`DivisibleSemiring`] for semirings supporting division
 /// - [`StarSemiring`] for semirings supporting Kleene closure
+/// - [`NaturallyOrderedSemiring`] for semirings with compatible ordering
+/// - [`InvertibleSemiring`] for semirings with multiplicative inverses
+///
+/// # References
+///
+/// - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS Monographs
+///   on Theoretical Computer Science, Vol. 5. Springer-Verlag.
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 ///
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
 /// [`LogWeight`]: crate::semiring::LogWeight
@@ -252,7 +294,7 @@ pub trait Semiring:
     }
 }
 
-/// Properties of a semiring that determine algorithmic optimizations and guarantees
+/// Properties of a semiring that determine algorithmic optimizations and guarantees.
 ///
 /// These properties characterize the mathematical structure of a semiring and enable
 /// algorithm implementers to choose appropriate optimizations, select efficient data
@@ -261,17 +303,19 @@ pub trait Semiring:
 /// # Mathematical Properties
 ///
 /// ## Distributivity Properties
-/// - **Left semiring:** Multiplication distributes over addition from the left
-///   `(a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c)`
-/// - **Right semiring:** Multiplication distributes over addition from the right  
-///   `c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b)`
+///
+/// - **Left semiring:** Multiplication distributes from the left:
+///   $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
+/// - **Right semiring:** Multiplication distributes from the right:
+///   $`c \otimes (a \oplus b) = (c \otimes a) \oplus (c \otimes b)`$
 ///
 /// Most practical semirings are both left and right semirings (true semirings).
 ///
 /// ## Optimization Properties
-/// - **Commutative:** Multiplication order doesn't matter `a ⊗ b = b ⊗ a`
-/// - **Idempotent:** Addition is idempotent `a ⊕ a = a`
-/// - **Path property:** Addition selects one operand `a ⊕ b ∈ {a, b}`
+///
+/// - **Commutative:** Multiplication order doesn't matter: $`a \otimes b = b \otimes a`$
+/// - **Idempotent:** Addition is idempotent: $`a \oplus a = a`$
+/// - **Path property:** Addition selects one operand: $`a \oplus b \in \{a, b\}`$
 ///
 /// # Algorithmic Implications
 ///
@@ -336,9 +380,13 @@ pub trait Semiring:
 ///
 /// # See Also
 ///
-/// - [Core Concepts - Semiring Theory](../../docs/core-concepts/semirings.md#specialized-properties-for-optimization) for mathematical foundations
 /// - [`Semiring::properties`] method for querying these properties
 /// - FST algorithms that leverage these properties for optimization
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemiringProperties {
     /// Left semiring: (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c)
@@ -365,16 +413,20 @@ impl Default for SemiringProperties {
     }
 }
 
-/// Trait for weights that can be divided
+/// Trait for weights that can be divided.
 ///
-/// A divisible semiring supports division operation, enabling specialized
+/// A **divisible semiring** supports a division operation, enabling specialized
 /// algorithms like weight pushing and composition optimization. The division
-/// operation is the inverse of multiplication when it exists.
+/// operation is the partial inverse of multiplication.
 ///
 /// # Mathematical Definition
 ///
-/// For a divisible semiring, if `a ⊗ b = c`, then `c.divide(&b) = Some(a)`
+/// For a divisible semiring, if $`a \otimes b = c`$, then `c.divide(&b) = Some(a)`
 /// (when the division is defined).
+///
+/// Division may be undefined when:
+/// - Dividing by zero ($`\bar{0}`$)
+/// - The result would be outside the semiring's domain
 ///
 /// # Examples
 ///
@@ -394,30 +446,47 @@ impl Default for SemiringProperties {
 ///
 /// # See Also
 ///
-/// - [`TropicalWeight`] implements this trait
-/// - [`LogWeight`] implements this trait
+/// - [`TropicalWeight`] implements this trait (division is subtraction)
+/// - [`LogWeight`] implements this trait (division is subtraction in log space)
+/// - [`ProbabilityWeight`] implements this trait (standard division)
 /// - [`BooleanWeight`] does NOT implement this (division not meaningful)
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 ///
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
 /// [`LogWeight`]: crate::semiring::LogWeight
+/// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
 pub trait DivisibleSemiring: Semiring {
     /// Division operation
     fn divide(&self, other: &Self) -> Option<Self>;
 }
 
-/// Trait for weights that support star operation (Kleene closure)
+/// Trait for weights that support star operation (Kleene closure).
 ///
-/// The star semiring enables Kleene closure operations, which compute the infinite
-/// sum w* = 1̄ ⊕ w ⊕ w² ⊕ w³ ⊕ ... This is essential for closure algorithms and
-/// cyclic path analysis in FSTs.
+/// The **star semiring** enables Kleene closure operations, which compute the infinite
+/// sum representing all possible path repetitions. This is essential for epsilon
+/// removal algorithms and cyclic path analysis in FSTs.
 ///
 /// # Mathematical Definition
 ///
-/// For a k-closed semiring, the star operation converges:
-/// w* = ⊕ᵢ₌₀^∞ wⁱ
+/// The **Kleene star** (or closure) of a weight $`w`$ is defined as:
 ///
-/// This requires that the infinite sum has a well-defined limit.
+/// $`w^* = \bigoplus_{i=0}^{\infty} w^i = \bar{1} \oplus w \oplus w^2 \oplus w^3 \oplus \cdots`$
+///
+/// For this to be well-defined, the semiring must be **k-closed**, meaning the
+/// infinite sum converges (either finitely or to a limit).
+///
+/// ## Convergence Conditions
+///
+/// Different semirings have different convergence properties:
+///
+/// - **Tropical:** $`w^* = \bar{1}`$ for $`w \geq 0`$ (converges immediately)
+/// - **Boolean:** $`w^* = \bar{1}`$ for all $`w`$ (always converges)
+/// - **Probability:** $`w^* = \frac{1}{1-w}`$ for $`w < 1`$ (geometric series)
 ///
 /// # Examples
 ///
@@ -441,29 +510,45 @@ pub trait DivisibleSemiring: Semiring {
 /// # See Also
 ///
 /// - [`BooleanWeight`] implements this trait
-/// - Note: [`TropicalWeight`] does not implement this trait in the current implementation
-/// - [Closure algorithms](crate::algorithms::closure) for usage
+/// - [`TropicalWeight`] implements this trait
+/// - [`ProbabilityWeight`] implements this trait
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+///
+/// - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. Chapter 4:
+///   "The algebraic theory of regular expressions." Springer-Verlag.
 ///
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
+/// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 pub trait StarSemiring: Semiring {
     /// Star operation: w* = 1 ⊕ w ⊕ w² ⊕ ...
     fn star(&self) -> Self;
 }
 
-/// Trait for semirings with natural ordering compatible with semiring operations
+/// Trait for semirings with natural ordering compatible with semiring operations.
 ///
-/// A naturally ordered semiring has a partial order ≤ that is compatible with
+/// A **naturally ordered semiring** has a partial order $`\leq`$ that is compatible with
 /// both addition and multiplication operations. This ordering enables efficient
-/// shortest-path algorithms and provides convergence guarantees for iterative
-/// procedures.
+/// shortest-path algorithms (like Dijkstra's) and provides convergence guarantees
+/// for iterative procedures.
 ///
 /// # Mathematical Definition
 ///
-/// A semiring (S, ⊕, ⊗, 0̄, 1̄) is naturally ordered if there exists a partial order ≤ such that:
-/// 1. For all a, b ∈ S: a ≤ a ⊕ b and b ≤ a ⊕ b
-/// 2. If a ≤ b, then a ⊕ c ≤ b ⊕ c and c ⊕ a ≤ c ⊕ b  
-/// 3. If a ≤ b, then a ⊗ c ≤ b ⊗ c and c ⊗ a ≤ c ⊗ b
+/// A semiring $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ is naturally ordered if there
+/// exists a partial order $`\leq`$ such that for all $`a, b, c \in K`$:
+///
+/// 1. **Compatibility with $\oplus$:**
+///    - $`a \leq a \oplus b`$ and $`b \leq a \oplus b`$
+///
+/// 2. **Monotonicity of $\oplus$:**
+///    - If $`a \leq b`$, then $`a \oplus c \leq b \oplus c`$
+///
+/// 3. **Monotonicity of $\otimes$:**
+///    - If $`a \leq b`$, then $`a \otimes c \leq b \otimes c`$ and $`c \otimes a \leq c \otimes b`$
 ///
 /// # Algorithmic Benefits
 ///
@@ -503,9 +588,15 @@ pub trait StarSemiring: Semiring {
 /// # See Also
 ///
 /// - [`TropicalWeight`] implements this trait
-/// - [`BooleanWeight`] implements this trait  
+/// - [`BooleanWeight`] implements this trait
 /// - [`MinWeight`] and [`MaxWeight`] implement this trait
 /// - Shortest-path algorithms that require natural ordering
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+///   Section 3: "Naturally ordered semirings."
 ///
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
@@ -513,20 +604,21 @@ pub trait StarSemiring: Semiring {
 /// [`MaxWeight`]: crate::semiring::MaxWeight
 pub trait NaturallyOrderedSemiring: Semiring + Ord {}
 
-/// Trait for semirings that support multiplicative inverse operations
+/// Trait for semirings that support multiplicative inverse operations.
 ///
-/// An invertible semiring provides multiplicative inverses for non-zero elements,
+/// An **invertible semiring** provides multiplicative inverses for non-zero elements,
 /// enabling division-like operations and supporting algorithms that require
 /// "undoing" multiplication operations. This is particularly useful for weight
 /// pushing, normalization, and certain optimization procedures.
 ///
 /// # Mathematical Definition
 ///
-/// For an invertible semiring, each non-zero element a has a multiplicative
-/// inverse a⁻¹ such that:
-/// - a ⊗ a⁻¹ = a⁻¹ ⊗ a = 1̄
+/// For an invertible semiring, each non-zero element $`a`$ has a multiplicative
+/// inverse $`a^{-1}`$ such that:
 ///
-/// The zero element 0̄ typically has no inverse (division by zero is undefined).
+/// $`a \otimes a^{-1} = a^{-1} \otimes a = \bar{1}`$
+///
+/// The zero element $`\bar{0}`$ typically has no inverse (division by zero is undefined).
 ///
 /// # Relationship to Divisible Semirings
 ///
@@ -589,8 +681,14 @@ pub trait NaturallyOrderedSemiring: Semiring + Ord {}
 /// # See Also
 ///
 /// - [`DivisibleSemiring`] for weaker division operations
-/// - Field semirings for full ring/field structure
-/// - Specialized algorithms requiring inverse operations
+/// - [`RealWeight`] implements this trait
+///
+/// # References
+///
+/// - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. Chapter 1:
+///   "Semirings and formal power series." Springer-Verlag.
+///
+/// [`RealWeight`]: crate::semiring::RealWeight
 pub trait InvertibleSemiring: Semiring {
     /// Compute multiplicative inverse
     ///

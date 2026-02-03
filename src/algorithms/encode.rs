@@ -1,16 +1,34 @@
 //! FST encoding and decoding
 //!
+//! Transforms weighted transducers into unweighted acceptors for algorithm compatibility.
+//!
 //! ## Overview
 //!
-//! Encoding transforms a weighted transducer into an unweighted acceptor by
-//! mapping (ilabel, olabel, weight) tuples to single encoded labels. Decoding
+//! Encoding maps (ilabel, olabel, weight) tuples to single encoded labels,
+//! transforming a weighted transducer into an unweighted acceptor. Decoding
 //! reverses the transformation, recovering the original weighted transducer.
+//!
+//! This is essential when applying algorithms designed for acceptors (single
+//! label, unweighted arcs) to general weighted transducers.
+//!
+//! ## Algorithm
+//!
+//! **Encoding:**
+//! 1. Create bijective mapping: (ilabel, olabel, weight) → encoded_label
+//! 2. For each arc, replace tuple with encoded label
+//! 3. Set all weights to semiring one (unit weight)
+//! 4. Store mapping in EncodeTable for decoding
+//!
+//! **Decoding:**
+//! 1. For each arc with encoded label, lookup original tuple
+//! 2. Restore ilabel, olabel, and weight from table
+//! 3. Reconstruct weighted transducer
 //!
 //! ## Complexity
 //!
-//! - **Encode:** O(V + E) where V = states, E = arcs
-//! - **Decode:** O(V + E) for reconstruction
-//! - **Space:** O(E) for encoding table
+//! - **Encode:** O(|V| + |E|) where V = states, E = arcs
+//! - **Decode:** O(|V| + |E|) for reconstruction
+//! - **Space:** O(|E|) for encoding table (bounded by unique tuples)
 //!
 //! ## Use Cases
 //!
@@ -19,10 +37,44 @@
 //! - **Minimization:** Certain minimization algorithms work on acceptors
 //! - **Analysis:** Simplify FST structure temporarily for analysis
 //!
+//! ## Examples
+//!
+//! ```
+//! use arcweight::prelude::*;
+//!
+//! // Create a weighted transducer
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+//!
+//! // Encode to unweighted acceptor
+//! let (encoded, table) = encode(&fst)?;
+//!
+//! // All encoded arcs have unit weight
+//! for state in encoded.states() {
+//!     for arc in encoded.arcs(state) {
+//!         assert_eq!(arc.weight, TropicalWeight::one());
+//!     }
+//! }
+//!
+//! // Decode back to original
+//! let decoded = decode(&encoded, &table)?;
+//! assert_eq!(decoded.num_states(), fst.num_states());
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
 //! ## References
 //!
-//! - Cyril Allauzen et al. (2007). "OpenFst: A General and Efficient Weighted
-//!   Finite-State Transducer Library." CIAA 2007.
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., and Mohri, M. (2007).
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *Proceedings of the 12th International Conference on Implementation and
+//!   Application of Automata (CIAA)* (pp. 11-23). Springer.
+//!   <https://doi.org/10.1007/978-3-540-76336-9_3>
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, VectorFst};

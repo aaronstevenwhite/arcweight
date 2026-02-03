@@ -1,62 +1,94 @@
-//! Arc types and traits for weighted FSTs
+//! # Arc
 //!
-//! This module provides the fundamental arc representation used throughout
-//! the library. Arcs represent weighted transitions between states in a
-//! finite state transducer (FST).
+//! Arc types and traits for weighted finite-state transducers.
 //!
 //! ## Overview
 //!
-//! An [`Arc`] consists of four components:
-//! - **Input label** (`ilabel`) - Symbol consumed from input tape
-//! - **Output label** (`olabel`) - Symbol produced on output tape
-//! - **Weight** - Cost or probability of taking the transition
-//! - **Next state** - Target state ID
+//! This module provides the fundamental arc representation used throughout
+//! the library. Arcs represent weighted transitions between states in a
+//! finite-state transducer (FST), forming the edges of the underlying graph.
 //!
-//! ## Arc Types
+//! An [`Arc`] consists of four components:
+//!
+//! | Component | Field | Description |
+//! |-----------|-------|-------------|
+//! | Input label | `ilabel` | Symbol consumed from input tape |
+//! | Output label | `olabel` | Symbol produced on output tape |
+//! | Weight | `weight` | Cost or probability of the transition |
+//! | Next state | `nextstate` | Target state ID |
+//!
+//! ## Arc Variants
 //!
 //! ### Regular Arcs
+//!
 //! Standard transitions with explicit input/output labels:
+//!
 //! ```
 //! use arcweight::prelude::*;
 //!
 //! // Transducer arc: transforms input 1 to output 2
 //! let arc = Arc::new(1, 2, TropicalWeight::new(0.5), 3);
+//! assert_eq!(arc.ilabel, 1);
+//! assert_eq!(arc.olabel, 2);
 //! ```
 //!
 //! ### Acceptor Arcs
+//!
 //! When input and output labels match (common in acceptors):
+//!
 //! ```
 //! use arcweight::prelude::*;
 //!
 //! // Acceptor arc: consumes and produces symbol 1
 //! let arc = Arc::new(1, 1, TropicalWeight::one(), 2);
+//! assert_eq!(arc.ilabel, arc.olabel);
 //! ```
 //!
 //! ### Epsilon Arcs
-//! Transitions that don't consume or produce symbols:
+//!
+//! Transitions that consume or produce no symbols (label = 0):
+//!
 //! ```
 //! use arcweight::prelude::*;
 //!
-//! // Epsilon arc: no input/output symbols
-//! let arc = Arc::epsilon(TropicalWeight::new(0.1), 1);
-//! assert!(arc.is_epsilon());
+//! // Full epsilon arc: no input or output symbols
+//! let eps = Arc::epsilon(TropicalWeight::new(0.1), 1);
+//! assert!(eps.is_epsilon());
+//!
+//! // Input epsilon: produces output without consuming input
+//! let in_eps = Arc::new(0, 5, TropicalWeight::one(), 2);
+//! assert!(in_eps.is_epsilon_input());
+//! assert!(!in_eps.is_epsilon_output());
 //! ```
+//!
+//! ## Memory Layout
+//!
+//! Arcs are stored inline with their weight type, making them cache-efficient
+//! for common weight types like [`TropicalWeight`] (8 bytes for the weight,
+//! 16 bytes total for labels and next state).
 //!
 //! ## Arc Iterators
 //!
 //! The [`ArcIterator`] trait provides a common interface for iterating
-//! over arcs from a state. Implementations can be found in FST types:
+//! over arcs leaving a state. Different FST implementations provide
+//! optimized iterators.
 //!
 //! ```
 //! use arcweight::prelude::*;
 //!
-//! let fst = VectorFst::<TropicalWeight>::new();
-//! // FST types provide arcᵢter() methods returning ArcIterator
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s0));
+//!
+//! // Iterate over arcs from state s0
+//! for arc in fst.arcs(s0) {
+//!     println!("Arc: {} -> {}", arc.ilabel, arc.olabel);
+//! }
 //! ```
 //!
-//! ## Usage in FST Construction
+//! ## Examples
 //!
-//! Arcs are the building blocks for FST construction:
+//! ### Building an FST with Arcs
 //!
 //! ```
 //! use arcweight::prelude::*;
@@ -64,19 +96,59 @@
 //! let mut fst = VectorFst::<TropicalWeight>::new();
 //! let s0 = fst.add_state();
 //! let s1 = fst.add_state();
+//! let s2 = fst.add_state();
 //!
-//! // Add arc from s0 to s1
-//! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+//! fst.set_start(s0);
+//! fst.set_final(s2, TropicalWeight::one());
+//!
+//! // Chain of arcs forming a path
+//! fst.add_arc(s0, Arc::new(1, 10, TropicalWeight::new(0.5), s1));
+//! fst.add_arc(s1, Arc::new(2, 20, TropicalWeight::new(0.3), s2));
 //! ```
+//!
+//! ### Arc Comparison and Hashing
+//!
+//! Arcs implement [`Eq`] and [`Hash`], enabling use in collections:
+//!
+//! ```
+//! use arcweight::prelude::*;
+//! use std::collections::HashSet;
+//!
+//! let mut seen = HashSet::new();
+//! let arc = Arc::new(1, 2, TropicalWeight::new(0.5), 3);
+//! seen.insert(arc.clone());
+//!
+//! assert!(seen.contains(&arc));
+//! ```
+//!
+//! [`TropicalWeight`]: crate::semiring::TropicalWeight
 
 use crate::fst::{Label, StateId};
 use crate::semiring::Semiring;
 use core::fmt;
 
-/// Arc in a weighted FST
+/// A weighted arc (transition) in a finite-state transducer.
 ///
-/// Represents a weighted transition between states in an FST.
-/// Each arc has input and output labels, a weight, and a target state.
+/// Arcs are the fundamental building blocks of FSTs, representing labeled,
+/// weighted transitions between states. Each arc specifies:
+///
+/// - An input symbol to consume (or epsilon if `ilabel == 0`)
+/// - An output symbol to produce (or epsilon if `olabel == 0`)
+/// - A weight from the semiring `W`
+/// - The destination state
+///
+/// # Type Parameters
+///
+/// * `W` - The semiring type for arc weights (e.g., [`TropicalWeight`], [`LogWeight`])
+///
+/// # Fields
+///
+/// | Field | Type | Description |
+/// |-------|------|-------------|
+/// | `ilabel` | [`Label`] | Input symbol (0 = epsilon) |
+/// | `olabel` | [`Label`] | Output symbol (0 = epsilon) |
+/// | `weight` | `W` | Transition weight |
+/// | `nextstate` | [`StateId`] | Destination state ID |
 ///
 /// # Examples
 ///
@@ -98,21 +170,66 @@ use core::fmt;
 /// assert_eq!(arc1.olabel, 2);
 /// assert!(epsilon.is_epsilon());
 /// ```
+///
+/// Using arcs in FST construction:
+///
+/// ```
+/// use arcweight::prelude::*;
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+///
+/// // Add a transducer arc
+/// fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+/// ```
+///
+/// [`TropicalWeight`]: crate::semiring::TropicalWeight
+/// [`LogWeight`]: crate::semiring::LogWeight
+/// [`Label`]: crate::fst::Label
+/// [`StateId`]: crate::fst::StateId
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Arc<W: Semiring> {
-    /// Input label
+    /// Input label consumed by this transition.
+    ///
+    /// A value of 0 indicates an epsilon transition on the input tape,
+    /// meaning no symbol is consumed.
     pub ilabel: Label,
-    /// Output label
+
+    /// Output label produced by this transition.
+    ///
+    /// A value of 0 indicates an epsilon transition on the output tape,
+    /// meaning no symbol is produced.
     pub olabel: Label,
-    /// Weight
+
+    /// Weight of this transition in the semiring `W`.
+    ///
+    /// The weight represents the cost, probability, or other measure
+    /// associated with taking this transition, as defined by the semiring.
     pub weight: W,
-    /// Next state
+
+    /// Destination state ID.
+    ///
+    /// The state that becomes current after taking this transition.
     pub nextstate: StateId,
 }
 
 impl<W: Semiring> Arc<W> {
-    /// Create a new arc
+    /// Creates a new arc with the specified labels, weight, and destination.
+    ///
+    /// This is the primary constructor for arcs in FST construction.
+    ///
+    /// # Arguments
+    ///
+    /// * `ilabel` - Input label (0 for epsilon)
+    /// * `olabel` - Output label (0 for epsilon)
+    /// * `weight` - Arc weight in the semiring
+    /// * `nextstate` - Destination state ID
+    ///
+    /// # Returns
+    ///
+    /// A new `Arc` with the specified components.
     ///
     /// # Examples
     ///
@@ -126,6 +243,7 @@ impl<W: Semiring> Arc<W> {
     /// assert_eq!(arc.weight, TropicalWeight::new(0.5));
     /// assert_eq!(arc.nextstate, 3);
     /// ```
+    #[inline]
     pub fn new(ilabel: Label, olabel: Label, weight: W, nextstate: StateId) -> Self {
         Self {
             ilabel,
@@ -135,10 +253,20 @@ impl<W: Semiring> Arc<W> {
         }
     }
 
-    /// Create an epsilon arc
+    /// Creates an epsilon arc (no input or output symbol).
     ///
     /// Epsilon arcs have input and output labels of 0, representing
-    /// transitions that don't consume or produce symbols.
+    /// transitions that neither consume nor produce symbols. These are
+    /// commonly used in NFA-to-DFA conversions and composition algorithms.
+    ///
+    /// # Arguments
+    ///
+    /// * `weight` - Arc weight in the semiring
+    /// * `nextstate` - Destination state ID
+    ///
+    /// # Returns
+    ///
+    /// A new `Arc` with `ilabel = 0` and `olabel = 0`.
     ///
     /// # Examples
     ///
@@ -153,21 +281,85 @@ impl<W: Semiring> Arc<W> {
     /// assert!(epsilon.is_epsilon_input());
     /// assert!(epsilon.is_epsilon_output());
     /// ```
+    #[inline]
     pub fn epsilon(weight: W, nextstate: StateId) -> Self {
         Self::new(0, 0, weight, nextstate)
     }
 
-    /// Check if arc has epsilon input
+    /// Returns `true` if the input label is epsilon (0).
+    ///
+    /// An epsilon input means this transition does not consume
+    /// any symbol from the input tape.
+    ///
+    /// # Returns
+    ///
+    /// `true` if `ilabel == 0`, `false` otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    ///
+    /// let eps = Arc::new(0, 5, TropicalWeight::one(), 1);
+    /// let regular = Arc::new(1, 5, TropicalWeight::one(), 1);
+    ///
+    /// assert!(eps.is_epsilon_input());
+    /// assert!(!regular.is_epsilon_input());
+    /// ```
+    #[inline]
     pub fn is_epsilon_input(&self) -> bool {
         self.ilabel == 0
     }
 
-    /// Check if arc has epsilon output
+    /// Returns `true` if the output label is epsilon (0).
+    ///
+    /// An epsilon output means this transition does not produce
+    /// any symbol on the output tape.
+    ///
+    /// # Returns
+    ///
+    /// `true` if `olabel == 0`, `false` otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    ///
+    /// let eps = Arc::new(5, 0, TropicalWeight::one(), 1);
+    /// let regular = Arc::new(5, 1, TropicalWeight::one(), 1);
+    ///
+    /// assert!(eps.is_epsilon_output());
+    /// assert!(!regular.is_epsilon_output());
+    /// ```
+    #[inline]
     pub fn is_epsilon_output(&self) -> bool {
         self.olabel == 0
     }
 
-    /// Check if arc is fully epsilon
+    /// Returns `true` if both input and output labels are epsilon.
+    ///
+    /// A fully epsilon arc neither consumes input nor produces output,
+    /// representing a "free" transition between states. Such arcs are
+    /// commonly removed during epsilon removal optimization.
+    ///
+    /// # Returns
+    ///
+    /// `true` if both `ilabel == 0` and `olabel == 0`, `false` otherwise.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    ///
+    /// let full_eps = Arc::epsilon(TropicalWeight::one(), 1);
+    /// let input_eps = Arc::new(0, 5, TropicalWeight::one(), 1);
+    /// let regular = Arc::new(1, 2, TropicalWeight::one(), 1);
+    ///
+    /// assert!(full_eps.is_epsilon());
+    /// assert!(!input_eps.is_epsilon());  // Only input is epsilon
+    /// assert!(!regular.is_epsilon());
+    /// ```
+    #[inline]
     pub fn is_epsilon(&self) -> bool {
         self.is_epsilon_input() && self.is_epsilon_output()
     }
@@ -183,15 +375,23 @@ impl<W: Semiring> fmt::Display for Arc<W> {
     }
 }
 
-/// Iterator over arcs from a state
+/// Iterator over arcs leaving a state in an FST.
 ///
-/// This trait provides a uniform interface for iterating over arcs
-/// leaving a particular state in an FST. Different FST implementations
-/// provide their own concrete iterator types implementing this trait.
+/// This trait extends [`Iterator`] to provide a uniform interface for
+/// iterating over arcs from a particular state. Different FST implementations
+/// provide optimized concrete iterator types implementing this trait.
 ///
-/// ## Usage
+/// # Type Parameters
 ///
-/// Arc iterators are typically obtained from FST types:
+/// * `W` - The semiring type for arc weights
+///
+/// # Provided Methods
+///
+/// * [`reset()`](ArcIterator::reset) - Resets the iterator to the beginning
+///
+/// # Usage
+///
+/// Arc iterators are typically obtained from FST types via the `arcs()` method:
 ///
 /// ```
 /// use arcweight::prelude::*;
@@ -199,28 +399,58 @@ impl<W: Semiring> fmt::Display for Arc<W> {
 /// let mut fst = VectorFst::<TropicalWeight>::new();
 /// let state = fst.add_state();
 /// fst.add_arc(state, Arc::new(1, 2, TropicalWeight::new(0.5), state));
+/// fst.add_arc(state, Arc::new(3, 4, TropicalWeight::new(0.3), state));
 ///
-/// // Get iterator over arcs from state
+/// // Iterate over all arcs from state
 /// for arc in fst.arcs(state) {
-///     println!("Arc: {} -> {}", arc.ilabel, arc.olabel);
+///     println!("Arc: {} -> {} (weight: {})", arc.ilabel, arc.olabel, arc.weight);
 /// }
 /// ```
 ///
-/// ## Implementation Notes
+/// # Implementation Notes
 ///
 /// - Iterators may cache arcs internally for efficiency
-/// - The `reset()` method allows reusing an iterator without reallocation
-/// - Some implementations may lazily compute arcs during iteration
+/// - The [`reset()`](ArcIterator::reset) method enables iterator reuse without reallocation
+/// - Some implementations lazily compute arcs during iteration
+/// - Iteration order depends on the FST implementation (typically insertion order)
+///
+/// # Implementors
+///
+/// This trait is implemented by iterator types from:
+///
+/// - [`VectorFst`](crate::fst::VectorFst) - Direct slice iteration
+/// - [`ConstFst`](crate::fst::ConstFst) - Index-based iteration
+/// - Lazy FST types - On-demand arc generation
 pub trait ArcIterator<W: Semiring>: Iterator<Item = Arc<W>> {
-    /// Reset the iterator to the beginning
+    /// Resets the iterator to the beginning of the arc sequence.
     ///
-    /// This allows reusing the iterator without creating a new one,
-    /// which can be more efficient for repeated iterations.
+    /// This method allows reusing an iterator without creating a new one,
+    /// which can be more efficient for algorithms that need to iterate
+    /// over the same arcs multiple times.
     ///
-    /// The default implementation does nothing, which is suitable
-    /// for iterators that don't maintain internal state.
+    /// # Default Implementation
+    ///
+    /// The default implementation is a no-op, suitable for iterators
+    /// that don't maintain resettable state. Implementations that support
+    /// true reset should override this method.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    ///
+    /// let mut fst = VectorFst::<TropicalWeight>::new();
+    /// let s0 = fst.add_state();
+    /// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s0));
+    ///
+    /// // Note: VectorFst returns a fresh iterator each call,
+    /// // so reset() is not typically needed in practice
+    /// let count1: usize = fst.arcs(s0).count();
+    /// let count2: usize = fst.arcs(s0).count();
+    /// assert_eq!(count1, count2);
+    /// ```
     fn reset(&mut self) {
-        // default implementation does nothing
+        // Default implementation does nothing
     }
 }
 

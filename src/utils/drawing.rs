@@ -1,32 +1,120 @@
-//! FST visualization and drawing utilities
+//! FST visualization and drawing utilities.
 //!
 //! This module provides functions for visualizing FSTs in GraphViz DOT format,
 //! enabling easy visualization of FST structure for debugging and documentation.
+//!
+//! # Overview
+//!
+//! The [`draw_fst`] function generates DOT format output that can be rendered
+//! using GraphViz tools:
+//!
+//! ```bash
+//! # Render to PNG
+//! dot -Tpng fst.dot -o fst.png
+//!
+//! # Render to SVG (scalable)
+//! dot -Tsvg fst.dot -o fst.svg
+//!
+//! # Render to PDF
+//! dot -Tpdf fst.dot -o fst.pdf
+//! ```
+//!
+//! # Examples
+//!
+//! ## Basic Usage
+//!
+//! ```
+//! use arcweight::prelude::*;
+//! use arcweight::utils::{draw_fst_default, DrawingConfig};
+//!
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+//!
+//! let dot = draw_fst_default(&fst).unwrap();
+//! println!("{}", dot);
+//! ```
+//!
+//! ## Custom Configuration
+//!
+//! ```
+//! use arcweight::prelude::*;
+//! use arcweight::utils::{draw_fst, DrawingConfig};
+//!
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s0, TropicalWeight::one());
+//!
+//! let config = DrawingConfig {
+//!     show_weights: false,
+//!     horizontal: false,
+//!     node_shape: "box".to_string(),
+//!     ..Default::default()
+//! };
+//!
+//! let dot = draw_fst(&fst, config, None, None).unwrap();
+//! ```
+//!
+//! # Complexity
+//!
+//! | Operation | Time | Space |
+//! |-----------|------|-------|
+//! | `draw_fst` | O(V + E) | O(V + E) for output string |
+//!
+//! # References
+//!
+//! - Emden Gansner, Eleftherios Koutsofios, and Stephen North. 2006.
+//!   Drawing graphs with dot. <https://graphviz.org/documentation/>
 
 use crate::fst::Fst;
 use crate::semiring::Semiring;
 use std::fmt::Write;
 
-/// Configuration for FST drawing
+/// Configuration for FST drawing.
+///
+/// Controls the visual appearance and content of the generated DOT output.
+/// Use [`Default::default()`] for sensible defaults.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::utils::DrawingConfig;
+///
+/// // Default configuration
+/// let config = DrawingConfig::default();
+/// assert!(config.show_weights);
+/// assert!(config.horizontal);
+///
+/// // Custom configuration
+/// let config = DrawingConfig {
+///     show_weights: false,
+///     node_shape: "box".to_string(),
+///     ..Default::default()
+/// };
+/// ```
 #[derive(Debug, Clone)]
 pub struct DrawingConfig {
-    /// Show weights on arcs
+    /// Whether to display arc weights on edges.
     pub show_weights: bool,
-    /// Show state IDs
+    /// Whether to display state ID numbers inside nodes.
     pub show_state_ids: bool,
-    /// Show final weights
+    /// Whether to display final state weights.
     pub show_final_weights: bool,
-    /// Use symbol table for labels (if provided)
+    /// Whether to use symbol tables for human-readable labels.
     pub use_symbols: bool,
-    /// Horizontal layout
+    /// Whether to use horizontal (left-to-right) layout. If false, uses top-to-bottom.
     pub horizontal: bool,
-    /// Node shape
+    /// GraphViz node shape (e.g., "circle", "box", "ellipse", "doublecircle").
     pub node_shape: String,
-    /// Node color
+    /// Fill color for regular states.
     pub node_color: String,
-    /// Start state color
+    /// Fill color for the start state.
     pub start_color: String,
-    /// Final state color
+    /// Fill color for final states.
     pub final_color: String,
 }
 
@@ -46,13 +134,32 @@ impl Default for DrawingConfig {
     }
 }
 
-/// Draw an FST to GraphViz DOT format
+/// Renders an FST to GraphViz DOT format.
+///
+/// Generates a DOT language representation of the FST that can be rendered
+/// using GraphViz tools like `dot`, `neato`, or online viewers.
+///
+/// # Arguments
+///
+/// * `fst` - The FST to visualize
+/// * `config` - Drawing configuration options
+/// * `input_symbols` - Optional symbol table for input labels
+/// * `output_symbols` - Optional symbol table for output labels
+///
+/// # Returns
+///
+/// A `Result` containing the DOT format string or a formatting error.
+///
+/// # Complexity
+///
+/// - **Time**: O(V + E) where V = states, E = arcs
+/// - **Space**: O(V + E) for the output string
 ///
 /// # Examples
 ///
-/// ```rust
+/// ```
 /// use arcweight::prelude::*;
-/// use arcweight::utils::{draw_fst, DrawingConfig};
+/// use arcweight::utils::{draw_fst, DrawingConfig, SymbolTable};
 ///
 /// let mut fst = VectorFst::<TropicalWeight>::new();
 /// let s0 = fst.add_state();
@@ -61,8 +168,14 @@ impl Default for DrawingConfig {
 /// fst.set_final(s1, TropicalWeight::new(0.5));
 /// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
 ///
+/// // Without symbol tables
 /// let dot = draw_fst(&fst, DrawingConfig::default(), None, None).unwrap();
-/// println!("{}", dot);
+/// assert!(dot.contains("digraph FST"));
+///
+/// // With symbol tables for readable labels
+/// let mut syms = SymbolTable::new();
+/// let a = syms.add_symbol("a");
+/// let dot = draw_fst(&fst, DrawingConfig::default(), Some(&syms), Some(&syms)).unwrap();
 /// ```
 pub fn draw_fst<W, F>(
     fst: &F,
@@ -173,7 +286,25 @@ where
     Ok(output)
 }
 
-/// Convenience function to draw FST with default config
+/// Renders an FST to GraphViz DOT format with default configuration.
+///
+/// This is a convenience wrapper around [`draw_fst`] that uses default
+/// configuration and no symbol tables.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::utils::draw_fst_default;
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.set_final(s0, TropicalWeight::one());
+///
+/// let dot = draw_fst_default(&fst).unwrap();
+/// assert!(dot.contains("digraph FST"));
+/// ```
 pub fn draw_fst_default<W, F>(fst: &F) -> Result<String, std::fmt::Error>
 where
     W: Semiring + std::fmt::Display,

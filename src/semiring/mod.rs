@@ -1,69 +1,135 @@
-//! Semiring implementations for weighted FSTs
+//! Semiring implementations for weighted finite-state transducers.
 //!
-//! This module provides various semiring implementations that define the algebraic
-//! structure for FST weights. Each semiring defines two operations (⊕ and ⊗) with
-//! specific properties needed for FST algorithms.
+//! This module provides algebraic structures called *semirings* that define the weight
+//! systems for weighted FSTs. A semiring generalizes the notions of addition and
+//! multiplication while relaxing some requirements of traditional arithmetic, enabling
+//! a unified framework for diverse computational problems.
 //!
-//! ## Available Semirings
+//! # Mathematical Foundation
 //!
-//! ### [`TropicalWeight`] - Tropical Semiring (min, +)
-//! - **Addition:** minimum operation (a ⊕ b = min(a, b))
-//! - **Multiplication:** regular addition (a ⊗ b = a + b)
-//! - **Zero:** +∞, **One:** 0.0
-//! - **Use case:** Shortest path problems, Viterbi decoding
-//! - **Example:** Cost minimization, edit distance
+//! A **semiring** is an algebraic structure $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ where:
 //!
-//! ### [`LogWeight`] - Log Semiring (log-add, +)
-//! - **Addition:** log(exp(a) + exp(b))
-//! - **Multiplication:** regular addition (a ⊗ b = a + b)
-//! - **Zero:** +∞, **One:** 0.0
-//! - **Use case:** Probabilistic models in log domain
-//! - **Example:** Speech recognition, machine translation
+//! - $`K`$ is a set of elements (weights)
+//! - $`\oplus : K \times K \to K`$ is the **addition** operation (combining alternatives)
+//! - $`\otimes : K \times K \to K`$ is the **multiplication** operation (extending paths)
+//! - $`\bar{0} \in K`$ is the **additive identity** (represents "no path" or impossibility)
+//! - $`\bar{1} \in K`$ is the **multiplicative identity** (represents "free" or zero-cost)
 //!
-//! ### [`ProbabilityWeight`] - Probability Semiring (+, ×)
-//! - **Addition:** regular addition (a ⊕ b = a + b)
-//! - **Multiplication:** regular multiplication (a ⊗ b = a × b)
-//! - **Zero:** 0.0, **One:** 1.0
-//! - **Use case:** Direct probability computations
-//! - **Example:** Language models, probability estimation
+//! ## Semiring Axioms
 //!
-//! ### [`RealWeight`] - Real Number Semiring (+, ×)
-//! - **Addition:** regular addition (a ⊕ b = a + b)
-//! - **Multiplication:** regular multiplication (a ⊗ b = a × b)
-//! - **Zero:** 0.0, **One:** 1.0
-//! - **Use case:** Linear algebra, normalization, matrix operations
-//! - **Example:** Bayesian inference, signal processing, financial modeling
+//! For all $`a, b, c \in K`$:
 //!
-//! ### [`BooleanWeight`] - Boolean Semiring (∨, ∧)
-//! - **Addition:** logical OR (a ⊕ b = a ∨ b)
-//! - **Multiplication:** logical AND (a ⊗ b = a ∧ b)
-//! - **Zero:** false, **One:** true
-//! - **Use case:** Unweighted automata, membership testing
-//! - **Example:** Regular expressions, pattern matching
+//! 1. **$(K, \oplus, \bar{0})$ is a commutative monoid:**
+//!    - Associativity: $`(a \oplus b) \oplus c = a \oplus (b \oplus c)`$
+//!    - Commutativity: $`a \oplus b = b \oplus a`$
+//!    - Identity: $`a \oplus \bar{0} = \bar{0} \oplus a = a`$
 //!
-//! ### [`StringWeight`] - String Semiring (LCP, concat)
-//! - **Addition:** longest common prefix
-//! - **Multiplication:** string concatenation
-//! - **Zero:** special marker, **One:** empty string
-//! - **Use case:** String operations, edit sequences
-//! - **Example:** Computing edit scripts
+//! 2. **$(K, \otimes, \bar{1})$ is a monoid:**
+//!    - Associativity: $`(a \otimes b) \otimes c = a \otimes (b \otimes c)`$
+//!    - Identity: $`a \otimes \bar{1} = \bar{1} \otimes a = a`$
 //!
-//! ### [`MinWeight`] / [`MaxWeight`] - MinMax Semirings
-//! - **Addition:** min/max operation
-//! - **Multiplication:** min/max operation
-//! - **Use case:** Optimization problems
+//! 3. **$\otimes$ distributes over $\oplus$:**
+//!    - Left: $`a \otimes (b \oplus c) = (a \otimes b) \oplus (a \otimes c)`$
+//!    - Right: $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
 //!
-//! ### [`ProductWeight`] - Product of Semirings
-//! - Combines two semirings into a Cartesian product
-//! - **Use case:** Multi-objective optimization
+//! 4. **$\bar{0}$ is an annihilator for $\otimes$:**
+//!    - $`a \otimes \bar{0} = \bar{0} \otimes a = \bar{0}`$
 //!
-//! ### [`GallicWeight`] - Gallic Semiring
-//! - Combines label sequences with weights
-//! - **Multiple variants:** LeftGallic, RightGallic, MinGallic, RestrictGallic, UnionGallic
-//! - **Use case:** FST composition, output label tracking
-//! - **Example:** Advanced transducer algorithms, label-weighted shortest paths
+//! # Available Semirings
 //!
-//! ## Choosing a Semiring
+//! ## [`TropicalWeight`] — Tropical Semiring $`(\mathbb{R} \cup \{+\infty\}, \min, +, +\infty, 0)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`\min(a, b)`$ |
+//! | $`a \otimes b`$ | $`a + b`$ |
+//! | $`\bar{0}`$ | $`+\infty`$ |
+//! | $`\bar{1}`$ | $`0`$ |
+//!
+//! **Use cases:** Shortest path, Viterbi decoding, edit distance, cost minimization
+//!
+//! ## [`LogWeight`] — Log Semiring $`(\mathbb{R} \cup \{+\infty\}, \oplus_{\log}, +, +\infty, 0)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`-\log(e^{-a} + e^{-b})`$ |
+//! | $`a \otimes b`$ | $`a + b`$ |
+//! | $`\bar{0}`$ | $`+\infty`$ |
+//! | $`\bar{1}`$ | $`0`$ |
+//!
+//! **Use cases:** Numerically stable probability computation, speech recognition, machine translation
+//!
+//! ## [`ProbabilityWeight`] — Probability Semiring $`([0, 1], +, \times, 0, 1)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`a + b`$ |
+//! | $`a \otimes b`$ | $`a \times b`$ |
+//! | $`\bar{0}`$ | $`0`$ |
+//! | $`\bar{1}`$ | $`1`$ |
+//!
+//! **Use cases:** Direct probability computation, language models, Bayesian inference
+//!
+//! ## [`RealWeight`] — Real Semiring $`(\mathbb{R}, +, \times, 0, 1)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`a + b`$ |
+//! | $`a \otimes b`$ | $`a \times b`$ |
+//! | $`\bar{0}`$ | $`0`$ |
+//! | $`\bar{1}`$ | $`1`$ |
+//!
+//! **Use cases:** Linear algebra, normalization, matrix operations, signal processing
+//!
+//! ## [`BooleanWeight`] — Boolean Semiring $`(\{0, 1\}, \vee, \wedge, 0, 1)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`a \vee b`$ (OR) |
+//! | $`a \otimes b`$ | $`a \wedge b`$ (AND) |
+//! | $`\bar{0}`$ | $`\mathrm{false}`$ |
+//! | $`\bar{1}`$ | $`\mathrm{true}`$ |
+//!
+//! **Use cases:** Unweighted automata, membership testing, regular expressions
+//!
+//! ## [`IntegerWeight`] — Integer Semiring $`(\mathbb{Z}, +, \times, 0, 1)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`a + b`$ |
+//! | $`a \otimes b`$ | $`a \times b`$ |
+//! | $`\bar{0}`$ | $`0`$ |
+//! | $`\bar{1}`$ | $`1`$ |
+//!
+//! **Use cases:** Counting paths, exact arithmetic, combinatorial applications
+//!
+//! ## [`StringWeight`] — String Semiring $`(\Sigma^*, \mathrm{lcp}, \cdot, \bot, \varepsilon)`$
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | longest common prefix |
+//! | $`a \otimes b`$ | string concatenation |
+//! | $`\bar{0}`$ | special marker |
+//! | $`\bar{1}`$ | empty string $`\varepsilon`$ |
+//!
+//! **Use cases:** String operations, edit sequences, sequence alignment
+//!
+//! ## [`MinWeight`] / [`MaxWeight`] — MinMax Semirings
+//!
+//! Lattice-based semirings for optimization problems.
+//!
+//! ## [`ProductWeight`] — Product Semiring $`(K_1 \times K_2, \oplus, \otimes)`$
+//!
+//! Combines two semirings into a Cartesian product with component-wise operations.
+//!
+//! **Use cases:** Multi-objective optimization, simultaneous cost/probability tracking
+//!
+//! ## [`GallicWeight`] — Gallic Semiring
+//!
+//! Combines label sequences with weights for FST composition and output tracking.
+//! Available variants: [`LeftGallic`], [`RightGallic`], [`MinGallic`], [`RestrictGallic`], [`UnionGallic`].
+//!
+//! # Choosing a Semiring
 //!
 //! ```
 //! use arcweight::prelude::*;
@@ -85,16 +151,27 @@
 //! let product = tropical * TropicalWeight::new(0.2); // 0.5 + 0.2 = 0.7
 //! ```
 //!
-//! ## Semiring Properties
+//! # Specialized Properties
 //!
-//! All semirings implement the [`Semiring`] trait and satisfy:
-//! - Associativity: (a ⊕ b) ⊕ c = a ⊕ (b ⊕ c)
-//! - Commutativity: a ⊕ b = b ⊕ a (exception: StringWeight multiplication is non-commutative)
-//! - Distributivity: a ⊗ (b ⊕ c) = (a ⊗ b) ⊕ (a ⊗ c)
-//! - Identity elements: 0̄ (additive), 1̄ (multiplicative)
+//! Some semirings provide additional structure enabling specialized algorithms:
 //!
-//! Some semirings provide additional properties like [`DivisibleSemiring`]
-//! for algorithms that require division operations.
+//! - [`DivisibleSemiring`]: Supports division operation for weight pushing
+//! - [`StarSemiring`]: Supports Kleene closure $`w^* = \bigoplus_{i=0}^{\infty} w^i`$
+//! - [`NaturallyOrderedSemiring`]: Has a compatible partial order
+//! - [`InvertibleSemiring`]: All non-zero elements have multiplicative inverses
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS Monographs
+//!   on Theoretical Computer Science, Vol. 5. Springer-Verlag.
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69–88.
+//!
+//! - Goodman, J. (1999). Semiring parsing. *Computational Linguistics*, 25(4), 573–605.
 
 mod boolean;
 pub mod gallic;

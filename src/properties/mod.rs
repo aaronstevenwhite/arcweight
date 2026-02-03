@@ -1,17 +1,20 @@
-//! FST properties computation and tracking
+//! FST properties computation and tracking.
 //!
 //! This module provides a system for analyzing and tracking properties
 //! of weighted finite state transducers (FSTs). Properties are structural and algorithmic
 //! characteristics that enable optimization and guide algorithm selection.
 //!
-//! ## Overview
+//! # Overview
 //!
 //! FST properties describe characteristics like determinism, connectivity, and weight
 //! patterns. These properties are crucial for:
-//! - **Algorithm Selection:** Choose optimal algorithms based on FST structure
-//! - **Performance Optimization:** Skip unnecessary operations for certain properties
-//! - **Correctness Verification:** Ensure FSTs meet required constraints
-//! - **Memory Optimization:** Use specialized representations for specific properties
+//!
+//! | Use Case | Benefit |
+//! |----------|---------|
+//! | Algorithm Selection | Choose optimal algorithms based on FST structure |
+//! | Performance Optimization | Skip unnecessary operations for certain properties |
+//! | Correctness Verification | Ensure FSTs meet required constraints |
+//! | Memory Optimization | Use specialized representations for specific properties |
 //!
 //! ## Core Components
 //!
@@ -127,22 +130,43 @@
 //! }
 //! ```
 //!
-//! ## Performance Considerations
+//! # Complexity
 //!
-//! - **Computation Cost:** O(|V| + |E|) for full property analysis
-//! - **Caching:** Properties should be computed once and cached
-//! - **Incremental Updates:** Some FST types track property changes incrementally
-//! - **Lazy Computation:** Properties can be computed on-demand for large FSTs
+//! | Operation | Time | Space |
+//! |-----------|------|-------|
+//! | `compute_properties` | O(\|V\| + \|E\|) | O(\|V\|) |
+//! | `has_property` | O(1) | O(1) |
+//! | `set_property` | O(1) | O(1) |
 //!
-//! ## Implementation Notes
+//! # Performance Considerations
+//!
+//! - **Computation Cost**: O(|V| + |E|) for full property analysis
+//! - **Caching**: Properties should be computed once and cached
+//! - **Incremental Updates**: Some FST types track property changes incrementally
+//! - **Lazy Computation**: Properties can be computed on-demand for large FSTs
+//!
+//! # Implementation Notes
 //!
 //! Properties are implemented using bitflags for efficient storage and manipulation.
 //! The system distinguishes between:
-//! - **Known properties:** Properties that have been computed
-//! - **Set properties:** Properties that are true for the FST
+//!
+//! - **Known properties**: Properties that have been computed
+//! - **Set properties**: Properties that are true for the FST
 //!
 //! This allows algorithms to distinguish between "property is false" and
 //! "property hasn't been computed yet".
+//!
+//! # References
+//!
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002.
+//!   Weighted Finite-State Transducers in Speech Recognition.
+//!   *Computer Speech & Language* 16, 1 (January 2002), 69-88.
+//!   <https://doi.org/10.1006/csla.2001.0184>
+//!
+//! - Cyril Allauzen, Michael Riley, Johan Schalkwyk, Wojciech Skut, and Mehryar Mohri. 2007.
+//!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+//!   In *Proceedings of CIAA 2007*, 11-23.
+//!   <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 mod traits;
 

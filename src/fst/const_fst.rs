@@ -1,4 +1,33 @@
-//! Constant (immutable) FST implementation optimized for read-only operations
+//! Constant (immutable) FST implementation optimized for read-only operations.
+//!
+//! This module provides [`ConstFst`], an immutable FST representation with contiguous
+//! memory layout designed for optimal cache performance during traversal. The design
+//! follows the OpenFst library's `ConstFst` implementation, providing significant
+//! memory savings and access speed improvements over mutable representations.
+//!
+//! # Architecture
+//!
+//! `ConstFst` uses a two-array storage model where states contain offsets into a
+//! global arc array, enabling cache-friendly sequential access:
+//!
+//! ```text
+//! ConstFst<W>
+//! +------------------+     ConstState<W>         Arc Array
+//! | states: Box<[]>  |     +---------------+     +----------+
+//! |   [0] ---------> |---> | final_weight  |     | Arc 0    |
+//! |   [1] ...        |     | arcs_start: 0 |---> | Arc 1    |
+//! +------------------+     | num_arcs: 2   |     | Arc 2    |
+//! | arcs: Box<[]> ----+--> +---------------+     | ...      |
+//! | start: Option    |                          +----------+
+//! | properties       |
+//! +------------------+
+//! ```
+//!
+//! # References
+//!
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+//!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+//!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};
@@ -248,22 +277,32 @@ use core::slice;
 ///
 /// # Limitations
 ///
-/// - **No Modification:** Cannot add/remove states or arcs after construction
-/// - **Construction Cost:** O(V + E) conversion time from source FST
-/// - **Memory Spike:** Requires memory for both source and target during conversion
-/// - **Type Limitations:** Requires `Clone` semiring weights for construction
+/// - **No Modification**: Cannot add/remove states or arcs after construction
+/// - **Construction Cost**: $`O(V + E)`$ conversion time from source FST
+/// - **Memory Spike**: Temporarily requires memory for both source and result
+/// - **Clone Requirement**: Semiring weights must implement `Clone`
+///
+/// # References
+///
+/// - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+///   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+///   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
+///
+/// - Mohri, M., Pereira, F., & Riley, M. (2000). The Design Principles of a
+///   Weighted Finite-State Transducer Library. *Theoretical Computer Science*,
+///   231(1), 17-32.
 ///
 /// # See Also
 ///
 /// - [`VectorFst`] for mutable FST operations
 /// - [`CacheFst`] for lazy evaluation patterns
 /// - [`CompactFst`] for maximum memory compression
-/// - [Performance Guide](../../docs/architecture/performance.md) for optimization strategies
-/// - [Production Patterns](../../docs/working-with-fsts/advanced-topics.md#production-patterns) for deployment patterns
+/// - [`CsrFst`] for SIMD-optimized access patterns
 ///
 /// [`VectorFst`]: crate::fst::VectorFst
 /// [`CacheFst`]: crate::fst::CacheFst
 /// [`CompactFst`]: crate::fst::CompactFst
+/// [`CsrFst`]: crate::fst::CsrFst
 #[derive(Debug, Clone)]
 pub struct ConstFst<W: Semiring> {
     /// Immutable array of state metadata with arc range information

@@ -1,55 +1,36 @@
-//! Reweight FST using potential function
+//! FST reweighting using potential functions.
 //!
 //! Redistributes weights in an FST according to a potential function on states
-//! while maintaining path equivalence.
+//! while maintaining path equivalence. This is the core operation underlying
+//! weight pushing algorithms.
 //!
-//! ## Overview
+//! Given potentials $`V[s]`$ for each state $`s`$, reweighting applies:
+//! - **Arc weight:** $`w'(e) = V[p(e)]^{-1} \otimes w(e) \otimes V[n(e)]`$
+//! - **Final weight:** $`\rho'[s] = V[s]^{-1} \otimes \rho[s]`$
 //!
-//! Reweighting transforms arc and final weights using state potentials while
-//! preserving the total weight of all paths. This is fundamental to weight
-//! pushing algorithms and FST normalization.
+//! where $`p(e)`$ is the source state and $`n(e)`$ is the destination state of arc $`e`$.
 //!
-//! ## Algorithm
+//! This maintains path weights: any path from start to final state has the same total
+//! weight before and after reweighting.
 //!
-//! Given potentials V\[s\] for each state s, reweighting applies:
-//! - Arc weight: w'(e) = V\[source(e)\]⁻¹ ⊗ w(e) ⊗ V\[dest(e)\]
-//! - Final weight: ρ'\[s\] = V\[s\]⁻¹ ⊗ ρ\[s\]
+//! # Complexity
 //!
-//! This maintains path weights: any path from start to final state has the
-//! same total weight before and after reweighting.
+//! - **Time:** $`O(|V| + |E|)`$ -- single pass over states and arcs
+//! - **Space:** $`O(|V| + |E|)`$ for the output FST
 //!
-//! ## Complexity
+//! # References
 //!
-//! - **Time:** O(|V| + |E|) - single pass over states and arcs
-//! - **Space:** O(1) - operates in-place or with constant additional storage
+//! - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
+//!   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
+//!   Berlin, Heidelberg, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
 //!
-//! ## Theoretical Background
+//! # Examples
 //!
-//! Reweighting is based on the weight pushing framework of Mohri & Riley (2001).
-//! The potential function enables redistributing weights while preserving path
-//! costs, which is essential for:
-//! - **Weight pushing:** Move weights toward initial or final states
-//! - **Normalization:** Ensure sum of outgoing arc weights equals one
-//! - **Optimization:** Improve numerical stability and cache behavior
+//! ## Basic Reweighting
 //!
-//! ## Use Cases
-//!
-//! - **Weight Pushing:** Implement push_weights() algorithm
-//! - **Normalization:** Normalize probability distributions on arcs
-//! - **Stochastic FSTs:** Ensure proper probability distributions
-//! - **Numerical Stability:** Reduce accumulation of very large/small weights
-//!
-//! ## References
-//!
-//! - Mehryar Mohri and Michael Riley (2001). "A Weight Pushing Algorithm for
-//!   Large Vocabulary Speech Recognition." Proceedings of Eurospeech.
-//! - Mehryar Mohri (2009). "Weighted Automata Algorithms." Handbook of Weighted Automata.
-//!
-//! ## Examples
-//!
-//! ### Basic Reweighting
-//!
-//! ```
+//! ```rust
 //! use arcweight::prelude::*;
 //!
 //! let mut fst = VectorFst::<TropicalWeight>::new();
@@ -61,43 +42,13 @@
 //! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(2.0), s1));
 //! fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(3.0), s2));
 //!
-//! // Define potentials (e.g., all zeros for identity reweighting)
-//! let potentials = vec![
-//!     TropicalWeight::new(0.0),  // s0
-//!     TropicalWeight::new(0.0),  // s1
-//!     TropicalWeight::new(0.0),  // s2
-//! ];
+//! // Identity potentials (ones in tropical semiring)
+//! let potentials = vec![TropicalWeight::one(); fst.num_states()];
 //!
 //! let reweighted = reweight(&fst, &potentials, ReweightType::ToInitial)?;
 //!
 //! // FST structure preserved, weights redistributed
 //! assert_eq!(reweighted.num_states(), fst.num_states());
-//! # Ok::<(), arcweight::Error>(())
-//! ```
-//!
-//! ### Weight Pushing Example
-//!
-//! ```
-//! use arcweight::prelude::*;
-//!
-//! let mut fst = VectorFst::<TropicalWeight>::new();
-//! let s0 = fst.add_state();
-//! let s1 = fst.add_state();
-//! fst.set_start(s0);
-//! fst.set_final(s1, TropicalWeight::new(5.0));
-//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(3.0), s1));
-//!
-//! // Push weights toward final states
-//! let potentials = vec![
-//!     TropicalWeight::new(3.0),  // Potential for s0
-//!     TropicalWeight::new(0.0),  // Potential for s1
-//! ];
-//!
-//! let pushed = reweight(&fst, &potentials, ReweightType::ToFinal)?;
-//!
-//! // Arc weight should be reduced, final weight increased
-//! // maintaining total path weight
-//! assert_eq!(pushed.num_states(), 2);
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 
@@ -106,76 +57,62 @@ use crate::fst::{Fst, MutableFst, StateId, VectorFst};
 use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 
-/// Reweight direction type
+/// Specifies the direction of reweighting.
 ///
-/// Specifies the direction of reweighting, which affects how potentials
-/// are applied to maintain path equivalence.
+/// The direction affects how potentials are applied to maintain path equivalence.
+///
+/// # Variants
+///
+/// - [`ToInitial`](Self::ToInitial) - Push weights toward the initial state
+/// - [`ToFinal`](Self::ToFinal) - Push weights toward final states
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReweightType {
-    /// Reweight toward initial state
+    /// Reweight toward the initial state (backward pushing).
     ///
-    /// Applies formula: w'(e) = V\[source(e)\]⁻¹ ⊗ w(e) ⊗ V\[dest(e)\]
-    /// and ρ'\[s\] = V\[s\]⁻¹ ⊗ ρ\[s\]
-    ///
-    /// Useful for pushing weights backward from final states.
+    /// Applies the formula:
+    /// - Arc: $`w'(e) = V[p(e)]^{-1} \otimes w(e) \otimes V[n(e)]`$
+    /// - Final: $`\rho'[s] = V[s]^{-1} \otimes \rho[s]`$
     ToInitial,
 
-    /// Reweight toward final states
+    /// Reweight toward final states (forward pushing).
     ///
-    /// Applies formula: w'(e) = V\[dest(e)\]⁻¹ ⊗ w(e) ⊗ V\[source(e)\]
-    /// and ρ'\[s\] = V\[s\] ⊗ ρ\[s\]
-    ///
-    /// Useful for pushing weights forward from initial state.
+    /// Applies the formula:
+    /// - Arc: $`w'(e) = V[n(e)]^{-1} \otimes w(e) \otimes V[p(e)]`$
+    /// - Final: $`\rho'[s] = V[s] \otimes \rho[s]`$
     ToFinal,
 }
 
 /// Reweights an FST using a potential function on states.
 ///
-/// Given potentials V\[s\] for each state s, reweights arcs and final
+/// Given potentials $`V[s]`$ for each state $`s`$, reweights arcs and final
 /// weights to maintain path equivalence while redistributing weight
-/// according to the potential function. This is the core operation
-/// for weight pushing algorithms.
+/// according to the potential function. This is the core operation for
+/// weight pushing algorithms.
 ///
-/// # Complexity
+/// # Arguments
 ///
-/// - **Time:** O(V + E) where V = number of states, E = number of arcs
-///   - Single pass over all states: O(V)
-///   - Single pass over all arcs: O(E)
-///   - Potential lookups: O(1) per operation
-/// - **Space:** O(V + E) for output FST with same structure
-///   - New FST structure identical to input
-///   - No additional temporary storage needed
+/// * `fst` - The input FST to reweight
+/// * `potentials` - Potential values for each state; length must equal `fst.num_states()`
+/// * `reweight_type` - Direction of reweighting (toward initial or final states)
 ///
-/// # Algorithm
+/// # Type Parameters
 ///
-/// Weight redistribution via potential function:
+/// * `W` - Weight type implementing [`Semiring`] and [`DivisibleSemiring`]
+/// * `F` - Input FST type implementing [`Fst<W>`]
 ///
-/// **For `ReweightType::ToInitial`:**
-/// 1. For each arc e = (s, t, w): compute w'(e) = V\[s\]⁻¹ ⊗ w ⊗ V\[t\]
-/// 2. For each final state s with weight ρ\[s\]: compute ρ'\[s\] = V\[s\]⁻¹ ⊗ ρ\[s\]
-/// 3. Maintains path weights: any path P has weight(P') = weight(P)
+/// # Returns
 ///
-/// **For `ReweightType::ToFinal`:**
-/// 1. For each arc e = (s, t, w): compute w'(e) = V\[t\]⁻¹ ⊗ w ⊗ V\[s\]
-/// 2. For each final state s with weight ρ\[s\]: compute ρ'\[s\] = V\[s\] ⊗ ρ\[s\]
-/// 3. Maintains path weights: any path P has weight(P') = weight(P)
+/// A new [`VectorFst<W>`] with reweighted arcs and final weights.
 ///
-/// **Requirements:**
-/// - Potentials vector length must equal `fst.num_states()`
-/// - All potential values must be valid (non-zero for division)
-/// - Semiring must implement [`DivisibleSemiring`] for division operations
+/// # Errors
 ///
-/// # Performance Notes
-///
-/// - **Linear complexity:** Single pass makes this very fast for large FSTs
-/// - **Memory overhead:** Creates new FST; consider in-place version for tight memory
-/// - **Division operations:** May be slow for complex semirings (log, probability)
-/// - **No convergence:** Always completes in one pass (unlike iterative algorithms)
-/// - **Cache friendly:** Sequential traversal of states and arcs
+/// Returns [`Error::InvalidOperation`] if:
+/// - Potentials vector length doesn't match number of states
+/// - Division by a potential fails (zero or undefined value)
 ///
 /// # Examples
 ///
-/// ```
+/// ```rust
 /// use arcweight::prelude::*;
 ///
 /// let mut fst = VectorFst::<TropicalWeight>::new();
@@ -185,7 +122,7 @@ pub enum ReweightType {
 /// fst.set_final(s1, TropicalWeight::new(2.0));
 /// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(3.0), s1));
 ///
-/// // Identity potentials (zeros in tropical semiring)
+/// // Identity potentials
 /// let potentials = vec![TropicalWeight::one(); fst.num_states()];
 ///
 /// let reweighted = reweight(&fst, &potentials, ReweightType::ToInitial)?;
@@ -194,24 +131,14 @@ pub enum ReweightType {
 /// # Ok::<(), arcweight::Error>(())
 /// ```
 ///
-/// # Errors
+/// # References
 ///
-/// Returns error if:
-/// - Potentials vector length doesn't match number of states
-/// - Division by potential fails (zero or undefined)
-/// - FST structure is invalid
+/// - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
+///   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
 ///
-/// # See Also
-///
-/// - [`shortest_distance`] - Compute potentials for weight pushing
-/// - [`DivisibleSemiring`] - Required trait for division operations
-/// - [`TropicalWeight`] - Compatible semiring for shortest-path applications
-/// - [`LogWeight`] - Compatible semiring for probabilistic applications
-/// - [`ReweightType`] - Direction of reweighting (to initial or final)
-///
-/// [`shortest_distance`]: crate::algorithms::shortest_distance::shortest_distance
-/// [`TropicalWeight`]: crate::semiring::TropicalWeight
-/// [`LogWeight`]: crate::semiring::LogWeight
+/// [`Semiring`]: crate::semiring::Semiring
+/// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
+/// [`VectorFst<W>`]: crate::fst::VectorFst
 pub fn reweight<W, F>(
     fst: &F,
     potentials: &[W],

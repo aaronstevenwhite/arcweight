@@ -1,29 +1,66 @@
-//! String semiring implementation
+//! String semiring implementation.
+//!
+//! This module provides the string semiring $`(\Sigma^*, \mathrm{lcp}, \cdot, \bot, \varepsilon)`$
+//! where addition computes the longest common prefix (LCP) and multiplication
+//! performs string concatenation.
+//!
+//! # Mathematical Definition
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`a \oplus b`$ | $`\mathrm{lcp}(a, b)`$ (longest common prefix) |
+//! | $`a \otimes b`$ | $`a \cdot b`$ (concatenation) |
+//! | $`\bar{0}`$ | $`\bot`$ (special marker) |
+//! | $`\bar{1}`$ | $`\varepsilon`$ (empty string) |
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//!
+//! - Allauzen, C., & Mohri, M. (2003). Efficient algorithms for testing the twins property.
+//!   *Journal of Automata, Languages and Combinatorics*, 8(2), 117-144.
 
 use super::traits::*;
 use core::fmt;
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
-/// String semiring for sequence analysis and common subsequence computation
+/// String semiring for sequence analysis and common subsequence computation.
 ///
 /// The String semiring provides a mathematical framework for string operations
 /// where addition computes the longest common prefix (LCP) and multiplication
 /// performs string concatenation. This semiring is essential for pattern matching,
 /// sequence alignment, string processing, and automata-based text analysis.
 ///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`\mathrm{lcp}(a, b)`$ (longest common prefix) |
+/// | $`a \otimes b`$ | $`a \cdot b`$ (concatenation) |
+/// | $`\bar{0}`$ | $`\bot`$ (special marker) |
+/// | $`\bar{1}`$ | $`\varepsilon`$ (empty string) |
+///
+/// # Algebraic Properties
+///
+/// - **Not Commutative:** $`a \otimes b \neq b \otimes a`$ in general
+/// - **Idempotent:** $`a \oplus a = a`$
+/// - **Not Path:** $`a \oplus b \notin \{a, b\}`$ in general
+/// - **Left/Right Semiring:** Satisfies both distributivity laws
+///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Finite sequences over an alphabet Σ* (plus special zero element)
-/// - **Addition (⊕):** `lcp(a, b)` - longest common prefix of two strings
-/// - **Multiplication (⊗):** `a · b` - string concatenation
-/// - **Zero (0̄):** Special marker (represented as `[0xFF]`) - impossible/rejected string
-/// - **One (1̄):** Empty string `ε` - identity for concatenation
+/// - **Value Range:** Finite sequences over an alphabet $`\Sigma^*`$ (plus special zero element)
+/// - **Addition ($`\oplus`$):** $`\mathrm{lcp}(a, b)`$ - longest common prefix of two strings
+/// - **Multiplication ($`\otimes`$):** $`a \cdot b`$ - string concatenation
+/// - **Zero ($`\bar{0}`$):** Special marker (represented as `[0xFF]`) - impossible/rejected string
+/// - **One ($`\bar{1}`$):** Empty string $`\varepsilon`$ - identity for concatenation
 ///
 /// # Key Properties
 ///
-/// - **Non-Commutative:** String concatenation is order-dependent (`ab ≠ ba`)
-/// - **Idempotent:** LCP operation is idempotent (`lcp(a, a) = a`)
+/// - **Non-Commutative:** String concatenation is order-dependent ($`ab \neq ba`$)
+/// - **Idempotent:** LCP operation is idempotent ($`\mathrm{lcp}(a, a) = a`$)
 /// - **Left/Right Semiring:** Satisfies distributivity laws
 /// - **Path Tracking:** Can track actual string sequences through FST paths
 ///

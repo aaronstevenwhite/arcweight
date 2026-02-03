@@ -1,7 +1,93 @@
-//! Weight conversion algorithm for semiring transformations
+//! Weight conversion algorithm for semiring transformations.
 //!
 //! Converts FSTs between different semiring types, enabling interoperability
 //! and optimization across different weight domains and applications.
+//!
+//! # Overview
+//!
+//! Weight conversion transforms an FST from one semiring to another by applying
+//! a user-provided conversion function to all weights (both arc weights and
+//! final state weights). The structural topology of the FST remains unchanged.
+//!
+//! # Algorithm
+//!
+//! The conversion algorithm performs:
+//! 1. Copy all states from the source FST
+//! 2. Preserve start state designation
+//! 3. For each state, apply the converter to final weights
+//! 4. For each arc, apply the converter to arc weights
+//! 5. Copy arc labels and connectivity unchanged
+//!
+//! # Complexity
+//!
+//! - **Time:** $`O(|V| + |E|)`$ for linear traversal and conversion
+//! - **Space:** $`O(|V| + |E|)`$ for the result FST
+//!
+//! # Mathematical Foundation
+//!
+//! Weight conversion implements a semiring mapping $`\phi: S_1 \rightarrow S_2`$:
+//! - The mapping need not be a semiring homomorphism
+//! - Structure is preserved: $`L(\text{convert}(T)) = L(T)`$
+//! - Weight semantics change based on the target semiring
+//!
+//! # Use Cases
+//!
+//! - **Semiring Migration:** Move FSTs between different weight systems
+//! - **Numerical Stability:** Convert to log-space for better numerical properties
+//! - **Threshold Operations:** Convert to Boolean weights based on thresholds
+//! - **Normalization:** Apply probability normalization or scaling
+//! - **Interoperability:** Bridge between different FST libraries or formats
+//!
+//! # Common Conversions
+//!
+//! | Source | Target | Typical Converter |
+//! |--------|--------|-------------------|
+//! | Tropical | Log | Direct value copy |
+//! | Tropical | Boolean | Threshold comparison |
+//! | Log | Probability | Exponentiation |
+//! | Probability | Log | Logarithm |
+//! | Real | Tropical | Direct value copy |
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::weight_convert;
+//!
+//! // Create FST with TropicalWeight
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::new(2.0));
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.5), s1));
+//!
+//! // Convert to BooleanWeight using threshold
+//! let boolean_fst: VectorFst<BooleanWeight> = weight_convert(&fst, |w| {
+//!     if *w.value() < 2.0 {
+//!         BooleanWeight::one()  // Accept
+//!     } else {
+//!         BooleanWeight::zero() // Reject
+//!     }
+//! })?;
+//!
+//! assert_eq!(boolean_fst.num_states(), fst.num_states());
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # Converter Function Requirements
+//!
+//! The converter function `C: &W1 -> W2` should:
+//! - Produce valid weights in the target semiring
+//! - Be deterministic (same input produces same output)
+//! - Handle special values (zero, one, infinity) appropriately
+//!
+//! # References
+//!
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
+//! - Kuich, W., and Salomaa, A. (1986). *Semirings, Automata, Languages*.
+//!   Springer-Verlag. <https://doi.org/10.1007/978-3-642-69959-7>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};

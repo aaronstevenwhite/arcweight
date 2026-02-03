@@ -1,6 +1,6 @@
 [package]
 name = "arcweight-pyo3"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
@@ -17,8 +17,10 @@ numpy = { version = "0.27", optional = true }
 anyhow = "1.0"
 
 [features]
-default = []
+default = ["parallel", "zero-copy"]
 numpy = ["dep:numpy"]
+parallel = ["arcweight/parallel"]
+zero-copy = ["arcweight/zero-copy"]
 
 [build-dependencies]
 pyo3-build-config = "0.27"

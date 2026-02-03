@@ -1,4 +1,25 @@
-//! FST property traits and computation
+//! FST property traits and computation.
+//!
+//! This module defines the [`PropertyFlags`] bitflags for tracking FST properties,
+//! the [`FstProperties`] container for managing known/set properties, and the
+//! [`compute_properties`] function for analyzing FST structure.
+//!
+//! # Overview
+//!
+//! | Component | Purpose |
+//! |-----------|---------|
+//! | [`PropertyFlags`] | Bitflags representing individual properties |
+//! | [`FstProperties`] | Container tracking known and set properties |
+//! | [`compute_properties`] | Analyze FST to determine properties |
+//!
+//! # Property System Design
+//!
+//! The property system uses a two-level tracking approach:
+//!
+//! 1. **Known flags**: Which properties have been computed
+//! 2. **Property flags**: Which properties are true
+//!
+//! This allows distinguishing "property is false" from "property unknown".
 
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
@@ -236,12 +257,43 @@ bitflags! {
     }
 }
 
-/// FST properties
+/// Container for FST properties with known/unknown tracking.
+///
+/// Stores both which properties have been computed and their values,
+/// enabling lazy property computation and accurate property queries.
+///
+/// # Fields
+///
+/// | Field | Description |
+/// |-------|-------------|
+/// | `known` | Bitflags indicating which properties have been computed |
+/// | `properties` | Bitflags indicating which properties are true |
+///
+/// # Usage
+///
+/// ```rust
+/// use arcweight::properties::{FstProperties, PropertyFlags};
+///
+/// let mut props = FstProperties::default();
+///
+/// // Set a property
+/// props.set_property(PropertyFlags::ACCEPTOR, true);
+///
+/// // Query a property
+/// if props.has_property(PropertyFlags::ACCEPTOR) {
+///     println!("FST is an acceptor");
+/// }
+///
+/// // Check if property is known (has been computed)
+/// if props.is_known(PropertyFlags::ACYCLIC) {
+///     println!("Acyclicity has been computed");
+/// }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct FstProperties {
-    /// Known properties
+    /// Bitflags indicating which properties have been computed.
     pub known: PropertyFlags,
-    /// Property values
+    /// Bitflags indicating which computed properties are true.
     pub properties: PropertyFlags,
 }
 
@@ -255,8 +307,10 @@ impl Default for FstProperties {
 }
 
 impl FstProperties {
-    // Property constants - re-exported from PropertyFlags for convenience
-    /// FST is an acceptor (input = output)
+    // Property constants - re-exported from PropertyFlags for convenience.
+    // These provide convenient access without importing PropertyFlags directly.
+
+    /// FST is an acceptor (input labels equal output labels on all arcs).
     pub const ACCEPTOR: PropertyFlags = PropertyFlags::ACCEPTOR;
     /// FST has no epsilon transitions
     pub const NO_EPSILONS: PropertyFlags = PropertyFlags::NO_EPSILONS;
@@ -305,22 +359,51 @@ impl FstProperties {
     /// FST is string-like (linear path)
     pub const STRING: PropertyFlags = PropertyFlags::STRING;
 
-    /// Check if a property is known
+    /// Check if a property has been computed (known).
+    ///
+    /// Returns `true` if the property has been computed, regardless of its value.
+    /// Use [`has_property`](Self::has_property) to check if a property is both
+    /// known and true.
+    ///
+    /// # Complexity
+    ///
+    /// O(1) - bitwise operation
     pub fn is_known(&self, flag: PropertyFlags) -> bool {
         self.known.contains(flag)
     }
 
-    /// Check if a property is set
+    /// Check if a property is both known and true.
+    ///
+    /// Returns `true` only if the property has been computed AND its value is true.
+    /// Returns `false` if the property is unknown or known to be false.
+    ///
+    /// # Complexity
+    ///
+    /// O(1) - two bitwise operations
     pub fn has_property(&self, flag: PropertyFlags) -> bool {
         self.is_known(flag) && self.properties.contains(flag)
     }
 
-    /// Check if a property is set (alias for has_property for compatibility)
+    /// Check if a property is set (alias for [`has_property`](Self::has_property)).
+    ///
+    /// Provided for API compatibility with bitflags conventions.
     pub fn contains(&self, flag: PropertyFlags) -> bool {
         self.has_property(flag)
     }
 
-    /// Set a property
+    /// Set a property value.
+    ///
+    /// Marks the property as known and sets its value. Use this when you have
+    /// computed or verified a property.
+    ///
+    /// # Arguments
+    ///
+    /// * `flag` - The property flag to set
+    /// * `value` - The property value (true or false)
+    ///
+    /// # Complexity
+    ///
+    /// O(1) - bitwise operations
     pub fn set_property(&mut self, flag: PropertyFlags, value: bool) {
         self.known |= flag;
         if value {
@@ -330,7 +413,14 @@ impl FstProperties {
         }
     }
 
-    /// Invalidate all properties
+    /// Invalidate all properties.
+    ///
+    /// Clears both known and property flags. Call this when the FST structure
+    /// has been modified and properties need to be recomputed.
+    ///
+    /// # Complexity
+    ///
+    /// O(1) - sets both fields to empty
     pub fn invalidate_all(&mut self) {
         self.known = PropertyFlags::empty();
         self.properties = PropertyFlags::empty();
@@ -598,10 +688,22 @@ pub fn compute_properties<W: Semiring, F: Fst<W>>(fst: &F) -> FstProperties {
     props
 }
 
-/// Compute coaccessible property using backward reachability analysis
+/// Compute coaccessible property using backward reachability analysis.
 ///
 /// A state is coaccessible if there exists a path from that state to some final state.
 /// This function performs backward reachability analysis starting from all final states.
+///
+/// # Algorithm
+///
+/// 1. Collect all final states as seeds
+/// 2. Build reverse graph (edges point backward)
+/// 3. DFS from all final states simultaneously
+/// 4. Check if all states were visited
+///
+/// # Complexity
+///
+/// - **Time**: O(|V| + |E|) for reverse graph construction and DFS
+/// - **Space**: O(|V| + |E|) for reverse graph storage
 fn compute_coaccessible<W: Semiring, F: Fst<W>>(fst: &F) -> bool {
     if fst.num_states() == 0 {
         return true; // Empty FST is vacuously coaccessible
@@ -649,11 +751,20 @@ fn compute_coaccessible<W: Semiring, F: Fst<W>>(fst: &F) -> bool {
     visited.len() == fst.num_states()
 }
 
-/// Compute input and output determinism properties
+/// Compute input and output determinism properties.
 ///
-/// Returns (is_input_deterministic, is_output_deterministic) where:
-/// - Input deterministic: for each state, at most one arc per input label
-/// - Output deterministic: for each state, at most one arc per output label
+/// Checks whether the FST is deterministic with respect to input and/or output labels.
+///
+/// # Returns
+///
+/// A tuple `(is_input_deterministic, is_output_deterministic)` where:
+/// - `is_input_deterministic`: For each state, at most one arc per input label
+/// - `is_output_deterministic`: For each state, at most one arc per output label
+///
+/// # Complexity
+///
+/// - **Time**: O(|V| + |E|) - examines each arc once
+/// - **Space**: O(max_degree) for label sets per state
 fn compute_determinism<W: Semiring, F: Fst<W>>(fst: &F) -> (bool, bool) {
     let mut is_input_deterministic = true;
     let mut is_output_deterministic = true;

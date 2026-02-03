@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-01-31
+
+Performance optimization release focused on speed improvements across the library.
+
+### Added
+
+- Build configuration optimizations (LTO, codegen-units=1, target-cpu=native)
+- Custom allocator support with mimalloc (`fast-alloc` feature)
+- `FxHashMap` for faster hash operations in composition and determinization
+- `SmallVec` for inline arc storage (reduces heap allocations)
+- Hopcroft's O(n log n) minimization algorithm (`minimize_hopcroft`)
+- Acyclic shortest distance algorithm O(V+E) for DAGs
+- Lazy composition FST (`LazyComposeFst`) for on-demand arc computation
+- CSR (Compressed Sparse Row) FST format for cache-optimized traversal
+- AVX2/AVX-512 SIMD operations for weight computations
+- Delta-stepping parallel shortest path algorithm
+- Comprehensive benchmark suite for optimization validation
+
+### Changed
+
+- Upgraded to Rust 1.85 MSRV
+- Consolidated Python tests to `pyo3-bindings/tests/` (industry standard location)
+- Improved parallel composition with work-stealing
+
+### Fixed
+
+- Documentation link escaping for rustdoc compatibility
+- Ambiguous intra-doc links disambiguated with `()` suffix for functions
+- Redundant explicit link targets simplified for automatic resolution
+- All doc tests now pass (528 tests, 0 ignored)
+- Unused variable warnings in Python bindings
+- Dead code warnings for AVX2 utility functions
+- Various clippy lints (needless_range_loop, type_complexity, etc.)
+
+### Documentation
+
+- Homogenized all Rust documentation to industry standards
+- Added comprehensive `# See Also` sections with cross-references
+- Mathematical complexity notation using KaTeX ($`O(n \log n)`$)
+- ACM bibliography-style citations for all algorithm references
+- Consistent section ordering: Brief → Arguments → Returns → Errors → Examples → References
+
 ## [0.2.0] - 2026-01-26
 
 Major update expanding ArcWeight's capabilities with new algorithms, FST types, Python bindings, and improved infrastructure.
@@ -66,7 +108,7 @@ Major update expanding ArcWeight's capabilities with new algorithms, FST types, 
 - Installable via `pip install arcweight` (after release)
 
 **Python Testing**
-- Comprehensive Python test suite in `tests/python/` covering:
+- Comprehensive Python test suite in `pyo3-bindings/tests/` covering:
   - Basic FST operations (`test_basic.py`)
   - All algorithms (`test_algorithms.py`, `test_all_algorithms.py`)
   - Decode operations (`test_decode.py`)
@@ -291,5 +333,6 @@ Initial release of ArcWeight, a high-performance Rust library for weighted finit
 - OpenFST file format compatibility for easy migration
 - Apache 2.0 license
 
+[0.3.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.3.0
 [0.2.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.2.0
 [0.1.0]: https://github.com/aaronstevenwhite/arcweight/releases/tag/v0.1.0

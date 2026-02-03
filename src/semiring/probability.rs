@@ -1,4 +1,16 @@
-//! Probability semiring implementation
+//! Probability semiring implementation.
+//!
+//! This module provides the probability semiring $`([0, 1], +, \times, 0, 1)`$ for
+//! direct probabilistic computation where addition combines mutually exclusive events
+//! and multiplication combines independent events.
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
 use super::traits::*;
 use core::fmt;
@@ -7,20 +19,38 @@ use core::str::FromStr;
 use num_traits::{One, Zero};
 use ordered_float::OrderedFloat;
 
-/// Probability weight for stochastic modeling and Bayesian inference
+/// Probability weight for stochastic modeling and Bayesian inference.
 ///
 /// The probability semiring provides the mathematical foundation for probabilistic
 /// modeling in applications where events are independent and path probabilities
 /// should be combined through standard probability theory. This semiring works
-/// directly with probability values in the range [0, 1].
+/// directly with probability values in the range $`[0, 1]`$.
+///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`a + b`$ |
+/// | $`a \otimes b`$ | $`a \times b`$ |
+/// | $`\bar{0}`$ | $`0`$ |
+/// | $`\bar{1}`$ | $`1`$ |
+/// | $`a^*`$ | $`1/(1-a)`$ for $`a < 1`$ |
+///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Not Idempotent:** $`a \oplus a \neq a`$ (except for $`\bar{0}`$)
+/// - **Not Path:** $`a \oplus b \notin \{a, b\}`$ in general
+/// - **Star Semiring:** Supports Kleene closure for geometric series
+/// - **Divisible:** Supports conditional probability computation
 ///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Real numbers [0, 1] ⊂ ℝ (probabilities between 0 and 1)
-/// - **Addition (⊕):** `a + b` - combines mutually exclusive events
-/// - **Multiplication (⊗):** `a × b` - combines independent events
-/// - **Zero (0̄):** `0.0` - represents impossible event
-/// - **One (1̄):** `1.0` - represents certain event
+/// - **Value Range:** Real numbers $`[0, 1] \subset \mathbb{R}`$ (probabilities between 0 and 1)
+/// - **Addition ($`\oplus`$):** $`a + b`$ - combines mutually exclusive events
+/// - **Multiplication ($`\otimes`$):** $`a \times b`$ - combines independent events
+/// - **Zero ($`\bar{0}`$):** $`0.0`$ - represents impossible event
+/// - **One ($`\bar{1}`$):** $`1.0`$ - represents certain event
 ///
 /// # Important Constraints
 ///

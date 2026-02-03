@@ -1,4 +1,12 @@
-//! Gallic weight implementation combining labels with semiring weights
+//! Gallic weight implementation combining labels with semiring weights.
+//!
+//! This module implements the `GallicWeight` type that pairs label sequences
+//! with semiring weights for advanced FST composition operations.
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
 
 use super::variant::GallicVariant;
 use super::variants::UnionGallic;
@@ -9,7 +17,7 @@ use core::marker::PhantomData;
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
-/// Gallic weight combining a label sequence with a semiring weight
+/// Gallic weight combining a label sequence with a semiring weight.
 ///
 /// `GallicWeight` is a sophisticated semiring that pairs a sequence of labels
 /// (FST arc labels) with an arbitrary semiring weight. This enables advanced
@@ -23,13 +31,13 @@ use num_traits::{One, Zero};
 ///
 /// # Mathematical Structure
 ///
-/// A Gallic weight `(s, w)` consists of:
-/// - `s`: A sequence of labels (`Vec<Label>`)
-/// - `w`: A weight from semiring W
+/// A Gallic weight $`(s, w)`$ consists of:
+/// - $`s \in \Sigma^*`$: A sequence of labels (`Vec<Label>`)
+/// - $`w \in K`$: A weight from semiring $`K`$
 ///
 /// Operations depend on the variant `V` (see [`GallicVariant`]):
-/// - **Addition (⊕)**: Variant-specific label combination + weight addition
-/// - **Multiplication (⊗)**: Label concatenation + weight multiplication
+/// - **Addition ($`\oplus`$)**: Variant-specific label combination + weight addition
+/// - **Multiplication ($`\otimes`$)**: $`(s_1, w_1) \otimes (s_2, w_2) = (s_1 \cdot s_2, w_1 \otimes w_2)`$
 ///
 /// # Design Philosophy
 ///

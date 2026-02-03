@@ -51,12 +51,14 @@
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
-//! ## References
+//! # References
 //!
-//! - Mohri, M. (2009). "Weighted Automata Algorithms." Handbook of Weighted
-//!   Automata, Springer, pp. 213-254.
-//! - Allauzen, C., Riley, M., and Mohri, M. (2004). "A filter-based algorithm
-//!   for ε-removal." Proceedings of CIAA, pp. 65-76.
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
+//! - Allauzen, C., Riley, M., and Mohri, M. (2004). A filter-based algorithm
+//!   for efficient weighted epsilon-removal. In *International Conference on
+//!   Implementation and Application of Automata* (pp. 65-76). Springer.
+//!   <https://doi.org/10.1007/978-3-540-30500-2_7>
 
 use crate::arc::Arc;
 use crate::fst::{Label, MutableFst, StateId};

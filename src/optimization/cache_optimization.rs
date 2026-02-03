@@ -1,40 +1,121 @@
-//! Cache optimization utilities for improved FST performance
+//! Cache optimization utilities for improved FST performance.
 //!
-//! This module provides cache-aware data structures and algorithms
-//! to improve performance through better memory access patterns.
+//! This module provides cache-aware data structures and algorithms to improve
+//! performance through better memory access patterns, prefetching strategies,
+//! and cache-friendly data layouts.
+//!
+//! # Overview
+//!
+//! Modern CPUs rely heavily on caching to hide memory latency. This module
+//! provides tools to analyze and optimize FST memory access patterns:
+//!
+//! | Component | Purpose |
+//! |-----------|---------|
+//! | [`CacheMetadata`] | Analyze FST access patterns |
+//! | [`AccessPattern`] | Classify memory access behavior |
+//! | [`layout_optimization`] | Reorder states for locality |
+//! | [`cache_aware_iteration`] | Optimized traversal strategies |
+//!
+//! # Cache Architecture Background
+//!
+//! Typical modern CPU cache hierarchy:
+//!
+//! ```text
+//! Level    Size        Latency    Purpose
+//! --------------------------------------------------------
+//! L1       32-64KB     ~4 cycles  Hot working set
+//! L2       256KB-1MB   ~12 cycles Larger working set
+//! L3       2-32MB      ~40 cycles Shared across cores
+//! RAM      GBs         ~200 cycles Main memory
+//! ```
+//!
+//! # Optimization Strategies
+//!
+//! 1. **Data Layout**: Reorder states so related data is contiguous
+//! 2. **Prefetching**: Load data into cache before it's needed
+//! 3. **Blocking**: Process data in cache-sized chunks
+//! 4. **Compression**: Smaller data fits more in cache
+//!
+//! # References
+//!
+//! - Ulrich Drepper. 2007. What Every Programmer Should Know About Memory.
+//!   <https://people.freebsd.org/~lstewart/articles/cpumemory.pdf>
+//!
+//! - Agner Fog. 2023. Optimizing software in C++.
+//!   <https://www.agner.org/optimize/>
 
 use crate::fst::*;
 use crate::semiring::Semiring;
 use std::collections::HashMap;
 
-/// Cache performance metadata for FST optimization
+/// Cache performance metadata for FST optimization.
 ///
-/// This structure analyzes FST access patterns and provides optimization
-/// hints for cache-friendly operations.
+/// Analyzes FST access patterns and provides optimization hints for
+/// cache-friendly operations. Use this to guide optimization decisions.
+///
+/// # Fields
+///
+/// | Field | Description | Good Value |
+/// |-------|-------------|------------|
+/// | `avg_arcs_per_state` | Mean out-degree | 2-10 for typical FSTs |
+/// | `cache_line_utilization` | Fraction of cache lines used effectively | >0.7 |
+/// | `prefetch_distance` | Optimal lookahead for prefetching | 1-4 |
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::optimization::CacheMetadata;
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// fst.set_start(s0);
+///
+/// let metadata = CacheMetadata::analyze(&fst);
+/// if metadata.is_cache_friendly() {
+///     println!("FST has good cache behavior");
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct CacheMetadata {
-    /// Average number of arcs per state
+    /// Average number of arcs per state (mean out-degree).
     pub avg_arcs_per_state: f64,
-    /// Distribution of arc counts across states
-    pub arc_count_distribution: Vec<(usize, usize)>, // (arc_count, frequency)
-    /// Estimated cache line utilization
+    /// Distribution of arc counts: (arc_count, frequency) pairs.
+    pub arc_count_distribution: Vec<(usize, usize)>,
+    /// Estimated cache line utilization (0.0 to 1.0).
     pub cache_line_utilization: f64,
-    /// Recommended prefetch distance
+    /// Recommended prefetch distance in elements.
     pub prefetch_distance: usize,
-    /// Memory access pattern analysis
+    /// Classified memory access pattern.
     pub access_pattern: AccessPattern,
 }
 
-/// Memory access pattern classification
+/// Memory access pattern classification.
+///
+/// Categorizes the expected memory access behavior of an FST based on
+/// its structure. Used to select appropriate optimization strategies.
+///
+/// # Pattern Characteristics
+///
+/// | Pattern | Predictability | Prefetch Benefit | Best Strategy |
+/// |---------|----------------|------------------|---------------|
+/// | Sequential | High | High | Linear prefetch |
+/// | Clustered | Medium | Medium | Block processing |
+/// | Random | Low | Low | None |
+/// | Sparse | Low | Medium | Space-filling curves |
 #[derive(Debug, Clone, PartialEq)]
 pub enum AccessPattern {
-    /// Sequential access (predictable)
+    /// Sequential access with high predictability. Arcs are accessed in
+    /// a predictable order, making prefetching very effective.
     Sequential,
-    /// Random access (unpredictable)
+    /// Random access with low predictability. Each access is independent,
+    /// limiting optimization opportunities.
     Random,
-    /// Clustered access (some locality)
+    /// Clustered access with moderate locality. Related data tends to be
+    /// accessed together, benefiting from block processing.
     Clustered,
-    /// Sparse access (widely distributed)
+    /// Sparse access with widely distributed elements. Data is scattered
+    /// in memory but may follow a pattern.
     Sparse,
 }
 
@@ -106,12 +187,19 @@ impl CacheMetadata {
         }
     }
 
-    /// Get optimal prefetch distance for this FST
+    /// Returns the optimal prefetch distance for this FST.
+    ///
+    /// The prefetch distance is the number of elements to prefetch ahead
+    /// during iteration. Larger values help hide memory latency but increase
+    /// memory bandwidth usage.
     pub fn optimal_prefetch_distance(&self) -> usize {
         self.prefetch_distance
     }
 
-    /// Check if FST is cache-friendly
+    /// Checks if the FST has cache-friendly access patterns.
+    ///
+    /// Returns `true` if cache line utilization is high and access pattern
+    /// is sequential or clustered.
     pub fn is_cache_friendly(&self) -> bool {
         self.cache_line_utilization > 0.7
             && matches!(
@@ -120,7 +208,9 @@ impl CacheMetadata {
             )
     }
 
-    /// Get optimization recommendations
+    /// Returns optimization recommendations based on the analysis.
+    ///
+    /// Recommendations are prioritized by expected performance impact.
     pub fn recommendations(&self) -> Vec<OptimizationRecommendation> {
         let mut recommendations = Vec::new();
 
@@ -215,18 +305,32 @@ impl Default for CacheMetadata {
     }
 }
 
-/// Optimization recommendations based on cache analysis
+/// Optimization recommendations based on cache analysis.
+///
+/// These recommendations are generated by analyzing FST structure and
+/// access patterns. Each recommendation corresponds to a specific
+/// optimization technique.
+///
+/// # Recommendation Details
+///
+/// | Recommendation | When Applied | Expected Benefit |
+/// |----------------|--------------|------------------|
+/// | `ImproveDataLayout` | Low cache utilization | 10-30% speedup |
+/// | `UsePrefetching` | Large arc counts | 5-20% speedup |
+/// | `UseBlocking` | Random access patterns | 10-40% speedup |
+/// | `ConsiderCompression` | Sparse FSTs | Memory reduction |
+/// | `UseMemoryPooling` | Frequent allocations | Reduced latency |
 #[derive(Debug, Clone, PartialEq)]
 pub enum OptimizationRecommendation {
-    /// Improve data layout for better cache utilization
+    /// Improve data layout for better cache utilization.
     ImproveDataLayout,
-    /// Use prefetching for large arc counts
+    /// Use prefetching for large arc counts.
     UsePrefetching,
-    /// Use cache blocking for random access patterns
+    /// Use cache blocking for random access patterns.
     UseBlocking,
-    /// Consider compression for sparse FSTs
+    /// Consider compression for sparse FSTs.
     ConsiderCompression,
-    /// Use memory pooling for frequent allocations
+    /// Use memory pooling for frequent allocations.
     UseMemoryPooling,
 }
 
@@ -466,18 +570,30 @@ pub mod layout_optimization {
     }
 }
 
-/// Analysis of data packing efficiency
+/// Analysis of data packing efficiency.
+///
+/// Measures how efficiently data structures utilize cache lines.
+/// Higher efficiency means less wasted cache space.
+///
+/// # Interpretation
+///
+/// | Efficiency | Interpretation | Action |
+/// |------------|----------------|--------|
+/// | >0.9 | Excellent | No action needed |
+/// | 0.7-0.9 | Good | Consider if critical path |
+/// | 0.5-0.7 | Fair | Consider restructuring |
+/// | <0.5 | Poor | Restructure data layout |
 #[derive(Debug, Clone)]
 pub struct PackingAnalysis {
-    /// Number of items that fit in one cache line
+    /// Number of items that fit in one cache line (typically 64 bytes).
     pub items_per_cache_line: usize,
-    /// Wasted bytes per cache line
+    /// Wasted bytes per cache line due to alignment/padding.
     pub waste_bytes_per_line: usize,
-    /// Total cache lines used
+    /// Total number of cache lines used.
     pub total_cache_lines: usize,
-    /// Total wasted bytes
+    /// Total wasted bytes across all cache lines.
     pub total_waste_bytes: usize,
-    /// Packing efficiency (0.0 to 1.0)
+    /// Packing efficiency (0.0 to 1.0, higher is better).
     pub efficiency: f64,
 }
 

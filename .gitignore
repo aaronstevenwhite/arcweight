@@ -25,3 +25,6 @@ __pycache__/
 # Python bindings build artifacts
 pyo3-bindings/target/
 PUBLISHING.md
+
+# claude
+.claude/

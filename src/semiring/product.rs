@@ -1,4 +1,24 @@
-//! Product semiring implementation
+//! Product semiring implementation.
+//!
+//! This module provides the product (Cartesian) semiring for combining two semirings
+//! $`(K_1, \oplus_1, \otimes_1, \bar{0}_1, \bar{1}_1)`$ and
+//! $`(K_2, \oplus_2, \otimes_2, \bar{0}_2, \bar{1}_2)`$ into
+//! $`(K_1 \times K_2, \oplus, \otimes, (\bar{0}_1, \bar{0}_2), (\bar{1}_1, \bar{1}_2))`$
+//! with component-wise operations.
+//!
+//! # Mathematical Definition
+//!
+//! | Operation | Definition |
+//! |-----------|------------|
+//! | $`(a_1, a_2) \oplus (b_1, b_2)`$ | $`(a_1 \oplus_1 b_1, a_2 \oplus_2 b_2)`$ |
+//! | $`(a_1, a_2) \otimes (b_1, b_2)`$ | $`(a_1 \otimes_1 b_1, a_2 \otimes_2 b_2)`$ |
+//! | $`\bar{0}`$ | $`(\bar{0}_1, \bar{0}_2)`$ |
+//! | $`\bar{1}`$ | $`(\bar{1}_1, \bar{1}_2)`$ |
+//!
+//! # References
+//!
+//! - Kuich, W., & Salomaa, A. (1986). *Semirings, Automata, Languages*. EATCS
+//!   Monographs on Theoretical Computer Science, Vol. 5. Springer-Verlag.
 
 use super::traits::*;
 use core::fmt;
@@ -6,22 +26,43 @@ use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 use std::sync::OnceLock;
 
-/// Product semiring combining two independent semiring computations
+/// Product semiring combining two independent semiring computations.
 ///
 /// The Product semiring enables simultaneous computation over two independent
 /// semiring structures, allowing algorithms to track multiple types of weights
 /// or costs simultaneously. This is essential for multi-objective optimization,
 /// parallel model combination, and composite metric tracking in FST operations.
 ///
+/// # Mathematical Definition
+///
+/// Given two semirings $`(K_1, \oplus_1, \otimes_1, \bar{0}_1, \bar{1}_1)`$ and
+/// $`(K_2, \oplus_2, \otimes_2, \bar{0}_2, \bar{1}_2)`$:
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`(a_1, a_2) \oplus (b_1, b_2)`$ | $`(a_1 \oplus_1 b_1, a_2 \oplus_2 b_2)`$ |
+/// | $`(a_1, a_2) \otimes (b_1, b_2)`$ | $`(a_1 \otimes_1 b_1, a_2 \otimes_2 b_2)`$ |
+/// | $`\bar{0}`$ | $`(\bar{0}_1, \bar{0}_2)`$ |
+/// | $`\bar{1}`$ | $`(\bar{1}_1, \bar{1}_2)`$ |
+///
+/// # Algebraic Properties
+///
+/// The product semiring inherits properties from its components:
+/// - **Commutative:** If both $`K_1`$ and $`K_2`$ are commutative
+/// - **Idempotent:** If both $`K_1`$ and $`K_2`$ are idempotent
+/// - **Path:** If both $`K_1`$ and $`K_2`$ have path property
+/// - **Divisible:** If both $`K_1`$ and $`K_2`$ are divisible
+///
 /// # Mathematical Semantics
 ///
-/// Given two semirings (S₁, ⊕₁, ⊗₁, 0̄₁, 1̄₁) and (S₂, ⊕₂, ⊗₂, 0̄₂, 1̄₂):
+/// Given two semirings $`(K_1, \oplus_1, \otimes_1, \bar{0}_1, \bar{1}_1)`$ and
+/// $`(K_2, \oplus_2, \otimes_2, \bar{0}_2, \bar{1}_2)`$:
 ///
-/// - **Value Range:** Cartesian product S₁ × S₂
-/// - **Addition (⊕):** `(a₁, a₂) ⊕ (b₁, b₂) = (a₁ ⊕₁ b₁, a₂ ⊕₂ b₂)`
-/// - **Multiplication (⊗):** `(a₁, a₂) ⊗ (b₁, b₂) = (a₁ ⊗₁ b₁, a₂ ⊗₂ b₂)`
-/// - **Zero (0̄):** `(0̄₁, 0̄₂)` - impossible in both semirings
-/// - **One (1̄):** `(1̄₁, 1̄₂)` - identity in both semirings
+/// - **Value Range:** Cartesian product $`K_1 \times K_2`$
+/// - **Addition ($`\oplus`$):** $`(a_1, a_2) \oplus (b_1, b_2) = (a_1 \oplus_1 b_1, a_2 \oplus_2 b_2)`$
+/// - **Multiplication ($`\otimes`$):** $`(a_1, a_2) \otimes (b_1, b_2) = (a_1 \otimes_1 b_1, a_2 \otimes_2 b_2)`$
+/// - **Zero ($`\bar{0}`$):** $`(\bar{0}_1, \bar{0}_2)`$ - impossible in both semirings
+/// - **One ($`\bar{1}`$):** $`(\bar{1}_1, \bar{1}_2)`$ - identity in both semirings
 ///
 /// # Use Cases
 ///

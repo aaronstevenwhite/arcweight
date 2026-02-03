@@ -1,4 +1,14 @@
-//! Min/Max semiring implementations for optimization and bottleneck problems
+//! Min/Max semiring implementations for optimization and bottleneck problems.
+//!
+//! This module provides two dual semirings for lattice-based optimization:
+//!
+//! - **Min semiring:** $`(\mathbb{R} \cup \{+\infty\}, \min, \max, +\infty, -\infty)`$
+//! - **Max semiring:** $`(\mathbb{R} \cup \{-\infty\}, \max, \min, -\infty, +\infty)`$
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
 
 use super::traits::*;
 use core::fmt;
@@ -6,20 +16,37 @@ use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 use ordered_float::OrderedFloat;
 
-/// Min weight for bottleneck optimization and capacity-constrained problems
+/// Min weight for bottleneck optimization and capacity-constrained problems.
 ///
 /// The Min semiring provides a mathematical framework for solving bottleneck optimization
 /// problems where the goal is to maximize the minimum capacity along a path. This semiring
 /// uses minimum for path selection and maximum for path composition, making it ideal for
 /// network flow problems, resource allocation, and constraint satisfaction.
 ///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`\min(a, b)`$ |
+/// | $`a \otimes b`$ | $`\max(a, b)`$ |
+/// | $`\bar{0}`$ | $`+\infty`$ |
+/// | $`\bar{1}`$ | $`-\infty`$ |
+///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Idempotent:** $`a \oplus a = a`$ and $`a \otimes a = a`$
+/// - **Path:** $`a \oplus b \in \{a, b\}`$
+/// - **Naturally Ordered:** Forms a complete lattice structure
+/// - **Absorptive:** Lattice absorption laws hold
+///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Real numbers ℝ with ±∞
-/// - **Addition (⊕):** `min(a, b)` - selects path with better bottleneck
-/// - **Multiplication (⊗):** `max(a, b)` - determines bottleneck capacity
-/// - **Zero (0̄):** `+∞` - represents no path/infinite cost
-/// - **One (1̄):** `-∞` - represents unlimited capacity
+/// - **Value Range:** Real numbers $`\mathbb{R} \cup \{\pm\infty\}`$
+/// - **Addition ($`\oplus`$):** $`\min(a, b)`$ - selects path with better bottleneck
+/// - **Multiplication ($`\otimes`$):** $`\max(a, b)`$ - determines bottleneck capacity
+/// - **Zero ($`\bar{0}`$):** $`+\infty`$ - represents no path/infinite cost
+/// - **One ($`\bar{1}`$):** $`-\infty`$ - represents unlimited capacity
 ///
 /// # Use Cases
 ///
@@ -265,7 +292,7 @@ impl Semiring for MinWeight {
 
 impl NaturallyOrderedSemiring for MinWeight {}
 
-/// Max weight for maximization optimization and capacity problems
+/// Max weight for maximization optimization and capacity problems.
 ///
 /// The Max semiring provides a mathematical framework for solving maximization
 /// optimization problems where the goal is to find paths with maximum capacity or
@@ -273,13 +300,30 @@ impl NaturallyOrderedSemiring for MinWeight {}
 /// for path composition, making it the dual of the Min semiring and ideal for
 /// throughput optimization, resource maximization, and reliability analysis.
 ///
+/// # Mathematical Definition
+///
+/// | Operation | Definition |
+/// |-----------|------------|
+/// | $`a \oplus b`$ | $`\max(a, b)`$ |
+/// | $`a \otimes b`$ | $`\min(a, b)`$ |
+/// | $`\bar{0}`$ | $`-\infty`$ |
+/// | $`\bar{1}`$ | $`+\infty`$ |
+///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Idempotent:** $`a \oplus a = a`$ and $`a \otimes a = a`$
+/// - **Path:** $`a \oplus b \in \{a, b\}`$
+/// - **Naturally Ordered:** Forms a complete lattice structure
+/// - **Dual:** Exact dual of the Min semiring under negation
+///
 /// # Mathematical Semantics
 ///
-/// - **Value Range:** Real numbers ℝ with ±∞
-/// - **Addition (⊕):** `max(a, b)` - selects path with better capacity
-/// - **Multiplication (⊗):** `min(a, b)` - determines limiting bottleneck
-/// - **Zero (0̄):** `-∞` - represents no path/infinite negative cost
-/// - **One (1̄):** `+∞` - represents unlimited capacity
+/// - **Value Range:** Real numbers $`\mathbb{R} \cup \{\pm\infty\}`$
+/// - **Addition ($`\oplus`$):** $`\max(a, b)`$ - selects path with better capacity
+/// - **Multiplication ($`\otimes`$):** $`\min(a, b)`$ - determines limiting bottleneck
+/// - **Zero ($`\bar{0}`$):** $`-\infty`$ - represents no path/infinite negative cost
+/// - **One ($`\bar{1}`$):** $`+\infty`$ - represents unlimited capacity
 ///
 /// # Use Cases
 ///

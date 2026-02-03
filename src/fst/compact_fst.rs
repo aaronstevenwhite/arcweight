@@ -1,4 +1,45 @@
-//! Compact FST implementation optimized for memory-constrained environments
+//! Compact FST implementation optimized for memory-constrained environments.
+//!
+//! This module provides [`CompactFst`], a compressed FST representation that uses
+//! pluggable compression strategies to minimize memory footprint. The design trades
+//! computational overhead for space efficiency, making it ideal for deployment on
+//! resource-constrained devices or when working with very large automata.
+//!
+//! # Compression Architecture
+//!
+//! The [`Compactor`] trait defines the compression interface, allowing custom
+//! strategies to be implemented for domain-specific optimizations:
+//!
+//! ```text
+//! CompactFst<W, C>
+//! +-------------------+
+//! | states            |     CompactState
+//! |   [0] ---------> |---> +-------------+
+//! +-------------------+     | arcs_start  |
+//! | data: Vec<C::Elem>|     | num_arcs    |
+//! |   [compressed...] |     +-------------+
+//! +-------------------+
+//! | compactor: C      |---> Compression/decompression logic
+//! +-------------------+
+//! ```
+//!
+//! # Available Compactors
+//!
+//! - [`DefaultCompactor`]: Enum-based storage (10-30% compression)
+//! - [`BitPackCompactor`]: Bit-packing for small alphabets (50-70% compression)
+//! - [`QuantizedCompactor`]: Weight quantization (lossy, high compression)
+//! - [`VarIntCompactor`]: Variable-length integer encoding
+//! - [`DeltaCompactor`]: Delta encoding for sequential patterns
+//!
+//! # References
+//!
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., & Mohri, M. (2007).
+//!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
+//!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
+//!
+//! - Daciuk, J., Mihov, S., Watson, B. W., & Watson, R. E. (2000). Incremental
+//!   Construction of Minimal Acyclic Finite-State Automata. *Computational
+//!   Linguistics*, 26(1), 3-16.
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};

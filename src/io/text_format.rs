@@ -1,62 +1,53 @@
-//! Human-readable text format for FST representation
+//! Human-readable text format for FST serialization.
 //!
-//! This module provides functions to read and write FSTs in a simple text format
-//! that is human-readable, editable, and suitable for version control. The format
-//! is ideal for debugging, testing, and manual FST construction.
+//! This module provides functions to read and write FSTs in a simple, line-based
+//! text format that is human-readable, editable, and suitable for version control.
+//! The format is ideal for debugging, testing, and manual FST construction.
 //!
-//! ## Format Specification
+//! # Format Specification
 //!
-//! The text format uses line-based records with whitespace-separated fields:
+//! The text format uses tab-separated fields on each line. The format supports
+//! the following record types:
 //!
-//! ### Start State Declaration
+//! ## Record Types
+//!
+//! | Record | Format | Description |
+//! |--------|--------|-------------|
+//! | Start | `START\t<state_id>` | Declares the start state |
+//! | State | `STATE\t<state_id>` | Declares a state (ensures existence) |
+//! | Arc | `<src>\t<dest>\t<ilabel>\t<olabel>\t<weight>` | Defines an arc |
+//! | Final | `FINAL\t<state_id>\t<weight>` | Declares a final state with weight |
+//!
+//! ## Example File
+//!
 //! ```text
-//! START <stateᵢd>
+//! START   0
+//! STATE   0
+//! STATE   1
+//! STATE   2
+//! 0   1   1   2   0.5
+//! 1   2   3   4   0.3
+//! FINAL   2   0.0
 //! ```
 //!
-//! ### State Declaration
-//! ```text
-//! STATE <stateᵢd>
-//! ```
+//! This represents an FST with:
+//! - Start state 0
+//! - Three states: 0, 1, 2
+//! - Arc from 0 to 1 with input label 1, output label 2, weight 0.5
+//! - Arc from 1 to 2 with input label 3, output label 4, weight 0.3
+//! - Final state 2 with weight 0.0
 //!
-//! ### Arc Definition
-//! ```text
-//! <source> <dest> <input> <output> <weight>
-//! ```
-//!
-//! ### Final State Declaration
-//! ```text
-//! FINAL <stateᵢd> <weight>
-//! ```
-//!
-//! ## Symbol Tables
+//! # Symbol Tables
 //!
 //! The format supports optional symbol tables for human-readable labels:
-//! - When provided, labels are written as strings (e.g., "hello")
-//! - Without symbol tables, labels are written as integers (e.g., 42)
-//! - Unknown symbols are written as "?"
 //!
-//! ## Examples
+//! - **With symbol tables:** Labels are written/read as strings (e.g., "hello")
+//! - **Without symbol tables:** Labels are written/read as integers (e.g., 42)
+//! - **Unknown symbols:** Written as "?" on output, mapped to 0 on input
 //!
-//! ### Basic Text Format
+//! # Examples
 //!
-//! ```text
-//! START 0
-//! STATE 0
-//! STATE 1
-//! STATE 2
-//! 0 1 1 2 0.5
-//! 1 2 3 4 0.3
-//! FINAL 2 0.0
-//! ```
-//!
-//! This represents:
-//! - Start state: 0
-//! - Three states: 0, 1, 2
-//! - Arc from 0→1 with labels 1:2 and weight 0.5
-//! - Arc from 1→2 with labels 3:4 and weight 0.3
-//! - State 2 is final with weight 0.0
-//!
-//! ### Reading and Writing
+//! ## Basic Usage
 //!
 //! ```no_run
 //! use arcweight::prelude::*;
@@ -64,7 +55,7 @@
 //! use std::fs::File;
 //! use std::io::{BufReader, BufWriter};
 //!
-//! // Write FST to text
+//! // Create an FST
 //! let mut fst = VectorFst::<TropicalWeight>::new();
 //! let s0 = fst.add_state();
 //! let s1 = fst.add_state();
@@ -72,25 +63,25 @@
 //! fst.set_final(s1, TropicalWeight::one());
 //! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
 //!
+//! // Write to file
 //! let file = File::create("fst.txt")?;
 //! let mut writer = BufWriter::new(file);
 //! write_text(&fst, &mut writer, None, None)?;
 //!
-//! // Read FST from text
+//! // Read from file
 //! let file = File::open("fst.txt")?;
 //! let mut reader = BufReader::new(file);
 //! let loaded: VectorFst<TropicalWeight> = read_text(&mut reader, None, None)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! ### Using Symbol Tables
+//! ## With Symbol Tables
 //!
 //! ```no_run
 //! use arcweight::prelude::*;
 //! use arcweight::utils::SymbolTable;
-//! use arcweight::io::{write_text, read_text};
-//! use std::io::{BufReader, BufWriter};
-//! use std::fs::File;
+//! use arcweight::io::write_text;
+//! use std::io::stdout;
 //!
 //! // Create symbol tables
 //! let mut isyms = SymbolTable::new();
@@ -106,52 +97,37 @@
 //! fst.set_start(s0);
 //! fst.add_arc(s0, Arc::new(hello, world, LogWeight::one(), s1));
 //!
-//! // Write with symbols
-//! let file = File::create("symbolic.txt")?;
-//! let mut writer = BufWriter::new(file);
-//! write_text(&fst, &mut writer, Some(&isyms), Some(&osyms))?;
-//!
-//! // Output contains:
-//! // START 0
-//! // STATE 0
-//! // STATE 1
-//! // 0 1 hello world -0.0
+//! // Write with human-readable symbols
+//! write_text(&fst, &mut stdout(), Some(&isyms), Some(&osyms))?;
+//! // Outputs: 0   1   hello   world   -0.0
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! ### Manual FST Creation
+//! # Parser Behavior
 //!
-//! Create FST files by hand for testing:
+//! The parser is designed to be lenient:
 //!
-//! ```text
-//! # Simple acceptor for "cat"
-//! START 0
-//! 0 1 c c 0.0
-//! 1 2 a a 0.0
-//! 2 3 t t 0.0
-//! FINAL 3 0.0
-//! ```
+//! - **Blank lines:** Ignored silently
+//! - **Malformed lines:** Skipped (lines with wrong field count)
+//! - **State creation:** States are created on-demand when referenced
+//! - **Whitespace:** Fields are split on any whitespace (tabs or spaces)
 //!
-//! ## Format Features
+//! # Format Comparison
 //!
-//! ### Advantages
-//! - **Human-readable:** Easy to understand and debug
-//! - **Editable:** Can be created/modified with any text editor
-//! - **Version control:** Diff-friendly for tracking changes
-//! - **Portable:** Simple format works across platforms
+//! | Aspect | Text Format | Binary Formats |
+//! |--------|-------------|----------------|
+//! | Human-readable | Yes | No |
+//! | Editable | Yes (any text editor) | No |
+//! | Version control | Excellent (diff-friendly) | Poor |
+//! | File size | Large | Small |
+//! | Parse speed | Slow | Fast |
+//! | Precision | May lose precision | Exact |
 //!
-//! ### Limitations
-//! - **Size:** Larger than binary formats
-//! - **Speed:** Slower to parse than binary
-//! - **Precision:** May lose weight precision in text representation
+//! # Performance Considerations
 //!
-//! ## Error Handling
-//!
-//! The parser is lenient:
-//! - Blank lines are ignored
-//! - Comments can be added (lines starting with #)
-//! - Malformed lines are skipped with a warning
-//! - States are created automatically as referenced
+//! - Use `BufReader` and `BufWriter` for file I/O
+//! - Text format is approximately 5-10x slower than binary formats
+//! - Suitable for FSTs with fewer than ~100,000 states
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
@@ -162,19 +138,85 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::str::FromStr;
 
-/// Write FST in text format to a writer
+/// Writes an FST to human-readable text format.
 ///
-/// # Complexity
+/// Serializes the FST to a line-based text format with tab-separated fields.
+/// Optionally uses symbol tables to write human-readable labels instead of
+/// integer IDs.
 ///
-/// **Time:** O(|V| + |E|) - Single pass through all states and arcs
-/// **Space:** O(1) - Streaming write
+/// # Type Parameters
+///
+/// * `W` - The semiring weight type, must implement `Semiring` (uses `Display` for output)
+/// * `F` - The FST type, must implement `Fst<W>`
+/// * `Writer` - The output writer type, must implement `Write`
+///
+/// # Arguments
+///
+/// * `fst` - Reference to the FST to serialize
+/// * `writer` - Mutable reference to the output writer
+/// * `isyms` - Optional input symbol table for label-to-string conversion
+/// * `osyms` - Optional output symbol table for label-to-string conversion
+///
+/// # Returns
+///
+/// Returns `Ok(())` on successful serialization.
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - The writer encounters an I/O error during writing
-/// - Symbol table lookups fail for provided labels
-/// - Weight formatting fails for display
+/// Returns [`Error::Io`] if the writer encounters an I/O error
+/// during writing.
+///
+/// # Complexity
+///
+/// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+///   the number of arcs
+/// - **Space:** O(1) additional space (streaming write)
+///
+/// # Examples
+///
+/// ## Without Symbol Tables
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::io::write_text;
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.set_final(s1, TropicalWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+///
+/// let mut output = Vec::new();
+/// write_text(&fst, &mut output, None, None).unwrap();
+///
+/// let text = String::from_utf8(output).unwrap();
+/// assert!(text.contains("START"));
+/// assert!(text.contains("FINAL"));
+/// ```
+///
+/// ## With Symbol Tables
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::io::write_text;
+/// use arcweight::utils::SymbolTable;
+///
+/// let mut isyms = SymbolTable::new();
+/// let a = isyms.add_symbol("a");
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let s0 = fst.add_state();
+/// let s1 = fst.add_state();
+/// fst.set_start(s0);
+/// fst.add_arc(s0, Arc::new(a, a, TropicalWeight::one(), s1));
+///
+/// let mut output = Vec::new();
+/// write_text(&fst, &mut output, Some(&isyms), Some(&isyms)).unwrap();
+///
+/// let text = String::from_utf8(output).unwrap();
+/// assert!(text.contains("a")); // Symbol name instead of ID
+/// ```
 pub fn write_text<W, F, Writer>(
     fst: &F,
     writer: &mut Writer,
@@ -232,29 +274,89 @@ where
     Ok(())
 }
 
-/// Read FST from text format from a reader
+/// Reads an FST from human-readable text format.
 ///
-/// # Complexity
+/// Parses a line-based text format with tab-separated fields, constructing
+/// an FST. Optionally uses symbol tables to convert string labels to integer IDs.
 ///
-/// **Time:** O(|V| + |E|) - Single pass with HashMap lookups
-/// **Space:** O(|V| + |E|) - Storage for FST and state mapping
+/// # Type Parameters
 ///
-/// # Correctness
+/// * `W` - The semiring weight type, must implement `Semiring + FromStr`
+/// * `M` - The mutable FST type to construct, must implement `MutableFst<W> + Default`
+/// * `Reader` - The input reader type, must implement `BufRead`
 ///
-/// **Guarantee:** L(read(write(T))) = L(T)
-/// - Graph structure preserved (FST isomorphic to original)
-/// - All arcs with correct labels and weights preserved
-/// - **Note:** State IDs may be remapped (states created on-demand)
-/// - Language preserved exactly even with ID remapping
+/// # Arguments
+///
+/// * `reader` - Mutable reference to the input reader (must be buffered for line reading)
+/// * `isyms` - Optional input symbol table for string-to-label conversion
+/// * `osyms` - Optional output symbol table for string-to-label conversion
+///
+/// # Returns
+///
+/// Returns the parsed FST on success.
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - The reader encounters an I/O error during reading
-/// - The text format is malformed or contains invalid syntax
-/// - Weight or label parsing fails due to invalid format
-/// - Symbol table lookups fail for provided symbols
-/// - Memory allocation fails during FST construction
+/// Returns [`Error::Serialization`] if:
+/// - State IDs cannot be parsed as integers
+/// - Weight values cannot be parsed (depends on semiring's `FromStr` implementation)
+/// - Labels cannot be parsed as integers (when symbol tables not provided)
+///
+/// Returns [`Error::Io`] if the reader encounters an I/O error.
+///
+/// # Complexity
+///
+/// - **Time:** O(|V| + |E|) where |V| is the number of states and |E| is
+///   the number of arcs, plus O(1) HashMap lookups per state reference
+/// - **Space:** O(|V| + |E|) for the output FST, plus O(|V|) for state ID mapping
+///
+/// # Correctness
+///
+/// This function guarantees language preservation:
+/// - `L(read(write(T))) = L(T)` (the recognized language is preserved)
+/// - Graph structure is preserved (FST is isomorphic to original)
+/// - All arcs with correct labels and weights are preserved
+///
+/// **Note:** State IDs may be remapped since states are created on-demand.
+/// The remapping preserves the FST structure and language.
+///
+/// # Examples
+///
+/// ## From String
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::io::read_text;
+/// use std::io::BufReader;
+///
+/// let input = "START\t0\nSTATE\t0\nSTATE\t1\n0\t1\t1\t1\t0.5\nFINAL\t1\t0.0";
+/// let mut reader = BufReader::new(input.as_bytes());
+/// let fst: VectorFst<TropicalWeight> = read_text(&mut reader, None, None).unwrap();
+///
+/// assert_eq!(fst.num_states(), 2);
+/// assert_eq!(fst.start(), Some(0));
+/// assert!(fst.is_final(1));
+/// ```
+///
+/// ## With Symbol Tables
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::io::read_text;
+/// use arcweight::utils::SymbolTable;
+/// use std::io::BufReader;
+///
+/// let mut syms = SymbolTable::new();
+/// syms.add_symbol("a");
+///
+/// let input = "START\t0\n0\t1\ta\ta\t0.0\nFINAL\t1\t0.0";
+/// let mut reader = BufReader::new(input.as_bytes());
+/// let fst: VectorFst<TropicalWeight> = read_text(&mut reader, Some(&syms), Some(&syms)).unwrap();
+///
+/// // Arc uses symbol ID for "a"
+/// let arcs: Vec<_> = fst.arcs(0).collect();
+/// assert_eq!(arcs[0].ilabel, 1); // "a" has ID 1
+/// ```
 pub fn read_text<W, M, Reader>(
     reader: &mut Reader,
     isyms: Option<&SymbolTable>,

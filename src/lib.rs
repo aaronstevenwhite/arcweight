@@ -10,14 +10,18 @@
 //! correctness in mind, it leverages Rust's type system to ensure compile-time safety
 //! while maintaining the flexibility needed for FST operations.
 //!
+//! The library implements the theoretical framework of weighted finite-state transducers
+//! as formalized by Mohri, providing efficient algorithms for composition, determinization,
+//! minimization, and shortest-path computation over arbitrary semirings.
+//!
 //! ## Key Features
 //!
-//! ### 🎯 FST Support
+//! ### FST Support
 //! - **Multiple implementations:** [`fst::VectorFst`] for construction, [`fst::ConstFst`] for deployment
 //! - **Lazy evaluation:** On-demand computation with [`fst::LazyFstImpl`]
 //! - **Memory efficiency:** Compact representations and caching strategies
 //!
-//! ### ⚖️ Extensible Semiring Library
+//! ### Extensible Semiring Library
 //! - **Wide variety of semirings**, including:
 //!   - [`semiring::TropicalWeight`]
 //!   - [`semiring::ProbabilityWeight`]
@@ -27,16 +31,16 @@
 //!   - [`semiring::StringWeight`]
 //! - **Extensible framework:** Implement custom semirings via traits
 //!
-//! ### 🚀 Extensive Algorithm Library
+//! ### Extensive Algorithm Library
 //! - **Core operations:** [`algorithms::compose`], [`algorithms::concat`], [`algorithms::union`], [`algorithms::closure`]
 //! - **Optimizations:** [`algorithms::minimize`], [`algorithms::determinize`], [`algorithms::remove_epsilons`]
 //! - **Path algorithms:** [`algorithms::shortest_path`], [`algorithms::randgen`]
 //! - **Additional transforms:** [`algorithms::synchronize`], [`algorithms::push_weights`]
 //!
-//! ### 📊 Property Analysis
+//! ### Property Analysis
 //! - **Automatic property tracking:** Detect determinism, cyclicity, connectivity
 //! - **Optimization guidance:** Algorithm selection based on FST properties
-//! - **Efficient computation:** $O(|V| + |E|)$ property analysis
+//! - **Efficient computation:** $`O(|V| + |E|)`$ property analysis
 //!
 //! ## Quick Start
 //!
@@ -95,7 +99,7 @@
 //! fn create_pipeline() -> Result<VectorFst<TropicalWeight>> {
 //!     let fst1 = VectorFst::<TropicalWeight>::new();  // First transducer
 //!     let fst2 = VectorFst::<TropicalWeight>::new();  // Second transducer
-//!     
+//!
 //!     // Compose: output of fst1 feeds into input of fst2
 //!     compose_default(&fst1, &fst2)
 //! }
@@ -136,13 +140,36 @@
 //! - **Lazy Computation:** Use [`fst::LazyFstImpl`] for on-demand arc generation
 //! - **Memory Optimization:** Employ [`fst::CompactFst`] for memory-constrained environments
 //! - **Parallel Algorithms:** Some algorithms support parallel execution (feature-gated)
+//!
+//! ## References
+//!
+//! The algorithms and data structures in this library are based on foundational
+//! work in weighted finite-state transducer theory:
+//!
+//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech processing.
+//!   *Computational Linguistics* 23, 2 (June 1997), 269-311.
+//!
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted finite-state
+//!   transducers in speech recognition. *Computer Speech & Language* 16, 1 (2002), 69-88.
+//!
+//! - Cyril Allauzen, Michael Riley, Johan Schalkwyk, Wojciech Skut, and Mehryar Mohri.
+//!   2007. OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *Proceedings of the 12th International Conference on Implementation and
+//!   Application of Automata (CIAA'07)*. Springer-Verlag, Berlin, Heidelberg, 11-23.
 
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
 
+// Global allocator for fast-alloc feature
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod algorithms;
 pub mod arc;
 pub mod fst;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod io;
 #[macro_use]
 pub mod macros;
@@ -158,25 +185,100 @@ pub use arc::{Arc, ArcIterator};
 pub use fst::{ExpandedFst, Fst, MutableFst, VectorFst};
 pub use semiring::{BooleanWeight, ProbabilityWeight, Semiring, TropicalWeight};
 
-/// Library-wide error type
+/// Library-wide error type for FST operations.
+///
+/// This enum represents all possible errors that can occur during FST
+/// construction, manipulation, and I/O operations. It implements the
+/// standard [`std::error::Error`] trait for seamless integration with
+/// Rust's error handling ecosystem.
+///
+/// # Variants
+///
+/// - [`Error::InvalidOperation`] - FST structural or semantic violations
+/// - [`Error::Io`] - File system and I/O failures
+/// - [`Error::Serialization`] - Format conversion errors
+/// - [`Error::Algorithm`] - Algorithm precondition violations
+///
+/// # Examples
+///
+/// Handling errors with pattern matching:
+///
+/// ```
+/// use arcweight::{Error, Result};
+///
+/// fn process_fst() -> Result<()> {
+///     // ... FST operations ...
+///     # Ok(())
+/// }
+///
+/// match process_fst() {
+///     Ok(()) => println!("Success"),
+///     Err(Error::InvalidOperation(msg)) => eprintln!("Invalid operation: {}", msg),
+///     Err(Error::Algorithm(msg)) => eprintln!("Algorithm error: {}", msg),
+///     Err(e) => eprintln!("Other error: {}", e),
+/// }
+/// ```
+///
+/// Using the `?` operator for error propagation:
+///
+/// ```
+/// use arcweight::prelude::*;
+///
+/// fn pipeline() -> Result<VectorFst<TropicalWeight>> {
+///     let fst = VectorFst::<TropicalWeight>::new();
+///     let minimized = minimize(&fst)?;
+///     Ok(minimized)
+/// }
+/// ```
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Invalid FST operation
+    /// Invalid FST operation.
+    ///
+    /// Returned when an operation violates FST structural constraints,
+    /// such as adding an arc to a non-existent state or setting multiple
+    /// start states.
     #[error("Invalid FST operation: {0}")]
     InvalidOperation(String),
 
-    /// I/O error
+    /// I/O error.
+    ///
+    /// Wraps standard I/O errors that occur during file operations,
+    /// such as reading or writing FST files.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// Serialization error
+    /// Serialization error.
+    ///
+    /// Returned when FST serialization or deserialization fails,
+    /// including format parsing errors and version mismatches.
     #[error("Serialization error: {0}")]
     Serialization(String),
 
-    /// Algorithm-specific error
+    /// Algorithm-specific error.
+    ///
+    /// Returned when an algorithm's preconditions are not met,
+    /// such as attempting determinization on a non-functional transducer
+    /// or minimization on a non-deterministic FST.
     #[error("Algorithm error: {0}")]
     Algorithm(String),
 }
 
-/// Library-wide result type
+/// Library-wide result type for fallible FST operations.
+///
+/// This is a type alias for `std::result::Result<T, Error>`, providing
+/// a convenient shorthand for functions that may fail with an [`Error`].
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+///
+/// fn create_acceptor() -> Result<VectorFst<TropicalWeight>> {
+///     let mut fst = VectorFst::<TropicalWeight>::new();
+///     let s0 = fst.add_state();
+///     fst.set_start(s0);
+///     fst.set_final(s0, TropicalWeight::one());
+///     Ok(fst)
+/// }
+/// ```
 pub type Result<T> = std::result::Result<T, Error>;

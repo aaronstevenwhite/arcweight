@@ -53,13 +53,14 @@
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
-//! ## References
+//! # References
 //!
-//! - Mohri, M. (2009). "Weighted Automata Algorithms." Handbook of Weighted
-//!   Automata, Springer, pp. 213-254.
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 //! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., and Mohri, M. (2007).
-//!   "OpenFst: A General and Efficient Weighted Finite-State Transducer Library."
-//!   Implementation and Application of Automata, LNCS 4783, pp. 11-23.
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *International Conference on Implementation and Application of Automata*
+//!   (pp. 11-23). Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 use crate::arc::Arc;
 use crate::fst::{MutableFst, StateId};

@@ -1,51 +1,92 @@
-//! Determinization algorithm
+//! Weighted determinization via subset construction.
 //!
-//! ## Overview
+//! This module implements determinization of weighted finite-state transducers using
+//! the weighted subset construction algorithm. Determinization ensures each state has
+//! at most one outgoing arc per input label, enabling efficient $`O(|x|)`$ lookup.
 //!
-//! Converts a nondeterministic weighted FST to a deterministic one using weighted subset
-//! construction. Ensures each state has at most one outgoing arc per input label.
+//! # Mathematical Definition
 //!
-//! ## Complexity
+//! A weighted automaton $`A = (Q, \Sigma, E, i, F, \lambda, \rho)`$ is deterministic if:
+//! - There is exactly one initial state
+//! - For each state $`q`$ and label $`a`$, at most one transition $`(q, a, w, q')`$ exists
 //!
-//! - **Time:** O(2^V) worst case, O(V + E) average case
-//!   - V = number of states in input FST
-//!   - E = number of arcs in input FST
-//!   - Worst case: full subset construction (rare in practice)
-//!   - Average case: sparse subsets with few nondeterministic states
-//! - **Space:** O(2^V) for subset storage
+//! Determinization constructs an equivalent deterministic automaton by tracking
+//! subsets of states with accumulated weights.
 //!
-//! ## Semiring Requirements
+//! # Complexity
 //!
-//! This operation requires the semiring to be **weakly left divisible**, implemented as
-//! the [`DivisibleSemiring`] trait. This enables weight normalization during subset construction:
-//! - Each subset's minimum weight is divided out to prevent exponential weight growth
-//! - Division operations must be well-defined and consistent
-//! - Weights must implement [`Ord`] to find minimum weights for normalization
+//! | Case | Time | Space |
+//! |------|------|-------|
+//! | Worst | $`O(2^V)`$ | $`O(2^V)`$ |
+//! | Typical | $`O(V + E)`$ | $`O(V + E)`$ |
 //!
-//! ### Supported Semirings
+//! The exponential worst case is rare in practice; most FSTs from speech/NLP
+//! applications have polynomial blowup.
 //!
-//! - ✅ [`TropicalWeight`] - Implements `DivisibleSemiring + Ord`
-//! - ✅ [`LogWeight`] - Implements `DivisibleSemiring + Ord`
-//! - ❌ [`ProbabilityWeight`] - Not weakly left divisible
-//! - ❌ [`BooleanWeight`] - No natural division operation
+//! # Semiring Requirements
 //!
-//! ## Algorithm
+//! Requires [`DivisibleSemiring`] for weight normalization during subset construction:
+//!
+//! | Semiring | Supported | Notes |
+//! |----------|-----------|-------|
+//! | [`TropicalWeight`] | Yes | Natural division |
+//! | [`LogWeight`] | Yes | Division in log space |
+//! | [`ProbabilityWeight`] | No | Not weakly left divisible |
+//! | [`BooleanWeight`] | No | No natural division |
+//!
+//! # Algorithm
 //!
 //! Weighted subset construction (Mohri, 1997):
-//! 1. Start with singleton subset {start_state: 1̄}
-//! 2. For each subset S in queue:
-//!    - Accumulate final weights: w_final = ⊕_{s ∈ S} weight(s) ⊗ final_weight(s)
-//!    - Group outgoing arcs by input label
-//!    - For each label ℓ: compute next subset by following all arcs labeled ℓ
-//!    - Normalize subset: divide all weights by minimum to prevent growth
-//!    - Create/reuse state for normalized subset
-//! 3. Result: deterministic FST with same weighted language
 //!
-//! ## References
+//! 1. **Initialize:** Create start subset $`\{(q_0, \bar{1})\}`$
+//! 2. **Expand:** For each subset $`S`$:
+//!    - Group arcs by $`(\text{ilabel}, \text{olabel})`$
+//!    - For each label pair, compute destination subset
+//!    - **Normalize:** Divide all weights by minimum to bound growth
+//!    - Create arc with normalization weight
+//! 3. **Terminate:** When all subsets processed
 //!
-//! - Mehryar Mohri (1997). "Finite-State Transducers in Language and Speech Processing."
-//!   Computational Linguistics, 23(2):269-311.
-//! - Mohri, M. (2009). "Weighted Automata Algorithms." Handbook of Weighted Automata.
+//! # Transducer Support
+//!
+//! Unlike acceptor determinization, this implementation groups by
+//! $`(\text{ilabel}, \text{olabel})`$ pairs, preserving output labels correctly.
+//!
+//! # Example
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//!
+//! // Nondeterministic FST
+//! let mut nfst = VectorFst::<TropicalWeight>::new();
+//! let s0 = nfst.add_state();
+//! let s1 = nfst.add_state();
+//! let s2 = nfst.add_state();
+//! nfst.set_start(s0);
+//! nfst.set_final(s1, TropicalWeight::one());
+//! nfst.set_final(s2, TropicalWeight::one());
+//!
+//! // Two arcs with same input label (nondeterminism)
+//! nfst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
+//! nfst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.7), s2));
+//!
+//! // Determinize
+//! let dfst: VectorFst<TropicalWeight> = determinize(&nfst)?;
+//!
+//! // Result has one arc per input label from each state
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Mohri, M. 1997. Finite-state transducers in language and speech processing.
+//!     *Computational Linguistics* 23, 2 (June 1997), 269-311.
+//!
+//! \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
+//!     <https://doi.org/10.1007/978-3-642-01492-5_6>
+//!
+//! \[3\] Allauzen, C. and Mohri, M. 2003. Efficient algorithms for testing the twins
+//!     property. *Journal of Automata, Languages and Combinatorics* 8, 2, 117-144.
 //!
 //! [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
 //! [`TropicalWeight`]: crate::semiring::TropicalWeight
@@ -58,7 +99,8 @@ use crate::fst::{Fst, Label, MutableFst, StateId};
 use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use core::hash::Hash;
-use std::collections::{BTreeMap, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 
 /// Weighted subset (determinization state)
 #[derive(Clone, Debug, PartialEq)]
@@ -125,9 +167,16 @@ impl<W: Semiring> WeightedSubset<W> {
         // Find minimum weight
         let min_weight = self.states.values().min()?.clone();
 
-        // Check if minimum weight is infinity (zero element)
-        // For tropical semiring, this is f32::INFINITY
-        // Division by infinity is undefined, so return None
+        // Check if minimum weight is the semiring's additive identity (zero element).
+        // In semiring terminology:
+        //   - Zero element = additive identity (a + 0 = a) = "worst" or "no path"
+        //   - One element = multiplicative identity (a * 1 = a) = "neutral cost"
+        //
+        // For tropical semiring: zero = f32::INFINITY (worst cost), one = 0.0 (no cost)
+        // For log semiring: zero = f32::INFINITY (log(0)), one = 0.0 (log(1))
+        //
+        // The `is_zero` check tests for the semiring zero, NOT the floating-point value 0.0.
+        // Division by the zero element is undefined (no valid normalization possible).
         if <W as num_traits::Zero>::is_zero(&min_weight) {
             return None;
         }
@@ -164,7 +213,7 @@ impl<W: Semiring> WeightedSubset<W> {
 ///   - E = number of arcs in input FST
 ///   - Worst case: exponential blowup (rare, requires extensive nondeterminism)
 ///   - Typical case: linear or near-linear with sparse nondeterminism
-/// - **Space:** O(2^V) for subset storage (HashMap of subsets)
+/// - **Space:** O(2^V) for subset storage (FxHashMap of subsets)
 ///   - Each unique subset becomes one state in result
 ///   - Memory dominated by subset representation
 ///
@@ -188,7 +237,7 @@ impl<W: Semiring> WeightedSubset<W> {
 /// - **Normalization overhead:** Division per subset, critical for correctness
 /// - **Label sparsity:** Fewer labels per state improves performance
 /// - **Preprocessing:** Remove epsilon arcs before determinization for best results
-/// - **Memory pattern:** HashMap lookups dominate; good cache locality with BTreeMap subsets
+/// - **Memory pattern:** FxHashMap lookups dominate; good cache locality with BTreeMap subsets
 ///
 /// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
@@ -273,6 +322,14 @@ impl<W: Semiring> WeightedSubset<W> {
 /// - Weight normalization fails due to division by zero
 /// - Subset construction creates invalid state combinations
 ///
+/// # References
+///
+/// \[1\] Mohri, M. 1997. Finite-state transducers in language and speech processing.
+///     *Computational Linguistics* 23, 2 (June 1997), 269-311.
+///
+/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
+///
 /// # See Also
 ///
 /// - [`minimize`] - Reduce deterministic FST size (often applied after determinization)
@@ -295,7 +352,7 @@ where
         .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
 
     let mut result = M::default();
-    let mut subset_map = HashMap::new();
+    let mut subset_map = FxHashMap::default();
     let mut queue = Vec::new();
 
     // create initial subset
@@ -310,8 +367,9 @@ where
 
     // process subsets
     while let Some((subset, current_state)) = queue.pop() {
-        // compute outgoing transitions by label
-        let mut transitions: HashMap<Label, WeightedSubset<W>> = HashMap::new();
+        // compute outgoing transitions by (ilabel, olabel) pair
+        // This properly handles transducers where ilabel != olabel
+        let mut transitions: FxHashMap<(Label, Label), WeightedSubset<W>> = FxHashMap::default();
         let mut final_weight = W::zero();
 
         for (&state, weight) in &subset.states {
@@ -320,11 +378,11 @@ where
                 final_weight.plus_assign(&weight.times(fw));
             }
 
-            // process arcs
+            // process arcs - group by (ilabel, olabel) pair to preserve both labels
             for arc in fst.arcs(state) {
                 let next_weight = weight.times(&arc.weight);
                 transitions
-                    .entry(arc.ilabel)
+                    .entry((arc.ilabel, arc.olabel))
                     .or_insert_with(WeightedSubset::new)
                     .insert(arc.nextstate, next_weight);
             }
@@ -336,7 +394,7 @@ where
         }
 
         // add transitions
-        for (label, mut next_subset) in transitions {
+        for ((ilabel, olabel), mut next_subset) in transitions {
             // normalize subset
             if let Some(norm_weight) = next_subset.normalize() {
                 let next_state = match subset_map.get(&next_subset) {
@@ -351,7 +409,7 @@ where
 
                 result.add_arc(
                     current_state,
-                    Arc::new(label, label, norm_weight, next_state),
+                    Arc::new(ilabel, olabel, norm_weight, next_state),
                 );
             }
         }
@@ -502,6 +560,62 @@ mod tests {
                     seen_labels.insert(arc.ilabel),
                     "Found duplicate input label"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn test_determinize_transducer() {
+        // Test determinization with a transducer (ilabel != olabel)
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let s0 = fst.add_state();
+        let s1 = fst.add_state();
+        let s2 = fst.add_state();
+        let s3 = fst.add_state();
+
+        fst.set_start(s0);
+        fst.set_final(s3, TropicalWeight::one());
+
+        // Same input label 'a' but different output labels 'x' and 'y'
+        fst.add_arc(
+            s0,
+            Arc::new(b'a' as u32, b'x' as u32, TropicalWeight::new(1.0), s1),
+        );
+        fst.add_arc(
+            s0,
+            Arc::new(b'a' as u32, b'y' as u32, TropicalWeight::new(2.0), s2),
+        );
+        fst.add_arc(
+            s1,
+            Arc::new(b'b' as u32, b'z' as u32, TropicalWeight::one(), s3),
+        );
+        fst.add_arc(
+            s2,
+            Arc::new(b'b' as u32, b'z' as u32, TropicalWeight::one(), s3),
+        );
+
+        let det: VectorFst<TropicalWeight> = determinize(&fst).unwrap();
+
+        // Verify both output labels are preserved
+        if let Some(start) = det.start() {
+            let arcs: Vec<_> = det.arcs(start).collect();
+            // Should have two arcs from start (one for each (ilabel, olabel) pair)
+            assert_eq!(arcs.len(), 2, "Should preserve both output labels");
+
+            // Check that we have arcs with different output labels
+            let olabels: std::collections::HashSet<_> = arcs.iter().map(|a| a.olabel).collect();
+            assert!(
+                olabels.contains(&(b'x' as u32)),
+                "Should preserve output label 'x'"
+            );
+            assert!(
+                olabels.contains(&(b'y' as u32)),
+                "Should preserve output label 'y'"
+            );
+
+            // All arcs should have same input label
+            for arc in &arcs {
+                assert_eq!(arc.ilabel, b'a' as u32);
             }
         }
     }

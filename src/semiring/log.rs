@@ -1,4 +1,16 @@
-//! Log semiring implementation
+//! Log semiring implementation.
+//!
+//! The log semiring provides numerically stable computation over probabilities by
+//! working in the logarithmic domain, avoiding underflow issues with very small
+//! probabilities.
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69–88.
 
 use super::traits::*;
 use core::fmt;
@@ -6,26 +18,31 @@ use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 use ordered_float::OrderedFloat;
 
-/// Log weight for numerically stable probability computation
+/// Log weight for numerically stable probability computation.
 ///
-/// The log semiring addresses numerical stability issues inherent in probability
-/// computation by working in the logarithmic domain. This enables handling of very
-/// small probabilities (e.g., 10^-100) that would underflow in linear probability
+/// The **log semiring** addresses numerical stability issues inherent in probability
+/// computation by working in the negative log domain. This enables handling of very
+/// small probabilities (e.g., $`10^{-100}`$) that would underflow in linear probability
 /// space, while maintaining mathematically equivalent probabilistic semantics.
 ///
-/// # Mathematical Semantics
+/// # Mathematical Definition
 ///
-/// - **Value Range:** Real numbers ℝ plus positive infinity (+∞)
-/// - **Addition (⊕):** `-log(e^(-a) + e^(-b))` (log-sum-exp) - combines probabilities
-/// - **Multiplication (⊗):** `a + b` (addition in log space) - multiplies probabilities
-/// - **Zero (0̄):** `+∞` - represents impossible event (probability 0)
-/// - **One (1̄):** `0.0` - represents certain event (probability 1)
+/// The log semiring is defined as $`(\mathbb{R} \cup \{+\infty\}, \oplus_{\log}, +, +\infty, 0)`$:
+///
+/// | Operation | Definition | Interpretation |
+/// |-----------|------------|----------------|
+/// | $`a \oplus b`$ | $`-\log(e^{-a} + e^{-b})`$ | Combine probabilities |
+/// | $`a \otimes b`$ | $`a + b`$ | Multiply probabilities |
+/// | $`\bar{0}`$ | $`+\infty`$ | Impossible event ($`p = 0`$) |
+/// | $`\bar{1}`$ | $`0`$ | Certain event ($`p = 1`$) |
 ///
 /// # Relationship to Probability Semiring
 ///
-/// The log semiring is related to the probability semiring through logarithmic transformation:
-/// - If `p, q` are probabilities, then `-log p ⊕ -log q = -log(p + q)`
-/// - If `p, q` are probabilities, then `-log p ⊗ -log q = -log(p × q)`
+/// The log semiring is isomorphic to the probability semiring through the transformation
+/// $`w = -\log p`$ where $`p`$ is a probability:
+///
+/// - If $`p, q`$ are probabilities: $`-\log p \oplus -\log q = -\log(p + q)`$
+/// - If $`p, q`$ are probabilities: $`-\log p \otimes -\log q = -\log(p \times q)`$
 ///
 /// This preserves probabilistic semantics while providing numerical stability.
 ///
@@ -202,11 +219,25 @@ use ordered_float::OrderedFloat;
 /// - **Composition:** Combines probabilistic models
 /// - **Determinization:** Maintains probability distributions
 ///
+/// # Algebraic Properties
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Not idempotent:** $`a \oplus a \neq a`$ in general
+/// - **No path property:** $`a \oplus b \notin \{a, b\}`$ in general
+/// - **Divisible:** Division is subtraction: $`a \oslash b = a - b`$
+///
 /// # See Also
 ///
-/// - [Core Concepts - Log Semiring](../../docs/core-concepts/semirings.md#log-semiring) for mathematical background
 /// - [`ProbabilityWeight`](crate::semiring::ProbabilityWeight) for simple probability computation
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization problems
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+///
+/// - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+///   speech recognition. *Computer Speech & Language*, 16(1), 69–88.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LogWeight(OrderedFloat<f64>);

@@ -40,10 +40,13 @@
 //!
 //! ## References
 //!
-//! - John Hopcroft (1971). "An n log n Algorithm for Minimizing States in a Finite Automaton."
-//!   Theory of Machines and Computations, pp. 189-196.
-//! - Robert Paige and Robert Tarjan (1987). "Three Partition Refinement Algorithms."
-//!   SIAM Journal on Computing, 16(6):973-989.
+//! - Hopcroft, J. E. (1971). An n log n algorithm for minimizing states in a finite
+//!   automaton. In *Theory of Machines and Computations* (pp. 189-196). Academic Press.
+//!   <https://doi.org/10.1016/B978-0-12-417750-5.50022-1>
+//! - Paige, R., and Tarjan, R. E. (1987). Three partition refinement algorithms.
+//!   *SIAM Journal on Computing*, 16(6), 973-989. <https://doi.org/10.1137/0216062>
+//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
+//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 //!
 //! ## Examples
 //!

@@ -1,4 +1,8 @@
-//! Convenient re-exports of commonly used types and functions
+//! # Prelude
+//!
+//! Convenient re-exports of commonly used types and functions.
+//!
+//! ## Overview
 //!
 //! The prelude module provides a curated collection of the most frequently used
 //! items from ArcWeight, allowing you to get started quickly with a single import:
@@ -7,45 +11,64 @@
 //! use arcweight::prelude::*;
 //! ```
 //!
-//! ## What's Included
+//! This import brings all essential types, traits, and functions into scope,
+//! minimizing boilerplate while avoiding namespace pollution with rarely-used items.
+//!
+//! ## Contents
 //!
 //! ### Core Types
 //!
-//! - **FST Types:** [`VectorFst`], [`ConstFst`], [`CompactFst`]
-//! - **Arc Type:** [`Arc`] for representing transitions
-//! - **Traits:** [`Fst`], [`MutableFst`], [`ExpandedFst`]
-//! - **Identifiers:** [`StateId`], [`Label`], [`NO_STATE_ID`], [`NO_LABEL`]
+//! | Category | Items |
+//! |----------|-------|
+//! | FST Types | [`VectorFst`], [`ConstFst`], [`CompactFst`] |
+//! | Arc Type | [`Arc`] for representing transitions |
+//! | Traits | [`Fst`], [`MutableFst`], [`ExpandedFst`] |
+//! | Identifiers | [`StateId`], [`Label`], [`NO_STATE_ID`], [`NO_LABEL`] |
 //!
 //! ### Semirings
 //!
 //! All major semiring types and traits:
-//! - **Common weights:** [`TropicalWeight`], [`ProbabilityWeight`], [`BooleanWeight`]
-//! - **Additional weights:** [`LogWeight`], [`RealWeight`], [`ProductWeight`], [`StringWeight`]
-//! - **Semiring traits:** [`Semiring`], [`StarSemiring`], [`DivisibleSemiring`]
+//!
+//! | Category | Items |
+//! |----------|-------|
+//! | Common Weights | [`TropicalWeight`], [`ProbabilityWeight`], [`BooleanWeight`] |
+//! | Additional Weights | [`LogWeight`], [`RealWeight`], [`ProductWeight`], [`StringWeight`] |
+//! | Semiring Traits | [`Semiring`], [`StarSemiring`], [`DivisibleSemiring`] |
 //!
 //! ### Algorithms
 //!
-//! Essential FST algorithms:
-//! - **Core operations:** [`compose()`], [`concat()`], [`union()`], [`closure()`]
-//! - **Optimizations:** [`minimize()`], [`determinize()`], [`remove_epsilons()`]
-//! - **Path algorithms:** [`shortest_path()`], [`shortest_path_single()`]
-//! - **Transformations:** [`reverse()`], [`project_input()`], [`project_output()`]
+//! Essential FST algorithms with typical complexity bounds:
+//!
+//! | Operation | Functions | Complexity |
+//! |-----------|-----------|------------|
+//! | Composition | [`compose()`], [`compose_default()`] | $`O(\|V_1\| \cdot \|V_2\| \cdot D_1 \cdot D_2)`$ |
+//! | Concatenation | [`concat()`] | $`O(\|V\| + \|E\|)`$ |
+//! | Union | [`union()`] | $`O(\|V\| + \|E\|)`$ |
+//! | Closure | [`closure()`], [`closure_plus()`] | $`O(\|V\| + \|E\|)`$ |
+//! | Determinization | [`determinize()`] | $`O(2^{\|V\|})`$ worst case |
+//! | Minimization | [`minimize()`], [`minimize_hopcroft()`] | $`O(\|V\| \log \|V\|)`$ |
+//! | Epsilon Removal | [`remove_epsilons()`] | $`O(\|V\|^2 + \|V\| \cdot \|E\|)`$ |
+//! | Shortest Path | [`shortest_path()`] | $`O(\|V\| \log \|V\| + \|E\|)`$ |
 //!
 //! ### I/O Operations
 //!
 //! File format support:
-//! - **Text format:** [`read_text()`], [`write_text()`]
-//! - **OpenFST format:** [`read_openfst()`], [`write_openfst()`]
-//! - **Binary format:** [`read_binary()`], [`write_binary()`] (with serde feature)
+//!
+//! | Format | Read | Write |
+//! |--------|------|-------|
+//! | Text | [`read_text()`] | [`write_text()`] |
+//! | OpenFST | [`read_openfst()`] | [`write_openfst()`] |
+//! | Binary (serde) | [`read_binary()`] | [`write_binary()`] |
 //!
 //! ### Properties and Utilities
 //!
 //! - **Property analysis:** [`compute_properties()`], [`FstProperties`], [`PropertyFlags`]
 //! - **Symbol tables:** [`SymbolTable`] for label-to-string mappings
+//! - **Path utilities:** [`FstPath`], [`PathIterExt`] for path extraction
 //! - **Error handling:** [`Error`], [`Result`] types
 //! - **Numeric traits:** [`Zero`], [`One`] from num-traits
 //!
-//! ## Usage Examples
+//! ## Examples
 //!
 //! ### Basic FST Construction
 //!
@@ -93,6 +116,7 @@
 //! ## Design Philosophy
 //!
 //! The prelude is designed to include items that are:
+//!
 //! 1. **Frequently used:** Core types needed in most FST programs
 //! 2. **Unambiguous:** No naming conflicts with common Rust items
 //! 3. **Essential:** Fundamental to working with the library
@@ -107,8 +131,8 @@ pub use crate::{
     algorithms::{
         arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_default, concat,
         condense, connect, decode, decode_linear_fst, decode_linear_fst_input,
-        decode_linear_fst_output, determinize, encode, isomorphic, minimize, partition,
-        project_input, project_output, prune, remove_epsilons, reverse, reweight,
+        decode_linear_fst_output, determinize, encode, isomorphic, minimize, minimize_hopcroft,
+        partition, project_input, project_output, prune, remove_epsilons, reverse, reweight,
         shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
         weight_convert, ArcSortType, ComposeFilter, DefaultComposeFilter, EncodeTable,
         ReweightType, ShortestPathConfig, StateSortType,

@@ -1,7 +1,85 @@
-//! FST replacement algorithm for context-free grammar expansion
+//! FST replacement algorithm for context-free grammar expansion.
 //!
 //! Implements replacement of non-terminal symbols with finite-state transducers,
 //! enabling context-free grammar processing and recursive FST construction.
+//!
+//! # Overview
+//!
+//! The replace algorithm enables hierarchical FST construction by allowing
+//! non-terminal symbols in one FST to be replaced with entire sub-FSTs. This
+//! is analogous to context-free grammar rule application and is essential for
+//! building complex transducers from modular components.
+//!
+//! # Algorithm
+//!
+//! The replacement algorithm works as follows:
+//! 1. Start from the root non-terminal symbol
+//! 2. For each arc with a non-terminal label, recursively expand the corresponding sub-FST
+//! 3. Connect replacement FSTs using entry and exit transitions
+//! 4. Apply cycle detection to prevent infinite recursion
+//! 5. Optionally remove epsilon transitions after replacement
+//!
+//! # Complexity
+//!
+//! - **Time:** $`O(n \cdot |V| + n \cdot |E|)`$ where n is the recursion depth,
+//!   |V| is total states, and |E| is total arcs across all grammar rules
+//! - **Space:** $`O(n \cdot |V|)`$ for the call stack and expanded FST states
+//!
+//! # Use Cases
+//!
+//! - **Modular Transducer Construction:** Build complex FSTs from reusable components
+//! - **Context-Free Grammar Expansion:** Apply CFG rules to create FST representations
+//! - **Recursive Pattern Matching:** Handle recursive linguistic patterns
+//! - **Speech Recognition:** Build cascaded recognition networks from sub-networks
+//! - **Natural Language Processing:** Construct morphological analyzers hierarchically
+//!
+//! # Examples
+//!
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::{replace, ReplaceFst, ReplaceConfig};
+//! use std::collections::HashMap;
+//!
+//! // Create grammar rules: S -> a B, B -> b
+//! let mut rules = HashMap::new();
+//!
+//! // Rule for 'S': a followed by non-terminal B
+//! let mut rule_s = VectorFst::<TropicalWeight>::new();
+//! let s0 = rule_s.add_state();
+//! let s1 = rule_s.add_state();
+//! let s2 = rule_s.add_state();
+//! rule_s.set_start(s0);
+//! rule_s.set_final(s2, TropicalWeight::one());
+//! rule_s.add_arc(s0, Arc::new('a' as u32, 'a' as u32, TropicalWeight::one(), s1));
+//! rule_s.add_arc(s1, Arc::new(2, 2, TropicalWeight::one(), s2)); // B = 2
+//!
+//! // Rule for 'B': just 'b'
+//! let mut rule_b = VectorFst::<TropicalWeight>::new();
+//! let b0 = rule_b.add_state();
+//! let b1 = rule_b.add_state();
+//! rule_b.set_start(b0);
+//! rule_b.set_final(b1, TropicalWeight::one());
+//! rule_b.add_arc(b0, Arc::new('b' as u32, 'b' as u32, TropicalWeight::one(), b1));
+//!
+//! rules.insert(1, rule_s); // S = 1
+//! rules.insert(2, rule_b); // B = 2
+//!
+//! let replace_fst = ReplaceFst::new(1, rules); // Start from S
+//! let result: VectorFst<TropicalWeight> = replace(&replace_fst)?;
+//!
+//! assert!(result.start().is_some());
+//! # Ok::<(), arcweight::Error>(())
+//! ```
+//!
+//! # References
+//!
+//! - Mohri, M., Pereira, F., and Riley, M. (2002). Weighted finite-state transducers
+//!   in speech recognition. *Computer Speech & Language*, 16(1), 69-88.
+//!   <https://doi.org/10.1006/csla.2001.0184>
+//! - Allauzen, C., Riley, M., Schalkwyk, J., Skut, W., and Mohri, M. (2007).
+//!   OpenFst: A general and efficient weighted finite-state transducer library.
+//!   In *International Conference on Implementation and Application of Automata*
+//!   (pp. 11-23). Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId, VectorFst};

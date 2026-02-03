@@ -1,17 +1,25 @@
-//! Utility types and data structures for FST operations
+//! Utility types and data structures for FST operations.
 //!
-//! This module provides essential supporting utilities that are used throughout
-//! the ArcWeight library. These utilities handle symbol management, state exploration
-//! queues, and arc encoding for efficient FST manipulation.
+//! This module provides essential supporting utilities used throughout the ArcWeight
+//! library for symbol management, state exploration queues, FST visualization, arc
+//! encoding, and path iteration.
 //!
-//! ## Core Components
+//! # Overview
 //!
-//! ### [`SymbolTable`] - Symbol-to-Label Mapping
+//! The utilities in this module fall into several categories:
 //!
-//! Manages bidirectional mapping between human-readable symbols and numeric labels:
-//! - **Purpose:** Convert between strings and FST label integers
-//! - **Features:** O(1) lookups, automatic ID assignment, symbol iteration
-//! - **Use cases:** Text I/O, debugging, linguistic applications
+//! | Component | Purpose | Complexity |
+//! |-----------|---------|------------|
+//! | [`SymbolTable`] | Symbol-to-label bidirectional mapping | O(1) lookup |
+//! | [`Queue`] types | State exploration for FST algorithms | O(1) to O(log n) |
+//! | [`EncodeMapper`] | Arc compression for memory efficiency | O(1) per arc |
+//! | [`PathsIterator`] | Enumerate accepting paths | O(paths) |
+//! | [`DrawingConfig`] | GraphViz DOT visualization | O(V + E) |
+//!
+//! # Symbol Tables
+//!
+//! [`SymbolTable`] manages bidirectional mapping between human-readable symbols and
+//! numeric labels used in FST arcs:
 //!
 //! ```
 //! use arcweight::utils::SymbolTable;
@@ -26,74 +34,22 @@
 //! assert_eq!(symbols.find_id("cat"), Some(cat_id));
 //! assert_eq!(symbols.find(cat_id), Some("cat"));
 //!
-//! // Special symbols
-//! assert_eq!(symbols.find(0), Some("<eps>"));  // Epsilon
+//! // Epsilon is always label 0
+//! assert_eq!(symbols.find(0), Some("<eps>"));
 //! ```
 //!
-//! ### Queue Types - Algorithm State Exploration
+//! # Queue Types
 //!
-//! Different queue implementations for various FST traversal strategies:
+//! Different queue implementations support various FST traversal strategies:
 //!
-//! #### [`FifoQueue`] - Breadth-First Search
-//! - **Order:** First-In-First-Out
-//! - **Properties:** Explores states level by level
-//! - **Use cases:** Shortest path, reachability analysis
-//! - **Algorithms:** Dijkstra's algorithm, BFS-based operations
+//! | Queue | Order | Algorithm | Complexity |
+//! |-------|-------|-----------|------------|
+//! | [`FifoQueue`] | First-In-First-Out | BFS, shortest path | O(1) |
+//! | [`LifoQueue`] | Last-In-First-Out | DFS, cycle detection | O(1) |
+//! | [`StateQueue`] | Priority-based | Dijkstra, A* | O(log n) |
+//! | [`TopOrderQueue`] | Topological | DP on DAGs | O(1) |
 //!
-//! #### [`LifoQueue`] - Depth-First Search  
-//! - **Order:** Last-In-First-Out (stack)
-//! - **Properties:** Explores deeply before backtracking
-//! - **Use cases:** Cycle detection, topological sort
-//! - **Algorithms:** DFS-based operations, path enumeration
-//!
-//! #### [`StateQueue`] - Priority Queue
-//! - **Order:** Priority-based (customizable)
-//! - **Properties:** Processes states by importance/cost
-//! - **Use cases:** A* search, best-first algorithms
-//! - **Algorithms:** Weighted shortest path, pruning
-//!
-//! #### [`TopOrderQueue`] - Topological Order
-//! - **Order:** Respects state dependencies
-//! - **Properties:** Processes states in topological order
-//! - **Use cases:** Acyclic FST optimization
-//! - **Algorithms:** Dynamic programming on DAGs
-//!
-//! ### [`EncodeMapper`] - Arc Compression
-//!
-//! Provides arc encoding for memory-efficient FST storage:
-//! - **Purpose:** Reduce memory footprint of FST arcs
-//! - **Strategies:** Label encoding, weight quantization
-//! - **Use cases:** Large FSTs, mobile deployment
-//!
-//! ## Usage Examples
-//!
-//! ### Building FSTs with Symbol Tables
-//!
-//! ```
-//! use arcweight::prelude::*;
-//! use arcweight::utils::SymbolTable;
-//!
-//! // Create a word-to-phoneme transducer
-//! let mut words = SymbolTable::new();
-//! let mut phones = SymbolTable::new();
-//!
-//! // Add vocabulary
-//! let hello_id = words.add_symbol("hello");
-//! let world_id = words.add_symbol("world");
-//! let h_id = phones.add_symbol("h");
-//! let eh_id = phones.add_symbol("eh");
-//! let l_id = phones.add_symbol("l");
-//! let ow_id = phones.add_symbol("ow");
-//!
-//! // Build FST with meaningful labels
-//! let mut fst = VectorFst::<TropicalWeight>::new();
-//! let s0 = fst.add_state();
-//! let s1 = fst.add_state();
-//! fst.set_start(s0);
-//! fst.add_arc(s0, Arc::new(hello_id, h_id, TropicalWeight::one(), s1));
-//! ```
-//!
-//! ### Queue Selection for Algorithms
+//! All queues implement the [`Queue`] trait for algorithm genericity:
 //!
 //! ```
 //! use arcweight::prelude::*;
@@ -102,9 +58,7 @@
 //! fn explore_fst<Q: Queue>(fst: &impl Fst<TropicalWeight>, mut queue: Q) {
 //!     if let Some(start) = fst.start() {
 //!         queue.enqueue(start);
-//!         
 //!         while let Some(state) = queue.dequeue() {
-//!             // Process state
 //!             for arc in fst.arcs(state) {
 //!                 queue.enqueue(arc.nextstate);
 //!             }
@@ -113,71 +67,86 @@
 //! }
 //!
 //! let fst = VectorFst::<TropicalWeight>::new();
-//!
-//! // Breadth-first exploration
-//! explore_fst(&fst, FifoQueue::new());
-//!
-//! // Depth-first exploration  
-//! explore_fst(&fst, LifoQueue::new());
+//! explore_fst(&fst, FifoQueue::new());  // Breadth-first
+//! explore_fst(&fst, LifoQueue::new());  // Depth-first
 //! ```
 //!
-//! ### Advanced Symbol Table Usage
+//! # Arc Encoding
+//!
+//! [`EncodeMapper`] compresses FST arcs by mapping repeated label pairs and weights
+//! to compact integer representations:
 //!
 //! ```
-//! use arcweight::utils::SymbolTable;
-//! use std::fs::File;
-//! use std::io::{BufRead, BufReader};
+//! use arcweight::utils::{EncodeMapper, EncodeType};
+//! use arcweight::prelude::*;
 //!
-//! // Load symbols from file
-//! fn load_symbols(filename: &str) -> std::io::Result<SymbolTable> {
-//!     let mut symbols = SymbolTable::new();
-//!     let file = File::open(filename)?;
-//!     let reader = BufReader::new(file);
-//!     
-//!     for line in reader.lines() {
-//!         let symbol = line?;
-//!         symbols.add_symbol(&symbol);
-//!     }
-//!     
-//!     Ok(symbols)
+//! let mut encoder = EncodeMapper::<TropicalWeight>::new(EncodeType::EncodeLabelsOnly);
+//!
+//! let arc = Arc::new(97, 98, TropicalWeight::new(0.5), 1);
+//! let encoded = encoder.encode(&arc);
+//!
+//! // Same label pair always maps to same encoded value
+//! let arc2 = Arc::new(97, 98, TropicalWeight::new(1.0), 2);
+//! let encoded2 = encoder.encode(&arc2);
+//! assert_eq!(encoded.ilabel, encoded2.ilabel);
+//! ```
+//!
+//! # Path Iteration
+//!
+//! [`PathsIterator`] and [`StringPathsIterator`] enumerate accepting paths through
+//! an FST with optional filtering:
+//!
+//! ```
+//! use arcweight::prelude::*;
+//! use arcweight::utils::PathIterExt;
+//!
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(0.5), s1));
+//!
+//! for path in fst.paths_iter().with_max_paths(10) {
+//!     println!("Path weight: {:?}", path.weight);
 //! }
 //! ```
 //!
-//! ## Performance Considerations
+//! # FST Visualization
 //!
-//! ### Symbol Tables
-//! - **Memory:** O(n) where n is the number of symbols
-//! - **Lookup:** O(1) average case for both directions
-//! - **Insertion:** O(1) amortized
-//!
-//! ### Queues
-//! - **FifoQueue:** O(1) enqueue/dequeue
-//! - **LifoQueue:** O(1) push/pop
-//! - **StateQueue:** O(log n) operations
-//! - **TopOrderQueue:** O(1) with preprocessing
-//!
-//! ## Design Patterns
-//!
-//! ### Generic Queue Interface
-//!
-//! All queue types implement the [`Queue`] trait, allowing generic algorithms:
+//! [`draw_fst`] generates GraphViz DOT format for FST visualization:
 //!
 //! ```
-//! use arcweight::utils::Queue;
+//! use arcweight::prelude::*;
+//! use arcweight::utils::{draw_fst_default, DrawingConfig};
 //!
-//! fn generic_search<Q: Queue>(queue: &mut Q, start: u32) {
-//!     queue.enqueue(start);
-//!     while let Some(state) = queue.dequeue() {
-//!         // Process state...
-//!     }
-//! }
+//! let mut fst = VectorFst::<TropicalWeight>::new();
+//! let s0 = fst.add_state();
+//! let s1 = fst.add_state();
+//! fst.set_start(s0);
+//! fst.set_final(s1, TropicalWeight::one());
+//! fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
+//!
+//! let dot = draw_fst_default(&fst).unwrap();
+//! // Output can be rendered with: dot -Tpng fst.dot -o fst.png
 //! ```
 //!
-//! ### Symbol Table Best Practices
+//! # Performance Characteristics
 //!
-//! 1. **Reserve special symbols:** ID 0 for epsilon, low IDs for special tokens
-//! 2. **Consistent tables:** Use same symbol table for related FSTs
-//! 3. **Persistence:** Save/load symbol tables with FSTs for reproducibility
+//! | Component | Memory | Time (typical operation) |
+//! |-----------|--------|-------------------------|
+//! | `SymbolTable` | O(n) symbols | O(1) lookup |
+//! | `FifoQueue` | O(n) states | O(1) enqueue/dequeue |
+//! | `LifoQueue` | O(depth) | O(1) push/pop |
+//! | `StateQueue` | O(n) states | O(log n) operations |
+//! | `EncodeMapper` | O(unique labels) | O(1) per arc |
+//!
+//! # References
+//!
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted
+//!   finite-state transducers in speech recognition. *Computer Speech &
+//!   Language* 16, 1 (2002), 69-88.
+//!   <https://doi.org/10.1006/csla.2001.0184>
 
 mod drawing;
 mod encode;

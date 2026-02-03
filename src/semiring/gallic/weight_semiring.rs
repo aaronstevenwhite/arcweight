@@ -1,4 +1,20 @@
-//! Semiring trait implementations for GallicWeight
+//! Semiring trait implementations for GallicWeight.
+//!
+//! This module provides the core semiring trait implementations for `GallicWeight`,
+//! enabling it to be used with all FST algorithms that operate on semiring weights.
+//!
+//! # Mathematical Properties
+//!
+//! The Gallic semiring satisfies all semiring axioms:
+//! - **Associativity:** $`(a \oplus b) \oplus c = a \oplus (b \oplus c)`$
+//! - **Commutativity:** Depends on variant and underlying semiring
+//! - **Identity:** $`a \oplus \bar{0} = a`$ and $`a \otimes \bar{1} = a`$
+//! - **Annihilation:** $`a \otimes \bar{0} = \bar{0}`$
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
 
 use super::variant::GallicVariant;
 use super::weight::GallicWeight;

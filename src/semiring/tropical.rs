@@ -1,4 +1,15 @@
-//! Tropical semiring implementation
+//! Tropical semiring implementation.
+//!
+//! The tropical semiring (also known as the min-plus semiring or min-tropical semiring)
+//! is fundamental to shortest-path algorithms and optimization in weighted FSTs.
+//!
+//! # References
+//!
+//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+//!
+//! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+//!   speech recognition. *Computer Speech & Language*, 16(1), 69–88.
 
 use super::traits::*;
 use core::fmt;
@@ -7,19 +18,23 @@ use core::str::FromStr;
 use num_traits::{One, Zero};
 use ordered_float::OrderedFloat;
 
-/// Tropical weight for shortest-path computation and optimization
+/// Tropical weight for shortest-path computation and optimization.
 ///
-/// The tropical semiring provides the mathematical foundation for shortest-path
-/// algorithms and min-cost optimization problems. In this semiring, "addition"
-/// selects the minimum cost path, while "multiplication" accumulates costs.
+/// The **tropical semiring** (also known as the *min-plus semiring*) provides the
+/// mathematical foundation for shortest-path algorithms and min-cost optimization
+/// problems. In this semiring, "addition" selects the minimum cost path, while
+/// "multiplication" accumulates costs along a path.
 ///
-/// # Mathematical Semantics
+/// # Mathematical Definition
 ///
-/// - **Value Range:** Real numbers ℝ plus positive infinity (+∞)
-/// - **Addition (⊕):** `min(a, b)` - selects the better of two alternatives
-/// - **Multiplication (⊗):** `a + b` - accumulates cost along a path
-/// - **Zero (0̄):** `+∞` - represents impossible/blocked paths
-/// - **One (1̄):** `0.0` - represents free/zero-cost transitions
+/// The tropical semiring is defined as $`(\mathbb{R} \cup \{+\infty\}, \min, +, +\infty, 0)`$:
+///
+/// | Operation | Definition | Interpretation |
+/// |-----------|------------|----------------|
+/// | $`a \oplus b`$ | $`\min(a, b)`$ | Select better alternative |
+/// | $`a \otimes b`$ | $`a + b`$ | Accumulate costs |
+/// | $`\bar{0}`$ | $`+\infty`$ | Impossible path |
+/// | $`\bar{1}`$ | $`0`$ | Free transition |
 ///
 /// # Use Cases
 ///
@@ -119,11 +134,28 @@ use ordered_float::OrderedFloat;
 /// - **Comparison:** Fast floating-point comparison for priority queues
 /// - **Hash/Eq:** Supports use in hash maps for efficient algorithm implementation
 ///
+/// # Algebraic Properties
+///
+/// The tropical semiring has several important properties:
+///
+/// - **Commutative:** Both $`\oplus`$ and $`\otimes`$ are commutative
+/// - **Idempotent:** $`a \oplus a = \min(a, a) = a`$
+/// - **Path property:** $`a \oplus b \in \{a, b\}`$ (selects one operand)
+/// - **Naturally ordered:** Compatible with $`\leq`$ on $`\mathbb{R}`$
+/// - **Divisible:** Division is subtraction: $`a \oslash b = a - b`$
+///
 /// # See Also
 ///
-/// - [Core Concepts - Tropical Semiring](../../docs/core-concepts/semirings.md#tropical-semiring) for mathematical background
 /// - [`LogWeight`](crate::semiring::LogWeight) for numerically stable probability computation
 /// - [`shortest_path()`](crate::algorithms::shortest_path) for algorithms using this semiring
+///
+/// # References
+///
+/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
+///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
+///
+/// - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
+///   speech recognition. *Computer Speech & Language*, 16(1), 69–88.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TropicalWeight(OrderedFloat<f32>);

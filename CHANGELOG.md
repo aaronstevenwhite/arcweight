@@ -25,7 +25,6 @@ Performance optimization release focused on speed improvements across the librar
 
 ### Changed
 
-- Upgraded to Rust 1.85 MSRV
 - Consolidated Python tests to `pyo3-bindings/tests/` (industry standard location)
 - Improved parallel composition with work-stealing
 

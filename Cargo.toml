@@ -61,7 +61,7 @@ bytemuck = { version = "1.25", features = ["derive"], optional = true }
 
 # development dependencies
 [dev-dependencies]
-criterion = { version = "0.8.1", features = ["html_reports"] }
+criterion = { version = "0.8.2", features = ["html_reports"] }
 proptest = "1.9"
 pretty_assertions = "1.4"
 approx = "0.5"

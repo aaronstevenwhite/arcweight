@@ -1,1 +1,4 @@
-lines = 0
+# Line coverage floor for the `arcweight` crate, checked by ci/check_coverage_floor.py.
+# It only rises. Measured 2026-12-08 at 87.88% (cargo llvm-cov nextest --all-features,
+# Linux x86_64, 1030 tests); raise it when the CI job prints a higher value.
+lines = 87

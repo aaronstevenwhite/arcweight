@@ -92,8 +92,13 @@
 //!
 //! let bytes = serialize_tropical_fst(&fst)?;
 //!
+//! // The archive is read in place, so it must lie aligned: copy the
+//! // bytes into an aligned buffer (a memory-mapped file already is)
+//! let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+//! aligned.extend_from_slice(&bytes);
+//!
 //! // Access archived data directly without deserializing
-//! let archived = access_archived_tropical_fst(&bytes)?;
+//! let archived = access_archived_tropical_fst(&aligned)?;
 //! println!("States: {}", archived.states.len());
 //! # Ok(())
 //! # }
@@ -205,7 +210,9 @@ pub struct RkyvStateF32 {
 ///
 /// let fst = VectorFst::<TropicalWeight>::new();
 /// let bytes = serialize_tropical_fst(&fst)?;
-/// let archived = access_archived_tropical_fst(&bytes)?;
+/// let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+/// aligned.extend_from_slice(&bytes);
+/// let archived = access_archived_tropical_fst(&aligned)?;
 ///
 /// // Direct access to archived data
 /// println!("States: {}", archived.states.len());
@@ -316,8 +323,10 @@ where
 
 /// Deserializes a [`TropicalWeight`] FST from rkyv bytes.
 ///
-/// Materializes a complete [`VectorFst`](crate::fst::VectorFst) from archived data. For zero-copy
-/// access without materialization, use [`access_archived_tropical_fst`] instead.
+/// Materializes a complete [`VectorFst`](crate::fst::VectorFst) from archived data. The bytes
+/// may lie at any address (they are copied to an aligned buffer first when they are not
+/// aligned for the archive). For zero-copy access without materialization, use
+/// [`access_archived_tropical_fst`] instead.
 ///
 /// # Arguments
 ///
@@ -353,8 +362,35 @@ where
 /// # }
 /// ```
 pub fn deserialize_tropical_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<TropicalWeight>> {
-    let archived = access_archived_tropical_fst(bytes)?;
-    from_archived_fst_tropical(archived)
+    with_archive_alignment(bytes, ARCHIVE_ALIGNMENT_F32, |bytes| {
+        from_archived_fst_tropical(access_archived_tropical_fst(bytes)?)
+    })
+}
+
+/// The alignment an archive of [`RkyvFstF32`] needs: that of its widest
+/// field (`u32` labels and `f32` weights).
+const ARCHIVE_ALIGNMENT_F32: usize = 4;
+
+/// The alignment an archive of [`RkyvFstF64`] needs: that of its `f64`
+/// weights.
+const ARCHIVE_ALIGNMENT_F64: usize = 8;
+
+/// Calls `read` on `bytes`, or on an aligned copy of them when they do not
+/// start at an address with the archive's `alignment`: rkyv reads an
+/// archive in place and refuses one out of alignment, and a `Vec<u8>` (from
+/// [`serialize_tropical_fst`] or `std::fs::read`) guarantees alignment 1.
+fn with_archive_alignment<T>(
+    bytes: &[u8],
+    alignment: usize,
+    read: impl FnOnce(&[u8]) -> Result<T>,
+) -> Result<T> {
+    if bytes.as_ptr().addr() % alignment == 0 {
+        read(bytes)
+    } else {
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+        aligned.extend_from_slice(bytes);
+        read(&aligned)
+    }
 }
 
 /// Accesses archived [`TropicalWeight`] FST data without deserialization.
@@ -375,7 +411,13 @@ pub fn deserialize_tropical_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<Tr
 /// # Errors
 ///
 /// Returns [`Error::Serialization`] if validation
-/// fails (bytes are not valid rkyv data).
+/// fails: the bytes are not valid rkyv data, or they do not start at an
+/// address aligned for [`ArchivedRkyvFstF32`] (4 bytes). The archive is read
+/// in place, so it must lie aligned; a `Vec<u8>`, such as the result of
+/// [`serialize_tropical_fst`] or `std::fs::read`, guarantees alignment 1
+/// only. Copy the bytes into an `rkyv::util::AlignedVec` to align them, use
+/// [`MmapTropicalFst`] for a file (a mapping is page-aligned), or use
+/// [`deserialize_tropical_fst`], which accepts any address.
 ///
 /// # Complexity
 ///
@@ -390,9 +432,11 @@ pub fn deserialize_tropical_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<Tr
 ///
 /// let fst = VectorFst::<TropicalWeight>::new();
 /// let bytes = serialize_tropical_fst(&fst)?;
+/// let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+/// aligned.extend_from_slice(&bytes);
 ///
 /// // Zero-copy access - no FST allocation
-/// let archived = access_archived_tropical_fst(&bytes)?;
+/// let archived = access_archived_tropical_fst(&aligned)?;
 /// println!("States: {}", archived.states.len());
 /// # Ok::<(), arcweight::Error>(())
 /// ```
@@ -437,7 +481,8 @@ where
 /// Deserializes a [`LogWeight`] FST from rkyv bytes.
 ///
 /// Materializes a complete [`VectorFst`](crate::fst::VectorFst) from archived data. This is the
-/// f64-weight variant for log semiring FSTs.
+/// f64-weight variant for log semiring FSTs. The bytes may lie at any address, as for
+/// [`deserialize_tropical_fst`].
 ///
 /// # Arguments
 ///
@@ -452,8 +497,9 @@ where
 /// Returns [`Error::Serialization`] if the bytes
 /// are not valid rkyv data.
 pub fn deserialize_log_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<LogWeight>> {
-    let archived = access_archived_log_fst(bytes)?;
-    from_archived_fst_log(archived)
+    with_archive_alignment(bytes, ARCHIVE_ALIGNMENT_F64, |bytes| {
+        from_archived_fst_log(access_archived_log_fst(bytes)?)
+    })
 }
 
 /// Accesses archived [`LogWeight`] FST data without deserialization.
@@ -470,7 +516,10 @@ pub fn deserialize_log_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<LogWeig
 ///
 /// # Errors
 ///
-/// Returns [`Error::Serialization`] if validation fails.
+/// Returns [`Error::Serialization`] if validation fails: the bytes are not
+/// valid rkyv data, or they do not start at an address aligned for
+/// [`ArchivedRkyvFstF64`] (8 bytes); see [`access_archived_tropical_fst`]
+/// for how to align them.
 pub fn access_archived_log_fst(bytes: &[u8]) -> Result<&ArchivedRkyvFstF64> {
     rkyv::access::<ArchivedRkyvFstF64, rancor::Error>(bytes)
         .map_err(|e| Error::Serialization(format!("rkyv validation failed: {}", e)))
@@ -1005,9 +1054,13 @@ mod tests {
     fn test_zero_copy_access() {
         let fst = create_test_fst();
         let bytes = serialize_tropical_fst(&fst).expect("Serialization failed");
+        // zero-copy access reads the archive in place, so it needs a buffer
+        // aligned to the archive (a `Vec<u8>` guarantees alignment 1)
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+        aligned.extend_from_slice(&bytes);
 
         // Access without deserialization
-        let archived = access_archived_tropical_fst(&bytes).expect("Access failed");
+        let archived = access_archived_tropical_fst(&aligned).expect("Access failed");
 
         // Verify archived data
         assert_eq!(archived.states.len(), 3);
@@ -1053,5 +1106,81 @@ mod tests {
 
         assert_eq!(fst.num_states(), loaded.num_states());
         assert_eq!(fst.start(), loaded.start());
+    }
+
+    /// `bytes` copied to each offset 0..16 of a buffer aligned to 16, so
+    /// every alignment of the start address occurs.
+    fn at_every_offset(bytes: &[u8]) -> Vec<(usize, rkyv::util::AlignedVec<16>)> {
+        (0..16)
+            .map(|k| {
+                let mut v = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len() + k);
+                v.extend_from_slice(&vec![0u8; k]);
+                v.extend_from_slice(bytes);
+                (k, v)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deserializes_wherever_the_bytes_lie() {
+        let fst = create_test_fst();
+        let bytes = serialize_tropical_fst(&fst).unwrap();
+        for (k, v) in at_every_offset(&bytes) {
+            let loaded =
+                deserialize_tropical_fst(&v[k..]).unwrap_or_else(|e| panic!("offset {k}: {e}"));
+            assert_eq!(loaded.num_states(), fst.num_states(), "offset {k}");
+            for q in 0..fst.num_states() as u32 {
+                assert_eq!(loaded.final_weight(q), fst.final_weight(q), "offset {k}");
+                assert_eq!(
+                    loaded.arcs(q).collect::<Vec<_>>(),
+                    fst.arcs(q).collect::<Vec<_>>(),
+                    "offset {k}"
+                );
+            }
+        }
+        let mut log = VectorFst::<LogWeight>::new();
+        let s0 = log.add_state();
+        let s1 = log.add_state();
+        log.set_start(s0);
+        log.set_final(s1, LogWeight::new(0.25));
+        log.add_arc(s0, crate::arc::Arc::new(1, 2, LogWeight::new(1.5), s1));
+        let bytes = serialize_log_fst(&log).unwrap();
+        for (k, v) in at_every_offset(&bytes) {
+            let loaded = deserialize_log_fst(&v[k..]).unwrap_or_else(|e| panic!("offset {k}: {e}"));
+            assert_eq!(
+                loaded.final_weight(s1),
+                Some(&LogWeight::new(0.25)),
+                "offset {k}"
+            );
+            assert_eq!(
+                loaded.arcs(s0).collect::<Vec<_>>(),
+                log.arcs(s0).collect::<Vec<_>>(),
+                "offset {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_copy_access_needs_the_archive_alignment() {
+        let fst = create_test_fst();
+        let bytes = serialize_tropical_fst(&fst).unwrap();
+        for (k, v) in at_every_offset(&bytes) {
+            let r = access_archived_tropical_fst(&v[k..]);
+            if k % ARCHIVE_ALIGNMENT_F32 == 0 {
+                assert_eq!(r.unwrap().states.len(), 3, "offset {k}");
+            } else {
+                // refused, never read out of alignment
+                assert!(r.is_err(), "offset {k}");
+            }
+        }
+        let mut log = VectorFst::<LogWeight>::new();
+        let s0 = log.add_state();
+        log.set_start(s0);
+        log.add_arc(s0, crate::arc::Arc::new(1, 2, LogWeight::new(1.5), s0));
+        let bytes = serialize_log_fst(&log).unwrap();
+        for (k, v) in at_every_offset(&bytes) {
+            let r = access_archived_log_fst(&v[k..]);
+            assert_eq!(r.is_ok(), k % ARCHIVE_ALIGNMENT_F64 == 0, "offset {k}");
+        }
     }
 }

@@ -482,13 +482,30 @@ proptest! {
         let bytes = serialize_tropical_fst(&t).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let back = deserialize_tropical_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
         identical(&t, &back).map_err(TestCaseError::fail)?;
-        let archived = access_archived_tropical_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        // at an odd address (one past an aligned start): materializing
+        // copies to an aligned buffer, zero-copy access reads in place and
+        // needs one
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len() + 1);
+        aligned.extend_from_slice(&[0]);
+        aligned.extend_from_slice(&bytes);
+        identical(&t, &deserialize_tropical_fst(&aligned[1..]).map_err(|e| TestCaseError::fail(e.to_string()))?).map_err(TestCaseError::fail)?;
+        prop_assert!(access_archived_tropical_fst(&aligned[1..]).is_err());
+        let mut at_start = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+        at_start.extend_from_slice(&bytes);
+        let archived = access_archived_tropical_fst(&at_start).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(archived.states.len(), t.num_states());
         let l = crate::machines::build::<LogWeight>(&spec);
         let bytes = serialize_log_fst(&l).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let back = deserialize_log_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
         identical(&l, &back).map_err(TestCaseError::fail)?;
-        let archived = access_archived_log_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len() + 4);
+        aligned.extend_from_slice(&[0; 4]);
+        aligned.extend_from_slice(&bytes);
+        identical(&l, &deserialize_log_fst(&aligned[4..]).map_err(|e| TestCaseError::fail(e.to_string()))?).map_err(TestCaseError::fail)?;
+        prop_assert!(access_archived_log_fst(&aligned[4..]).is_err());
+        let mut at_start = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+        at_start.extend_from_slice(&bytes);
+        let archived = access_archived_log_fst(&at_start).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(archived.states.len(), l.num_states());
         // files, through the path API
         let dir = std::env::temp_dir().join(format!("arcweight-rkyv-{}", std::process::id()));

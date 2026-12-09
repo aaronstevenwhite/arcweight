@@ -269,6 +269,10 @@ impl Semiring for BooleanWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        Closure::Converges(Self::one())
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,

@@ -268,6 +268,14 @@ impl Semiring for IntegerWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        if *self.value() == 0 {
+            Closure::Converges(Self::one())
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,

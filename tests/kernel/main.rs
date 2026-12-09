@@ -10,6 +10,7 @@ mod provenance;
 
 mod chain;
 mod compose;
+mod distance;
 mod golden;
 #[cfg(feature = "gpu")]
 mod gpu;

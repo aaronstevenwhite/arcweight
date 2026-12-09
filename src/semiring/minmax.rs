@@ -279,6 +279,11 @@ impl Semiring for MinWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        // one absorbs the sum: a* = one + a + ... = one.
+        Closure::Converges(Self::one())
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,
@@ -611,6 +616,11 @@ impl Semiring for MaxWeight {
 
     fn value(&self) -> &Self::Value {
         &self.0
+    }
+
+    fn closure(&self) -> Closure<Self> {
+        // one absorbs the sum: a* = one + a + ... = one.
+        Closure::Converges(Self::one())
     }
 
     fn properties() -> SemiringProperties {

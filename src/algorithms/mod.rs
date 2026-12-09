@@ -161,6 +161,7 @@ pub mod compose;
 mod decode;
 mod determinize;
 mod difference;
+pub mod distance;
 mod encode;
 mod isomorphic;
 mod minimize;
@@ -173,8 +174,6 @@ pub mod rational;
 mod replace;
 mod reweight;
 mod rmepsilon;
-mod shortest_distance;
-mod shortest_distance_acyclic;
 mod shortest_path;
 mod state_sort;
 mod streaming;
@@ -199,6 +198,10 @@ pub use minimize_hopcroft::minimize_hopcroft;
 pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
 pub use structure::{connect, topological_order, topsort};
 pub mod parallel;
+pub use distance::{
+    ShortestDistanceOptions, is_acyclic, shortest_distance, shortest_distance_acyclic,
+    shortest_distance_acyclic_reverse, shortest_distance_auto, shortest_distance_with,
+};
 pub use partition::partition;
 pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
@@ -206,11 +209,6 @@ pub use randgen::{RandGenConfig, randgen};
 pub use replace::{ReplaceConfig, ReplaceFst, replace};
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::remove_epsilons;
-pub use shortest_distance::shortest_distance;
-pub use shortest_distance_acyclic::{
-    is_acyclic, shortest_distance_acyclic, shortest_distance_acyclic_reverse,
-    shortest_distance_auto,
-};
 pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;

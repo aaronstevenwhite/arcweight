@@ -12,6 +12,7 @@ __all__ = [
     "AlgorithmError",
     "ArcWeightError",
     "BudgetExceededError",
+    "DivergenceError",
     "FormatError",
     "InvalidMachineError",
     "SemiringError",
@@ -48,6 +49,12 @@ class BudgetExceededError(AlgorithmError):
 class WorkBudgetExceededError(BudgetExceededError):
     """An expansion reached its work budget (``max_work``): the number of moves it may
     examine."""
+
+
+class DivergenceError(AlgorithmError):
+    """A path sum does not exist: a cycle's closure diverges (real cycle weight of absolute
+    value at least one, log cycle mass at least one), or its iterative closure did not
+    converge within the iteration limit."""
 
 
 class FormatError(ArcWeightError, ValueError):

@@ -79,8 +79,7 @@ def test_parallel_determinize_preserves_the_relation(fst):
 
 
 @pytest.mark.parametrize("kwargs", [
-    pytest.param({"method": "hopcroft"}, marks=pytest.mark.xfail(
-        strict=True, reason="KW-34: Hopcroft minimization merges a final state with a dead state")),
+    {"method": "hopcroft"},
     {"parallel": True},
 ])
 @settings(max_examples=100)
@@ -569,7 +568,7 @@ def test_most_probable_path_refuses_a_negative_weight():
     fst.start = 0
     fst.add_arc(0, 1, 1, -0.5, 1)
     fst.set_final(1, 1.0)
-    with pytest.raises(aw.SemiringError):
+    with pytest.raises(aw.InvalidMachineError, match="not a probability"):
         aw.most_probable_path(fst)
 
 

@@ -15,6 +15,7 @@ pyo3::import_exception!(arcweight.errors, FormatError);
 pyo3::import_exception!(arcweight.errors, SymbolTableError);
 pyo3::import_exception!(arcweight.errors, BudgetExceededError);
 pyo3::import_exception!(arcweight.errors, WorkBudgetExceededError);
+pyo3::import_exception!(arcweight.errors, DivergenceError);
 
 /// Converts an [`arcweight::Error`] into the matching Python exception.
 ///
@@ -43,5 +44,14 @@ pub fn to_py_err(err: arcweight::Error) -> PyErr {
         // `arcweight::Error` is `#[non_exhaustive]`; a variant added later is an
         // `ArcWeightError` until it gets its own mapping
         e => ArcWeightError::new_err(e.to_string()),
+    }
+}
+
+/// Like [`to_py_err`] for plan evaluation, where `Error::Precondition` means a divergent
+/// or non-converging closure: `DivergenceError` (an `AlgorithmError`).
+pub fn eval_err(err: arcweight::Error) -> PyErr {
+    match err {
+        e @ arcweight::Error::Precondition { .. } => DivergenceError::new_err(e.to_string()),
+        e => to_py_err(e),
     }
 }

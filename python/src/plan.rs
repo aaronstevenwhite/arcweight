@@ -2,14 +2,20 @@
 //! with provenance and components (`arcweight::plan`).
 
 use arcweight::multitape::MultiTapeFst;
-use arcweight::plan::{PlanFilter, PlanOptions, Recipe};
+use std::sync::{Arc, Mutex};
+
+use arcweight::interchange::MachineArrays;
+use arcweight::plan::{
+    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Plan, PlanEvaluator, PlanFilter,
+    PlanOptions, Recipe, flatten_leaf_weights,
+};
 use arcweight::prelude::Semiring;
-use numpy::PyArray1;
+use numpy::{PyArray1, PyArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-use crate::errors::{SemiringError, to_py_err};
+use crate::errors::{SemiringError, eval_err, to_py_err};
 use crate::multitape::{MultiMachine, PyMultiTapeFst};
 use crate::provenance::PyProvenanceArrays;
 use crate::structure::PyComposeStats;
@@ -213,7 +219,13 @@ pub struct PyPlan {
     component_cyclic: Py<PyAny>,
     #[pyo3(get)]
     stats: PyComposeStats,
+    /// Builds an evaluator over the compiled plan and its inputs (kept on the Rust side).
+    evaluator: EvaluatorFactory,
+    /// The inputs' leaf weights, flattened in the evaluator's parameter layout.
+    leaf_weights: Arc<dyn Fn() -> Vec<f64> + Send + Sync>,
 }
+
+type EvaluatorFactory = Arc<dyn Fn(EvalOptions) -> arcweight::Result<PlanEvaluator> + Send + Sync>;
 
 #[pymethods]
 impl PyPlan {
@@ -226,9 +238,53 @@ impl PyPlan {
             self.num_components
         ))
     }
+
+    /// Returns an evaluator of this plan's total weight and its gradient with respect to
+    /// the inputs' weights. See :class:`PlanEvaluator`.
+    #[pyo3(signature = (*, semiring = "log", exact_threshold = 64, tolerance = 1e-12, max_iterations = 10_000))]
+    fn evaluator(
+        &self,
+        py: Python<'_>,
+        semiring: &str,
+        exact_threshold: usize,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> PyResult<PyPlanEvaluator> {
+        let semiring = match semiring {
+            "log" => EvalSemiring::Log,
+            "real" => EvalSemiring::Real,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown evaluation semiring {other:?} (\"log\" or \"real\")"
+                )));
+            }
+        };
+        let options = EvalOptions {
+            semiring,
+            exact_threshold,
+            tolerance,
+            max_iterations,
+        };
+        let factory = self.evaluator.clone();
+        let inner = py.detach(|| factory(options)).map_err(eval_err)?;
+        let ws = inner.workspace();
+        Ok(PyPlanEvaluator {
+            inner: Arc::new(inner),
+            ws: Mutex::new(ws),
+            semiring,
+        })
+    }
+
+    /// The inputs' own weights, flattened in the evaluator's parameter layout: for each
+    /// input in order, its arc weights (``MachineArrays.arc_weights`` order) then its final
+    /// weights per state. ``float64``.
+    fn leaf_weights<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        let f = self.leaf_weights.clone();
+        PyArray1::from_vec(py, py.detach(|| f()))
+    }
 }
 
-fn compile_typed<W: Semiring + arcweight::interchange::ArrayWeight>(
+fn compile_typed<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
     py: Python<'_>,
     inputs: Vec<MultiTapeFst<W>>,
     recipe: &Recipe,
@@ -236,13 +292,30 @@ fn compile_typed<W: Semiring + arcweight::interchange::ArrayWeight>(
     options: &PlanOptions,
     wrap: impl Fn(MultiTapeFst<W>) -> MultiMachine,
 ) -> PyResult<PyPlan> {
-    let (plan, arrays) = py
-        .detach(|| {
-            let plan = arcweight::plan::compile_plan(&inputs, recipe, observation, options)?;
-            let arrays = plan.provenance_arrays(&inputs)?;
-            Ok::<_, arcweight::Error>((plan, arrays))
-        })
+    let plan = py
+        .detach(|| arcweight::plan::compile_plan(&inputs, recipe, observation, options))
         .map_err(to_py_err)?;
+    wrap_plan(py, plan, Arc::new(inputs), &wrap)
+}
+
+fn wrap_plan<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
+    py: Python<'_>,
+    plan: Plan<W>,
+    inputs: Arc<Vec<MultiTapeFst<W>>>,
+    wrap: &impl Fn(MultiTapeFst<W>) -> MultiMachine,
+) -> PyResult<PyPlan> {
+    let arrays = py
+        .detach(|| plan.provenance_arrays(&inputs))
+        .map_err(to_py_err)?;
+    let core = Arc::new(plan.clone());
+    let (core_inputs, weight_inputs) = (inputs.clone(), inputs);
+    let evaluator: EvaluatorFactory =
+        Arc::new(move |options| PlanEvaluator::new(&core, &core_inputs, options));
+    let leaf_weights = Arc::new(move || {
+        let arrays: Vec<MachineArrays> = weight_inputs.iter().map(|m| m.to_arrays()).collect();
+        let refs: Vec<&MachineArrays> = arrays.iter().collect();
+        flatten_leaf_weights(&refs)
+    });
     let num_tapes = plan.machine.num_tapes();
     let machine = Py::new(
         py,
@@ -279,6 +352,8 @@ fn compile_typed<W: Semiring + arcweight::interchange::ArrayWeight>(
         .into_any()
         .unbind(),
         num_components: plan.num_components,
+        evaluator,
+        leaf_weights,
         component_cyclic: PyArray1::from_vec(py, plan.component_cyclic)
             .into_any()
             .unbind(),
@@ -410,4 +485,381 @@ pub fn compile_plan(
         Some(MultiMachine::Min(_)) => typed!(Min),
         Some(MultiMachine::Max(_)) => typed!(Max),
     }
+}
+
+/// The result of one evaluation.
+///
+/// Attributes
+/// ----------
+/// total : float
+///     The path sum in the weights' encoding: ``Z`` for ``"real"``, ``-ln Z`` for
+///     ``"log"`` (``inf`` when no path accepts).
+/// log_total : float
+///     ``ln |Z|`` (``-inf`` when ``Z = 0``).
+/// residual : float
+///     The largest relative change of the last iterative closure sweep (0 when every
+///     cyclic component was closed exactly).
+/// gradient : numpy.ndarray
+///     ``float64``, one entry per parameter: ``d ln Z / d theta``.
+/// counts : numpy.ndarray
+///     ``float64``, the expected number of uses of each parameter on an accepting path
+///     (for the log semiring ``gradient == -counts``).
+#[pyclass(module = "arcweight", name = "Evaluation", frozen)]
+pub struct PyEvaluation {
+    #[pyo3(get)]
+    total: f64,
+    #[pyo3(get)]
+    log_total: f64,
+    #[pyo3(get)]
+    residual: f64,
+    #[pyo3(get)]
+    gradient: Py<PyAny>,
+    #[pyo3(get)]
+    counts: Py<PyAny>,
+}
+
+#[pymethods]
+impl PyEvaluation {
+    fn __repr__(&self) -> String {
+        format!(
+            "Evaluation(total={}, log_total={}, residual={})",
+            self.total, self.log_total, self.residual
+        )
+    }
+}
+
+fn evaluation(py: Python<'_>, t: EvalTotals, gradient: Vec<f64>, counts: Vec<f64>) -> PyEvaluation {
+    PyEvaluation {
+        total: t.total,
+        log_total: t.log_total,
+        residual: t.residual,
+        gradient: PyArray1::from_vec(py, gradient).into_any().unbind(),
+        counts: PyArray1::from_vec(py, counts).into_any().unbind(),
+    }
+}
+
+/// Copies a one-dimensional float64 NumPy array, holding the GIL.
+fn copy_theta(theta: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let a: numpy::PyReadonlyArray1<'_, f64> = theta.extract().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(
+            "weights must be a one-dimensional numpy array of dtype float64",
+        )
+    })?;
+    Ok(a.as_array().to_vec())
+}
+
+/// Evaluates a compiled plan's total weight ``Z`` and the gradient of ``ln Z`` with
+/// respect to every leaf weight, for weights given per call
+/// (``arcweight::plan::PlanEvaluator``).
+///
+/// Built once per plan by :meth:`Plan.evaluator` and kept on the Rust side, with a
+/// workspace reused across calls. Weights are a flat ``float64`` array in the layout of
+/// :meth:`Plan.leaf_weights` (``num_params`` entries): negated natural logarithms for the
+/// ``"log"`` semiring, values for ``"real"``. Each call copies the weights out of NumPy
+/// holding the GIL, then evaluates with the GIL released.
+///
+/// Raises
+/// ------
+/// DivergenceError
+///     If a cycle's closure diverges or does not converge within ``max_iterations``.
+/// InvalidMachineError
+///     If the weights have the wrong length, or a log weight is NaN or ``-inf``.
+#[pyclass(module = "arcweight", name = "PlanEvaluator", frozen)]
+pub struct PyPlanEvaluator {
+    inner: Arc<PlanEvaluator>,
+    ws: Mutex<EvalWorkspace>,
+    semiring: EvalSemiring,
+}
+
+#[pymethods]
+impl PyPlanEvaluator {
+    /// The number of parameters (leaf weights).
+    #[getter]
+    fn num_params(&self) -> usize {
+        self.inner.layout().len
+    }
+
+    /// The semiring of the weights, ``"log"`` or ``"real"``.
+    #[getter]
+    fn semiring(&self) -> &'static str {
+        match self.semiring {
+            EvalSemiring::Log => "log",
+            EvalSemiring::Real => "real",
+        }
+    }
+
+    /// The first parameter of each input's arc weights and final weights: two ``int64``
+    /// arrays with one entry per input.
+    fn layout<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>) {
+        let l = self.inner.layout();
+        (
+            PyArray1::from_vec(py, l.arcs.iter().map(|&x| x as i64).collect()),
+            PyArray1::from_vec(py, l.finals.iter().map(|&x| x as i64).collect()),
+        )
+    }
+
+    /// Evaluates the plan at ``weights`` (``float64``, ``num_params`` entries).
+    fn evaluate(&self, py: Python<'_>, weights: &Bound<'_, PyAny>) -> PyResult<PyEvaluation> {
+        let theta = copy_theta(weights)?;
+        let n = self.inner.layout().len;
+        let (totals, gradient, counts) = py
+            .detach(|| {
+                let mut gradient = vec![0.0; n];
+                let mut counts = vec![0.0; n];
+                let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+                let t =
+                    self.inner
+                        .evaluate_into(&mut ws, &theta, &mut gradient, Some(&mut counts))?;
+                Ok::<_, arcweight::Error>((t, gradient, counts))
+            })
+            .map_err(eval_err)?;
+        Ok(evaluation(py, totals, gradient, counts))
+    }
+
+    /// Evaluates the plan at every row of ``weights`` (``float64``, shape
+    /// ``(B, num_params)``), in parallel, releasing the GIL once for the batch.
+    ///
+    /// Returns
+    /// -------
+    /// tuple of numpy.ndarray
+    ///     ``(totals, log_totals, residuals, gradients, counts)``: three arrays of shape
+    ///     ``(B,)`` and two of shape ``(B, num_params)``.
+    #[allow(clippy::type_complexity)]
+    fn evaluate_many<'py>(
+        &self,
+        py: Python<'py>,
+        weights: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let a: numpy::PyReadonlyArray2<'_, f64> = weights.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "weights must be a two-dimensional numpy array of dtype float64",
+            )
+        })?;
+        let rows: Vec<Vec<f64>> = a.as_array().outer_iter().map(|r| r.to_vec()).collect();
+        let inner = &self.inner;
+        let results = py.detach(|| {
+            let refs: Vec<&[f64]> = rows.iter().map(Vec::as_slice).collect();
+            inner.evaluate_many(&refs)
+        });
+        stack(py, results, inner.layout().len)
+    }
+}
+
+fn stack<'py>(
+    py: Python<'py>,
+    results: Vec<arcweight::Result<arcweight::plan::Evaluation>>,
+    n: usize,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let b = results.len();
+    let (mut totals, mut logs, mut residuals) = (
+        Vec::with_capacity(b),
+        Vec::with_capacity(b),
+        Vec::with_capacity(b),
+    );
+    let (mut grads, mut counts) = (Vec::with_capacity(b * n), Vec::with_capacity(b * n));
+    for (k, r) in results.into_iter().enumerate() {
+        let e = r.map_err(|e| {
+            let err = eval_err(e);
+            PyErr::from_type(err.get_type(py), format!("row {k}: {}", err.value(py)))
+        })?;
+        totals.push(e.totals.total);
+        logs.push(e.totals.log_total);
+        residuals.push(e.totals.residual);
+        grads.extend_from_slice(&e.gradient);
+        counts.extend_from_slice(&e.counts);
+    }
+    PyTuple::new(
+        py,
+        [
+            PyArray1::from_vec(py, totals).into_any(),
+            PyArray1::from_vec(py, logs).into_any(),
+            PyArray1::from_vec(py, residuals).into_any(),
+            PyArray1::from_vec(py, grads).reshape([b, n])?.into_any(),
+            PyArray1::from_vec(py, counts).reshape([b, n])?.into_any(),
+        ],
+    )
+}
+
+/// Evaluates several plans, each at its own weights, in parallel, releasing the GIL once
+/// for the batch (``arcweight::plan::evaluate_batch``).
+///
+/// Parameters
+/// ----------
+/// jobs : sequence of (PlanEvaluator, numpy.ndarray)
+///
+/// Returns
+/// -------
+/// list of Evaluation
+///     In the order of ``jobs``.
+#[pyfunction]
+pub fn evaluate_batch(
+    py: Python<'_>,
+    jobs: Vec<(Bound<'_, PyPlanEvaluator>, Bound<'_, PyAny>)>,
+) -> PyResult<Vec<PyEvaluation>> {
+    let mut evaluators = Vec::with_capacity(jobs.len());
+    let mut thetas = Vec::with_capacity(jobs.len());
+    for (e, w) in &jobs {
+        evaluators.push(e.get().inner.clone());
+        thetas.push(copy_theta(w)?);
+    }
+    let results = py.detach(|| {
+        let pairs: Vec<(&PlanEvaluator, &[f64])> = evaluators
+            .iter()
+            .zip(&thetas)
+            .map(|(e, t)| (e.as_ref(), t.as_slice()))
+            .collect();
+        arcweight::plan::evaluate_batch(&pairs)
+    });
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(k, r)| {
+            let e = r.map_err(|e| {
+                let err = eval_err(e);
+                PyErr::from_type(err.get_type(py), format!("job {k}: {}", err.value(py)))
+            })?;
+            Ok(evaluation(py, e.totals, e.gradient, e.counts))
+        })
+        .collect()
+}
+
+fn to_machines(py: Python<'_>, inputs: &[Bound<'_, PyAny>]) -> PyResult<Vec<MultiMachine>> {
+    let mut machines = Vec::with_capacity(inputs.len());
+    for item in inputs {
+        if let Ok(m) = item.cast::<PyMultiTapeFst>() {
+            machines.push(m.borrow().machine_pub().clone());
+        } else if let Ok(f) = item.cast::<crate::fst::PyFst>() {
+            machines.push(
+                PyMultiTapeFst::from_fst_pub(py, &f.borrow())
+                    .machine_pub()
+                    .clone(),
+            );
+        } else {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "plan inputs must be MultiTapeFst or Fst",
+            ));
+        }
+    }
+    Ok(machines)
+}
+
+/// Compiles several plans in parallel (``arcweight::plan::compile_plan_batch``), releasing
+/// the GIL once for the batch.
+///
+/// Parameters
+/// ----------
+/// jobs : sequence of (inputs, Recipe, observation)
+///     As the arguments of :func:`compile_plan`; ``observation`` may be ``None``. Every
+///     input of every job is over one semiring.
+/// max_states, max_work, max_delay, filter
+///     As for :func:`compile_plan`, applied to every job.
+///
+/// Returns
+/// -------
+/// list of Plan
+#[pyfunction]
+#[pyo3(signature = (jobs, *, max_states = None, max_work = None, max_delay = 64, filter = "sequence"))]
+#[allow(clippy::type_complexity)]
+pub fn compile_plan_batch(
+    py: Python<'_>,
+    jobs: Vec<(
+        Vec<Bound<'_, PyAny>>,
+        PyRef<'_, PyRecipe>,
+        Option<Vec<Option<Vec<u32>>>>,
+    )>,
+    max_states: Option<usize>,
+    max_work: Option<usize>,
+    max_delay: usize,
+    filter: &str,
+) -> PyResult<Vec<PyPlan>> {
+    let options = plan_options(max_states, max_work, max_delay, filter)?;
+    let mut all = Vec::with_capacity(jobs.len());
+    for (inputs, _, _) in &jobs {
+        all.push(to_machines(py, inputs)?);
+    }
+    let recipes: Vec<Recipe> = jobs.iter().map(|(_, r, _)| r.inner.clone()).collect();
+    let observations: Vec<Vec<Option<Vec<u32>>>> = jobs
+        .iter()
+        .map(|(_, _, o)| o.clone().unwrap_or_default())
+        .collect();
+    macro_rules! typed {
+        ($variant:ident) => {{
+            let mut typed: Vec<Vec<MultiTapeFst<_>>> = Vec::with_capacity(all.len());
+            for machines in all {
+                let mut v = Vec::with_capacity(machines.len());
+                for m in machines {
+                    match m {
+                        MultiMachine::$variant(f) => v.push(f),
+                        other => {
+                            return Err(SemiringError::new_err(format!(
+                                "compile_plan_batch needs inputs over one semiring, got {} and {}",
+                                stringify!($variant).to_lowercase(),
+                                other.kind().name()
+                            )));
+                        }
+                    }
+                }
+                typed.push(v);
+            }
+            let results = py.detach(|| {
+                let jobs: Vec<arcweight::plan::PlanJob<'_, _>> = typed
+                    .iter()
+                    .zip(&recipes)
+                    .zip(&observations)
+                    .map(|((i, r), o)| (i.as_slice(), r, o.as_slice()))
+                    .collect();
+                arcweight::plan::compile_plan_batch(&jobs, &options)
+            });
+            results
+                .into_iter()
+                .zip(typed)
+                .enumerate()
+                .map(|(k, (r, inputs))| {
+                    let plan = r.map_err(|e| {
+                        let err = to_py_err(e);
+                        PyErr::from_type(err.get_type(py), format!("job {k}: {}", err.value(py)))
+                    })?;
+                    wrap_plan(py, plan, Arc::new(inputs), &MultiMachine::$variant)
+                })
+                .collect()
+        }};
+    }
+    match all.first().and_then(|m| m.first()) {
+        None => Ok(Vec::new()),
+        Some(MultiMachine::Tropical(_)) => typed!(Tropical),
+        Some(MultiMachine::Log(_)) => typed!(Log),
+        Some(MultiMachine::Probability(_)) => typed!(Probability),
+        Some(MultiMachine::Real(_)) => typed!(Real),
+        Some(MultiMachine::Boolean(_)) => typed!(Boolean),
+        Some(MultiMachine::Integer(_)) => typed!(Integer),
+        Some(MultiMachine::Min(_)) => typed!(Min),
+        Some(MultiMachine::Max(_)) => typed!(Max),
+    }
+}
+
+fn plan_options(
+    max_states: Option<usize>,
+    max_work: Option<usize>,
+    max_delay: usize,
+    filter: &str,
+) -> PyResult<PlanOptions> {
+    let filter = match filter {
+        "sequence" => PlanFilter::Sequence,
+        "alt_sequence" => PlanFilter::AltSequence,
+        "match" => PlanFilter::Match,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown plan filter {other:?}"
+            )));
+        }
+    };
+    Ok(PlanOptions {
+        max_states,
+        max_work,
+        max_delay,
+        filter,
+    })
 }

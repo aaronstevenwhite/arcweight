@@ -74,6 +74,8 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<structure::PyComposeStats>()?;
     m.add_class::<plan::PyRecipe>()?;
     m.add_class::<plan::PyPlan>()?;
+    m.add_class::<plan::PyPlanEvaluator>()?;
+    m.add_class::<plan::PyEvaluation>()?;
     m.add_class::<provenance::PyComponents>()?;
     m.add_class::<multitape::PyMultiTapeFst>()?;
     m.add_class::<failure::PyFailureFst>()?;
@@ -147,6 +149,8 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(structure::compose_with_provenance, m)?,
         wrap_pyfunction!(structure::compose_with_provenance_stats, m)?,
         wrap_pyfunction!(plan::compile_plan, m)?,
+        wrap_pyfunction!(plan::compile_plan_batch, m)?,
+        wrap_pyfunction!(plan::evaluate_batch, m)?,
         wrap_pyfunction!(structure::compose_chain, m)?,
         wrap_pyfunction!(structure::union_with_provenance, m)?,
         wrap_pyfunction!(structure::concat_with_provenance, m)?,

@@ -398,8 +398,8 @@ pub fn shortest_path(
 ///
 /// Raises
 /// ------
-/// SemiringError
-///     If a weight has no sampling mass (for example a negative real weight).
+/// InvalidMachineError
+///     If a weight has no probability mass (for example a negative real weight).
 ///
 /// Notes
 /// -----

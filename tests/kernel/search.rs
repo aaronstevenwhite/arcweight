@@ -152,7 +152,26 @@ fn most_probable_path_refuses_weights_without_a_mass() {
     f.set_final(s1, RealWeight::one());
     f.add_arc(s0, Arc::new(1, 1, RealWeight::new(-0.5), s1));
     let r: Result<VectorFst<RealWeight>> = most_probable_path(&f, ShortestPathConfig::default());
-    assert!(matches!(r, Err(Error::SemiringRequirement { .. })), "{r:?}");
+    // KW-35: the message reads as a sentence.
+    match r {
+        Err(e @ Error::Precondition { .. }) => assert_eq!(
+            e.to_string(),
+            "most_probable_path: precondition violated: weight -0.5 is not a probability (it has no probability mass)"
+        ),
+        other => panic!("{other:?}"),
+    }
+    let mut m = VectorFst::<MinWeight>::new();
+    m.add_state();
+    m.set_start(0);
+    m.set_final(0, MinWeight::one());
+    let r: Result<VectorFst<MinWeight>> = most_probable_path(&m, ShortestPathConfig::default());
+    match r {
+        Err(e @ Error::SemiringRequirement { .. }) => assert_eq!(
+            e.to_string(),
+            "most_probable_path requires a probability-valued semiring"
+        ),
+        other => panic!("{other:?}"),
+    }
 
     let mut g = VectorFst::<ProbabilityWeight>::new();
     let (s0, s1) = (g.add_state(), g.add_state());

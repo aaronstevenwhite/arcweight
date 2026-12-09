@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 type Tuple = Vec<Vec<u32>>;
 type NRel = BTreeMap<Tuple, Real>;
 
-fn leaf<W: Bridge>(s: &Spec) -> MultiTapeFst<W> {
+pub fn leaf<W: Bridge>(s: &Spec) -> MultiTapeFst<W> {
     let mut m = MultiTapeFst::<W>::new(2);
     for _ in 0..s.num_states {
         m.add_state();
@@ -135,7 +135,7 @@ fn o_intersect(a: &NRel, b: &NRel) -> NRel {
 }
 
 /// A recipe producing `tapes` tapes, with its oracle evaluation deferred.
-fn recipe(tapes: usize, depth: u32, leaves: usize) -> BoxedStrategy<Recipe> {
+pub fn recipe(tapes: usize, depth: u32, leaves: usize) -> BoxedStrategy<Recipe> {
     let leaf = (0..leaves).prop_map(Recipe::Leaf).boxed();
     let word = prop::collection::vec(1u32..=3, 0..=2);
     match tapes {

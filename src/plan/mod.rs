@@ -26,6 +26,8 @@
 //! | Describe a recipe | [`Recipe`] |
 //! | Limits and filter choice | [`PlanOptions`] |
 //! | The result, as arrays | [`Plan::machine_arrays`], [`Plan::provenance_arrays`] |
+//! | Compile many plans | [`compile_plan_batch`] |
+//! | Total weight and gradient for given leaf weights | [`PlanEvaluator`], [`evaluate_batch`] |
 //!
 //! # Examples
 //!
@@ -60,6 +62,13 @@
 //! # Ok(())
 //! # }
 //! ```
+
+mod evaluate;
+
+pub use evaluate::{
+    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Evaluation, ParamLayout, PlanEvaluator,
+    evaluate_batch, flatten_leaf_weights,
+};
 
 use crate::algorithms::compose::{
     AltSequenceFilter, ArcRef, ComposeOptions, ComposeStats, MatchFilter, Provenance,
@@ -325,10 +334,8 @@ pub fn compile_plan<W: Semiring>(
                 part.m.num_tapes()
             )));
         }
-        for (tape, word) in observation.iter().enumerate() {
-            if let Some(word) = word {
-                part = condition(&mut ctx, part, tape, word)?;
-            }
+        if observation.iter().any(Option::is_some) {
+            part = observe(&mut ctx, part, observation)?;
         }
     }
     let part = trim(part)?;
@@ -342,7 +349,11 @@ pub fn compile_plan<W: Semiring>(
             (0, l)
         }
     });
-    let p = part.p.permute_leaves(&order);
+    let p = if order.iter().enumerate().all(|(i, &l)| i == l) {
+        part.p
+    } else {
+        part.p.permute_leaves(&order)
+    };
     let leaf_inputs: Vec<usize> = order.iter().map(|&l| part.leaves[l]).collect();
     let (comps, cyclic) = components(&part.m);
     Ok(Plan {
@@ -355,6 +366,56 @@ pub fn compile_plan<W: Semiring>(
         component_cyclic: cyclic,
         stats: ctx.stats,
     })
+}
+
+/// One compilation request of [`compile_plan_batch`]: the inputs, the
+/// recipe, and the observation.
+pub type PlanJob<'a, W> = (&'a [MultiTapeFst<W>], &'a Recipe, &'a [Option<Vec<Label>>]);
+
+/// Compiles many plans with the same options; in parallel with the
+/// `parallel` feature. Results are in input order and each equals
+/// [`compile_plan`]'s for its request.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::multitape::MultiTapeFst;
+/// use arcweight::plan::{PlanOptions, Recipe, compile_plan_batch};
+///
+/// let mut a = MultiTapeFst::<LogWeight>::new(2);
+/// let s = a.add_state();
+/// a.set_start(s);
+/// a.set_final(s, LogWeight::one());
+/// a.add_arc(s, &[1, 1], LogWeight::new(0.5), s)?;
+/// let inputs = [a];
+/// let recipe = Recipe::Leaf(0);
+/// let (o1, o2) = ([Some(vec![1]), None], [Some(vec![1, 1]), None]);
+/// let plans = compile_plan_batch(
+///     &[(&inputs[..], &recipe, &o1[..]), (&inputs[..], &recipe, &o2[..])],
+///     &PlanOptions::default(),
+/// );
+/// assert_eq!(plans[0].as_ref().unwrap().machine.num_states(), 2);
+/// assert_eq!(plans[1].as_ref().unwrap().machine.num_states(), 3);
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+pub fn compile_plan_batch<W: Semiring>(
+    jobs: &[PlanJob<'_, W>],
+    options: &PlanOptions,
+) -> Vec<Result<Plan<W>>> {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        jobs.par_iter()
+            .map(|(i, r, o)| compile_plan(i, r, o, options))
+            .collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        jobs.iter()
+            .map(|(i, r, o)| compile_plan(i, r, o, options))
+            .collect()
+    }
 }
 
 fn compose_options<W: Semiring>(ctx: &Ctx<'_, W>) -> ComposeOptions {
@@ -630,6 +691,278 @@ fn condition<W: Semiring>(
     join_parts(ctx, &c, tape, &leaf, 0)
 }
 
+/// Conditions every observed tape of `c` on its word at once: the product of
+/// `c` with one linear acceptor per observed tape, built breadth-first from
+/// the start state, so only accessible states are created and the work is
+/// counted from the start of the product.
+///
+/// A product state is `(q, positions)`. An arc of `q` whose label on each
+/// observed tape `t` is epsilon or `word_t[pos_t]` moves to its target with
+/// the positions of the tapes it reads advanced; the acceptors have no
+/// epsilon arcs, so each path of `c` consistent with the words gives exactly
+/// one product path, as the joins of [`condition`] do. Each state's arcs
+/// are found through an index of its arcs by their observed labels (at most
+/// `2^k` lookups for `k` observed tapes), so the cost is proportional to the
+/// arcs that match rather than to all arcs. Provenance lists the acceptor
+/// arcs read and the acceptors' final states, as the joins do.
+fn observe<W: Semiring>(
+    ctx: &mut Ctx<'_, W>,
+    c: Part<W>,
+    observation: &[Option<Vec<Label>>],
+) -> Result<Part<W>> {
+    use rustc_hash::FxHashMap;
+    use smallvec::SmallVec;
+    type Key = SmallVec<[Label; 4]>;
+
+    let tapes: Vec<usize> = (0..observation.len())
+        .filter(|&t| observation[t].is_some())
+        .collect();
+    let words: Vec<&[Label]> = tapes
+        .iter()
+        .map(|&t| observation[t].as_deref().expect("observed"))
+        .collect();
+    if words.iter().any(|w| w.contains(&0)) {
+        return Err(Error::InvalidOperation(
+            "an observed word may not contain epsilon (label 0)".into(),
+        ));
+    }
+    let k = tapes.len();
+    // the acceptor leaves, in tape order, as `condition` adds them.
+    let mut acc_parts = Vec::with_capacity(k);
+    for (i, &t) in tapes.iter().enumerate() {
+        let mut acc = MultiTapeFst::<W>::new(1);
+        let mut q = acc.add_state();
+        acc.set_start(q);
+        for &l in words[i] {
+            let n = acc.add_state();
+            acc.add_arc(q, &[l], W::one(), n)?;
+            q = n;
+        }
+        acc.set_final(q, W::one());
+        let a = ctx.acceptors.len();
+        ctx.acceptors.push((t, words[i].to_vec()));
+        acc_parts.push(Part {
+            p: identity(&acc),
+            m: acc,
+            leaves: vec![ctx.inputs.len() + a],
+        });
+    }
+
+    let m = &c.m;
+    let mut out = MultiTapeFst::<W>::new(m.num_tapes());
+    // provenance is built directly over the leaves of `c` followed by the
+    // acceptors (what substituting a product provenance would give).
+    let nl = c.p.num_leaves();
+    let mut op = Provenance::new(nl + k, c.p.num_nodes());
+    let c_offsets = arc_offsets_of(m);
+    let mut leaves_out: Vec<usize> = c.leaves.clone();
+    leaves_out.extend(acc_parts.iter().map(|a| a.leaves[0]));
+    let mut stats = ComposeStats::default();
+    let Some(start) = m.start() else {
+        return Ok(Part {
+            m: out,
+            p: op,
+            leaves: leaves_out,
+        });
+    };
+    // per machine state, its arcs indexed by their observed labels; up to
+    // four labels are packed into one integer key.
+    let packed = k <= 4;
+    let pack = |labels: &[Label]| -> u128 {
+        labels
+            .iter()
+            .fold(0u128, |acc, &l| (acc << 32) | u128::from(l))
+    };
+    let mut index: Vec<Option<FxHashMap<u128, Vec<u32>>>> = vec![None; m.num_states()];
+    let mut index_wide: Vec<Option<FxHashMap<Key, Vec<u32>>>> = vec![None; m.num_states()];
+    // product state numbers: a dense table over (q, positions) when it is
+    // small enough, a hash map otherwise.
+    let radix: Vec<usize> = words.iter().map(|w| w.len() + 1).collect();
+    let cells = radix
+        .iter()
+        .try_fold(m.num_states(), |acc, &r| acc.checked_mul(r))
+        .filter(|&c| c <= 1 << 26);
+    let mut dense: Vec<StateId> = match cells {
+        Some(c) => vec![NO_STATE_ID; c],
+        None => Vec::new(),
+    };
+    let cell = |q: StateId, pos: &[Label]| -> usize {
+        let mut c = q as usize;
+        for i in 0..k {
+            c = c * radix[i] + pos[i] as usize;
+        }
+        c
+    };
+    let mut ids: FxHashMap<(StateId, Key), StateId> = FxHashMap::default();
+    let mut queue: Vec<(StateId, Key)> = Vec::new();
+    let start_key: Key = SmallVec::from_elem(0, k);
+    if cells.is_some() {
+        dense[cell(start, &start_key)] = 0;
+    } else {
+        ids.insert((start, start_key.clone()), 0);
+    }
+    queue.push((start, start_key));
+    out.add_state();
+    out.set_start(0);
+    let mut leaf_states: Vec<StateId> = vec![0; nl + k];
+    let mut head = 0;
+    let mut combo: Key = SmallVec::from_elem(0, k);
+    let mut fin: Vec<(usize, StateId)> = Vec::new();
+    while head < queue.len() {
+        let q = queue[head].0;
+        let pos = std::mem::take(&mut queue[head].1);
+        let s = head as StateId;
+        head += 1;
+        stats.visited_states += 1;
+        if let Some(limit) = ctx.options.max_states {
+            if ctx.stats.visited_states + stats.visited_states > limit {
+                return Err(Error::BudgetExceeded {
+                    algorithm: "plan (observation)",
+                    limit,
+                });
+            }
+        }
+        leaf_states[..nl].copy_from_slice(c.p.leaf_states(q));
+        for i in 0..k {
+            leaf_states[nl + i] = pos[i];
+        }
+        fin.clear();
+        let complete = (0..k).all(|i| pos[i] as usize == words[i].len());
+        if complete {
+            if let Some(w) = m.final_weight(q) {
+                out.set_final(s, w.clone());
+                for l in 0..nl {
+                    for &f in c.p.final_sources(q, l) {
+                        fin.push((l, f));
+                    }
+                }
+                for i in 0..k {
+                    fin.push((nl + i, pos[i]));
+                }
+            }
+        }
+        op.push_state(&leaf_states, c.p.filter_states(q), &mut fin);
+        if packed {
+            index[q as usize].get_or_insert_with(|| {
+                let mut h: FxHashMap<u128, Vec<u32>> = FxHashMap::default();
+                for (j, a) in m.arcs(q).iter().enumerate() {
+                    let key: Key = tapes.iter().map(|&t| a.labels[t]).collect();
+                    h.entry(pack(&key)).or_default().push(j as u32);
+                }
+                h
+            });
+        } else {
+            index_wide[q as usize].get_or_insert_with(|| {
+                let mut h: FxHashMap<Key, Vec<u32>> = FxHashMap::default();
+                for (j, a) in m.arcs(q).iter().enumerate() {
+                    let key: Key = tapes.iter().map(|&t| a.labels[t]).collect();
+                    h.entry(key).or_default().push(j as u32);
+                }
+                h
+            });
+        }
+        let mut state_arcs: Vec<crate::multitape::MultiTapeArc<W>> = Vec::with_capacity(4);
+        // every choice of epsilon or the next symbol on each observed tape.
+        for mask in 0u32..(1u32 << k) {
+            let mut ok = true;
+            for i in 0..k {
+                if mask & (1 << i) != 0 {
+                    match words[i].get(pos[i] as usize) {
+                        Some(&l) => combo[i] = l,
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                } else {
+                    combo[i] = 0;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let found = if packed {
+                index[q as usize]
+                    .as_ref()
+                    .and_then(|h| h.get(&pack(&combo)))
+            } else {
+                index_wide[q as usize].as_ref().and_then(|h| h.get(&combo))
+            };
+            let Some(list) = found else {
+                continue;
+            };
+            for &j in list {
+                stats.examined_arcs += 1;
+                let a = &m.arcs(q)[j as usize];
+                let mut npos = pos.clone();
+                for i in 0..k {
+                    if mask & (1 << i) != 0 {
+                        npos[i] += 1;
+                    }
+                }
+                let existing = if cells.is_some() {
+                    Some(dense[cell(a.nextstate, &npos)]).filter(|&t| t != NO_STATE_ID)
+                } else {
+                    ids.get(&(a.nextstate, npos.clone())).copied()
+                };
+                let t = match existing {
+                    Some(t) => t,
+                    None => {
+                        let t = queue.len() as StateId;
+                        if cells.is_some() {
+                            dense[cell(a.nextstate, &npos)] = t;
+                        } else {
+                            ids.insert((a.nextstate, npos.clone()), t);
+                        }
+                        queue.push((a.nextstate, npos));
+                        out.add_state();
+                        t
+                    }
+                };
+                state_arcs.push(crate::multitape::MultiTapeArc {
+                    labels: a.labels.clone(),
+                    weight: a.weight.clone(),
+                    nextstate: t,
+                });
+                let mut refs: SmallVec<[(usize, WeightSource); 8]> = SmallVec::new();
+                let g = c_offsets[q as usize] + j as usize;
+                for l in 0..nl {
+                    for &src in c.p.arc_sources(g, l) {
+                        refs.push((l, src));
+                    }
+                }
+                for i in 0..k {
+                    if mask & (1 << i) != 0 {
+                        refs.push((
+                            nl + i,
+                            WeightSource::Arc(ArcRef {
+                                state: pos[i],
+                                position: 0,
+                            }),
+                        ));
+                    }
+                }
+                op.push_arc(&mut refs);
+            }
+        }
+        out.set_arcs_unchecked(s, state_arcs);
+        if let Some(limit) = ctx.options.max_work {
+            if ctx.stats.examined_arcs + stats.examined_arcs > limit {
+                return Err(Error::WorkBudgetExceeded {
+                    algorithm: "plan (observation)",
+                    limit,
+                });
+            }
+        }
+    }
+    charge(ctx, stats, "plan (observation)")?;
+    Ok(Part {
+        m: out,
+        p: op,
+        leaves: leaves_out,
+    })
+}
+
 /// The states of `m` reachable from the start state, and those from which a
 /// final state is reachable.
 fn live_states<W: Semiring>(m: &MultiTapeFst<W>) -> Vec<bool> {
@@ -639,10 +972,23 @@ fn live_states<W: Semiring>(m: &MultiTapeFst<W>) -> Vec<bool> {
     for &s in &stack {
         acc[s as usize] = true;
     }
-    let mut preds: Vec<Vec<StateId>> = vec![Vec::new(); n];
+    // predecessors in compressed rows.
+    let mut pred_off = vec![0usize; n + 1];
     for q in 0..n {
         for a in m.arcs(q as StateId) {
-            preds[a.nextstate as usize].push(q as StateId);
+            pred_off[a.nextstate as usize + 1] += 1;
+        }
+    }
+    for q in 0..n {
+        pred_off[q + 1] += pred_off[q];
+    }
+    let mut fill = pred_off.clone();
+    let mut preds = vec![0 as StateId; pred_off[n]];
+    for q in 0..n {
+        for a in m.arcs(q as StateId) {
+            let t = a.nextstate as usize;
+            preds[fill[t]] = q as StateId;
+            fill[t] += 1;
         }
     }
     while let Some(q) = stack.pop() {
@@ -661,7 +1007,7 @@ fn live_states<W: Semiring>(m: &MultiTapeFst<W>) -> Vec<bool> {
         co[s as usize] = true;
     }
     while let Some(q) = stack.pop() {
-        for &p in &preds[q as usize] {
+        for &p in &preds[pred_off[q as usize]..pred_off[q as usize + 1]] {
             if !co[p as usize] {
                 co[p as usize] = true;
                 stack.push(p);
@@ -671,23 +1017,71 @@ fn live_states<W: Semiring>(m: &MultiTapeFst<W>) -> Vec<bool> {
     acc.iter().zip(&co).map(|(a, c)| *a && *c).collect()
 }
 
-/// Keeps the live states, renumbered in increasing order, and the arcs
-/// between them.
-fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
-    let live = live_states(&c.m);
-    let mut new_id = vec![NO_STATE_ID; live.len()];
-    let mut out = MultiTapeFst::<W>::new(c.m.num_tapes());
-    for (q, &l) in live.iter().enumerate() {
-        if l {
-            new_id[q] = out.add_state();
+/// Whether the states are numbered in the breadth-first order from the
+/// start state that [`trim`] produces.
+fn is_breadth_first<W: Semiring>(m: &MultiTapeFst<W>) -> bool {
+    let n = m.num_states();
+    let Some(s) = m.start() else {
+        return n == 0;
+    };
+    if s != 0 {
+        return false;
+    }
+    let mut next = 1usize;
+    for q in 0..n {
+        if q >= next {
+            return false; // not reached from the start
+        }
+        for a in m.arcs(q as StateId) {
+            let t = a.nextstate as usize;
+            if t >= next {
+                if t != next {
+                    return false;
+                }
+                next += 1;
+            }
         }
     }
-    let mut op = Provenance::new(1, 0);
-    for (q, &l) in live.iter().enumerate() {
-        if !l {
-            continue;
+    next == n
+}
+
+/// Keeps the live states and the arcs between them, numbering the states in
+/// breadth-first order from the start state (so the start state is 0) and
+/// keeping each state's arcs in their order.
+fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
+    let live = live_states(&c.m);
+    if live.iter().all(|&l| l) && is_breadth_first(&c.m) {
+        // nothing to remove and the numbering is already the one trim
+        // gives: the identity.
+        return Ok(c);
+    }
+    let mut new_id = vec![NO_STATE_ID; live.len()];
+    let mut order: Vec<StateId> = Vec::new();
+    if let Some(s) = c.m.start() {
+        if live[s as usize] {
+            new_id[s as usize] = 0;
+            order.push(s);
+            let mut head = 0;
+            while head < order.len() {
+                let q = order[head];
+                head += 1;
+                for a in c.m.arcs(q) {
+                    let t = a.nextstate as usize;
+                    if live[t] && new_id[t] == NO_STATE_ID {
+                        new_id[t] = order.len() as StateId;
+                        order.push(a.nextstate);
+                    }
+                }
+            }
         }
-        let qs = q as StateId;
+    }
+    let mut out = MultiTapeFst::<W>::new(c.m.num_tapes());
+    for _ in &order {
+        out.add_state();
+    }
+    let mut op = Provenance::new(1, 0);
+    for &qs in &order {
+        let q = qs as usize;
         let mut fin = Vec::new();
         if let Some(w) = c.m.final_weight(qs) {
             out.set_final(new_id[q], w.clone());
@@ -713,10 +1107,8 @@ fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
             )]);
         }
     }
-    if let Some(s) = c.m.start() {
-        if live[s as usize] {
-            out.set_start(new_id[s as usize]);
-        }
+    if !order.is_empty() {
+        out.set_start(0);
     }
     lift(out, &op, &[&c])
 }

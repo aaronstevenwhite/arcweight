@@ -84,7 +84,6 @@ num-traits = "0.2.19"
 ordered-float = { version = "5.4", features = ["std"] }
 rayon = { version = "1.12", optional = true }
 serde = { version = "1.0.230", features = ["derive"], optional = true }
-bincode = { version = "2.0.1", optional = true, features = ["serde"] }
 byteorder = "1.5.1"
 bitflags = "2.13"
 rand = "0.9.5"
@@ -116,8 +115,9 @@ proptest = "1.11"
 default = ["parallel", "serde"]
 # Rayon-based parallel algorithm variants (`compose_parallel`, ...).
 parallel = ["dep:rayon"]
-# Serde derives on weights, arcs and machines, and the bincode binary format.
-serde = ["dep:serde", "dep:bincode", "ordered-float/serde"]
+# Serde derives on weights, arcs and machines, and the binary format (bincode's legacy
+# layout, read and written in the crate).
+serde = ["dep:serde", "ordered-float/serde"]
 # rkyv archives and memory-mapped loading (`io::rkyv_format`).
 zero-copy = ["dep:rkyv", "dep:memmap2"]
 # Makes `arcweight::FastAlloc` (mimalloc) available. The library never installs a global

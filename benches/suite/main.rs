@@ -26,6 +26,7 @@ use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_ma
 
 mod coverage;
 mod inputs;
+mod plan_evaluation;
 
 fn trop(w: f32) -> TropicalWeight {
     TropicalWeight::new(w)
@@ -190,6 +191,7 @@ criterion_group! {
     targets = generator_check, compose, determinize_minimize, remove_epsilons_group, shortest, rational, structure, io,
         coverage::construction, coverage::storage, coverage::locality, coverage::hashing,
         coverage::more_structure, coverage::optimization, coverage::parallel, coverage::semirings,
-        coverage::semiring_algorithms, coverage::formats
+        coverage::semiring_algorithms, coverage::formats,
+        plan_evaluation::plan_evaluation
 }
 criterion_main!(suite);

@@ -1,14 +1,16 @@
 //! Native binary format for FST serialization.
 //!
 //! This module provides efficient binary serialization and deserialization of FSTs
-//! using Rust's native serialization capabilities via serde and bincode. The format
+//! using Rust's native serialization capabilities via serde. The format
 //! is optimized for speed and type safety, preserving all FST properties exactly.
 //!
 //! # Features
 //!
 //! - **Type-safe:** Preserves exact semiring types and properties
 //! - **Versioned:** Format includes version information for forward compatibility
-//! - **Efficient:** Uses compact binary representation via bincode
+//! - **Efficient:** Uses a compact binary representation: the fixed-width
+//!   little-endian layout of `bincode`'s legacy configuration, read and written
+//!   in the crate
 //! - **Complete:** Serializes all FST data including structure and weights
 //! - **Streaming:** Single-pass I/O minimizes memory usage
 //!
@@ -28,7 +30,8 @@
 //!
 //! Each state contains:
 //! - Final weight flag (1 byte): 0 = non-final, 1 = final
-//! - Final weight (if final): bincode-encoded semiring weight
+//! - Final weight (if final): the weight in that layout, prefixed by its
+//!   length as a `u32`
 //! - Arc count (4 bytes): number of outgoing arcs
 //! - Arc data: ilabel, olabel, weight, nextstate for each arc
 //!
@@ -366,7 +369,7 @@ mod inner {
         weight: &W,
     ) -> Result<()> {
         // this would need specialization per weight type
-        let bytes = bincode::serde::encode_to_vec(weight, bincode::config::legacy())
+        let bytes = crate::io::legacy_bincode::encode(weight)
             .map_err(|e| Error::Serialization(e.to_string()))?;
         writer.write_u32::<LittleEndian>(bytes.len() as u32)?;
         writer.write_all(&bytes)?;
@@ -377,8 +380,15 @@ mod inner {
         let len = reader.read_u32::<LittleEndian>()? as usize;
         let mut bytes = vec![0u8; len];
         reader.read_exact(&mut bytes)?;
-        let (weight, _) = bincode::serde::decode_from_slice(&bytes, bincode::config::legacy())
+        let (weight, used) = crate::io::legacy_bincode::decode(&bytes)
             .map_err(|e| Error::Serialization(e.to_string()))?;
+        if used != bytes.len() {
+            return Err(Error::Serialization(format!(
+                "a weight record of {} bytes holds {} unread bytes",
+                bytes.len(),
+                bytes.len() - used
+            )));
+        }
         Ok(weight)
     }
 }

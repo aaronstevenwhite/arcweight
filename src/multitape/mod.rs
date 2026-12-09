@@ -209,6 +209,17 @@ impl<W: Semiring> MultiTapeFst<W> {
         Ok(())
     }
 
+    /// Replaces the arcs of `state`, which the caller has built with one
+    /// label per tape and existing targets.
+    pub(crate) fn set_arcs_unchecked(&mut self, state: StateId, arcs: Vec<MultiTapeArc<W>>) {
+        debug_assert!(
+            arcs.iter()
+                .all(|a| a.labels.len() == self.num_tapes
+                    && (a.nextstate as usize) < self.arcs.len())
+        );
+        self.arcs[state as usize] = arcs;
+    }
+
     /// Returns the two-tape machine `fst` as a multi-tape machine with tape 0
     /// its input tape and tape 1 its output tape.
     pub fn from_fst<F: Fst<W>>(fst: &F) -> Self {

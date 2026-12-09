@@ -90,7 +90,7 @@ machine; this crate uses the terms above.
 | `serde` | yes | serde for weights and the native binary format |
 | `fast-alloc` | no | the mimalloc global allocator |
 | `zero-copy` | no | the `rkyv` format and memory-mapped loading |
-| `gpu` | no | wgpu compute kernels in [`gpu`] |
+| `gpu` | no | wgpu compute kernels in the `gpu` module |
 
 ### Example
 

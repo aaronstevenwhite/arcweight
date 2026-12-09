@@ -104,7 +104,7 @@ use std::collections::BTreeMap;
 
 /// Weighted subset (determinization state)
 #[derive(Clone, Debug, PartialEq)]
-struct WeightedSubset<W: Semiring> {
+pub(crate) struct WeightedSubset<W: Semiring> {
     /// States with their weights
     states: BTreeMap<StateId, W>,
 }
@@ -121,6 +121,13 @@ where
 }
 
 impl<W: Semiring> WeightedSubset<W> {
+    /// The subset `{(start, 1)}` a determinization starts from.
+    pub(crate) fn start(state: StateId) -> Self {
+        let mut s = Self::new();
+        s.insert(state, W::one());
+        s
+    }
+
     fn new() -> Self {
         Self {
             states: BTreeMap::new(),
@@ -198,6 +205,50 @@ impl<W: Semiring> WeightedSubset<W> {
 
         Some(min_weight)
     }
+}
+
+/// One transition of a subset: the label pair, the normalized destination
+/// subset, and the residual weight of the arc.
+pub(crate) type SubsetTransition<W> = ((Label, Label), WeightedSubset<W>, W);
+
+/// Expands one subset: its final weight (`None` when it is zero) and its
+/// transitions, one per `(ilabel, olabel)` pair whose destination is not
+/// empty, sorted by label pair.
+///
+/// This is the single step of the weighted subset construction shared by
+/// [`determinize`] and
+/// [`determinize_parallel`](crate::algorithms::parallel::determinize_parallel).
+pub(crate) fn expand_subset<W, F>(
+    fst: &F,
+    subset: &WeightedSubset<W>,
+) -> (Option<W>, Vec<SubsetTransition<W>>)
+where
+    W: DivisibleSemiring + Ord,
+    F: Fst<W>,
+{
+    let mut transitions: FxHashMap<(Label, Label), WeightedSubset<W>> = FxHashMap::default();
+    let mut final_weight = W::zero();
+    for (&state, weight) in &subset.states {
+        if let Some(fw) = fst.final_weight(state) {
+            final_weight.plus_assign(&weight.times(fw));
+        }
+        // arcs are grouped by (ilabel, olabel) pair, so transducers keep
+        // their output labels
+        for arc in fst.arcs(state) {
+            let next_weight = weight.times(&arc.weight);
+            transitions
+                .entry((arc.ilabel, arc.olabel))
+                .or_insert_with(WeightedSubset::new)
+                .insert(arc.nextstate, next_weight);
+        }
+    }
+    let mut out: Vec<SubsetTransition<W>> = transitions
+        .into_iter()
+        .filter_map(|(labels, mut next)| next.normalize().map(|w| (labels, next, w)))
+        .collect();
+    out.sort_unstable_by_key(|t| t.0);
+    let final_weight = (!Semiring::is_zero(&final_weight)).then_some(final_weight);
+    (final_weight, out)
 }
 
 /// Determinize a weighted FST using subset construction
@@ -359,8 +410,7 @@ where
     let mut queue = Vec::new();
 
     // create initial subset
-    let mut start_subset = WeightedSubset::new();
-    start_subset.insert(start, W::one());
+    let start_subset = WeightedSubset::start(start);
 
     // create start state
     let start_new = result.add_state();
@@ -370,51 +420,24 @@ where
 
     // process subsets
     while let Some((subset, current_state)) = queue.pop() {
-        // compute outgoing transitions by (ilabel, olabel) pair
-        // This properly handles transducers where ilabel != olabel
-        let mut transitions: FxHashMap<(Label, Label), WeightedSubset<W>> = FxHashMap::default();
-        let mut final_weight = W::zero();
-
-        for (&state, weight) in &subset.states {
-            // accumulate final weights
-            if let Some(fw) = fst.final_weight(state) {
-                final_weight.plus_assign(&weight.times(fw));
-            }
-
-            // process arcs - group by (ilabel, olabel) pair to preserve both labels
-            for arc in fst.arcs(state) {
-                let next_weight = weight.times(&arc.weight);
-                transitions
-                    .entry((arc.ilabel, arc.olabel))
-                    .or_insert_with(WeightedSubset::new)
-                    .insert(arc.nextstate, next_weight);
-            }
+        let (final_weight, transitions) = expand_subset(fst, &subset);
+        if let Some(w) = final_weight {
+            result.set_final(current_state, w);
         }
-
-        // set final weight if non-zero
-        if !<W as num_traits::Zero>::is_zero(&final_weight) {
-            result.set_final(current_state, final_weight);
-        }
-
-        // add transitions
-        for ((ilabel, olabel), mut next_subset) in transitions {
-            // normalize subset
-            if let Some(norm_weight) = next_subset.normalize() {
-                let next_state = match subset_map.get(&next_subset) {
-                    Some(&state) => state,
-                    None => {
-                        let state = result.add_state();
-                        subset_map.insert(next_subset.clone(), state);
-                        queue.push((next_subset, state));
-                        state
-                    }
-                };
-
-                result.add_arc(
-                    current_state,
-                    Arc::new(ilabel, olabel, norm_weight, next_state),
-                );
-            }
+        for ((ilabel, olabel), next_subset, norm_weight) in transitions {
+            let next_state = match subset_map.get(&next_subset) {
+                Some(&state) => state,
+                None => {
+                    let state = result.add_state();
+                    subset_map.insert(next_subset.clone(), state);
+                    queue.push((next_subset, state));
+                    state
+                }
+            };
+            result.add_arc(
+                current_state,
+                Arc::new(ilabel, olabel, norm_weight, next_state),
+            );
         }
     }
 

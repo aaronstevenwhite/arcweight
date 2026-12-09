@@ -468,8 +468,6 @@ use std::sync::{Arc as StdArc, RwLock};
 /// # Limitations and Considerations
 ///
 /// ## Current Implementation Limitations
-/// - Fixed cache size based on estimated state count
-/// - No cache eviction policy for long-running applications
 /// - Computation function must be `Send + Sync`
 ///
 /// ## Design Considerations
@@ -530,6 +528,8 @@ pub struct LazyFstImpl<W: Semiring, F> {
     symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
     /// Final weights lent through `Fst::final_weight`
     held: HeldWeights<W>,
+    /// Access times and counts for the eviction policy
+    access_tracker: RwLock<AccessTracker>,
 }
 
 impl<W: Semiring, F> std::fmt::Debug for LazyFstImpl<W, F> {
@@ -759,6 +759,7 @@ where
             estimated_states,
             symbols: [None, None],
             held: HeldWeights::new(),
+            access_tracker: RwLock::new(AccessTracker::new()),
         }
     }
 
@@ -796,12 +797,14 @@ where
         {
             let cache = self.state_cache.read().unwrap();
             if let Some(cached_state) = cache.get(&state) {
+                self.access_tracker.write().unwrap().record_access(state);
                 return Some(cached_state.clone());
             }
         }
 
         // Cache miss - compute the state
         let computed = (self.compute_fn)(state)?;
+        self.access_tracker.write().unwrap().record_access(state);
 
         // Store in both caches with proper synchronization
         {
@@ -817,37 +820,48 @@ where
             }
 
             // Apply eviction policy if needed
-            self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache);
+            self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache, Some(state));
         }
 
         Some(computed)
     }
 
-    /// Apply eviction policy to manage cache size and memory usage
+    /// Evicts states chosen by the eviction policy (least recently used,
+    /// least frequently used, or at random) until the cache is within its
+    /// state count and memory limits, never evicting `keep` (the state just
+    /// computed).
     fn apply_eviction_policy(
         &self,
         state_cache: &mut HashMap<StateId, LazyState<W>>,
         final_weight_cache: &mut HashMap<StateId, W>,
+        keep: Option<StateId>,
     ) {
         if self.cache_config.eviction_policy == EvictionPolicy::None {
             return;
         }
-
-        let needs_eviction = state_cache.len() > self.cache_config.max_cached_states
-            || self.cache_config.memory_limit.is_some_and(|limit| {
-                let current_usage = self.estimate_cache_memory_usage(state_cache);
-                current_usage > limit
-            });
-
-        if !needs_eviction {
-            return;
-        }
-
-        // Simple LRU implementation for now
-        // In a full implementation, this would use proper access tracking
-        if let Some(oldest_state) = state_cache.keys().next().copied() {
-            state_cache.remove(&oldest_state);
-            final_weight_cache.remove(&oldest_state);
+        let mut tracker = self.access_tracker.write().unwrap();
+        loop {
+            let needs_eviction = state_cache.len() > self.cache_config.max_cached_states
+                || self
+                    .cache_config
+                    .memory_limit
+                    .is_some_and(|limit| self.estimate_cache_memory_usage(state_cache) > limit);
+            if !needs_eviction {
+                return;
+            }
+            let candidates: Vec<StateId> = state_cache
+                .keys()
+                .copied()
+                .filter(|&q| Some(q) != keep)
+                .collect();
+            let Some(victim) =
+                tracker.choose_eviction_candidate(&self.cache_config.eviction_policy, &candidates)
+            else {
+                return;
+            };
+            state_cache.remove(&victim);
+            final_weight_cache.remove(&victim);
+            tracker.remove_state(victim);
         }
     }
 
@@ -907,7 +921,7 @@ where
         // Apply new limits immediately if more restrictive
         let mut state_cache = self.state_cache.write().unwrap();
         let mut final_weight_cache = self.final_weight_cache.write().unwrap();
-        self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache);
+        self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache, None);
     }
 
     /// Get cache statistics for monitoring and optimization
@@ -931,6 +945,7 @@ where
 
         state_cache.clear();
         final_weight_cache.clear();
+        *self.access_tracker.write().unwrap() = AccessTracker::new();
     }
 
     /// Set start state for the FST
@@ -2281,5 +2296,103 @@ mod tests {
         // Test checkpoint functionality
         assert!(!lazy_fst.needs_checkpoint()); // Should not need checkpoint initially
         assert!(lazy_fst.checkpoint().is_ok()); // Should succeed
+    }
+
+    /// Computation counts, one per state.
+    type Counts = StdArc<Vec<std::sync::atomic::AtomicUsize>>;
+
+    /// Counts the computations of each state, to see which states a
+    /// two-state cache kept.
+    fn counted(
+        policy: EvictionPolicy,
+    ) -> (
+        LazyFstImpl<
+            TropicalWeight,
+            impl Fn(StateId) -> Option<LazyState<TropicalWeight>> + Send + Sync,
+        >,
+        Counts,
+    ) {
+        let counts = StdArc::new(
+            (0..4)
+                .map(|_| std::sync::atomic::AtomicUsize::new(0))
+                .collect::<Vec<_>>(),
+        );
+        let c = StdArc::clone(&counts);
+        let config = CacheConfig {
+            max_cached_states: 2,
+            memory_limit: None,
+            eviction_policy: policy,
+            ..CacheConfig::default()
+        };
+        let f = LazyFstImpl::new_with_config(
+            move |q: StateId| {
+                c[q as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(LazyState {
+                    arcs: vec![],
+                    final_weight: None,
+                })
+            },
+            4,
+            config,
+        );
+        (f, counts)
+    }
+
+    fn computed(counts: &[std::sync::atomic::AtomicUsize], q: usize) -> usize {
+        counts[q].load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn lru_evicts_the_least_recently_used_state() {
+        let (f, counts) = counted(EvictionPolicy::LRU);
+        for q in [0, 1, 0, 2] {
+            f.num_arcs(q);
+        }
+        // 1 was used least recently, so 2 replaced it; 0 and 2 stay cached
+        f.num_arcs(0);
+        f.num_arcs(2);
+        assert_eq!((computed(&counts, 0), computed(&counts, 2)), (1, 1));
+        f.num_arcs(1);
+        assert_eq!(computed(&counts, 1), 2);
+    }
+
+    #[test]
+    fn lfu_evicts_the_least_frequently_used_state() {
+        let (f, counts) = counted(EvictionPolicy::LFU);
+        for q in [1, 0, 0, 0, 2] {
+            f.num_arcs(q);
+        }
+        // 1 was used once and 0 three times, so 2 replaced 1, although 0
+        // was used before 1 last
+        f.num_arcs(0);
+        assert_eq!(computed(&counts, 0), 1);
+        f.num_arcs(1);
+        assert_eq!(computed(&counts, 1), 2);
+    }
+
+    #[test]
+    fn eviction_keeps_the_cache_within_its_limit() {
+        for policy in [
+            EvictionPolicy::LRU,
+            EvictionPolicy::LFU,
+            EvictionPolicy::Random,
+        ] {
+            let (f, counts) = counted(policy.clone());
+            for q in 0..4 {
+                f.num_arcs(q);
+                assert!(f.cache_stats().cached_states <= 2, "{policy:?}");
+                // the state just computed is never the one evicted
+                let before = computed(&counts, q as usize);
+                f.num_arcs(q);
+                assert_eq!(computed(&counts, q as usize), before, "{policy:?}");
+            }
+        }
+        let (f, counts) = counted(EvictionPolicy::None);
+        for q in 0..4 {
+            f.num_arcs(q);
+        }
+        assert_eq!(f.cache_stats().cached_states, 4);
+        f.num_arcs(0);
+        assert_eq!(computed(&counts, 0), 1);
     }
 }

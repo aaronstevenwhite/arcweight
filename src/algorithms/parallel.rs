@@ -53,7 +53,14 @@
 //! # Thread Safety
 //!
 //! The constructions ([`determinize_parallel`], [`minimize_parallel`],
-//! [`compose_parallel`], [`map_weights_parallel`]) compute pure per-state or
+#![cfg_attr(
+    feature = "parallel",
+    doc = " [`compose_parallel`], [`map_weights_parallel`]) compute pure per-state or"
+)]
+#![cfg_attr(
+    not(feature = "parallel"),
+    doc = " [`compose_parallel`](crate::algorithms::compose::compose_parallel), [`map_weights_parallel`]) compute pure per-state or"
+)]
 //! per-level work on the rayon pool and number states on one thread, so
 //! their results do not depend on the number of threads or on timing, and
 //! each equals its sequential counterpart. [`parallel_relax_arcs`] guards

@@ -58,7 +58,14 @@
 //! |--------|------|-------|
 //! | Text | [`read_text()`] | [`write_text()`] |
 //! | OpenFST | [`read_openfst()`] | [`write_openfst()`] |
-//! | Binary (serde) | [`read_binary()`] | [`write_binary()`] |
+#![cfg_attr(
+    feature = "serde",
+    doc = " | Binary (serde) | [`read_binary()`] | [`write_binary()`] |"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = " | Binary (serde) | `read_binary()` | `write_binary()` |"
+)]
 //!
 //! ### Properties and Utilities
 //!

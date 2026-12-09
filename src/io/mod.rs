@@ -42,7 +42,14 @@
 //! the fixed-width little-endian layout of `bincode`'s legacy configuration,
 //! implemented in the crate).
 //!
-//! - **Functions:** [`read_binary()`], [`write_binary()`] (requires `serde` feature)
+#![cfg_attr(
+    feature = "serde",
+    doc = " - **Functions:** [`read_binary()`], [`write_binary()`] (requires `serde` feature)"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = " - **Functions:** `read_binary()`, `write_binary()` (requires `serde` feature)"
+)]
 //! - **Features:** Type-safe, versioned, supports all semiring types
 //! - **Use cases:** Caching, persistence, Rust-to-Rust communication
 //! - **Extension:** `.fstb` (recommended)
@@ -51,7 +58,14 @@
 //!
 //! Ultra-fast serialization using rkyv for zero-copy deserialization.
 //!
-//! - **Module:** [`rkyv_format`] (requires `zero-copy` feature)
+#![cfg_attr(
+    feature = "zero-copy",
+    doc = " - **Module:** [`rkyv_format`] (requires `zero-copy` feature)"
+)]
+#![cfg_attr(
+    not(feature = "zero-copy"),
+    doc = " - **Module:** `rkyv_format` (requires `zero-copy` feature)"
+)]
 //! - **Features:** Zero deserialization overhead, memory-mapped file support
 //! - **Use cases:** Large models, latency-critical applications
 //! - **Extension:** `.fst.rkyv` (recommended)

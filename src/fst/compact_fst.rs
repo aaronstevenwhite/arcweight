@@ -3918,7 +3918,14 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     /// Every `config.chunk_size` arcs added, when `config.memory_limit` is
     /// set and [`memory_bytes`](Self::memory_bytes) exceeds it, the machine
     /// is recompressed and, if still above the limit and external storage
-    /// is enabled ([`enable_external_storage`](Self::enable_external_storage)),
+    #[cfg_attr(
+        feature = "serde",
+        doc = " is enabled ([`enable_external_storage`](Self::enable_external_storage)),"
+    )]
+    #[cfg_attr(
+        not(feature = "serde"),
+        doc = " is enabled (`enable_external_storage`, with the `serde` feature),"
+    )]
     /// its states are written to the storage file. Since
     /// [`add_arc`](MutableFst::add_arc) cannot report an error, a limit that
     /// cannot be met (no storage, or a write that fails) leaves the arcs in
@@ -4083,7 +4090,14 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     ///
     /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
     /// memory limit is exceeded and external storage is not enabled
-    /// ([`enable_external_storage`](Self::enable_external_storage)), and
+    #[cfg_attr(
+        feature = "serde",
+        doc = " ([`enable_external_storage`](Self::enable_external_storage)), and"
+    )]
+    #[cfg_attr(
+        not(feature = "serde"),
+        doc = " (`enable_external_storage`, with the `serde` feature), and"
+    )]
     /// when the storage cannot be written. The arcs read before the error
     /// stay in the machine.
     ///
@@ -4671,7 +4685,14 @@ pub struct StreamingConfig {
     /// Number of arcs to process in each chunk
     pub chunk_size: usize,
     /// Directory for external storage: pass it to
-    /// [`CompactFst::enable_external_storage`] (storage needs the weight's
+    #[cfg_attr(
+        feature = "serde",
+        doc = " [`CompactFst::enable_external_storage`] (storage needs the weight's"
+    )]
+    #[cfg_attr(
+        not(feature = "serde"),
+        doc = " `CompactFst::enable_external_storage` (storage needs the weight's"
+    )]
     /// serde bounds, which the streaming methods do not require, so they do
     /// not create it themselves)
     pub temp_dir: String,

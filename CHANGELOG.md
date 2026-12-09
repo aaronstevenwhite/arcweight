@@ -28,6 +28,15 @@ lists every renamed or replaced Rust and Python item.
   the `gpu_report` example, which runs the GPU tests and times every GPU path against the
   CPU on the machine it runs on. The GPU tests have run on Metal only; the browser (wasm)
   target is not supported, since the GPU code blocks on `pollster` and `poll(wait)`.
+- `Tropical64Weight`, `Min64Weight` and `Max64Weight`: the tropical, min and max semirings
+  over `f64`, with the laws, star, division and order of their 32-bit forms, for costs `f32`
+  cannot hold. `Tropical64Weight` is read and written as OpenFst's `tropical64` arc type
+  (`TropicalWeightTpl<double>`; `standard` files read widened exactly), serialized with
+  rkyv (`serialize_tropical64_fst`, `deserialize_tropical64_fst`,
+  `access_archived_tropical64_fst`, `write_tropical64_rkyv`, `read_tropical64_rkyv`, in the
+  `f64` layout shared with log), and has SIMD operations at the SSE2, AVX2 and AVX-512
+  levels. All three have array encodings, and conversions to and from the 32-bit, log and
+  Boolean weights; the lossless compactors and `CsrFst` keep their values.
 - `CsrFst`, `ConcurrentFst`, `OptimizedFst`, `LazyFstImpl` and `StreamingLazyFst` carry
   input and output symbol tables (`with_symbols` on `CsrFst` and the lazy types).
 - Python: every semiring is selectable for a machine: `Fst("tropical" | "log" |
@@ -278,6 +287,12 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- The tropical and log cost minus infinity (the star of a negative cost) is written `-∞`
+  (it was written `∞`, the zero, so a text round trip turned a divergent weight into no
+  path).
+- The tropical SIMD product on x86_64 (SSE, AVX2, AVX-512) gives `+inf` for `+inf` times
+  `-inf`, as the semiring does (it gave NaN); without x86_64 SIMD, the SIMD maximum of an
+  empty slice of tropical or log weights is the zero, as on x86_64 (it was `-inf`).
 - `ConcurrentFst`, `LazyFstImpl` and `StreamingLazyFst` report their final weights through
   `Fst::final_weight` (they reported none, so algorithms saw no final states).
 - `LazyFstImpl` evicts by its configured policy, never the state just computed.

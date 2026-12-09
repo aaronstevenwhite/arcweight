@@ -18,6 +18,8 @@ venv := ".venv"
 # through uv, which installs it when it is missing, and set PYO3_PYTHON to that
 # interpreter unless it is already set.
 ci_python := "uv run --no-project --quiet --python " + python
+# the x86_64 target the AVX-512 compile check builds for
+x86_target := if os() == "macos" { "x86_64-apple-darwin" } else { "x86_64-unknown-linux-gnu" }
 pyo3_python := "PYO3_PYTHON=\"${PYO3_PYTHON:-$(" + ci_python + " python -c 'import sys; print(sys.executable)')}\""
 
 # List the recipes.
@@ -44,12 +46,16 @@ lint:
     {{ pyo3_python }} RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --all-features --locked
     RUSTFLAGS="-D warnings" cargo clippy -p arcweight --all-targets --no-default-features --locked
 
-# Every feature combination (without gpu), gpu alone, everything with all targets, and the
-# Python extension with mimalloc as its allocator.
+# Every feature combination (without gpu), gpu alone, everything with all targets, the
+# AVX-512 code (compiled only when the target enables `avx512f`; the x86_64 target of this
+# operating system, whose C compiler builds the C dependencies), and the Python extension
+# with mimalloc as its allocator.
 check:
     RUSTFLAGS="-D warnings" cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --no-default-features --features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --all-features --all-targets --locked
+    rustup target add {{ x86_target }}
+    RUSTFLAGS="-D warnings -C target-feature=+avx512f,+avx512vl,+avx2,+fma" cargo check -p arcweight --all-features --lib --tests --locked --target {{ x86_target }}
     {{ pyo3_python }} RUSTFLAGS="-D warnings" cargo check -p arcweight-python --features fast-alloc --locked
 
 # The test suite with default, all, and no default features, then the doctests. The

@@ -15,6 +15,8 @@ import sys
 
 
 def main() -> None:
+    # one name per line, `\n` on every platform, for a shell loop to split
+    sys.stdout.reconfigure(newline="\n")
     metadata = json.load(sys.stdin)
     (package,) = [p for p in metadata["packages"] if p["name"] == "arcweight"]
     enabled = set(sys.argv[1:]) or set(package["features"].get("default", []))

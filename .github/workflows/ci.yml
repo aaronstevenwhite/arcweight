@@ -97,6 +97,12 @@ jobs:
       - run: cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
       - run: cargo check -p arcweight --no-default-features --features gpu --locked
       - run: cargo check -p arcweight --all-features --all-targets --locked
+      # The AVX-512 SIMD code is compiled only when the target enables `avx512f`; no
+      # hosted runner is guaranteed to execute it, so it is compiled here.
+      - name: AVX-512 code compiles
+        run: cargo check -p arcweight --all-features --lib --tests --locked --target x86_64-unknown-linux-gnu
+        env:
+          RUSTFLAGS: -C target-feature=+avx512f,+avx512vl,+avx2,+fma
       # The Python extension with mimalloc as its allocator.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -128,20 +134,35 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # for ci/examples.py in the Examples step, on every operating system
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        if: matrix.features == 'default'
         with:
           python-version: "3.14"
-      - name: Install OpenFst (pynini) for the differential tests
-        # OpenFst reads the files and archives the crate writes (tests/kernel/formats.rs);
-        # the test skips elsewhere and fails here if pynini is missing
+      # OpenFst reads the files and archives the crate writes (tests/kernel/formats.rs);
+      # the tests skip elsewhere and fail here if OpenFst is missing. conda-forge's OpenFst
+      # ships its headers, which the `tropical64` check compiles its arc type against
+      # (tests/golden/openfst_tropical64.py); pynini's PyPI wheel does not.
+      - name: Install OpenFst and pynini for the differential tests
+        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: openfst
+          create-args: >-
+            -c conda-forge python=3.14 pynini=2.1.7 openfst=1.8.4 cxx-compiler
+          cache-environment: true
+      - name: Point the differential tests at OpenFst
         if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
         shell: bash
         run: |
-          python -m venv "$RUNNER_TEMP/openfst"
-          "$RUNNER_TEMP/openfst/bin/python" -m pip install --quiet "pynini==2.1.7"
-          echo "ARCWEIGHT_PYNINI_PYTHON=$RUNNER_TEMP/openfst/bin/python" >> "$GITHUB_ENV"
-          echo "ARCWEIGHT_REQUIRE_OPENFST=1" >> "$GITHUB_ENV"
+          prefix="$MAMBA_ROOT_PREFIX/envs/openfst"
+          "$prefix/bin/python" -c "import pywrapfst"
+          test -f "$prefix/include/fst/fst.h"
+          {
+            echo "ARCWEIGHT_PYNINI_PYTHON=$prefix/bin/python"
+            echo "CXX=$prefix/bin/x86_64-conda-linux-gnu-c++"
+            echo "ARCWEIGHT_REQUIRE_OPENFST=1"
+          } >> "$GITHUB_ENV"
       - name: Select features
         shell: bash
         run: |
@@ -162,7 +183,7 @@ jobs:
         # the examples that build with the default features (`gpu_report` needs `gpu`
         # and runs in the `gpu-metal` job)
         run: |
-          examples="$(cargo metadata --no-deps --format-version 1 --locked | python3 ci/examples.py)"
+          examples="$(cargo metadata --no-deps --format-version 1 --locked | python ci/examples.py)"
           test -n "$examples"
           for name in $examples; do
             cargo run --locked --quiet --example "$name" > /dev/null

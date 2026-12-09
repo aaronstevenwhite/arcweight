@@ -671,6 +671,37 @@ mod float64 {
         assert_eq!(Max64Weight::INFINITY, Max64Weight::one());
     }
 
+    /// Widening to 64 bits is exact and narrowing rounds to the nearest
+    /// `f32`, for each of the three semirings; tropical64 and log hold the
+    /// same `f64` costs, so that conversion is exact both ways.
+    #[test]
+    fn conversions_widen_exactly_and_narrow_to_the_nearest_f32() {
+        use arcweight::algorithms::ConvertWeight;
+        let fine = 1e3 + 1e-9;
+        let t: Tropical64Weight = TropicalWeight::new(0.1).convert_weight().unwrap();
+        assert_eq!(*t.value(), f64::from(0.1f32));
+        let n: TropicalWeight = Tropical64Weight::new(fine).convert_weight().unwrap();
+        assert_eq!(*n.value(), 1e3f32);
+        let n: TropicalWeight = Tropical64Weight::new(0.1).convert_weight().unwrap();
+        assert_eq!(*n.value(), 0.1f32);
+        let l: LogWeight = Tropical64Weight::new(fine).convert_weight().unwrap();
+        assert_eq!(*l.value(), fine);
+        let back: Tropical64Weight = l.convert_weight().unwrap();
+        assert_eq!(*back.value(), fine);
+        let m: MinWeight = Min64Weight::new(fine).convert_weight().unwrap();
+        assert_eq!(*m.value(), 1e3f32);
+        let m: Min64Weight = MinWeight::new(0.1).convert_weight().unwrap();
+        assert_eq!(*m.value(), f64::from(0.1f32));
+        let x: MaxWeight = Max64Weight::new(fine).convert_weight().unwrap();
+        assert_eq!(*x.value(), 1e3f32);
+        let x: Max64Weight = MaxWeight::new(f32::NEG_INFINITY).convert_weight().unwrap();
+        assert_eq!(x, Max64Weight::zero());
+        let b: BooleanWeight = Tropical64Weight::zero().convert_weight().unwrap();
+        assert_eq!(b, BooleanWeight::zero());
+        let w: Tropical64Weight = BooleanWeight::one().convert_weight().unwrap();
+        assert_eq!(w, Tropical64Weight::one());
+    }
+
     /// OpenFst writes the infinities as `Infinity` and `-Infinity`.
     #[test]
     fn openfst_infinity_spellings_parse() {

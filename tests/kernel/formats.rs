@@ -2188,3 +2188,192 @@ fn compression_ratios_of_the_named_machines() {
         }
     }
 }
+
+// === OpenFst `tropical64` files ===
+//
+// `tests/golden/openfst/t64_*` were written by OpenFst through
+// `tests/golden/openfst_tropical64.py`, which registers OpenFst's
+// `TropicalWeightTpl<double>` arc type (`tropical64-arc.cc`); the listings
+// hold every weight exactly (`repr`), and most costs are ones `f32` cannot
+// hold, so every comparison here is exact.
+
+/// The `tropical64` golden names, from `t64_index.txt`.
+fn tropical64_names() -> Vec<String> {
+    std::fs::read_to_string(golden_dir().join("t64_index.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The machine of a listing, built directly.
+fn listed<W: Semiring>(l: &Listing, n: usize, make: impl Fn(f64) -> W) -> VectorFst<W> {
+    let mut f = VectorFst::new();
+    for _ in 0..n {
+        f.add_state();
+    }
+    if let Some(s) = l.start {
+        f.set_start(s);
+    }
+    for &(q, w) in &l.finals {
+        f.set_final(q, make(w));
+    }
+    for &(q, i, o, w, n) in &l.arcs {
+        f.add_arc(q, Arc::new(i, o, make(w), n));
+    }
+    f
+}
+
+fn same_machine<W: Semiring>(a: &VectorFst<W>, b: &VectorFst<W>) -> bool {
+    a.start() == b.start()
+        && a.num_states() == b.num_states()
+        && a.states().all(|q| {
+            a.final_weight(q) == b.final_weight(q)
+                && a.arcs(q).collect::<Vec<_>>() == b.arcs(q).collect::<Vec<_>>()
+        })
+}
+
+#[test]
+fn reads_tropical64_files_written_by_openfst() {
+    use arcweight::io::read_openfst;
+    let names = tropical64_names();
+    assert_eq!(names.len(), 20);
+    let mut narrowed = 0;
+    let mut consts = 0;
+    for name in &names {
+        let dir = golden_dir();
+        let l = parse(&std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap());
+        assert_eq!(l.arc_type, "tropical64");
+        let bytes = std::fs::read(dir.join(format!("{name}.fst"))).unwrap();
+        let f: VectorFst<Tropical64Weight> = read_openfst(&mut &bytes[..]).unwrap();
+        let expected = listed(&l, f.num_states(), Tropical64Weight::new);
+        assert!(same_machine(&f, &expected), "{name}");
+        // the listing's highest state is a lower bound on the state count
+        assert!(l.arcs.iter().all(|a| (a.4 as usize) < f.num_states()));
+        // the const form OpenFst wrote is the same machine
+        let c = dir.join(format!("{}.fst", name.replace("t64_", "t64_const_")));
+        if c.exists() {
+            let g: VectorFst<Tropical64Weight> =
+                read_openfst(&mut &std::fs::read(c).unwrap()[..]).unwrap();
+            assert!(same_machine(&f, &g), "{name} const");
+            consts += 1;
+        }
+        // our writer: arc type `tropical64`, 8-byte weights, and the same
+        // machine back
+        let mut out = Vec::new();
+        arcweight::io::write_openfst(&f, &mut out).unwrap();
+        assert!(out.windows(10).any(|w| w == b"tropical64"));
+        let g: VectorFst<Tropical64Weight> = read_openfst(&mut &out[..]).unwrap();
+        assert!(same_machine(&f, &g), "{name} round trip");
+        // the 32-bit tropical and the log readers refuse a tropical64 file
+        assert!(
+            read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(&mut &bytes[..]).is_err()
+        );
+        assert!(read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &bytes[..]).is_err());
+        // the golden costs are ones f32 does not hold
+        narrowed += l
+            .arcs
+            .iter()
+            .map(|a| a.3)
+            .chain(l.finals.iter().map(|f| f.1))
+            .filter(|&w| f64::from(w as f32) != w)
+            .count();
+    }
+    assert_eq!(consts, 10);
+    assert!(narrowed >= 40, "{narrowed} costs that f32 rounds");
+}
+
+/// `Tropical64Weight` reads the 32-bit `standard` files OpenFst wrote,
+/// widening each cost exactly, and refuses the log files.
+#[test]
+fn tropical64_reads_standard_files_widened() {
+    use arcweight::io::read_openfst;
+    let dir = golden_dir();
+    let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+    let mut seen = 0;
+    for name in index.lines() {
+        let bytes = std::fs::read(dir.join(format!("{name}.fst"))).unwrap();
+        let l = parse(&std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap());
+        let wide =
+            read_openfst::<Tropical64Weight, VectorFst<Tropical64Weight>, _>(&mut &bytes[..]);
+        if l.arc_type != "standard" {
+            assert!(wide.is_err(), "{name}: {}", l.arc_type);
+            continue;
+        }
+        let wide = wide.unwrap();
+        let narrow: VectorFst<TropicalWeight> = read_openfst(&mut &bytes[..]).unwrap();
+        let widened: VectorFst<Tropical64Weight> =
+            arcweight::algorithms::convert_semiring(&narrow).unwrap();
+        assert!(same_machine(&wide, &widened), "{name}");
+        seen += 1;
+    }
+    assert!(seen > 0);
+}
+
+/// OpenFst, with the `tropical64` arc type registered, reads the files this
+/// crate writes and finds them equal, with delta 0, to the machines it wrote
+/// (`openfst_tropical64.py --check`). The extension is built once into the
+/// test's target directory. Skips with a printed reason when no interpreter
+/// with pynini is found.
+#[test]
+fn openfst_reads_tropical64_files_this_crate_writes() {
+    use arcweight::io::read_openfst;
+    let Some(python) = openfst_python() else {
+        return;
+    };
+    let ext = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("openfst-tropical64-ext");
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("openfst-tropical64-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/openfst_tropical64.py");
+    let run = |out: &std::path::Path| {
+        std::process::Command::new(&python)
+            .arg("-I")
+            .arg(&script)
+            .arg(&ext)
+            .arg("--check")
+            .arg(golden_dir())
+            .arg(out)
+            .output()
+            .unwrap()
+    };
+    let write_all = |perturb: bool| {
+        for name in tropical64_names() {
+            let bytes = std::fs::read(golden_dir().join(format!("{name}.fst"))).unwrap();
+            let mut f: VectorFst<Tropical64Weight> = read_openfst(&mut &bytes[..]).unwrap();
+            if perturb && name == "t64_0" {
+                // the first cost of state 0 moved by one ulp: the check must see it
+                let arcs: Vec<_> = f.arcs(0).collect();
+                f.delete_arcs(0);
+                for (k, a) in arcs.into_iter().enumerate() {
+                    let v = *a.weight.value();
+                    let w = Tropical64Weight::new(if k == 0 { v.next_up() } else { v });
+                    f.add_arc(0, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
+                }
+            }
+            let mut buf = Vec::new();
+            arcweight::io::write_openfst(&f, &mut buf).unwrap();
+            std::fs::write(out.join(format!("{name}.fst")), buf).unwrap();
+        }
+    };
+    write_all(false);
+    let o = run(&out);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.success(),
+        "openfst_tropical64.py --check failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        stdout.trim(),
+        "OpenFst read all 20 tropical64 files written by arcweight"
+    );
+    // the check is exact: a one-ulp change of one cost fails it
+    write_all(true);
+    assert!(
+        !run(&out).status.success(),
+        "a perturbed file passed the check"
+    );
+    std::fs::remove_dir_all(&out).unwrap();
+}

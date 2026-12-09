@@ -1,0 +1,4 @@
+arc_type tropical64
+start 0
+final 0 1000.000000004
+arc 1 8 1 -2.499999999994 0

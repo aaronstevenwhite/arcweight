@@ -26,14 +26,17 @@
 //!
 //! | Semiring | [`WeightEncoding`] | Value `v` represents | Zero | One |
 //! | --- | --- | --- | --- | --- |
-//! | [`TropicalWeight`] | [`Tropical`](WeightEncoding::Tropical) | cost `v`, combined by `min` and `+` | `+inf` | `0` |
+//! | [`TropicalWeight`], [`Tropical64Weight`] | [`Tropical`](WeightEncoding::Tropical) | cost `v`, combined by `min` and `+` | `+inf` | `0` |
 //! | [`LogWeight`] | [`NegativeLog`](WeightEncoding::NegativeLog) | probability `exp(-v)` | `+inf` | `0` |
 //! | [`ProbabilityWeight`] | [`Probability`](WeightEncoding::Probability) | probability `v >= 0` | `0` | `1` |
 //! | [`RealWeight`] | [`Real`](WeightEncoding::Real) | real number `v` | `0` | `1` |
 //! | [`BooleanWeight`] | [`Boolean`](WeightEncoding::Boolean) | `v` is `0` or `1` | `0` | `1` |
 //! | [`IntegerWeight`] | [`Integer`](WeightEncoding::Integer) | integer `v`, exactly representable in `f64` | `0` | `1` |
-//! | [`MinWeight`] | [`Min`](WeightEncoding::Min) | `v`, combined by `min` and `max` | `+inf` | `-inf` |
-//! | [`MaxWeight`] | [`Max`](WeightEncoding::Max) | `v`, combined by `max` and `min` | `-inf` | `+inf` |
+//! | [`MinWeight`], [`Min64Weight`] | [`Min`](WeightEncoding::Min) | `v`, combined by `min` and `max` | `+inf` | `-inf` |
+//! | [`MaxWeight`], [`Max64Weight`] | [`Max`](WeightEncoding::Max) | `v`, combined by `max` and `min` | `-inf` | `+inf` |
+//!
+//! The 32-bit types refuse a value `f32` cannot hold exactly; the 64-bit
+//! types of the same semiring take every value of the encoding unchanged.
 //!
 //! The tropical and log semirings store negated logarithms in the OpenFst
 //! tradition: a probability `p` is the value `-ln p`.
@@ -68,8 +71,8 @@
 use crate::arc::Arc;
 use crate::fst::{ExpandedFst, MutableFst, StateId};
 use crate::semiring::{
-    BooleanWeight, IntegerWeight, LogWeight, MaxWeight, MinWeight, ProbabilityWeight, RealWeight,
-    Semiring, TropicalWeight,
+    BooleanWeight, IntegerWeight, LogWeight, Max64Weight, MaxWeight, Min64Weight, MinWeight,
+    ProbabilityWeight, RealWeight, Semiring, Tropical64Weight, TropicalWeight,
 };
 use crate::utils::SymbolTable;
 use crate::{Error, Result};
@@ -149,6 +152,19 @@ impl ArrayWeight for TropicalWeight {
             return refuse("tropical", value);
         }
         Ok(TropicalWeight::new(exact_f32("tropical", value)?))
+    }
+}
+
+impl ArrayWeight for Tropical64Weight {
+    const ENCODING: WeightEncoding = WeightEncoding::Tropical;
+    fn to_f64(&self) -> f64 {
+        *self.value()
+    }
+    fn from_f64(value: f64) -> Result<Self> {
+        if value.is_nan() || value == f64::NEG_INFINITY {
+            return refuse("tropical", value);
+        }
+        Ok(Tropical64Weight::new(value))
     }
 }
 
@@ -236,6 +252,32 @@ impl ArrayWeight for MaxWeight {
     }
     fn from_f64(value: f64) -> Result<Self> {
         Ok(MaxWeight::new(exact_f32("max", value)?))
+    }
+}
+
+impl ArrayWeight for Min64Weight {
+    const ENCODING: WeightEncoding = WeightEncoding::Min;
+    fn to_f64(&self) -> f64 {
+        *self.value()
+    }
+    fn from_f64(value: f64) -> Result<Self> {
+        if value.is_nan() {
+            return refuse("min", value);
+        }
+        Ok(Min64Weight::new(value))
+    }
+}
+
+impl ArrayWeight for Max64Weight {
+    const ENCODING: WeightEncoding = WeightEncoding::Max;
+    fn to_f64(&self) -> f64 {
+        *self.value()
+    }
+    fn from_f64(value: f64) -> Result<Self> {
+        if value.is_nan() {
+            return refuse("max", value);
+        }
+        Ok(Max64Weight::new(value))
     }
 }
 

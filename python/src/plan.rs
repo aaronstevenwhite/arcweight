@@ -863,3 +863,250 @@ fn plan_options(
         filter,
     })
 }
+
+/// Evaluates a recipe with every tape observed, without building the plan
+/// (``arcweight::plan::ObservedEvaluator``): one expansion of the recipe is shared by every
+/// observation, and each call returns the same total, gradient and counts as
+/// :func:`compile_plan` with that observation followed by :meth:`Plan.evaluator`.
+///
+/// Built once (the expansion and its workspace stay on the Rust side and are reused).
+/// Weights use the layout of :meth:`leaf_weights`; each call copies the observation words
+/// and the weights out of Python holding the GIL, then evaluates with the GIL released.
+///
+/// Parameters
+/// ----------
+/// inputs : sequence of MultiTapeFst or Fst
+///     The input machines, all over one semiring.
+/// recipe : Recipe
+/// semiring : {"log", "real"}, default "log"
+///     The encoding of the weights passed to :meth:`evaluate`.
+/// max_states, max_work : int, optional
+///     Budgets; ``None`` means the library's defaults (``plan::DEFAULT_MAX_STATES``,
+///     ``DEFAULT_MAX_WORK``), not unlimited. The state budget bounds the product of the
+///     expansion's states and the observation positions.
+/// max_delay, filter
+///     As for :func:`compile_plan`.
+/// exact_threshold, tolerance, max_iterations
+///     As for :meth:`Plan.evaluator`.
+///
+/// Raises
+/// ------
+/// InvalidMachineError
+///     Wrong number of words, an epsilon (0) in a word, or wrong weight length.
+/// BudgetExceededError
+///     The product of states and positions exceeds the state budget.
+/// DivergenceError
+///     A live cycle diverges.
+#[pyclass(module = "arcweight", name = "ObservedEvaluator", frozen)]
+pub struct PyObservedEvaluator {
+    inner: Arc<arcweight::plan::ObservedEvaluator>,
+    ws: Mutex<arcweight::plan::ObservedWorkspace>,
+    leaf_weights: Arc<dyn Fn() -> Vec<f64> + Send + Sync>,
+}
+
+fn observed_new<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
+    py: Python<'_>,
+    inputs: Vec<MultiTapeFst<W>>,
+    recipe: &Recipe,
+    plan_options: &PlanOptions,
+    options: EvalOptions,
+) -> PyResult<PyObservedEvaluator> {
+    let inner = py
+        .detach(|| arcweight::plan::ObservedEvaluator::new(&inputs, recipe, plan_options, options))
+        .map_err(eval_err)?;
+    let ws = inner.workspace();
+    let inputs = Arc::new(inputs);
+    let leaf_weights = Arc::new(move || {
+        let arrays: Vec<MachineArrays> = inputs.iter().map(|m| m.to_arrays()).collect();
+        let refs: Vec<&MachineArrays> = arrays.iter().collect();
+        flatten_leaf_weights(&refs)
+    });
+    Ok(PyObservedEvaluator {
+        inner: Arc::new(inner),
+        ws: Mutex::new(ws),
+        leaf_weights,
+    })
+}
+
+fn eval_options(
+    semiring: &str,
+    exact_threshold: usize,
+    tolerance: f64,
+    max_iterations: usize,
+) -> PyResult<EvalOptions> {
+    let semiring = match semiring {
+        "log" => EvalSemiring::Log,
+        "real" => EvalSemiring::Real,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown evaluation semiring {other:?} (\"log\" or \"real\")"
+            )));
+        }
+    };
+    Ok(EvalOptions {
+        semiring,
+        exact_threshold,
+        tolerance,
+        max_iterations,
+    })
+}
+
+#[pymethods]
+impl PyObservedEvaluator {
+    #[new]
+    #[pyo3(signature = (inputs, recipe, *, semiring = "log", max_states = None, max_work = None, max_delay = 64, filter = "sequence", exact_threshold = 64, tolerance = 1e-12, max_iterations = 10_000))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        py: Python<'_>,
+        inputs: Vec<Bound<'_, PyAny>>,
+        recipe: &PyRecipe,
+        semiring: &str,
+        max_states: Option<usize>,
+        max_work: Option<usize>,
+        max_delay: usize,
+        filter: &str,
+        exact_threshold: usize,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> PyResult<Self> {
+        let plan_options = plan_options(max_states, max_work, max_delay, filter)?;
+        let options = eval_options(semiring, exact_threshold, tolerance, max_iterations)?;
+        let machines = to_machines(py, &inputs)?;
+        macro_rules! typed {
+            ($variant:ident) => {{
+                let mut typed = Vec::with_capacity(machines.len());
+                for m in machines {
+                    match m {
+                        MultiMachine::$variant(f) => typed.push(f),
+                        other => {
+                            return Err(SemiringError::new_err(format!(
+                                "ObservedEvaluator needs inputs over one semiring, got {} and {}",
+                                stringify!($variant).to_lowercase(),
+                                other.kind().name()
+                            )));
+                        }
+                    }
+                }
+                observed_new(py, typed, &recipe.inner, &plan_options, options)
+            }};
+        }
+        match machines.first() {
+            None => Err(PyValueError::new_err(
+                "ObservedEvaluator needs at least one input",
+            )),
+            Some(MultiMachine::Tropical(_)) => typed!(Tropical),
+            Some(MultiMachine::Log(_)) => typed!(Log),
+            Some(MultiMachine::Probability(_)) => typed!(Probability),
+            Some(MultiMachine::Real(_)) => typed!(Real),
+            Some(MultiMachine::Boolean(_)) => typed!(Boolean),
+            Some(MultiMachine::Integer(_)) => typed!(Integer),
+            Some(MultiMachine::Min(_)) => typed!(Min),
+            Some(MultiMachine::Max(_)) => typed!(Max),
+        }
+    }
+
+    /// The number of parameters (leaf weights).
+    #[getter]
+    fn num_params(&self) -> usize {
+        self.inner.layout().len
+    }
+
+    /// The number of tapes of the recipe's result (one word per tape per observation).
+    #[getter]
+    fn num_tapes(&self) -> usize {
+        self.inner.num_tapes()
+    }
+
+    /// The number of states of the shared expansion of the recipe.
+    #[getter]
+    fn num_states(&self) -> usize {
+        self.inner.num_states()
+    }
+
+    /// What the shared expansion created and examined.
+    #[getter]
+    fn expansion_stats(&self) -> PyComposeStats {
+        self.inner.expansion_stats().into()
+    }
+
+    /// The first parameter of each input's arc weights and final weights.
+    fn layout<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>) {
+        let l = self.inner.layout();
+        (
+            PyArray1::from_vec(py, l.arcs.iter().map(|&x| x as i64).collect()),
+            PyArray1::from_vec(py, l.finals.iter().map(|&x| x as i64).collect()),
+        )
+    }
+
+    /// The inputs' own weights in the parameter layout (``float64``).
+    fn leaf_weights<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        let f = self.leaf_weights.clone();
+        PyArray1::from_vec(py, py.detach(|| f()))
+    }
+
+    /// Evaluates one observation: ``words`` holds one word (sequence of labels) per tape.
+    fn evaluate(
+        &self,
+        py: Python<'_>,
+        words: Vec<Vec<u32>>,
+        weights: &Bound<'_, PyAny>,
+    ) -> PyResult<PyEvaluation> {
+        let theta = copy_theta(weights)?;
+        let n = self.inner.layout().len;
+        let (totals, gradient, counts) = py
+            .detach(|| {
+                let refs: Vec<&[u32]> = words.iter().map(Vec::as_slice).collect();
+                let mut gradient = vec![0.0; n];
+                let mut counts = vec![0.0; n];
+                let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+                let t = self.inner.evaluate_into(
+                    &mut ws,
+                    &refs,
+                    &theta,
+                    &mut gradient,
+                    Some(&mut counts),
+                )?;
+                Ok::<_, arcweight::Error>((t, gradient, counts))
+            })
+            .map_err(eval_err)?;
+        Ok(evaluation(py, totals, gradient, counts))
+    }
+
+    /// Evaluates many observations, each at its own weights, in parallel, releasing the
+    /// GIL once for the batch.
+    ///
+    /// Parameters
+    /// ----------
+    /// jobs : sequence of (words, weights)
+    ///
+    /// Returns
+    /// -------
+    /// tuple of numpy.ndarray
+    ///     ``(totals, log_totals, residuals, gradients, counts)`` as for
+    ///     :meth:`PlanEvaluator.evaluate_many`.
+    fn evaluate_many<'py>(
+        &self,
+        py: Python<'py>,
+        jobs: Vec<(Vec<Vec<u32>>, Bound<'py, PyAny>)>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let mut words = Vec::with_capacity(jobs.len());
+        let mut thetas = Vec::with_capacity(jobs.len());
+        for (w, t) in jobs {
+            words.push(w);
+            thetas.push(copy_theta(&t)?);
+        }
+        let inner = &self.inner;
+        let results = py.detach(|| {
+            let pairs: Vec<(&[Vec<u32>], &[f64])> = words
+                .iter()
+                .zip(&thetas)
+                .map(|(w, t)| (w.as_slice(), t.as_slice()))
+                .collect();
+            inner.evaluate_many(&pairs)
+        });
+        stack(py, results, inner.layout().len)
+    }
+}

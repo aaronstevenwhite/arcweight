@@ -75,6 +75,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<plan::PyRecipe>()?;
     m.add_class::<plan::PyPlan>()?;
     m.add_class::<plan::PyPlanEvaluator>()?;
+    m.add_class::<plan::PyObservedEvaluator>()?;
     m.add_class::<plan::PyEvaluation>()?;
     m.add_class::<provenance::PyComponents>()?;
     m.add_class::<multitape::PyMultiTapeFst>()?;

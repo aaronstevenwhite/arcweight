@@ -180,6 +180,37 @@ class Evaluation:
     def counts(self) -> _F64: ...
 
 @final
+class ObservedEvaluator:
+    def __new__(
+        cls,
+        inputs: Sequence[MultiTapeFst | Fst],
+        recipe: Recipe,
+        *,
+        semiring: Literal["log", "real"] = "log",
+        max_states: int | None = None,
+        max_work: int | None = None,
+        max_delay: int = 64,
+        filter: Literal["sequence", "alt_sequence", "match"] = "sequence",
+        exact_threshold: int = 64,
+        tolerance: float = 1e-12,
+        max_iterations: int = 10_000,
+    ) -> ObservedEvaluator: ...
+    @property
+    def num_params(self) -> int: ...
+    @property
+    def num_tapes(self) -> int: ...
+    @property
+    def num_states(self) -> int: ...
+    @property
+    def expansion_stats(self) -> ComposeStats: ...
+    def layout(self) -> tuple[_I64, _I64]: ...
+    def leaf_weights(self) -> _F64: ...
+    def evaluate(self, words: Sequence[Sequence[int]], weights: _F64) -> Evaluation: ...
+    def evaluate_many(
+        self, jobs: Sequence[tuple[Sequence[Sequence[int]], _F64]]
+    ) -> tuple[_F64, _F64, _F64, _F64, _F64]: ...
+
+@final
 class PlanEvaluator:
     @property
     def num_params(self) -> int: ...

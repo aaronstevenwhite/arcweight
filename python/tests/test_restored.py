@@ -584,9 +584,29 @@ def _recursive_grammar():
     return {100: s}
 
 
-def test_replace_refuses_a_recursive_grammar_without_a_depth():
+def test_replace_expands_a_right_linear_grammar_without_a_depth():
+    # S -> 1 S | 2 is right-linear (the recursive call is the last thing S does), so it
+    # has a finite-state expansion: the language 1^n 2 for every n
+    # (the expansion may use epsilon return arcs, so paths of up to 40 arcs are enumerated
+    # and the strings with at most five 1s compared)
+    result = relation(aw.replace(100, _recursive_grammar()), 40)
+    assert all(k[0] == k[1] and k[0][-1] == 2 and set(k[0][:-1]) <= {1} for k in result)
+    short = {k: w for k, w in result.items() if len(k[0]) <= 6}
+    assert short == {((1,) * n + (2,), (1,) * n + (2,)): 0.0 for n in range(6)}
+
+
+def test_replace_refuses_a_non_tail_recursive_grammar_without_a_depth():
+    # S -> 1 S 3 | 2 (the language 1^n 2 3^n is not regular)
+    s = aw.Fst()
+    s.add_states(4)
+    s.start = 0
+    s.add_arc(0, 1, 1, 0.0, 1)
+    s.add_arc(1, 100, 100, 0.0, 2)
+    s.add_arc(2, 3, 3, 0.0, 3)
+    s.add_arc(0, 2, 2, 0.0, 3)
+    s.set_final(3, 0.0)
     with pytest.raises(aw.InvalidMachineError, match="cycle"):
-        aw.replace(100, _recursive_grammar())
+        aw.replace(100, {100: s})
 
 
 @pytest.mark.parametrize("depth", [0, 1, 3])

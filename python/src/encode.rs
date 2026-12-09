@@ -31,6 +31,11 @@ tagged_enum!(
 #[derive(Debug)]
 pub struct PyEncodeTable {
     inner: TableValue,
+    /// The encoded machine's tables, restored by :func:`decode` (OpenFst's rule).
+    symbols: (
+        Option<Py<crate::symbols::PySymbolTable>>,
+        Option<Py<crate::symbols::PySymbolTable>>,
+    ),
 }
 
 fn encode_one<W: PyWeight + std::hash::Hash + Eq>(
@@ -192,14 +197,21 @@ pub fn encode(py: Python<'_>, fst: &PyFst) -> PyResult<(PyFst, PyEncodeTable)> {
     let (encoded, table) = r.map_err(to_py_err)?.ok_or_else(no_probability)?;
     Ok((
         PyFst::wrap(Machine::Tropical(encoded), None, None),
-        PyEncodeTable { inner: table },
+        PyEncodeTable {
+            inner: table,
+            symbols: (
+                fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+                fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+            ),
+        },
     ))
 }
 
 /// Decodes a machine produced by :func:`encode` with its table.
 ///
 /// Calls ``arcweight::algorithms::decode``. The result has the table's semiring and the
-/// symbol tables of ``fst``.
+/// symbol tables of the machine that was encoded (kept by the table), or those of ``fst``
+/// where the table kept none.
 ///
 /// Raises
 /// ------
@@ -227,5 +239,15 @@ pub fn decode(py: Python<'_>, fst: &PyFst, table: &PyEncodeTable) -> PyResult<Py
             })
         })
         .map_err(to_py_err)?;
-    Ok(fst.with_machine(py, machine))
+    // the tables the encoded machine had, kept by the table (OpenFst's rule); the encoded
+    // machine's own tables where the table kept none
+    let pick = |kept: &Option<Py<crate::symbols::PySymbolTable>>,
+                own: &Option<Py<crate::symbols::PySymbolTable>>| {
+        kept.as_ref().or(own.as_ref()).map(|t| t.clone_ref(py))
+    };
+    Ok(PyFst::wrap(
+        machine,
+        pick(&table.symbols.0, &fst.input_symbols),
+        pick(&table.symbols.1, &fst.output_symbols),
+    ))
 }

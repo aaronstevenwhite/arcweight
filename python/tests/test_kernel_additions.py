@@ -329,3 +329,33 @@ def test_a_table_changed_after_import_does_not_make_operands_incompatible():
     b.input_symbols = aw.SymbolTable(["z"])
     with pytest.raises(aw.SymbolTableError):
         aw.compose(a, b)
+
+
+def test_result_tables_follow_the_core_crates_rules():
+    # OpenFst's rules, as the core crate applies them: union and concatenation take the
+    # first operand's table per tape or else the second's; intersection and composition
+    # take the first operand's input table and the second's output table; decode restores
+    # the tables of the machine that was encoded
+    t = aw.SymbolTable(["a"])
+
+    def m(i=None, o=None):
+        f = aw.Fst()
+        f.add_states(2)
+        f.start = 0
+        f.add_arc(0, 1, 1, 0.0, 1)
+        f.set_final(1, 0.0)
+        f.input_symbols, f.output_symbols = i, o
+        return f
+
+    for op in (aw.union, aw.concat):
+        r = op(m(), m(t, t))
+        assert r.input_symbols is t and r.output_symbols is t
+    r = aw.union_with_provenance(m(), m(t, t))[0]
+    assert r.input_symbols is t and r.output_symbols is t
+    for op in (aw.intersect, aw.compose):
+        r = op(m(), m(t, t))
+        assert r.input_symbols is None and r.output_symbols is t
+    coded, table = aw.encode(m(t, None))
+    assert coded.input_symbols is None
+    back = aw.decode(coded, table)
+    assert back.input_symbols is t and back.output_symbols is None

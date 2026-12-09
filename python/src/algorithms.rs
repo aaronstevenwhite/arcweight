@@ -126,6 +126,32 @@ pub fn compose(
     ))
 }
 
+/// The tables of a binary operation's result, by the core crate's (OpenFst's) rules:
+/// union and concatenation take, per tape, the first operand's table or else the
+/// second's; intersection and difference take the first operand's input table and the
+/// second operand's output table.
+pub(crate) fn binary_tables(
+    py: Python<'_>,
+    op: &str,
+    a: &PyFst,
+    b: &PyFst,
+) -> (
+    Option<Py<crate::symbols::PySymbolTable>>,
+    Option<Py<crate::symbols::PySymbolTable>>,
+) {
+    let clone = |t: Option<&Py<crate::symbols::PySymbolTable>>| t.map(|t| t.clone_ref(py));
+    match op {
+        "intersect" | "difference" => (
+            clone(a.input_symbols.as_ref()),
+            clone(b.output_symbols.as_ref()),
+        ),
+        _ => (
+            clone(a.input_symbols.as_ref().or(b.input_symbols.as_ref())),
+            clone(a.output_symbols.as_ref().or(b.output_symbols.as_ref())),
+        ),
+    }
+}
+
 macro_rules! binary_same_tapes {
     ($name:ident, $rust:path, $op:literal, [$($v:ident),+], $req:literal, $doc:literal) => {
         #[doc = $doc]
@@ -135,7 +161,8 @@ macro_rules! binary_same_tapes {
             check_compatible($op, a.output_symbols.as_ref(), b.output_symbols.as_ref(), py)?;
             let (ma, mb) = (&a.machine, &b.machine);
             let result = py.detach(|| map_machine2!(ma, mb, x, y => $rust(x, y), [$($v),+], $op, $req))?;
-            Ok(a.with_machine(py, result))
+            let (i, o) = binary_tables(py, $op, a, b);
+            Ok(PyFst::wrap(result, i, o))
         }
     };
 }

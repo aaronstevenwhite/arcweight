@@ -360,7 +360,8 @@ pub fn union_with_provenance(
     b: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p) = binary_prov!(py, a, b, "union_with_provenance", x, y => rational::union_with_provenance(x, y));
-    Ok((a.with_machine(py, m), p))
+    let (i, o) = crate::algorithms::binary_tables(py, "union", a, b);
+    Ok((PyFst::wrap(m, i, o), p))
 }
 
 /// Returns the concatenation of two machines with its provenance (leaves ``a``, ``b``).
@@ -371,7 +372,8 @@ pub fn concat_with_provenance(
     b: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p) = binary_prov!(py, a, b, "concat_with_provenance", x, y => rational::concat_with_provenance(x, y));
-    Ok((a.with_machine(py, m), p))
+    let (i, o) = crate::algorithms::binary_tables(py, "concat", a, b);
+    Ok((PyFst::wrap(m, i, o), p))
 }
 
 /// Returns the closure (``plus=False``: star; ``plus=True``: plus) with its provenance.

@@ -24,5 +24,9 @@ arcweight = { workspace = true, features = ["parallel", "serde", "zero-copy"] }
 pyo3 = { workspace = true, features = ["abi3-py311"] }
 numpy = { workspace = true }
 
+[features]
+# Build the extension with mimalloc as its Rust global allocator.
+fast-alloc = ["arcweight/fast-alloc"]
+
 [lints]
 workspace = true

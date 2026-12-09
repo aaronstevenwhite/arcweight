@@ -97,6 +97,11 @@ jobs:
       - run: cargo hack check -p arcweight --feature-powerset --exclude-features gpu --no-dev-deps --locked
       - run: cargo check -p arcweight --no-default-features --features gpu --locked
       - run: cargo check -p arcweight --all-features --all-targets --locked
+      # The Python extension with mimalloc as its allocator.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: cargo check -p arcweight-python --features fast-alloc --locked
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.features }})
@@ -145,6 +150,34 @@ jobs:
             name="$(basename "$example" .rs)"
             cargo run --locked --quiet --example "$name" > /dev/null
           done
+
+  gpu:
+    name: GPU feature (software Vulkan)
+    needs: [fmt, lint]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Mesa lavapipe: a CPU implementation of Vulkan, so wgpu finds an adapter on a
+      # runner without a GPU.
+      - name: Install Mesa lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+          vulkaninfo --summary
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpu
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: cargo nextest run -p arcweight --features gpu --locked --profile ci -E 'test(/gpu/)'
+        env:
+          WGPU_BACKEND: vulkan
 
   docs:
     name: Documentation
@@ -364,7 +397,7 @@ jobs:
     name: CI passed
     if: always()
     needs:
-      [fmt, workflows, lint, check, test, docs, test-hygiene, msrv, minimal-versions, miri, coverage, python-build, python-test]
+      [fmt, workflows, lint, check, test, gpu, docs, test-hygiene, msrv, minimal-versions, miri, coverage, python-build, python-test]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

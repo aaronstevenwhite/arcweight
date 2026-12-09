@@ -20,6 +20,11 @@
 
 #![forbid(unsafe_code)]
 
+// The `fast-alloc` feature makes the extension's Rust allocations use mimalloc.
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
+
 use pyo3::prelude::*;
 
 pub mod algorithms;

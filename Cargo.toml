@@ -3,6 +3,8 @@ members = [".", "python"]
 # `cargo build`/`cargo test` at the root act on the library only; the Python
 # extension needs a Python interpreter and is built with maturin (see python/).
 default-members = ["."]
+# The comparison harness has its own lock file and pulls rustfst; see bench-compare/.
+exclude = ["bench-compare"]
 resolver = "3"
 
 # The single source of version truth. Every member inherits it; the Python
@@ -92,6 +94,7 @@ rand = "0.9.5"
 # performance optimizations
 smallvec = "1.16"
 rustc-hash = "2.1.4"
+mimalloc = { version = "0.1.52", default-features = false, optional = true }
 
 # zero-copy serialization
 rkyv = { version = "0.8.18", optional = true }
@@ -119,6 +122,11 @@ parallel = ["dep:rayon"]
 serde = ["dep:serde", "dep:bincode", "ordered-float/serde"]
 # rkyv archives and memory-mapped loading (`io::rkyv_format`).
 zero-copy = ["dep:rkyv", "dep:memmap2"]
+# Makes `arcweight::FastAlloc` (mimalloc) available. The library never installs a global
+# allocator; ArcWeight's own binaries (benchmarks, examples, the Python extension) install
+# it when this feature is on, and a downstream binary opts in with
+# `#[global_allocator] static A: arcweight::FastAlloc = arcweight::FastAlloc;`.
+fast-alloc = ["dep:mimalloc"]
 # wgpu compute kernels (`gpu` module). Under assessment for 0.4.0; see the changelog.
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 

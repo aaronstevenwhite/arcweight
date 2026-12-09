@@ -18,6 +18,11 @@
 //! cargo run --example number_date_normalizer
 //! ```
 
+// The `fast-alloc` feature makes this program use mimalloc.
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
+
 use arcweight::prelude::*;
 
 /// Types of normalizable entities

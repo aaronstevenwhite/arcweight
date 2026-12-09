@@ -160,6 +160,13 @@
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
 
+/// The mimalloc allocator, for binaries that want it as their global allocator.
+///
+/// Available with the `fast-alloc` feature. The library does not install it; a binary
+/// does, with `#[global_allocator] static A: arcweight::FastAlloc = arcweight::FastAlloc;`.
+#[cfg(feature = "fast-alloc")]
+pub use mimalloc::MiMalloc as FastAlloc;
+
 pub mod algorithms;
 pub mod arc;
 pub mod fst;

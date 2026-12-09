@@ -17,6 +17,11 @@
 //!
 //! Usage: cargo run --example string_alignment
 
+// The `fast-alloc` feature makes this program use mimalloc.
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
+
 use anyhow::Result;
 use arcweight::prelude::*;
 

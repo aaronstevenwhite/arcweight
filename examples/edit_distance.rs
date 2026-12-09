@@ -16,6 +16,11 @@
 //! cargo run --example edit_distance
 //! ```
 
+// The `fast-alloc` feature makes this program use mimalloc.
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
+
 use arcweight::prelude::*;
 
 /// Builds an FST that computes edit distance between strings using dynamic programming.

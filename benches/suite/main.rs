@@ -13,6 +13,11 @@
 //! The suite also runs under CodSpeed in CI (`codspeed-criterion-compat` stands in for
 //! Criterion), where instruction counts gate pull requests. See `docs/benchmarks.md`.
 
+// The `fast-alloc` feature makes this program use mimalloc.
+#[cfg(feature = "fast-alloc")]
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
+
 use std::hint::black_box;
 
 use arcweight::algorithms::ArcSortType;

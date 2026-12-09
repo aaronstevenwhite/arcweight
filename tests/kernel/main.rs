@@ -12,4 +12,5 @@ mod chain;
 mod compose;
 mod golden;
 mod interchange;
+mod multitape;
 mod structure;

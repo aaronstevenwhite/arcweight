@@ -172,6 +172,7 @@ pub mod interchange;
 pub mod io;
 #[macro_use]
 pub mod macros;
+pub mod multitape;
 pub mod optimization;
 pub mod properties;
 pub mod semiring;

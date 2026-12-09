@@ -149,7 +149,7 @@ def test_acyclic_method_refuses_cycles():
     with pytest.raises(aw.ArcWeightError):
         aw.shortest_distance(fst, method="acyclic")
     with pytest.raises(ValueError, match="reverse"):
-        aw.shortest_distance(fst, reverse=True)
+        aw.shortest_distance(fst, method="auto", reverse=True)
 
 
 @settings(max_examples=100)

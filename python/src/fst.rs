@@ -94,6 +94,11 @@ impl PyFst {
         )
     }
 
+    /// Returns the number of arcs.
+    pub fn num_arcs_internal(&self) -> usize {
+        with_machine!(&self.machine, f => f.num_arcs_total())
+    }
+
     /// Returns the number of states.
     pub fn num_states_internal(&self) -> usize {
         with_machine!(&self.machine, f => f.num_states())

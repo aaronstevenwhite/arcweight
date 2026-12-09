@@ -376,16 +376,59 @@ pub fn shortest_path(
     })
 }
 
+fn distance_options(
+    reverse: bool,
+    closure: &str,
+    queue: &str,
+    delta: f64,
+    max_relaxations: usize,
+    exact_threshold: usize,
+) -> PyResult<arcweight::algorithms::ShortestDistanceOptions> {
+    use arcweight::algorithms::distance::{Direction, DistanceMethod, QueueDiscipline};
+    Ok(arcweight::algorithms::ShortestDistanceOptions {
+        direction: if reverse {
+            Direction::Reverse
+        } else {
+            Direction::Forward
+        },
+        method: match closure {
+            "auto" => DistanceMethod::Auto,
+            "exact" => DistanceMethod::Exact,
+            "iterative" => DistanceMethod::Iterative,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "closure must be \"auto\", \"exact\" or \"iterative\", not {other:?}"
+                )));
+            }
+        },
+        queue: match queue {
+            "fifo" => QueueDiscipline::Fifo,
+            "lifo" => QueueDiscipline::Lifo,
+            "state" => QueueDiscipline::StateOrder,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "queue must be \"fifo\", \"lifo\" or \"state\", not {other:?}"
+                )));
+            }
+        },
+        delta,
+        max_relaxations,
+        exact_threshold,
+    })
+}
+
 fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
     py: Python<'py>,
     f: &VectorFst<W>,
     method: &str,
-    reverse: bool,
+    options: &arcweight::algorithms::ShortestDistanceOptions,
 ) -> PyResult<Bound<'py, PyAny>> {
     use arcweight::algorithms as alg;
+    use arcweight::algorithms::distance::Direction;
+    let reverse = options.direction == Direction::Reverse;
     let d = py
         .detach(|| match (method, reverse) {
-            ("generic", false) => alg::shortest_distance(f),
+            ("generic", _) => alg::shortest_distance_with(f, options),
             ("acyclic", false) => alg::shortest_distance_acyclic(f),
             ("acyclic", true) => alg::shortest_distance_acyclic_reverse(f),
             ("auto", false) => alg::shortest_distance_auto(f),
@@ -394,7 +437,7 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
         })
         .map_err(to_py_err)?;
     let mut out: Vec<W::Elem> = d.iter().map(PyWeight::to_elem).collect();
-    // the library returns one entry per state it reached; pad with zero to num_states
+    // one entry per state; pad with zero if a method returns fewer
     out.resize(f.num_states(), W::zero().to_elem());
     Ok(PyArray1::from_vec(py, out).into_any())
 }
@@ -404,19 +447,32 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
 ///
 /// Entry ``q`` is the ⊕-sum over all paths from the start state to ``q`` of the path
 /// weight, in the semiring's value convention, with the semiring's zero for states that
-/// are not reachable. The reverse distance of ``q`` is the ⊕-sum over paths from ``q`` to a
-/// final state, final weight included.
+/// are not reachable. The reverse distance of ``q`` is the ⊕-sum over paths from ``q`` to
+/// a final state, final weight included.
 ///
 /// Parameters
 /// ----------
 /// fst : Fst
 /// method : {"generic", "acyclic", "auto", "parallel"}, default "generic"
-///     ``"generic"`` calls ``arcweight::algorithms::shortest_distance``;
-///     ``"acyclic"`` calls ``shortest_distance_acyclic`` (topological order, linear time,
-///     refuses cyclic input); ``"auto"`` calls ``shortest_distance_auto`` (acyclic when
-///     the machine is); ``"parallel"`` calls ``parallel::shortest_distance_parallel``.
+///     ``"generic"`` calls ``arcweight::algorithms::shortest_distance_with``: strongly
+///     connected components in topological order, each acyclic part in one pass, each
+///     cyclic component closed exactly (small components whose closure is known) or by
+///     the iterative method of Mohri (2002) with tolerance ``delta``, refusing a
+///     component that diverges. ``"acyclic"`` calls ``shortest_distance_acyclic``
+///     (refuses cyclic input); ``"auto"`` calls ``shortest_distance_auto``; ``"parallel"``
+///     calls ``parallel::shortest_distance_parallel`` (forward only).
 /// reverse : bool, default False
-///     Reverse distances; supported with ``method="acyclic"``.
+///     Reverse distances (methods ``"generic"`` and ``"acyclic"``).
+/// closure : {"auto", "exact", "iterative"}, default "auto"
+///     How ``"generic"`` closes cyclic components (``DistanceMethod``).
+/// queue : {"fifo", "lifo", "state"}, default "fifo"
+///     The queue discipline of the iterative method.
+/// delta : float, default 1e-6
+///     The convergence tolerance of the iterative method.
+/// max_relaxations : int, default 1000000
+///     The relaxations per component after which the iterative method refuses.
+/// exact_threshold : int, default 64
+///     The largest component ``closure="auto"`` closes exactly.
 ///
 /// Returns
 /// -------
@@ -426,10 +482,10 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
 /// Raises
 /// ------
 /// ValueError
-///     If ``method`` is unknown, or ``reverse`` is combined with a method other than
-///     ``"acyclic"``.
-/// AlgorithmError
-///     For ``method="acyclic"`` on a cyclic machine.
+///     If an option is unknown or ``reverse`` is combined with ``"auto"`` or
+///     ``"parallel"``.
+/// InvalidMachineError
+///     For ``method="acyclic"`` on a cyclic machine, or a divergent cyclic component.
 ///
 /// Examples
 /// --------
@@ -444,18 +500,25 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
 /// >>> round(float(d[1]), 6)
 /// 0.306853
 #[pyfunction]
-#[pyo3(signature = (fst, *, method = "generic", reverse = false))]
+#[pyo3(signature = (fst, *, method = "generic", reverse = false, closure = "auto", queue = "fifo",
+    delta = 1e-6, max_relaxations = 1_000_000, exact_threshold = 64))]
+#[allow(clippy::too_many_arguments)]
 pub fn shortest_distance<'py>(
     py: Python<'py>,
     fst: &PyFst,
     method: &str,
     reverse: bool,
+    closure: &str,
+    queue: &str,
+    delta: f64,
+    max_relaxations: usize,
+    exact_threshold: usize,
 ) -> PyResult<Bound<'py, PyAny>> {
     match (method, reverse) {
-        ("generic" | "acyclic" | "auto" | "parallel", false) | ("acyclic", true) => {}
+        ("generic" | "acyclic" | "auto" | "parallel", false) | ("generic" | "acyclic", true) => {}
         (_, true) => {
             return Err(PyValueError::new_err(
-                "reverse=True is supported with method=\"acyclic\"",
+                "reverse=True is supported with method=\"generic\" or \"acyclic\"",
             ));
         }
         (other, _) => {
@@ -464,7 +527,59 @@ pub fn shortest_distance<'py>(
             )));
         }
     }
-    with_machine!(&fst.machine, f => distances_with(py, f, method, reverse))
+    let options = distance_options(
+        reverse,
+        closure,
+        queue,
+        delta,
+        max_relaxations,
+        exact_threshold,
+    )?;
+    with_machine!(&fst.machine, f => distances_with(py, f, method, &options))
+}
+
+/// Returns the shortest distances as ``float64`` values in the interchange encoding of the
+/// machine's semiring (``"negative_log"`` for log), for every semiring.
+///
+/// Takes the options of :func:`shortest_distance` with ``method="generic"``. Calls
+/// ``arcweight::algorithms::distance::shortest_distance_f64``.
+///
+/// Examples
+/// --------
+/// >>> from arcweight import Fst, shortest_distance_f64
+/// >>> fst = Fst("boolean")
+/// >>> s, t = fst.add_states(2)
+/// >>> fst.start = s
+/// >>> fst.add_arc(s, 1, 1, True, t)
+/// >>> shortest_distance_f64(fst).tolist()
+/// [1.0, 1.0]
+#[pyfunction]
+#[pyo3(signature = (fst, *, reverse = false, closure = "auto", queue = "fifo",
+    delta = 1e-6, max_relaxations = 1_000_000, exact_threshold = 64))]
+#[allow(clippy::too_many_arguments)]
+pub fn shortest_distance_f64<'py>(
+    py: Python<'py>,
+    fst: &PyFst,
+    reverse: bool,
+    closure: &str,
+    queue: &str,
+    delta: f64,
+    max_relaxations: usize,
+    exact_threshold: usize,
+) -> PyResult<Bound<'py, PyAny>> {
+    let options = distance_options(
+        reverse,
+        closure,
+        queue,
+        delta,
+        max_relaxations,
+        exact_threshold,
+    )?;
+    let m = &fst.machine;
+    let d = py
+        .detach(|| with_machine!(m, f => arcweight::algorithms::distance::shortest_distance_f64(f, &options)))
+        .map_err(to_py_err)?;
+    Ok(PyArray1::from_vec(py, d).into_any())
 }
 
 /// Returns the machine with arcs and states whose best path weight exceeds the best

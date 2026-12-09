@@ -33,6 +33,7 @@ pub mod const_fst;
 pub mod drawing;
 pub mod encode;
 pub mod errors;
+pub mod expectation;
 pub mod failure;
 pub mod fst;
 pub mod io;
@@ -155,6 +156,12 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(multitape::join, m)?,
         wrap_pyfunction!(multitape::auto_intersect, m)?,
         wrap_pyfunction!(multitape::join_on, m)?,
+        wrap_pyfunction!(algorithms::shortest_distance_f64, m)?,
+        wrap_pyfunction!(expectation::total_weight, m)?,
+        wrap_pyfunction!(expectation::arc_posteriors, m)?,
+        wrap_pyfunction!(expectation::entropy, m)?,
+        wrap_pyfunction!(expectation::py_expectation, m)?,
+        wrap_pyfunction!(expectation::variance, m)?,
     ] {
         m.add_function(f)?;
     }

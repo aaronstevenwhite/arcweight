@@ -1,6 +1,5 @@
 //! The Python `MultiTapeFst`: weighted machines with any number of tapes.
 
-use arcweight::interchange::{ArrayWeight, MachineArrays, SCHEMA_VERSION};
 use arcweight::multitape::{self, MultiTapeFst};
 use arcweight::prelude::*;
 use pyo3::exceptions::PyValueError;
@@ -161,81 +160,6 @@ fn set_final_typed<W: PyWeight>(
     };
     f.set_final(state, w);
     Ok(())
-}
-
-fn to_core<W: ArrayWeight>(f: &MultiTapeFst<W>) -> MachineArrays {
-    let t = f.num_tapes();
-    let n = f.num_states();
-    let mut offsets = Vec::with_capacity(n + 1);
-    let mut targets = Vec::new();
-    let mut weights = Vec::new();
-    let mut per_tape: Vec<Vec<i64>> = vec![Vec::new(); t];
-    let mut finals = Vec::with_capacity(n);
-    offsets.push(0);
-    for q in 0..n as u32 {
-        finals.push(
-            f.final_weight(q)
-                .map_or_else(|| W::zero().to_f64(), ArrayWeight::to_f64),
-        );
-        for a in f.arcs(q) {
-            targets.push(i64::from(a.nextstate));
-            weights.push(a.weight.to_f64());
-            for (k, l) in a.labels.iter().enumerate() {
-                per_tape[k].push(i64::from(*l));
-            }
-        }
-        offsets.push(targets.len() as i64);
-    }
-    MachineArrays {
-        schema_version: SCHEMA_VERSION,
-        encoding: W::ENCODING,
-        num_tapes: t,
-        start: f.start().map_or(-1, i64::from),
-        final_weights: finals,
-        arc_offsets: offsets,
-        arc_targets: targets,
-        arc_labels: per_tape.concat(),
-        arc_weights: weights,
-        symbols: vec![None; t],
-    }
-}
-
-fn from_core<W: ArrayWeight>(a: &MachineArrays) -> Result<MultiTapeFst<W>> {
-    a.validate()?;
-    if a.encoding != W::ENCODING {
-        return Err(arcweight::Error::InvalidOperation(format!(
-            "arrays hold {:?} weights; the target semiring stores {:?}",
-            a.encoding,
-            W::ENCODING
-        )));
-    }
-    let mut m = MultiTapeFst::new(a.num_tapes);
-    let n = a.num_states();
-    for _ in 0..n {
-        m.add_state();
-    }
-    let zero = W::zero();
-    for q in 0..n {
-        let w = W::from_f64(a.final_weights[q])?;
-        if w != zero {
-            m.set_final(q as u32, w);
-        }
-        for i in a.arc_offsets[q] as usize..a.arc_offsets[q + 1] as usize {
-            let labels: Vec<u32> = (0..a.num_tapes)
-                .map(|t| a.tape_labels(t)[i] as u32)
-                .collect();
-            m.add_arc(
-                q as u32,
-                &labels,
-                W::from_f64(a.arc_weights[i])?,
-                a.arc_targets[i] as u32,
-            )?;
-        }
-    }
-    if a.start >= 0 {
-        m.set_start(a.start as u32);
-    }
-    Ok(m)
 }
 
 #[pymethods]
@@ -418,7 +342,7 @@ impl PyMultiTapeFst {
     /// Exports the machine as :class:`MachineArrays` with ``num_tapes`` label rows.
     fn to_arrays(&self, py: Python<'_>) -> PyResult<PyMachineArrays> {
         let m = &self.machine;
-        let core = py.detach(|| with_tagged!(m, MultiMachine, f => to_core(f)));
+        let core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
         PyMachineArrays::from_core(
             py,
             core,
@@ -438,14 +362,16 @@ impl PyMultiTapeFst {
             .detach(|| -> Result<MultiMachine> {
                 Ok(
                     match crate::arrays::kind_of(core.encoding).expect("validated") {
-                        K::Tropical => MultiMachine::Tropical(from_core(core)?),
-                        K::Log => MultiMachine::Log(from_core(core)?),
-                        K::Probability => MultiMachine::Probability(from_core(core)?),
-                        K::Real => MultiMachine::Real(from_core(core)?),
-                        K::Boolean => MultiMachine::Boolean(from_core(core)?),
-                        K::Integer => MultiMachine::Integer(from_core(core)?),
-                        K::Min => MultiMachine::Min(from_core(core)?),
-                        K::Max => MultiMachine::Max(from_core(core)?),
+                        K::Tropical => MultiMachine::Tropical(MultiTapeFst::from_arrays(core)?),
+                        K::Log => MultiMachine::Log(MultiTapeFst::from_arrays(core)?),
+                        K::Probability => {
+                            MultiMachine::Probability(MultiTapeFst::from_arrays(core)?)
+                        }
+                        K::Real => MultiMachine::Real(MultiTapeFst::from_arrays(core)?),
+                        K::Boolean => MultiMachine::Boolean(MultiTapeFst::from_arrays(core)?),
+                        K::Integer => MultiMachine::Integer(MultiTapeFst::from_arrays(core)?),
+                        K::Min => MultiMachine::Min(MultiTapeFst::from_arrays(core)?),
+                        K::Max => MultiMachine::Max(MultiTapeFst::from_arrays(core)?),
                     },
                 )
             })

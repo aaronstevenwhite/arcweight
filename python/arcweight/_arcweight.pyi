@@ -246,7 +246,27 @@ def shortest_distance(
     *,
     method: Literal["generic", "acyclic", "auto", "parallel"] = "generic",
     reverse: bool = False,
+    closure: Literal["auto", "exact", "iterative"] = "auto",
+    queue: Literal["fifo", "lifo", "state"] = "fifo",
+    delta: float = 1e-06,
+    max_relaxations: int = 1000000,
+    exact_threshold: int = 64,
 ) -> npt.NDArray[np.generic]: ...
+def shortest_distance_f64(
+    fst: Fst,
+    *,
+    reverse: bool = False,
+    closure: Literal["auto", "exact", "iterative"] = "auto",
+    queue: Literal["fifo", "lifo", "state"] = "fifo",
+    delta: float = 1e-06,
+    max_relaxations: int = 1000000,
+    exact_threshold: int = 64,
+) -> npt.NDArray[np.float64]: ...
+def total_weight(fst: Fst) -> float: ...
+def arc_posteriors(fst: Fst) -> npt.NDArray[np.float64]: ...
+def entropy(fst: Fst) -> float: ...
+def expectation(fst: Fst, values: npt.NDArray[np.float64]) -> float: ...
+def variance(fst: Fst, values: npt.NDArray[np.float64]) -> float: ...
 def prune(fst: Fst, threshold: float) -> Fst: ...
 def randgen(
     fst: Fst, n: int = 1, *, seed: int | None = None, max_length: int = 100, weighted: bool = False

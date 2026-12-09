@@ -1816,3 +1816,33 @@ fn lazy_replace_honours_its_state_budget_at_every_limit() {
         );
     }
 }
+
+// ---------------------------------------------------------------- D26
+
+#[test]
+fn d26_a_cost_of_minus_infinity_is_not_zero() {
+    // zero is the cost +inf; -inf is an infinite mass (what the star of a
+    // divergent log weight returns), and a machine must keep it.
+    assert!(num_traits::Zero::is_zero(&LogWeight::new(f64::INFINITY)));
+    assert!(!num_traits::Zero::is_zero(&LogWeight::new(
+        f64::NEG_INFINITY
+    )));
+    assert!(num_traits::Zero::is_zero(&TropicalWeight::new(
+        f32::INFINITY
+    )));
+    assert!(!num_traits::Zero::is_zero(&TropicalWeight::new(
+        f32::NEG_INFINITY
+    )));
+    let divergent = LogWeight::new(-1.0).star();
+    assert!(!num_traits::Zero::is_zero(&divergent));
+    let mut f = VectorFst::<LogWeight>::new();
+    let s = f.add_state();
+    f.set_start(s);
+    f.set_final(s, divergent);
+    assert_eq!(f.final_weight(s), Some(&LogWeight::new(f64::NEG_INFINITY)));
+    let mut t = VectorFst::<TropicalWeight>::new();
+    let s = t.add_state();
+    t.set_start(s);
+    t.set_final(s, TropicalWeight::new(f32::NEG_INFINITY));
+    assert!(t.final_weight(s).is_some());
+}

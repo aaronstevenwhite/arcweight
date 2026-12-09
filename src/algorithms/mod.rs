@@ -221,4 +221,4 @@ pub use shortest_path::{
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;
-pub use weight_convert::weight_convert;
+pub use weight_convert::{ConvertWeight, convert_semiring, try_weight_convert, weight_convert};

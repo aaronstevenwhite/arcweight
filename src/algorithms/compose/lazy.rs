@@ -3,7 +3,7 @@
 use super::ComposeOptions;
 use super::engine::{Engine, Expansion};
 use super::filter::ComposeFilter;
-use super::provenance::Provenance;
+use super::provenance::{Provenance, WeightSource};
 use super::source::{ArcRef, ArcSource};
 use crate::arc::Arc;
 use crate::fst::{MutableFst, StateId};
@@ -83,6 +83,7 @@ pub struct LazyCompose<W: Semiring, A, B, F: ComposeFilter<W>> {
     cache: SlotTable<Expansion<W>>,
     left_leaves: usize,
     num_leaves: usize,
+    reweights: bool,
 }
 
 impl<W, A, B, F> std::fmt::Debug for LazyCompose<W, A, B, F>
@@ -124,7 +125,9 @@ where
             options.max_states,
             "on-demand composition",
         )?;
+        let reweights = engine.reweights();
         Ok(LazyCompose {
+            reweights,
             engine: Mutex::new(engine),
             cache: SlotTable::new(),
             left_leaves,
@@ -181,7 +184,8 @@ where
     /// any error of the operands.
     pub fn materialize<M: MutableFst<W> + Default>(&self) -> Result<(M, Provenance)> {
         let mut out = M::default();
-        let mut prov = Provenance::new(self.num_leaves);
+        let mut prov = Provenance::new(self.num_leaves, self.num_leaves - 1);
+        prov.set_reweighted(self.reweights);
         let Some(start) = self.start()? else {
             return Ok((out, prov));
         };
@@ -198,14 +202,18 @@ where
             filters.clear();
             self.leaf_states(s, &mut leaves)?;
             self.filter_states(s, &mut filters)?;
-            prov.push_state(&leaves, &filters);
+            let mut finals = Vec::new();
+            self.final_leaves(s, &mut |l, q| finals.push((l, q)))?;
+            prov.push_state(&leaves, &filters, &mut finals);
             if let Some(w) = &e.final_weight {
                 out.set_final(s, w.clone());
             }
             for (p, arc) in e.arcs.iter().enumerate() {
                 out.add_arc(s, arc.clone());
                 refs.clear();
-                self.arc_leaves(s, p as u32, &mut |l, r| refs.push((l, r)))?;
+                self.arc_leaves(s, p as u32, &mut |l, r| {
+                    refs.push((l, WeightSource::Arc(r)))
+                })?;
                 prov.push_arc(&mut refs);
             }
             s += 1;
@@ -252,6 +260,19 @@ where
         engine.right.filter_states(s2, out)?;
         out.push(fi);
         Ok(())
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        if self.expansion(state)?.final_weight.is_none() {
+            return Ok(());
+        }
+        let (s1, s2, _) = self.tuple(state)?;
+        let engine = self.lock();
+        engine.left.final_leaves(s1, visit)?;
+        let offset = self.left_leaves;
+        engine
+            .right
+            .final_leaves(s2, &mut |l, q| visit(l + offset, q))
     }
 
     fn arc_leaves(

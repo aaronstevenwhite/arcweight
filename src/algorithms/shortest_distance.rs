@@ -144,7 +144,7 @@ const MAX_ITERATIONS: usize = 1000;
 ///   - Weight distribution (smaller weights converge faster in tropical)
 /// - **Memory efficient:** Single distance vector, no additional queue storage
 /// - **Cache friendly:** Sequential state access in topological order
-/// - For large cyclic FSTs, consider using [`connect`](crate::algorithms::connect::connect) first to remove unreachable states
+/// - For large cyclic FSTs, consider using [`connect`](fn@crate::algorithms::connect) first to remove unreachable states
 ///
 /// # Examples
 ///

@@ -132,6 +132,12 @@ pub trait ComposeFilter<W: Semiring> {
     fn filter_final(&self, weight: &mut W) {
         let _ = weight;
     }
+
+    /// Returns whether the filter rewrites weights, so that a composed weight
+    /// is no longer the product of the operand weights it combines.
+    fn reweights(&self) -> bool {
+        false
+    }
 }
 
 fn count_output_epsilons<W: Semiring>(arcs: &[Arc<W>]) -> usize {

@@ -58,6 +58,10 @@ pub trait ArcSource<W: Semiring> {
     /// the order of a post-order walk of the composition tree.
     fn filter_states(&self, state: StateId, out: &mut Vec<u32>) -> Result<()>;
 
+    /// Calls `visit(leaf, state)` for every leaf state whose final weight is
+    /// a factor of `state`'s final weight; nothing when `state` is not final.
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()>;
+
     /// Calls `visit(leaf, arc)` for every leaf arc that the arc at
     /// `position` of `state` consumed. A leaf that did not advance is not
     /// visited.
@@ -96,6 +100,13 @@ impl<W: Semiring, F: ExpandedFst<W>> ArcSource<W> for Leaf<'_, F> {
     }
 
     fn filter_states(&self, _state: StateId, _out: &mut Vec<u32>) -> Result<()> {
+        Ok(())
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        if self.0.final_weight(state).is_some() {
+            visit(0, state);
+        }
         Ok(())
     }
 

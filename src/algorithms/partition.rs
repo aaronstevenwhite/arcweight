@@ -180,7 +180,7 @@ use std::collections::{HashMap, HashSet};
 /// - [Semiring trait](crate::semiring::Semiring) - Weight comparison for equivalence
 ///
 /// [`minimize`]: crate::algorithms::minimize::minimize
-/// [`condense`]: crate::algorithms::condense::condense
+/// [`condense`]: crate::algorithms::structure::components
 /// [`isomorphic`]: crate::algorithms::isomorphic::isomorphic
 pub fn partition<W, F>(fst: &F) -> Result<Vec<StateId>>
 where

@@ -15,7 +15,7 @@
 //! | Composition | [`compose()`], [`intersect()`], [`difference()`] | Combining transducers |
 //! | Optimization | [`determinize()`], [`minimize()`], [`remove_epsilons`] | Reducing FST size |
 //! | Path Finding | [`shortest_path()`], [`shortest_distance()`] | Decoding, scoring |
-//! | Transformation | [`reverse()`], [`project_input`], [`project_output`] | FST manipulation |
+//! | Transformation | [`reverse()`], [`project()`], [`invert()`] | FST manipulation |
 //! | Construction | [`union()`], [`concat()`], [`closure()`] | Building FSTs |
 //!
 //! # Complexity Summary
@@ -72,7 +72,7 @@
 //! ## Transformation
 //!
 //! - [`reverse()`] - Reverse arc directions and swap initial/final states
-//! - [`project_input()`], [`project_output()`] - Project transducer to acceptor
+//! - [`project(, ProjectTape::Input)`], [`project(, ProjectTape::Output)`] - Project transducer to acceptor
 //! - [`synchronize()`] - Synchronize input/output label timing
 //! - [`push_weights()`], [`push_labels()`] - Push toward initial/final states
 //! - [`reweight()`] - Reweight using potential function
@@ -82,7 +82,7 @@
 //! - [`topsort()`] - Topological sort of states
 //! - [`state_sort()`] - Sort states by BFS/DFS/topological order
 //! - [`replace()`] - Replace labels with sub-FSTs
-//! - [`condense()`] - Contract strongly connected components
+//! - [`structure::components()`] - Strongly connected components and condensation
 //! - [`partition()`] - Partition states into equivalence classes
 //! - [`weight_convert()`] - Convert between semiring types
 //! - [`isomorphic()`] - Test FST structural equivalence
@@ -157,11 +157,7 @@
 mod arc_sort;
 mod arc_sum;
 mod arc_unique;
-mod closure;
 pub mod compose;
-mod concat;
-mod condense;
-mod connect;
 mod decode;
 mod determinize;
 mod difference;
@@ -170,12 +166,11 @@ mod isomorphic;
 mod minimize;
 mod minimize_hopcroft;
 mod partition;
-mod project;
 mod prune;
 mod push;
 mod randgen;
+pub mod rational;
 mod replace;
-mod reverse;
 mod reweight;
 mod rmepsilon;
 mod shortest_distance;
@@ -183,19 +178,14 @@ mod shortest_distance_acyclic;
 mod shortest_path;
 mod state_sort;
 mod streaming;
+pub mod structure;
 mod synchronize;
-mod topsort;
-mod union;
 mod weight_convert;
 
 pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
-pub use closure::{closure, closure_plus};
 pub use compose::{ComposeOptions, compose, compose_with, compose_with_provenance, intersect};
-pub use concat::concat;
-pub use condense::condense;
-pub use connect::connect;
 pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_output};
 pub use determinize::determinize;
 pub use difference::difference;
@@ -203,14 +193,14 @@ pub use encode::{EncodeTable, decode, encode};
 pub use isomorphic::isomorphic;
 pub use minimize::minimize;
 pub use minimize_hopcroft::minimize_hopcroft;
+pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
+pub use structure::{connect, topological_order, topsort};
 pub mod parallel;
 pub use partition::partition;
-pub use project::{project_input, project_output};
 pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
 pub use replace::{ReplaceConfig, ReplaceFst, replace};
-pub use reverse::reverse;
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::remove_epsilons;
 pub use shortest_distance::shortest_distance;
@@ -222,6 +212,4 @@ pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single}
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;
-pub use topsort::topsort;
-pub use union::union;
 pub use weight_convert::weight_convert;

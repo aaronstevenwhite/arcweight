@@ -132,13 +132,13 @@ pub use crate::{
     Result,
     // algorithms
     algorithms::{
-        ArcSortType, ComposeOptions, EncodeTable, ReweightType, ShortestPathConfig, StateSortType,
-        arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_with, concat,
-        condense, connect, decode, decode_linear_fst, decode_linear_fst_input,
-        decode_linear_fst_output, determinize, encode, intersect, isomorphic, minimize,
-        minimize_hopcroft, partition, project_input, project_output, prune, remove_epsilons,
-        reverse, reweight, shortest_distance, shortest_path, shortest_path_single, state_sort,
-        topsort, union, weight_convert,
+        ArcSortType, ComposeOptions, EncodeTable, ProjectTape, ReweightType, ShortestPathConfig,
+        StateSortType, arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_with,
+        concat, connect, decode, decode_linear_fst, decode_linear_fst_input,
+        decode_linear_fst_output, determinize, encode, intersect, invert, isomorphic, minimize,
+        minimize_hopcroft, partition, project, prune, remove_epsilons, reverse, reweight,
+        shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
+        weight_convert,
     },
 
     // core types
@@ -164,7 +164,7 @@ pub use crate::{
     semiring::{
         BooleanWeight, DivisibleSemiring, IntegerWeight, InvertibleSemiring, LogWeight, MaxWeight,
         MinWeight, NaturallyOrderedSemiring, ProbabilityWeight, ProductWeight, RealWeight,
-        Semiring, SemiringProperties, StarSemiring, StringWeight, TropicalWeight,
+        Semiring, SemiringProperties, StarSemiring, StringWeight, TropicalWeight, UnitWeight,
     },
 
     // utilities

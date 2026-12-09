@@ -88,7 +88,7 @@ pub use filter::{
 };
 pub use lazy::LazyCompose;
 pub use lookahead::{LookaheadFilter, PushWeightsFilter};
-pub use provenance::Provenance;
+pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};
 
 use crate::fst::{ExpandedFst, MutableFst};
@@ -120,44 +120,52 @@ where
     M: MutableFst<W> + Default,
 {
     let mut out = M::default();
+    if let Some(prov) = provenance.as_deref_mut() {
+        prov.set_reweighted(engine.reweights());
+    }
     let Some(start) = engine.start() else {
         return Ok(out);
     };
     let mut s = 0usize;
     let mut refs = Vec::new();
+    let mut finals = Vec::new();
     while s < engine.num_states() {
         let e = engine.expand(s as u32)?;
         while out.num_states() < engine.num_states() {
             out.add_state();
         }
-        if let Some(w) = e.final_weight {
-            out.set_final(s as u32, w);
-        }
         if let Some(prov) = provenance.as_deref_mut() {
             let (s1, s2, fi) = engine.table.tuples[s];
-            prov.push_state(&[s1, s2], &[fi]);
+            finals.clear();
+            if e.final_weight.is_some() {
+                finals.extend([(0, s1), (1, s2)]);
+            }
+            prov.push_state(&[s1, s2], &[fi], &mut finals);
             for &(p1, p2) in &e.sources {
                 refs.clear();
-                if let Some(p) = p1 {
+                if let Some(position) = p1 {
                     refs.push((
                         0,
-                        ArcRef {
+                        WeightSource::Arc(ArcRef {
                             state: s1,
-                            position: p,
-                        },
+                            position,
+                        }),
                     ));
                 }
-                if let Some(p) = p2 {
+                if let Some(position) = p2 {
                     refs.push((
                         1,
-                        ArcRef {
+                        WeightSource::Arc(ArcRef {
                             state: s2,
-                            position: p,
-                        },
+                            position,
+                        }),
                     ));
                 }
                 prov.push_arc(&mut refs);
             }
+        }
+        if let Some(w) = e.final_weight {
+            out.set_final(s as u32, w);
         }
         out.reserve_arcs(s as u32, e.arcs.len());
         for arc in e.arcs {
@@ -381,7 +389,7 @@ where
         options.max_states,
         "composition",
     )?;
-    let mut prov = Provenance::new(2);
+    let mut prov = Provenance::new(2, 1);
     let m = run_eager(engine, Some(&mut prov))?;
     Ok((m, prov))
 }

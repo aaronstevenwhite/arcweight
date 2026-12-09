@@ -288,12 +288,15 @@ fn check_provenance<W: Bridge, F: ComposeFilter<W> + Clone>(
     for s in c.states() {
         let src = prov.leaf_states(s).to_vec();
         for arc in c.arcs(s) {
-            let l = prov.arc_sources(a, 0);
-            let r = prov.arc_sources(a, 1);
+            let l: Vec<_> = prov.arc_arcs(a, 0).collect();
+            let r: Vec<_> = prov.arc_arcs(a, 1).collect();
+            if l.len() != prov.arc_sources(a, 0).len() || r.len() != prov.arc_sources(a, 1).len() {
+                return Err(format!("arc {a}: composition lists a final-weight source"));
+            }
             let dst = prov.leaf_states(arc.nextstate);
             let (mut il, mut ol, mut w) = (0, 0, W::one());
             let (mut d1, mut d2) = (src[0], src[1]);
-            if let [x] = l {
+            if let [x] = l[..] {
                 let la = &f1.arcs_slice(x.state)[x.position as usize];
                 if x.state != src[0] {
                     return Err(format!(
@@ -305,7 +308,7 @@ fn check_provenance<W: Bridge, F: ComposeFilter<W> + Clone>(
                 w = w.times(&la.weight);
                 d1 = la.nextstate;
             }
-            if let [x] = r {
+            if let [x] = r[..] {
                 let ra = &f2.arcs_slice(x.state)[x.position as usize];
                 if x.state != src[1] {
                     return Err(format!(

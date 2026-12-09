@@ -160,41 +160,6 @@ proptest! {
         }
     }
 
-    #[test]
-    fn condense_creates_dag(num_states in 2..8usize) {
-        let mut fst = VectorFst::<TropicalWeight>::new();
-
-        for _ in 0..num_states {
-            fst.add_state();
-        }
-
-        if num_states > 1 {
-            fst.set_start(0);
-            fst.set_final((num_states - 1) as u32, TropicalWeight::one());
-
-            // Create some cycles
-            for i in 0..num_states {
-                let next = (i + 1) % num_states;
-                fst.add_arc(i as u32, Arc::new(1, 1, TropicalWeight::one(), next as u32));
-            }
-        }
-
-        if let Ok(condensed) = condense(&fst) {
-            // Condensed FST should have states
-            prop_assert!(condensed.num_states() > 0 || fst.num_states() == 0);
-
-            // Number of states should not exceed original
-            prop_assert!(condensed.num_states() <= fst.num_states());
-
-            // Verify no self-loops in condensation (it's a DAG)
-            for state in 0..condensed.num_states() as u32 {
-                for arc in condensed.arcs(state) {
-                    prop_assert_ne!(arc.nextstate, state,
-                        "Condensed FST should not have self-loops");
-                }
-            }
-        }
-    }
 
     #[test]
     fn partition_equivalence_classes(num_states in 2..8usize) {

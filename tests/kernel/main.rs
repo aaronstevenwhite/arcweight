@@ -1,9 +1,14 @@
 #![allow(dead_code)]
+// The oracle indexes reachability matrices by state on purpose.
+#![allow(clippy::needless_range_loop, clippy::type_complexity)]
 //! Kernel correctness suite: the enumeration oracle, random machine
 //! generators, and the tests that hold the library to them.
 
 mod machines;
 mod oracle;
+mod provenance;
 
 mod compose;
 mod golden;
+mod interchange;
+mod structure;

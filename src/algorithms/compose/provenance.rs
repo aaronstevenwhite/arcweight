@@ -1,55 +1,109 @@
-//! Provenance of composed machines.
+//! Provenance of machines built from other machines.
 
 use super::source::ArcRef;
-use crate::fst::StateId;
+use crate::fst::{NO_STATE_ID, StateId};
 use crate::{Error, Result};
 
-/// Where each state and arc of a composed machine came from.
+/// One factor of an output weight: a leaf arc's weight or a leaf state's
+/// final weight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WeightSource {
+    /// The weight of a leaf arc.
+    Arc(ArcRef),
+    /// The final weight of a leaf state.
+    Final(StateId),
+}
+
+/// Where each state, arc, and weight of a derived machine came from.
 ///
-/// A composition of $`n`$ leaf machines (two for a binary composition, more
-/// for a nested one) records, for every output state, the tuple of leaf
-/// states it pairs and the filter state of every composition node, and for
-/// every output arc and every leaf, the leaf arcs it consumed (none when the
-/// leaf did not advance). Arcs are numbered in state-major order: the arcs of
-/// state 0 in order, then those of state 1, and so on, which is the order of
-/// the machine's arc lists.
+/// A derived machine is built from one or more *leaf* machines (the
+/// operands, numbered from 0 in argument order; for a nested composition,
+/// the leaves from left to right). The provenance records:
 ///
-/// The weight of an output arc is the product of the weights of the leaf
-/// arcs it lists (times any reweighting a filter applies, which
-/// [`PushWeightsFilter`](super::PushWeightsFilter) does and no other filter
-/// does), so a caller that holds the leaf weights elsewhere can recompute
-/// the output weights from these indices.
+/// - for each output state and each leaf, the leaf state it stands for, or
+///   [`NO_STATE_ID`] when it stands for none of that leaf's states (a state
+///   the operation added);
+/// - for each output state, the indices of the filter states of the
+///   composition nodes that built it (none for operations other than
+///   composition);
+/// - for each output arc and each leaf, the list of [`WeightSource`]s from
+///   that leaf whose product is the arc's weight, and for each output state
+///   and leaf, the list of leaf final weights whose product is the state's
+///   final weight.
+///
+/// # Laws
+///
+/// Unless [`Self::is_reweighted`] is true, every output arc weight equals
+/// the product, over leaves in order and sources in list order, of the
+/// listed weights (one when no source is listed), and every output final
+/// weight likewise. Arcs are numbered in state-major order: the arcs of
+/// state 0 in order, then those of state 1, and so on. A composition arc
+/// lists at most one arc per leaf and lists none for a leaf that did not
+/// advance. The kernel test suite checks these laws for every operation
+/// that returns a provenance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {
     num_leaves: usize,
+    num_nodes: usize,
     num_states: usize,
     num_arcs: usize,
+    reweighted: bool,
     state_leaves: Vec<StateId>,
     state_filters: Vec<u32>,
+    final_offsets: Vec<usize>,
+    final_refs: Vec<StateId>,
     arc_offsets: Vec<usize>,
-    arc_refs: Vec<ArcRef>,
+    arc_refs: Vec<WeightSource>,
 }
 
 impl Provenance {
-    pub(crate) fn new(num_leaves: usize) -> Self {
+    /// Creates an empty provenance over `num_leaves` leaves and `num_nodes`
+    /// composition nodes.
+    pub(crate) fn new(num_leaves: usize, num_nodes: usize) -> Self {
         Provenance {
             num_leaves,
+            num_nodes,
+            final_offsets: vec![0],
             arc_offsets: vec![0],
             ..Default::default()
         }
     }
 
-    pub(crate) fn push_state(&mut self, leaves: &[StateId], filters: &[u32]) {
+    pub(crate) fn set_reweighted(&mut self, reweighted: bool) {
+        self.reweighted = reweighted;
+    }
+
+    /// Adds one state. `leaves` has one entry per leaf; `finals` holds
+    /// `(leaf, state)` final-weight factors.
+    pub(crate) fn push_state(
+        &mut self,
+        leaves: &[StateId],
+        filters: &[u32],
+        finals: &mut [(usize, StateId)],
+    ) {
         debug_assert_eq!(leaves.len(), self.num_leaves);
-        debug_assert_eq!(filters.len(), self.num_leaves - 1);
+        debug_assert_eq!(filters.len(), self.num_nodes);
         self.state_leaves.extend_from_slice(leaves);
         self.state_filters.extend_from_slice(filters);
+        finals.sort_by_key(|&(leaf, _)| leaf);
+        let mut it = finals.iter().peekable();
+        for leaf in 0..self.num_leaves {
+            while let Some(&&(l, s)) = it.peek() {
+                if l != leaf {
+                    break;
+                }
+                self.final_refs.push(s);
+                it.next();
+            }
+            self.final_offsets.push(self.final_refs.len());
+        }
         self.num_states += 1;
     }
 
-    /// Adds one arc; `refs` holds `(leaf, arc)` pairs in any order.
-    pub(crate) fn push_arc(&mut self, refs: &mut [(usize, ArcRef)]) {
-        refs.sort_by_key(|&(leaf, r)| (leaf, r));
+    /// Adds one arc; `refs` holds `(leaf, source)` pairs. The sort is
+    /// stable, so sources of one leaf keep their order.
+    pub(crate) fn push_arc(&mut self, refs: &mut [(usize, WeightSource)]) {
+        refs.sort_by_key(|&(leaf, _)| leaf);
         let mut it = refs.iter().peekable();
         for leaf in 0..self.num_leaves {
             while let Some(&&(l, r)) = it.peek() {
@@ -69,6 +123,12 @@ impl Provenance {
         self.num_leaves
     }
 
+    /// Returns the number of composition nodes whose filter states each
+    /// output state records.
+    pub fn num_nodes(&self) -> usize {
+        self.num_nodes
+    }
+
     /// Returns the number of states described.
     pub fn num_states(&self) -> usize {
         self.num_states
@@ -79,67 +139,130 @@ impl Provenance {
         self.num_arcs
     }
 
-    /// Returns the leaf states that output state `state` pairs, one per leaf.
+    /// Returns whether a filter reweighted the arcs and final weights, in
+    /// which case the weight law of the [type documentation](Self) does not
+    /// hold (see [`PushWeightsFilter`](super::PushWeightsFilter)).
+    pub fn is_reweighted(&self) -> bool {
+        self.reweighted
+    }
+
+    /// Returns the leaf states that output state `state` stands for, one per
+    /// leaf, with [`NO_STATE_ID`] for a leaf it does not stand for.
     pub fn leaf_states(&self, state: StateId) -> &[StateId] {
         let k = self.num_leaves;
         &self.state_leaves[state as usize * k..(state as usize + 1) * k]
     }
 
     /// Returns the filter-state indices of output state `state`, one per
-    /// composition node (`num_leaves() - 1` entries). Filter states are
-    /// numbered per composition node in order of first use, starting at 0
-    /// for the start state's filter state.
+    /// composition node. Filter states are numbered per node in order of
+    /// first use, starting at 0 for the start state's.
     pub fn filter_states(&self, state: StateId) -> &[u32] {
-        let k = self.num_leaves - 1;
+        let k = self.num_nodes;
         &self.state_filters[state as usize * k..(state as usize + 1) * k]
     }
 
-    /// Returns the arcs of leaf `leaf` that output arc `arc` consumed; the
-    /// slice is empty when that leaf did not advance.
-    pub fn arc_sources(&self, arc: usize, leaf: usize) -> &[ArcRef] {
+    /// Returns the states of leaf `leaf` whose final weights are factors of
+    /// output state `state`'s final weight.
+    pub fn final_sources(&self, state: StateId, leaf: usize) -> &[StateId] {
+        let i = state as usize * self.num_leaves + leaf;
+        &self.final_refs[self.final_offsets[i]..self.final_offsets[i + 1]]
+    }
+
+    /// Returns the weight factors from leaf `leaf` of output arc `arc`.
+    pub fn arc_sources(&self, arc: usize, leaf: usize) -> &[WeightSource] {
         let i = arc * self.num_leaves + leaf;
         &self.arc_refs[self.arc_offsets[i]..self.arc_offsets[i + 1]]
     }
 
-    /// Returns the leaf states of all output states as one row-major array
-    /// of `num_states() * num_leaves()` entries.
-    pub fn state_leaves_flat(&self) -> &[StateId] {
-        &self.state_leaves
+    /// Returns the leaf arcs (not final weights) among the weight factors
+    /// from leaf `leaf` of output arc `arc`.
+    pub fn arc_arcs(&self, arc: usize, leaf: usize) -> impl Iterator<Item = ArcRef> + '_ {
+        self.arc_sources(arc, leaf).iter().filter_map(|s| match s {
+            WeightSource::Arc(r) => Some(*r),
+            WeightSource::Final(_) => None,
+        })
     }
 
-    /// Returns the filter-state indices of all output states as one
-    /// row-major array of `num_states() * (num_leaves() - 1)` entries.
-    pub fn state_filters_flat(&self) -> &[u32] {
-        &self.state_filters
-    }
-
-    /// Returns the CSR offsets of the arc sources: the sources of arc `a`
-    /// for leaf `l` are `arc_refs_flat()[o[a * n + l]..o[a * n + l + 1]]`
-    /// with `n = num_leaves()`.
-    pub fn arc_offsets_flat(&self) -> &[usize] {
-        &self.arc_offsets
-    }
-
-    /// Returns the arc sources referenced by [`Self::arc_offsets_flat`].
-    pub fn arc_refs_flat(&self) -> &[ArcRef] {
-        &self.arc_refs
+    /// Returns the provenance as flat arrays with global arc indices.
+    ///
+    /// `leaf_arc_offsets[l]` is the prefix sum of leaf `l`'s per-state arc
+    /// counts in state order (as
+    /// [`MachineArrays::arc_offsets`](crate::interchange::MachineArrays)
+    /// holds), so the global index of [`ArcRef`] `r` in leaf `l` is
+    /// `leaf_arc_offsets[l][r.state] + r.position`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when `leaf_arc_offsets` does not
+    /// have one table per leaf or a table lacks an entry the provenance
+    /// refers to.
+    pub fn to_arrays(&self, leaf_arc_offsets: &[&[i64]]) -> Result<ProvenanceArrays> {
+        if leaf_arc_offsets.len() != self.num_leaves {
+            return Err(Error::InvalidOperation(format!(
+                "provenance has {} leaves but {} arc offset tables were given",
+                self.num_leaves,
+                leaf_arc_offsets.len()
+            )));
+        }
+        let lookup = |leaf: usize, r: &ArcRef| -> Result<i64> {
+            let base = leaf_arc_offsets[leaf]
+                .get(r.state as usize)
+                .ok_or_else(|| {
+                    Error::InvalidOperation(format!(
+                        "arc offset table of leaf {leaf} has no entry for state {}",
+                        r.state
+                    ))
+                })?;
+            Ok(base + r.position as i64)
+        };
+        let mut kinds = Vec::with_capacity(self.arc_refs.len());
+        let mut indices = Vec::with_capacity(self.arc_refs.len());
+        for arc in 0..self.num_arcs {
+            for leaf in 0..self.num_leaves {
+                for src in self.arc_sources(arc, leaf) {
+                    match src {
+                        WeightSource::Arc(r) => {
+                            kinds.push(0);
+                            indices.push(lookup(leaf, r)?);
+                        }
+                        WeightSource::Final(s) => {
+                            kinds.push(1);
+                            indices.push(*s as i64);
+                        }
+                    }
+                }
+            }
+        }
+        let state = |s: &StateId| if *s == NO_STATE_ID { -1 } else { *s as i64 };
+        Ok(ProvenanceArrays {
+            schema_version: crate::interchange::SCHEMA_VERSION,
+            num_leaves: self.num_leaves as i64,
+            num_nodes: self.num_nodes as i64,
+            num_states: self.num_states as i64,
+            num_arcs: self.num_arcs as i64,
+            reweighted: self.reweighted,
+            state_leaves: self.state_leaves.iter().map(state).collect(),
+            state_filters: self.state_filters.iter().map(|&f| f as i64).collect(),
+            final_offsets: self.final_offsets.iter().map(|&o| o as i64).collect(),
+            final_states: self.final_refs.iter().map(state).collect(),
+            arc_source_offsets: self.arc_offsets.iter().map(|&o| o as i64).collect(),
+            arc_source_kinds: kinds,
+            arc_source_indices: indices,
+        })
     }
 
     /// Returns, for every output arc, the global index of the single arc of
-    /// leaf `leaf` it consumed, or `-1` when that leaf did not advance.
+    /// leaf `leaf` it followed, or `-1` when it has no source in that leaf.
     ///
-    /// `leaf_arc_offsets` is the prefix sum of the leaf machine's per-state
-    /// arc counts in state order (length: number of leaf states plus one),
-    /// so the global index of [`ArcRef`] `r` is
-    /// `leaf_arc_offsets[r.state] + r.position`.
+    /// `leaf_arc_offsets` is as for one leaf of [`Self::to_arrays`].
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidOperation`] when `leaf` is out of range, when
-    /// an output arc consumed more than one arc of the leaf (use
-    /// [`Self::arc_offsets_flat`] and [`Self::arc_refs_flat`] then), or when
-    /// an arc reference lies outside `leaf_arc_offsets`.
-    pub fn single_arc_ids(&self, leaf: usize, leaf_arc_offsets: &[u64]) -> Result<Vec<i64>> {
+    /// an output arc has more than one source in the leaf or a final-weight
+    /// source (use [`Self::to_arrays`] then), or when an arc reference lies
+    /// outside `leaf_arc_offsets`.
+    pub fn single_arc_ids(&self, leaf: usize, leaf_arc_offsets: &[i64]) -> Result<Vec<i64>> {
         if leaf >= self.num_leaves {
             return Err(Error::InvalidOperation(format!(
                 "leaf {leaf} out of range: the provenance has {} leaves",
@@ -150,18 +273,19 @@ impl Provenance {
         for a in 0..self.num_arcs {
             match self.arc_sources(a, leaf) {
                 [] => out.push(-1),
-                [r] => {
+                [WeightSource::Arc(r)] => {
                     let base = leaf_arc_offsets.get(r.state as usize).ok_or_else(|| {
                         Error::InvalidOperation(format!(
                             "arc offset table has no entry for leaf state {}",
                             r.state
                         ))
                     })?;
-                    out.push((base + r.position as u64) as i64);
+                    out.push(base + r.position as i64);
                 }
                 more => {
                     return Err(Error::InvalidOperation(format!(
-                        "output arc {a} consumed {} arcs of leaf {leaf}; use the CSR form",
+                        "output arc {a} has {} weight sources in leaf {leaf}, not one arc; \
+                         use the CSR form",
                         more.len()
                     )));
                 }
@@ -169,4 +293,49 @@ impl Provenance {
         }
         Ok(out)
     }
+}
+
+/// A [`Provenance`] as flat arrays, in the interchange schema.
+///
+/// All integer arrays are `i64`, except `arc_source_kinds` (`u8`); `-1`
+/// marks an absent state. With `n` leaves, `m` composition nodes, `S`
+/// states, and `A` arcs:
+///
+/// | Field | Length | Content |
+/// | --- | --- | --- |
+/// | `state_leaves` | `S * n` | leaf state per output state, row-major |
+/// | `state_filters` | `S * m` | filter-state index per composition node, row-major |
+/// | `final_offsets` | `S * n + 1` | CSR offsets into `final_states`, row `s * n + l` |
+/// | `final_states` | | leaf states whose final weights multiply into the output final weight |
+/// | `arc_source_offsets` | `A * n + 1` | CSR offsets into the two source arrays, row `a * n + l` |
+/// | `arc_source_kinds` | | `0` for a leaf arc, `1` for a leaf final weight |
+/// | `arc_source_indices` | | global leaf arc index (kind 0) or leaf state (kind 1) |
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenanceArrays {
+    /// The interchange schema version, [`SCHEMA_VERSION`](crate::interchange::SCHEMA_VERSION).
+    pub schema_version: u32,
+    /// The number of leaf machines `n`.
+    pub num_leaves: i64,
+    /// The number of composition nodes `m`.
+    pub num_nodes: i64,
+    /// The number of output states `S`.
+    pub num_states: i64,
+    /// The number of output arcs `A`.
+    pub num_arcs: i64,
+    /// Whether a filter reweighted the output (see [`Provenance::is_reweighted`]).
+    pub reweighted: bool,
+    /// Leaf state per output state and leaf, row-major; `-1` for none.
+    pub state_leaves: Vec<i64>,
+    /// Filter-state index per output state and composition node, row-major.
+    pub state_filters: Vec<i64>,
+    /// CSR offsets of the final-weight sources, row `s * n + l`.
+    pub final_offsets: Vec<i64>,
+    /// Leaf states whose final weights are factors of output final weights.
+    pub final_states: Vec<i64>,
+    /// CSR offsets of the arc weight sources, row `a * n + l`.
+    pub arc_source_offsets: Vec<i64>,
+    /// Kind of each arc weight source: `0` leaf arc, `1` leaf final weight.
+    pub arc_source_kinds: Vec<u8>,
+    /// Index of each arc weight source: global leaf arc index or leaf state.
+    pub arc_source_indices: Vec<i64>,
 }

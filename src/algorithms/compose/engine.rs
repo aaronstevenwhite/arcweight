@@ -157,6 +157,11 @@ where
         })
     }
 
+    /// Returns whether the filter rewrites weights.
+    pub fn reweights(&self) -> bool {
+        self.filter.reweights()
+    }
+
     /// Returns the start state: 0 when both operands have a start state.
     pub fn start(&self) -> Option<StateId> {
         (!self.table.tuples.is_empty()).then_some(0)

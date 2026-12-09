@@ -240,8 +240,18 @@ fn test_reverse_operation() {
     assert_eq!(reversed.num_states(), fst.num_states() + 1);
     assert!(reversed.start().is_some());
 
-    // original start should be final in reversed
-    assert!(reversed.is_final(s0));
+    // Reversal numbers states as OpenFst does: a new start state 0, and
+    // state q of the input becomes q + 1. The input's start state s0 is
+    // final with weight one, and the one path reads 2 then 1 with weight
+    // 2 + 3 + 1 = 6 (the input's final weight moves to the new start arc).
+    assert_eq!(reversed.start(), Some(0));
+    assert_eq!(reversed.final_weight(s0 + 1), Some(&TropicalWeight::one()));
+    let arcs: Vec<_> = reversed.arcs(0).collect();
+    assert_eq!(arcs, vec![Arc::new(0, 0, TropicalWeight::new(2.0), s2 + 1)]);
+    let arcs: Vec<_> = reversed.arcs(s2 + 1).collect();
+    assert_eq!(arcs, vec![Arc::new(2, 2, TropicalWeight::new(3.0), s1 + 1)]);
+    let arcs: Vec<_> = reversed.arcs(s1 + 1).collect();
+    assert_eq!(arcs, vec![Arc::new(1, 1, TropicalWeight::new(1.0), s0 + 1)]);
 }
 
 #[test]

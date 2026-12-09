@@ -231,6 +231,10 @@ impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for LookaheadFilter<F> {
     fn filter_final(&self, weight: &mut W) {
         self.inner.filter_final(weight)
     }
+
+    fn reweights(&self) -> bool {
+        ComposeFilter::<W>::reweights(&self.inner)
+    }
 }
 
 /// A lookahead filter that also pushes weights toward the start state.
@@ -351,5 +355,9 @@ where
     fn filter_final(&self, weight: &mut W) {
         self.inner.filter_final(weight);
         *weight = self.divide_by_lookahead(weight);
+    }
+
+    fn reweights(&self) -> bool {
+        true
     }
 }

@@ -168,6 +168,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod algorithms;
 pub mod arc;
 pub mod fst;
+pub mod interchange;
 pub mod io;
 #[macro_use]
 pub mod macros;

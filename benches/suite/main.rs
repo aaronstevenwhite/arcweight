@@ -24,6 +24,7 @@ use arcweight::algorithms::ArcSortType;
 use arcweight::prelude::*;
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 
+mod coverage;
 mod inputs;
 
 fn trop(w: f32) -> TropicalWeight {
@@ -186,6 +187,9 @@ fn generator_check(_: &mut Criterion) {
 criterion_group! {
     name = suite;
     config = Criterion::default().sample_size(20);
-    targets = generator_check, compose, determinize_minimize, remove_epsilons_group, shortest, rational, structure, io
+    targets = generator_check, compose, determinize_minimize, remove_epsilons_group, shortest, rational, structure, io,
+        coverage::construction, coverage::storage, coverage::locality, coverage::hashing,
+        coverage::more_structure, coverage::optimization, coverage::parallel, coverage::semirings,
+        coverage::semiring_algorithms, coverage::formats
 }
 criterion_main!(suite);

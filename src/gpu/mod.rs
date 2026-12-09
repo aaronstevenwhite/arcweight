@@ -84,7 +84,7 @@
 //! f.add_arc(s1, Arc::new(2, 2, LogWeight::new(2.0), s2));
 //! f.add_arc(s1, Arc::new(3, 3, LogWeight::new(2.0), s2));
 //! let d = shortest_distance_on(&f, &ShortestDistanceOptions::default(), Backend::GpuOrCpu)?;
-//! // -ln(e^-3 + e^-3) = 3 - ln 2; on the GPU within about 1.4e-6 (f32)
+//! // -ln(e^-3 + e^-3) = 3 - ln 2, to f32 precision on the GPU
 //! assert!((d[2].value() - (3.0 - 2f64.ln())).abs() < 1e-5);
 //! # Ok(())
 //! # }

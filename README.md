@@ -165,7 +165,7 @@ arcweight = { version = "0.3", features = ["fast-alloc", "parallel"] }
 Available performance features:
 - `fast-alloc` - Use mimalloc allocator for reduced allocation overhead
 - `parallel` - Enable Rayon-based parallel algorithms (enabled by default)
-- `gpu` - Experimental GPU acceleration via wgpu
+- `gpu` - Shortest distance, reductions and elementwise semiring operations on the GPU through wgpu; `cargo run --release --features gpu --example gpu_report` times them against the CPU on your machine
 
 ## Contributing
 

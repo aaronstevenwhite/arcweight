@@ -9,12 +9,14 @@
 //! - `plan_evaluation/evaluate/n`: one `PlanEvaluator::evaluate_into` call
 //!   (total and gradient) on a compiled plan, workspace reused;
 //! - `plan_evaluation/batch256/n50`: 256 pairs of length 50, compiled
-//!   beforehand, evaluated with `evaluate_batch`.
+//!   beforehand, evaluated with `evaluate_batch`;
+//! - `plan_evaluation/batch256/n50/compile`: the 256 plans compiled with
+//!   `compile_plan_batch`.
 
 use arcweight::multitape::MultiTapeFst;
 use arcweight::plan::{
-    EvalOptions, EvalSemiring, PlanEvaluator, PlanOptions, Recipe, compile_plan, evaluate_batch,
-    flatten_leaf_weights,
+    EvalOptions, EvalSemiring, PlanEvaluator, PlanJob, PlanOptions, Recipe, compile_plan,
+    compile_plan_batch, evaluate_batch, flatten_leaf_weights,
 };
 use arcweight::prelude::*;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
@@ -102,6 +104,20 @@ fn bench(c: &mut Criterion) {
         })
         .collect();
     let jobs: Vec<(&PlanEvaluator, &[f64])> = plans.iter().map(|e| (e, theta.as_slice())).collect();
+    let pairs: Vec<[Option<Vec<u32>>; 2]> = (0..256u64)
+        .map(|i| {
+            let (a, b) = words(50, 1000 + i);
+            [Some(a), Some(b)]
+        })
+        .collect();
+    let recipe = Recipe::Leaf(0);
+    let cjobs: Vec<PlanJob<'_, LogWeight>> = pairs
+        .iter()
+        .map(|o| (&inputs[..], &recipe, &o[..]))
+        .collect();
+    group.bench_function("batch256/n50/compile", |bch| {
+        bch.iter(|| black_box(compile_plan_batch(&cjobs, &PlanOptions::default())))
+    });
     group.bench_function("batch256/n50", |bch| {
         bch.iter(|| black_box(evaluate_batch(&jobs)))
     });

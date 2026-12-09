@@ -26,6 +26,7 @@
 //! | Describe a recipe | [`Recipe`] |
 //! | Limits and filter choice | [`PlanOptions`] |
 //! | The result, as arrays | [`Plan::machine_arrays`], [`Plan::provenance_arrays`] |
+//! | Compile many plans | [`compile_plan_batch`] |
 //! | Total weight and gradient for given leaf weights | [`PlanEvaluator`], [`evaluate_batch`] |
 //!
 //! # Examples
@@ -365,6 +366,56 @@ pub fn compile_plan<W: Semiring>(
         component_cyclic: cyclic,
         stats: ctx.stats,
     })
+}
+
+/// One compilation request of [`compile_plan_batch`]: the inputs, the
+/// recipe, and the observation.
+pub type PlanJob<'a, W> = (&'a [MultiTapeFst<W>], &'a Recipe, &'a [Option<Vec<Label>>]);
+
+/// Compiles many plans with the same options; in parallel with the
+/// `parallel` feature. Results are in input order and each equals
+/// [`compile_plan`]'s for its request.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::multitape::MultiTapeFst;
+/// use arcweight::plan::{PlanOptions, Recipe, compile_plan_batch};
+///
+/// let mut a = MultiTapeFst::<LogWeight>::new(2);
+/// let s = a.add_state();
+/// a.set_start(s);
+/// a.set_final(s, LogWeight::one());
+/// a.add_arc(s, &[1, 1], LogWeight::new(0.5), s)?;
+/// let inputs = [a];
+/// let recipe = Recipe::Leaf(0);
+/// let (o1, o2) = ([Some(vec![1]), None], [Some(vec![1, 1]), None]);
+/// let plans = compile_plan_batch(
+///     &[(&inputs[..], &recipe, &o1[..]), (&inputs[..], &recipe, &o2[..])],
+///     &PlanOptions::default(),
+/// );
+/// assert_eq!(plans[0].as_ref().unwrap().machine.num_states(), 2);
+/// assert_eq!(plans[1].as_ref().unwrap().machine.num_states(), 3);
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+pub fn compile_plan_batch<W: Semiring>(
+    jobs: &[PlanJob<'_, W>],
+    options: &PlanOptions,
+) -> Vec<Result<Plan<W>>> {
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        jobs.par_iter()
+            .map(|(i, r, o)| compile_plan(i, r, o, options))
+            .collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        jobs.iter()
+            .map(|(i, r, o)| compile_plan(i, r, o, options))
+            .collect()
+    }
 }
 
 fn compose_options<W: Semiring>(ctx: &Ctx<'_, W>) -> ComposeOptions {

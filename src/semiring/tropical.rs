@@ -293,25 +293,16 @@ impl DivisibleSemiring for TropicalWeight {
 }
 
 impl StarSemiring for TropicalWeight {
-    /// Star operation for tropical semiring: w* = min(0, w, 2w, 3w, ...)
+    /// Returns `w* = min(0, w, 2w, 3w, ...)`: the identity (cost 0) when
+    /// `w >= 0`, `+∞` (the semiring zero) included, since `w^0` is the
+    /// identity; `-∞` when `w < 0`, the limit of the unbounded series, where
+    /// [`Semiring::closure`] reports [`Closure::Diverges`].
     ///
-    /// For tropical semiring:
-    /// - If w >= 0: w* = 0 (the identity, since 0 ≤ w ≤ 2w ≤ 3w ≤ ...)
-    /// - If w < 0: w* = w (since w < 2w < 3w < ... < 0, and w is the minimum)
-    /// - If w = ∞: w* = ∞ (infinity remains infinity)
-    ///
-    /// This implements the Kleene closure for the tropical semiring, which is
-    /// well-defined and idempotent, making it suitable for epsilon removal.
+    /// [`Closure::Diverges`]: crate::semiring::Closure::Diverges
     fn star(&self) -> Self {
-        if <Self as num_traits::Zero>::is_zero(self) {
-            // ∞* = ∞
-            Self::zero()
-        } else if *self.value() < 0.0 {
-            // For negative weights: w* = w (since w < 2w < 3w < ... < 0)
-            *self
-        } else {
-            // For non-negative weights: w* = 0 (the identity)
-            Self::one()
+        match self.closure() {
+            crate::semiring::Closure::Converges(s) => s,
+            _ => Self::new(f32::NEG_INFINITY),
         }
     }
 }
@@ -485,13 +476,16 @@ mod tests {
         let w2 = TropicalWeight::new(0.0);
         assert_eq!(w2.star(), TropicalWeight::one()); // 0.0
 
-        // For negative weights: w* = w
+        // for negative weights the series min(0, w, 2w, ...) is unbounded
+        // below: w* = -inf (this test asserted w* = w, which is not the
+        // minimum of the series: 2w < w)
         let w3 = TropicalWeight::new(-2.0);
-        assert_eq!(w3.star(), w3);
+        assert_eq!(*w3.star().value(), f32::NEG_INFINITY);
 
-        // For infinity: ∞* = ∞
+        // for the semiring zero (+inf) the series starts with the identity:
+        // 0* = 1 (this test asserted 0* = 0)
         let w4 = TropicalWeight::zero();
-        assert_eq!(w4.star(), TropicalWeight::zero());
+        assert_eq!(w4.star(), TropicalWeight::one());
 
         // Star operation properties
         let w5 = TropicalWeight::new(3.0);

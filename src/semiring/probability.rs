@@ -387,11 +387,14 @@ impl DivisibleSemiring for ProbabilityWeight {
 }
 
 impl StarSemiring for ProbabilityWeight {
+    /// Returns `p* = 1 / (1 - p)` for `0 <= p < 1`, and `+∞`, the value of
+    /// the divergent series, where [`Semiring::closure`] reports
+    /// divergence (`p >= 1`, and values outside the semiring's carrier
+    /// `[0, ∞)`).
     fn star(&self) -> Self {
-        if *self.0 >= 1.0 {
-            Self(OrderedFloat(f64::INFINITY))
-        } else {
-            Self(OrderedFloat(1.0 / (1.0 - *self.0)))
+        match self.closure() {
+            crate::semiring::Closure::Converges(s) => s,
+            _ => Self(OrderedFloat(f64::INFINITY)),
         }
     }
 }

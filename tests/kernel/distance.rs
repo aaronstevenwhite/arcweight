@@ -240,3 +240,160 @@ fn exact_refuses_unknown_closure() {
         Err(Error::Precondition { .. })
     ));
 }
+
+/// A queue that pops in a pseudo-random order (a legal queue).
+struct Shuffled {
+    items: Vec<usize>,
+    state: u64,
+}
+
+impl arcweight::algorithms::DistanceQueue for Shuffled {
+    fn push(&mut self, s: usize) {
+        self.items.push(s);
+    }
+    fn pop(&mut self) -> Option<usize> {
+        if self.items.is_empty() {
+            return None;
+        }
+        self.state = self
+            .state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let i = (self.state >> 33) as usize % self.items.len();
+        Some(self.items.swap_remove(i))
+    }
+}
+
+/// A faulty queue: forgets the `nth` state pushed to it.
+struct Forgetful {
+    items: std::collections::VecDeque<usize>,
+    pushes: usize,
+    nth: usize,
+}
+
+impl arcweight::algorithms::DistanceQueue for Forgetful {
+    fn push(&mut self, s: usize) {
+        self.pushes += 1;
+        if self.pushes != self.nth {
+            self.items.push_back(s);
+        }
+    }
+    fn pop(&mut self) -> Option<usize> {
+        self.items.pop_front()
+    }
+}
+
+/// A faulty queue: returns a state outside the component.
+struct OutOfRange(bool);
+
+impl arcweight::algorithms::DistanceQueue for OutOfRange {
+    fn push(&mut self, _: usize) {}
+    fn pop(&mut self) -> Option<usize> {
+        if std::mem::replace(&mut self.0, true) {
+            None
+        } else {
+            Some(usize::MAX)
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    /// Fault injection into the scheduler of the iterative method. Any pop
+    /// order is legal: a shuffled queue gives the exact solution (both
+    /// directions). A queue that loses a state is a fault: over the run,
+    /// the oracle comparison catches it on some machine (recorded and
+    /// asserted below, since a lost state whose residual is later re-added
+    /// can be harmless on one machine).
+    #[test]
+    fn scheduler_faults_are_detected(s in cyclic_spec(GenParams::default()), seed in any::<u64>()) {
+        use arcweight::algorithms::{DistanceQueue, shortest_distance_with_queue};
+        let (f, m) = real_machine(&s);
+        let fwd = oracle::real_distances(&m).expect("invertible");
+        let rev = oracle::real_reverse_distances(&m).expect("invertible");
+        for direction in [Direction::Forward, Direction::Reverse] {
+            let o = ShortestDistanceOptions {
+                method: DistanceMethod::Iterative,
+                direction,
+                delta: 1e-13,
+                ..ShortestDistanceOptions::default()
+            };
+            let expected = if direction == Direction::Forward { &fwd } else { &rev };
+            let close = |d: &[ProbabilityWeight]| {
+                (0..s.num_states).all(|q| {
+                    let (e, g) = (expected[q].to_f64(), *d[q].value());
+                    (e - g).abs() <= 1e-9 * e.abs().max(1.0)
+                })
+            };
+            let d = shortest_distance_with_queue(&f, &o, &mut |_| {
+                Box::new(Shuffled { items: Vec::new(), state: seed }) as Box<dyn DistanceQueue>
+            })
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+            prop_assert!(close(&d), "shuffled queue: {:?}", direction);
+            for nth in 1..=3 {
+                let d = shortest_distance_with_queue(&f, &o, &mut |_| {
+                    Box::new(Forgetful { items: Default::default(), pushes: 0, nth }) as Box<dyn DistanceQueue>
+                })
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
+                if !close(&d) {
+                    FAULTS_CAUGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
+static FAULTS_CAUGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The forgetful queue is caught: on the one-state self-loop of weight 1/2
+/// with final weight one, losing the first push leaves the distance at the
+/// initial 1 instead of 2; and a queue returning a state outside the
+/// component is refused.
+#[test]
+fn a_lost_state_gives_a_wrong_distance_and_a_bad_state_is_refused() {
+    use arcweight::algorithms::{DistanceQueue, shortest_distance_with_queue};
+    let mut f = VectorFst::<ProbabilityWeight>::new();
+    let s = f.add_state();
+    f.set_start(s);
+    f.set_final(s, ProbabilityWeight::one());
+    f.add_arc(s, Arc::new(1, 1, ProbabilityWeight::new(0.5), s));
+    let o = ShortestDistanceOptions {
+        method: DistanceMethod::Iterative,
+        ..Default::default()
+    };
+    let good = shortest_distance_with(&f, &o).unwrap();
+    assert!((good[0].value() - 2.0).abs() < 1e-5);
+    let lost = shortest_distance_with_queue(&f, &o, &mut |_| {
+        Box::new(Forgetful {
+            items: Default::default(),
+            pushes: 0,
+            nth: 1,
+        }) as Box<dyn DistanceQueue>
+    })
+    .unwrap();
+    assert_eq!(*lost[0].value(), 1.0);
+    let bad = shortest_distance_with_queue(&f, &o, &mut |_| {
+        Box::new(OutOfRange(false)) as Box<dyn DistanceQueue>
+    });
+    assert!(matches!(bad, Err(Error::InvalidOperation(_))));
+    // the components closed exactly do not use the queue
+    let exact = ShortestDistanceOptions {
+        method: DistanceMethod::Exact,
+        ..Default::default()
+    };
+    let d = shortest_distance_with_queue(&f, &exact, &mut |_| {
+        Box::new(OutOfRange(false)) as Box<dyn DistanceQueue>
+    })
+    .unwrap();
+    assert!((d[0].value() - 2.0).abs() < 1e-12);
+}
+
+/// Over the random machines of `scheduler_faults_are_detected`, the oracle
+/// catches the forgetful queue (runs after it in the same process when the
+/// suite runs; alone it reruns the property first).
+#[test]
+fn scheduler_faults_are_caught_over_random_machines() {
+    scheduler_faults_are_detected();
+    assert!(FAULTS_CAUGHT.load(std::sync::atomic::Ordering::Relaxed) > 0);
+}

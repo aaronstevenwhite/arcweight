@@ -34,10 +34,8 @@ targets = ["x86_64-unknown-linux-gnu"]
 [dependencies]
 # core dependencies
 thiserror = "2.0"
-anyhow = "1.0"
 num-traits = "0.2"
 ordered-float = { version = "5.1", features = ["std"] }
-indexmap = "2.13"
 rayon = { version = "1.11", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 byteorder = "1.5"
@@ -62,6 +60,7 @@ bytemuck = { version = "1.25", features = ["derive"], optional = true }
 
 # development dependencies
 [dev-dependencies]
+anyhow = "1.0"
 criterion = { version = "0.8.1", features = ["html_reports"] }
 proptest = "1.9"
 pretty_assertions = "1.4"

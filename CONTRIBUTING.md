@@ -32,6 +32,21 @@ raised only in a minor release, and never above the stable release before the pr
 The Python package supports CPython 3.11 and later (each version until its end of life);
 one stable-ABI (`abi3`) wheel per platform serves every supported version.
 
+Building the extension crate `arcweight-python`, which `cargo clippy --workspace` and
+`cargo build --workspace` include, runs pyo3's build script, and that needs CPython 3.11 or
+later, the floor of the stable ABI the extension targets. pyo3 takes the interpreter named
+by `PYO3_PYTHON`, then the active virtual or conda environment, then the first `python3` on
+`PATH`. Where that interpreter is older (a conda base environment with CPython 3.9 is
+common on macOS), the build fails with "cannot set a minimum Python version 3.11 higher than
+the interpreter version". The `just` recipes set `PYO3_PYTHON` to the CPython that uv finds
+or installs for the recipes' Python version (3.14) unless `PYO3_PYTHON` is already set, and
+run the scripts in `ci/` (which read TOML with `tomllib`, new in 3.11) under the same
+interpreter. Cargo commands run outside `just` need the same setting:
+
+```sh
+export PYO3_PYTHON="$(uv python find 3.14)"
+```
+
 ## Running the checks
 
 `just` lists the recipes in `justfile`; each runs the same command as the CI job of the
@@ -85,6 +100,49 @@ entry while the 0.4.0 revamp is in progress): `#[ignore = "<reason with link>"]`
 `ci/check_test_markers.py` fails CI on any other disabled test.
 
 Property tests (proptest, Hypothesis) pin their case counts in the test.
+
+### OpenFst checks
+
+Some tests compare with OpenFst itself, through `pywrapfst`, the OpenFst wrapper that
+pynini ships:
+
+| where | what it checks | how it finds OpenFst |
+|---|---|---|
+| `tests/kernel/formats.rs`, `openfst_reads_files_and_archives_this_crate_writes` | OpenFst reads the files and FAR archives the crate writes | the interpreter in `ARCWEIGHT_PYNINI_PYTHON`, else `python3` |
+| `python/tests/test_openfst_containers.py` | OpenFst reads the archives the Python package writes | `import pywrapfst` in the interpreter that runs pytest, which needs both pynini and `arcweight` |
+| `bench-compare/openfst_bench.py` | OpenFst's results and timings in the comparison of `docs/benchmarks.md` | run with an interpreter that has pynini |
+| `tests/golden/openfst_*.py` | write the golden files in `tests/golden/` | run with an interpreter that has pynini |
+
+Without pynini the first two print a reason and skip; `ARCWEIGHT_REQUIRE_OPENFST=1` makes
+a missing pynini a failure. CI installs pynini and sets the variable in one Rust test job
+and one Python test job (Linux x86_64).
+
+pynini 2.1.7 is on PyPI only as wheels for Linux x86_64 (CPython 3.9 to 3.14); conda-forge
+builds it for Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows (x86_64). On Linux
+x86_64, from PyPI:
+
+```sh
+uv venv -p 3.14 "$OPENFST_ENV" && uv pip install -p "$OPENFST_ENV" "pynini==2.1.7"
+```
+
+On macOS, and on the other platforms, from conda-forge:
+
+```sh
+conda create -y -p "$OPENFST_ENV" -c conda-forge --override-channels python=3.14 pynini=2.1.7
+```
+
+Here `OPENFST_ENV` is a directory outside the repository. Then the Rust checks, and the
+Python checks against a wheel built by `just wheels` and installed into that environment
+(`-P` keeps the source tree's `arcweight` directory, which has no compiled extension, off
+the import path):
+
+```sh
+ARCWEIGHT_PYNINI_PYTHON="$OPENFST_ENV/bin/python" ARCWEIGHT_REQUIRE_OPENFST=1 \
+    cargo nextest run -p arcweight --test kernel -E 'test(openfst)'
+uv pip install -p "$OPENFST_ENV/bin/python" --no-deps dist/arcweight-*.whl
+cd python && ARCWEIGHT_REQUIRE_OPENFST=1 "$OPENFST_ENV/bin/python" -P -m pytest \
+    tests/test_openfst_containers.py tests/test_openfst_golden.py
+```
 
 ## Documentation
 

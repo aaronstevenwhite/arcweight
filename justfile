@@ -11,6 +11,15 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 python := "3.14"
 venv := ".venv"
 
+# pyo3's build script and the scripts in ci/ need CPython 3.11 or later (the floor of the
+# stable ABI the extension is built for; ci/ reads TOML with tomllib). pyo3 takes
+# PYO3_PYTHON, then the active virtual or conda environment, then the first `python3` on
+# PATH, any of which may be older. So the recipes run ci/ under the CPython of `python`
+# through uv, which installs it when it is missing, and set PYO3_PYTHON to that
+# interpreter unless it is already set.
+ci_python := "uv run --no-project --quiet --python " + python
+pyo3_python := "PYO3_PYTHON=\"${PYO3_PYTHON:-$(" + ci_python + " python -c 'import sys; print(sys.executable)')}\""
+
 # List the recipes.
 default:
     @just --list
@@ -32,7 +41,7 @@ fmt-fix:
 
 # Clippy with all features and with no default features, warnings denied.
 lint:
-    RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --all-features --locked
+    {{ pyo3_python }} RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --all-features --locked
     RUSTFLAGS="-D warnings" cargo clippy -p arcweight --all-targets --no-default-features --locked
 
 # Every feature combination (without gpu), gpu alone, everything with all targets.
@@ -88,7 +97,7 @@ outdated:
 coverage:
     cargo llvm-cov nextest -p arcweight --all-features --locked --lcov --output-path lcov.info
     cargo llvm-cov report -p arcweight --json --summary-only --output-path coverage-summary.json
-    python3 ci/check_coverage_floor.py coverage-summary.json
+    {{ ci_python }} ci/check_coverage_floor.py coverage-summary.json
 
 # Miri over the unit tests of the modules with unsafe code.
 miri:
@@ -110,13 +119,13 @@ python:
 wheels:
     uv venv -q --allow-existing -p {{ python }} {{ venv }}
     VIRTUAL_ENV={{ venv }} uv pip install -q "maturin>=1.16,<2"
-    cd python && ../{{ venv }}/bin/maturin build --release --locked --out ../dist
+    cd python && ../{{ venv }}/bin/maturin build --release --locked -i ../{{ venv }}/bin/python --out ../dist
     cd python && ../{{ venv }}/bin/maturin sdist --out ../dist
 
 # No test is ignored or skipped without a linked reason; every 0.3.0 capability is mapped.
 test-markers:
-    python3 ci/check_test_markers.py
-    python3 ci/check_capability_map.py
+    {{ ci_python }} ci/check_test_markers.py
+    {{ ci_python }} ci/check_capability_map.py
 
 # Lint the workflows.
 workflows:
@@ -130,11 +139,11 @@ release-prepare version:
 
 # Regenerate the migration guide from the capability maps in docs/capability-map/.
 migration-guide:
-    python3 ci/migration_guide.py > docs/migration-0.4.md
+    {{ ci_python }} ci/migration_guide.py > docs/migration-0.4.md
 
 # Re-import a capability map kept as a Markdown list (kind: rust or python), then
 # regenerate the migration guide and check the maps.
 import-capability-map kind map:
-    python3 ci/import_capability_map.py {{ kind }} {{ map }}
-    python3 ci/migration_guide.py > docs/migration-0.4.md
-    python3 ci/check_capability_map.py
+    {{ ci_python }} ci/import_capability_map.py {{ kind }} {{ map }}
+    {{ ci_python }} ci/migration_guide.py > docs/migration-0.4.md
+    {{ ci_python }} ci/check_capability_map.py

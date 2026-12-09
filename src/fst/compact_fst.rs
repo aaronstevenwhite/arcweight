@@ -17,7 +17,8 @@
 //! |   [0] ---------> |---> +-------------+
 //! +-------------------+     | arcs_start  |
 //! | data: Vec<C::Elem>|     | num_arcs    |
-//! |   [compressed...] |     +-------------+
+//! |  or packed bytes  |     +-------------+
+//! |  and weights      |
 //! +-------------------+
 //! | compactor: C      |---> Compression/decompression logic
 //! +-------------------+
@@ -27,6 +28,20 @@
 //!
 //! - [`DefaultCompactor`]: one enum element per arc
 //! - [`BitPackCompactor`]: labels and targets packed into fixed bit widths
+//! - [`QuantizedCompactor`]: weight quantization (lossy)
+//! - [`VarIntCompactor`]: labels and targets as variable-length integers
+//! - [`DeltaCompactor`]: each arc as its difference from the arc before it
+//! - [`RunLengthCompactor`]: runs of arcs with a constant step
+//! - [`HuffmanCompactor`]: labels as Huffman codes
+//! - [`LZ4Compactor`]: repeated runs of arcs as references (LZ77)
+//! - [`ContextCompactor`]: the cheapest of absolute, delta and predicted
+//!   run per arc
+//!
+//! The varint, delta, Huffman and context compactors pack
+//! ([`Compactor::packs`]): [`CompactFst`] stores their elements as one byte
+//! array and one array of weights, the bytes of each element as the
+//! compactor's [`Compactor::pack`] lays them out. The others store their
+//! elements as values of [`Compactor::Element`].
 //!
 //! ## Measured size
 //!
@@ -42,22 +57,24 @@
 //!
 //! | compactor | trie | random | edit |
 //! | --- | --- | --- | --- |
-//! | [`DefaultCompactor`] | 0.330 | 0.889 | 1.240 |
-//! | [`BitPackCompactor`] (10, 10, 12 bits) | 0.248 | 0.472 | 0.497 |
-//! | [`DeltaCompactor`] | 0.330 | 0.889 | 1.240 |
-//! | [`VarIntCompactor`] | 0.770 | 3.168 | 5.141 |
-//! | [`RunLengthCompactor`] | 0.472 | 1.737 | 0.367 |
-//! | [`HuffmanCompactor`] (codes from the machine) | 0.578 | 2.139 | 3.469 |
-//! | [`LZ4Compactor`] | 0.330 | 0.889 | 1.240 |
-//! | [`ContextCompactor`] | 0.825 | 3.411 | 1.506 |
+//! | [`DefaultCompactor`] | 0.303 | 0.861 | 1.240 |
+//! | [`BitPackCompactor`] (10, 10, 12 bits) | 0.220 | 0.444 | 0.497 |
+//! | [`DeltaCompactor`] | 0.220 | 0.524 | 0.265 |
+//! | [`VarIntCompactor`] | 0.220 | 0.501 | 0.435 |
+//! | [`RunLengthCompactor`] | 0.445 | 1.710 | 0.367 |
+//! | [`HuffmanCompactor`] (codes from the machine) | 0.220 | 0.475 | 0.435 |
+//! | [`LZ4Compactor`] | 0.303 | 0.861 | 1.240 |
+//! | [`ContextCompactor`] | 0.221 | 0.519 | 0.080 |
 //!
 //! Most of the trie's saving comes from its one-arc states, which a
 //! [`VectorFst`](crate::fst::VectorFst) stores in a record with room for
-//! eight arcs. The varint, Huffman and context compactors keep each encoded
-//! field in its own heap allocation, which costs more than the field saves.
-//! - [`QuantizedCompactor`]: Weight quantization (lossy, high compression)
-//! - [`VarIntCompactor`]: Variable-length integer encoding
-//! - [`DeltaCompactor`]: Delta encoding for sequential patterns
+//! eight arcs; a state of a compact machine is a 16-byte record and its
+//! final weight. The packing compactors store an arc of the random machine
+//! in 3 to 7 bytes and its weight, against 16 bytes. The edit transducer's
+//! arcs step regularly through the labels, so the context compactor stores
+//! most of them as predicted runs. The enum elements of the default and
+//! LZ4 compactors take 20 bytes per arc, more than a vector machine's 16
+//! when every arc is stored outside the state record.
 //!
 //! # References
 //!
@@ -99,7 +116,7 @@ use std::collections::HashMap;
 /// |-----------|----------------|-----------------|-------|
 /// | Arc Access | O(1) + decompression | Minimal | Requires decompression per access |
 /// | State Access | O(1) | Fixed per state | Direct indexing into state array |
-/// | Memory Usage | 0.25 to 5.1 times a VectorFst's, by compactor and machine | Depends on compactor | See the measured table in the module docs |
+/// | Memory Usage | 0.08 to 1.71 times a VectorFst's, by compactor and machine | Depends on compactor | See the measured table in the module docs |
 /// | Construction | O(V + E) | Temporary spike | One-time compression cost |
 /// | Cache Performance | Variable | Excellent | Compressed data fits in cache |
 ///
@@ -109,12 +126,13 @@ use std::collections::HashMap;
 /// CompactFst Memory Structure:
 /// ┌─────────────────────────────┐
 /// │ States Array                │ ← Vec<CompactState>: metadata per state
-/// │ [State 0: arcs_start, ...]  │   - final_weightᵢdx: Option<u32>
-/// │ [State 1: arcs_start, ...]  │   - arcs_start: u32 (data array offset)
-/// │ [State N: arcs_start, ...]  │   - num_arcs: u32 (arc count)
+/// │ [State 0: arcs_start, ...]  │   - arcs_start, weights_start: u32
+/// │ [State 1: arcs_start, ...]  │   - num_arcs: u32 (arc count)
+/// │ [State N: arcs_start, ...]  │   - num_elements: u32 (element count)
 /// └─────────────────────────────┘
 /// ┌─────────────────────────────┐
-/// │ Compressed Data Array       │ ← Vec<C::Element>: compressed arcs & weights
+/// │ Compressed Data             │ ← Vec<C::Element>, or packed bytes and
+/// │                             │   weights for a compactor that packs
 /// │ [Compressed Arc 0]          │   Compactor-specific format
 /// │ [Compressed Arc 1]          │   May pack multiple fields together
 /// │ [Compressed Weight 0]       │   Custom compression schemes
@@ -216,7 +234,7 @@ use std::collections::HashMap;
 ///     // Input would be a large VectorFst with millions of entries
 /// ) -> CompactFst<LogWeight, DefaultCompactor<LogWeight>> {
 ///     // The compaction process would convert from VectorFst
-///     // a trie stores in a third of a VectorFst's memory (measured, module docs)
+///     // a trie stores in under a third of a VectorFst's memory (measured, module docs)
 ///     let compact_dict = CompactFst::new();
 ///     
 ///     // Compressed dict can fit in memory where uncompressed cannot
@@ -465,7 +483,14 @@ use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub struct CompactFst<W: Semiring, C: Compactor<W>> {
     states: Vec<CompactState>,
+    /// the stored elements, for a compactor that does not pack
     data: Vec<C::Element>,
+    /// the packed elements' bytes, for a compactor that packs
+    bytes: Vec<u8>,
+    /// the packed elements' weights, for a compactor that packs
+    weights: Vec<W>,
+    /// the number of stored elements (of either form)
+    element_count: usize,
     /// Uncompressed final weights for direct reference access
     final_weights: Vec<Option<W>>,
     start: Option<StateId>,
@@ -591,17 +616,20 @@ impl<W: Semiring> ArcCache<W> {
     }
 }
 
-/// Compact representation of FST state metadata
+/// The record of one state: where its stored elements are and how many
+/// arcs they hold.
 ///
-/// Stores essential state information in a memory-efficient format,
-/// with precomputed offsets for fast arc range computation.
+/// The states' ranges follow the state order and are contiguous, so a
+/// state's range ends where the next state's begins.
 #[derive(Debug, Clone)]
 struct CompactState {
-    /// Index into compressed data array for final weight, if state is final
-    #[allow(dead_code)]
-    final_weight_idx: Option<u32>,
-    /// Starting offset in the compressed data array for this state's arcs
+    /// Start of the state's elements: an index into the element array, or,
+    /// for a compactor that packs ([`Compactor::packs`]), a byte offset
+    /// into the packed bytes
     arcs_start: u32,
+    /// Start of the state's weights in the packed weights (packing
+    /// compactors only; 0 otherwise)
+    weights_start: u32,
     /// Number of arcs from this state
     num_arcs: u32,
     /// Number of stored elements holding those arcs (fewer than the arcs
@@ -803,6 +831,35 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
     fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
         out.extend(arcs.iter().map(|a| self.compact(a)));
     }
+
+    /// Returns whether [`CompactFst`] stores this compactor's elements
+    /// packed, as bytes and weights ([`pack`](Compactor::pack)), instead of
+    /// as values of [`Element`](Compactor::Element). The default is `false`.
+    ///
+    /// A compactor that returns `true` implements
+    /// [`pack`](Compactor::pack) and [`unpack`](Compactor::unpack) so that
+    /// unpacking what an element packs to gives the element back, with the
+    /// bytes and weights it packed to.
+    fn packs(&self) -> bool {
+        false
+    }
+
+    /// Appends the packed form of `element`: its bytes to `bytes` and the
+    /// weights it holds to `weights`. Called only when
+    /// [`packs`](Compactor::packs) is `true`; the default appends nothing.
+    fn pack(&self, element: &Self::Element, bytes: &mut Vec<u8>, weights: &mut Vec<W>) {
+        let _ = (element, bytes, weights);
+    }
+
+    /// Reads one packed element from the front of `bytes` and `weights` and
+    /// returns it with the number of bytes and of weights it took; `None`
+    /// when the front is not a packed element of this compactor. Called
+    /// only when [`packs`](Compactor::packs) is `true`; the default returns
+    /// `None`.
+    fn unpack(&self, bytes: &[u8], weights: &[W]) -> Option<(Self::Element, usize, usize)> {
+        let _ = (bytes, weights);
+        None
+    }
 }
 
 /// Default compactor implementation using enumerated storage
@@ -827,7 +884,7 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
 ///
 /// # Performance Characteristics
 ///
-/// - **Compression Ratio:** measured 0.330 (trie), 0.889 (random machine) and
+/// - **Compression Ratio:** measured 0.303 (trie), 0.861 (random machine) and
 ///   1.240 (one-state edit transducer) of a `VectorFst` (module docs)
 /// - **Decompression Speed:** Fast (simple enum matching)
 /// - **Memory Layout:** Cache-friendly with unified data array
@@ -1380,10 +1437,12 @@ pub struct QuantizedArc {
 ///
 /// # Compression Approach
 ///
-/// - Stores first arc normally, then deltas for subsequent arcs
-/// - Effective for sorted arc lists and sequential states
-/// - Uses variable-length encoding for small deltas
-/// - Maintains exact precision (lossless)
+/// - Stores the first arc of a state absolute, then each later arc as its
+///   difference from the arc before it when the differences fit `i16`
+///   (absolute otherwise), with no weight when the weight repeats
+/// - Packs the differences as zigzag variable-length integers, so a
+///   difference below 64 in magnitude takes one byte
+/// - Lossless
 ///
 /// # Best Use Cases
 ///
@@ -1407,8 +1466,6 @@ impl<W: Semiring> Compactor<W> for DeltaCompactor<W> {
     type Element = DeltaElement<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        // For stateless compression, we default to absolute encoding
-        // In a stateful implementation, this would track the previous arc
         DeltaElement::Absolute {
             ilabel: arc.ilabel,
             olabel: arc.olabel,
@@ -1417,41 +1474,16 @@ impl<W: Semiring> Compactor<W> for DeltaCompactor<W> {
         }
     }
 
+    /// Returns the arc of an absolute element, or of a delta taken from the
+    /// arc `(0, 0, 1̄, 0)` (the base of a delta with no arc before it).
+    ///
+    /// # Panics
+    ///
+    /// Panics for a delta that takes a field below zero from that base,
+    /// which [`compact_arcs`](Compactor::compact_arcs) never stores.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
-        match element {
-            DeltaElement::Absolute {
-                ilabel,
-                olabel,
-                weight,
-                nextstate,
-            } => Arc::new(*ilabel, *olabel, weight.clone(), *nextstate),
-            DeltaElement::Delta {
-                ilabel_delta,
-                olabel_delta,
-                weight,
-                nextstate_delta,
-            } => {
-                // For delta elements, the deltas represent the actual values in this simplified version
-                // In a full implementation, these would be applied to a base arc
-                let ilabel = if *ilabel_delta >= 0 {
-                    *ilabel_delta as u32
-                } else {
-                    0 // Handle negative deltas gracefully
-                };
-                let olabel = if *olabel_delta >= 0 {
-                    *olabel_delta as u32
-                } else {
-                    0
-                };
-                let nextstate = if *nextstate_delta >= 0 {
-                    *nextstate_delta as u32
-                } else {
-                    0
-                };
-
-                Arc::new(ilabel, olabel, weight.clone(), nextstate)
-            }
-        }
+        Self::apply_delta(&Arc::new(0, 0, W::one(), 0), element)
+            .expect("a delta from the arc (0, 0, one, 0) stays in range")
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
@@ -1463,68 +1495,203 @@ impl<W: Semiring> Compactor<W> for DeltaCompactor<W> {
         }
     }
 
+    /// Returns the weight of an absolute element or of a delta that stores
+    /// its weight, and one for a delta that takes its base's weight.
     fn expand_weight(&self, element: &Self::Element) -> W {
         match element {
             DeltaElement::Absolute { weight, .. } => weight.clone(),
-            DeltaElement::Delta { weight, .. } => weight.clone(),
-        }
-    }
-}
-
-impl<W: Semiring> DeltaCompactor<W> {
-    /// Compute delta between two arcs, returning delta element if beneficial
-    pub fn compute_delta(current_arc: &Arc<W>, previous_arc: &Arc<W>) -> DeltaElement<W> {
-        // Calculate deltas for each field
-        let ilabel_delta = current_arc.ilabel as i64 - previous_arc.ilabel as i64;
-        let olabel_delta = current_arc.olabel as i64 - previous_arc.olabel as i64;
-        let nextstate_delta = current_arc.nextstate as i64 - previous_arc.nextstate as i64;
-
-        // Use delta encoding if all deltas fit in i16 range
-        if ilabel_delta >= i16::MIN as i64
-            && ilabel_delta <= i16::MAX as i64
-            && olabel_delta >= i16::MIN as i64
-            && olabel_delta <= i16::MAX as i64
-            && nextstate_delta >= i16::MIN as i64
-            && nextstate_delta <= i16::MAX as i64
-        {
-            DeltaElement::Delta {
-                ilabel_delta: ilabel_delta as i16,
-                olabel_delta: olabel_delta as i16,
-                weight: current_arc.weight.clone(),
-                nextstate_delta: nextstate_delta as i16,
-            }
-        } else {
-            // Fall back to absolute encoding for large deltas
-            DeltaElement::Absolute {
-                ilabel: current_arc.ilabel,
-                olabel: current_arc.olabel,
-                weight: current_arc.weight.clone(),
-                nextstate: current_arc.nextstate,
-            }
+            DeltaElement::Delta { weight, .. } => weight.clone().unwrap_or_else(W::one),
         }
     }
 
-    /// Apply delta to a base arc
-    pub fn apply_delta(base_arc: &Arc<W>, delta: &DeltaElement<W>) -> Arc<W> {
-        match delta {
+    /// Returns the arc of `element`, a delta taken from the arc before it
+    /// (the last of `previous`), or from `(0, 0, 1̄, 0)` when there is none.
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        let _ = k;
+        match previous.last() {
+            Some(base) => Self::apply_delta(base, element)
+                .expect("a stored delta stays in range of the arc before it"),
+            None => self.expand(element),
+        }
+    }
+
+    fn reads_previous_arcs(&self) -> bool {
+        true
+    }
+
+    /// Stores the first arc absolute and each later arc as its difference
+    /// from the arc before it ([`compute_delta`](Self::compute_delta)):
+    /// a delta when the three differences fit `i16`, otherwise absolute.
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        for (i, arc) in arcs.iter().enumerate() {
+            out.push(match i {
+                0 => self.compact(arc),
+                _ => Self::compute_delta(arc, &arcs[i - 1]),
+            });
+        }
+    }
+
+    /// Returns `true`: elements are stored as a header byte, variable-length
+    /// integers and the weights they hold.
+    fn packs(&self) -> bool {
+        true
+    }
+
+    /// Appends a header byte (0 absolute; 1 delta, with bit 2 set when the
+    /// delta stores its weight), then for an absolute arc its labels and
+    /// target as LEB128 integers and its weight, for a delta the three
+    /// differences in zigzag form as LEB128 integers and the weight when
+    /// stored.
+    fn pack(&self, element: &Self::Element, bytes: &mut Vec<u8>, weights: &mut Vec<W>) {
+        match element {
             DeltaElement::Absolute {
                 ilabel,
                 olabel,
                 weight,
                 nextstate,
-            } => Arc::new(*ilabel, *olabel, weight.clone(), *nextstate),
+            } => {
+                bytes.push(0);
+                push_varint(bytes, *ilabel);
+                push_varint(bytes, *olabel);
+                push_varint(bytes, *nextstate);
+                weights.push(weight.clone());
+            }
             DeltaElement::Delta {
                 ilabel_delta,
                 olabel_delta,
                 weight,
                 nextstate_delta,
             } => {
-                let new_ilabel = (base_arc.ilabel as i64 + *ilabel_delta as i64).max(0) as u32;
-                let output_label = (base_arc.olabel as i64 + *olabel_delta as i64).max(0) as u32;
-                let new_nextstate =
-                    (base_arc.nextstate as i64 + *nextstate_delta as i64).max(0) as u32;
+                bytes.push(1 | if weight.is_some() { 4 } else { 0 });
+                for d in [ilabel_delta, olabel_delta, nextstate_delta] {
+                    push_varint(bytes, zigzag(*d));
+                }
+                weights.extend(weight.iter().cloned());
+            }
+        }
+    }
 
-                Arc::new(new_ilabel, output_label, weight.clone(), new_nextstate)
+    fn unpack(&self, bytes: &[u8], weights: &[W]) -> Option<(Self::Element, usize, usize)> {
+        let header = *bytes.first()?;
+        let mut n = 1;
+        let mut next = || -> Option<u32> {
+            let (v, k) = read_varint(&bytes[n..])?;
+            n += k;
+            Some(v)
+        };
+        let (element, nw) = match header {
+            0 => {
+                let (ilabel, olabel, nextstate) = (next()?, next()?, next()?);
+                (
+                    DeltaElement::Absolute {
+                        ilabel,
+                        olabel,
+                        weight: weights.first()?.clone(),
+                        nextstate,
+                    },
+                    1,
+                )
+            }
+            1 | 5 => {
+                let ilabel_delta = unzigzag(next()?)?;
+                let olabel_delta = unzigzag(next()?)?;
+                let nextstate_delta = unzigzag(next()?)?;
+                let weight = if header == 5 {
+                    Some(weights.first()?.clone())
+                } else {
+                    None
+                };
+                let nw = usize::from(weight.is_some());
+                (
+                    DeltaElement::Delta {
+                        ilabel_delta,
+                        olabel_delta,
+                        weight,
+                        nextstate_delta,
+                    },
+                    nw,
+                )
+            }
+            _ => return None,
+        };
+        Some((element, n, nw))
+    }
+}
+
+impl<W: Semiring> DeltaCompactor<W> {
+    /// Returns `current_arc` as a difference from `previous_arc`: a
+    /// [`DeltaElement::Delta`] when the differences of the input label, the
+    /// output label and the target all fit `i16` (its weight `None` when
+    /// the two weights are equal), otherwise [`DeltaElement::Absolute`].
+    ///
+    /// [`apply_delta`](Self::apply_delta) of the result to `previous_arc`
+    /// gives `current_arc` back.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{DeltaCompactor, DeltaElement};
+    ///
+    /// let a = Arc::new(10, 20, TropicalWeight::new(1.0), 5);
+    /// let b = Arc::new(12, 19, TropicalWeight::new(1.0), 6);
+    /// let d = DeltaCompactor::compute_delta(&b, &a);
+    /// assert_eq!(
+    ///     d,
+    ///     DeltaElement::Delta { ilabel_delta: 2, olabel_delta: -1, weight: None, nextstate_delta: 1 }
+    /// );
+    /// assert_eq!(DeltaCompactor::apply_delta(&a, &d), Some(b));
+    /// ```
+    pub fn compute_delta(current_arc: &Arc<W>, previous_arc: &Arc<W>) -> DeltaElement<W> {
+        let d = |x: u32, y: u32| i16::try_from(i64::from(x) - i64::from(y)).ok();
+        match (
+            d(current_arc.ilabel, previous_arc.ilabel),
+            d(current_arc.olabel, previous_arc.olabel),
+            d(current_arc.nextstate, previous_arc.nextstate),
+        ) {
+            (Some(ilabel_delta), Some(olabel_delta), Some(nextstate_delta)) => {
+                DeltaElement::Delta {
+                    ilabel_delta,
+                    olabel_delta,
+                    weight: (current_arc.weight != previous_arc.weight)
+                        .then(|| current_arc.weight.clone()),
+                    nextstate_delta,
+                }
+            }
+            _ => DeltaElement::Absolute {
+                ilabel: current_arc.ilabel,
+                olabel: current_arc.olabel,
+                weight: current_arc.weight.clone(),
+                nextstate: current_arc.nextstate,
+            },
+        }
+    }
+
+    /// Returns the arc `delta` stands for when taken from `base_arc`: an
+    /// absolute element's arc, or `base_arc`'s fields plus the differences
+    /// with the delta's weight (`base_arc`'s when the delta stores none);
+    /// `None` when a field would leave the range of `u32`.
+    pub fn apply_delta(base_arc: &Arc<W>, delta: &DeltaElement<W>) -> Option<Arc<W>> {
+        match delta {
+            DeltaElement::Absolute {
+                ilabel,
+                olabel,
+                weight,
+                nextstate,
+            } => Some(Arc::new(*ilabel, *olabel, weight.clone(), *nextstate)),
+            DeltaElement::Delta {
+                ilabel_delta,
+                olabel_delta,
+                weight,
+                nextstate_delta,
+            } => {
+                let f = |x: u32, d: i16| u32::try_from(i64::from(x) + i64::from(d)).ok();
+                Some(Arc::new(
+                    f(base_arc.ilabel, *ilabel_delta)?,
+                    f(base_arc.olabel, *olabel_delta)?,
+                    weight.clone().unwrap_or_else(|| base_arc.weight.clone()),
+                    f(base_arc.nextstate, *nextstate_delta)?,
+                ))
             }
         }
     }
@@ -1544,14 +1711,14 @@ pub enum DeltaElement<W: Semiring> {
         /// Target state.
         nextstate: u32,
     },
-    /// An arc as differences from a base arc.
+    /// An arc as differences from a base arc (the arc before it).
     Delta {
         /// Difference of the input label.
         ilabel_delta: i16,
         /// Difference of the output label.
         olabel_delta: i16,
-        /// Weight.
-        weight: W,
+        /// The weight, or `None` when it equals the base arc's.
+        weight: Option<W>,
         /// Difference of the target state.
         nextstate_delta: i16,
     },
@@ -1593,79 +1760,121 @@ impl<W: Semiring> Compactor<W> for VarIntCompactor<W> {
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
         VarIntElement {
-            encoded_ilabel: encode_varint(arc.ilabel),
-            encoded_olabel: encode_varint(arc.olabel),
+            ilabel: arc.ilabel,
+            olabel: arc.olabel,
             weight: arc.weight.clone(),
-            encoded_nextstate: encode_varint(arc.nextstate),
+            nextstate: arc.nextstate,
         }
     }
 
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         Arc::new(
-            decode_varint(&element.encoded_ilabel),
-            decode_varint(&element.encoded_olabel),
+            element.ilabel,
+            element.olabel,
             element.weight.clone(),
-            decode_varint(&element.encoded_nextstate),
+            element.nextstate,
         )
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
         VarIntElement {
-            encoded_ilabel: vec![0],
-            encoded_olabel: vec![0],
+            ilabel: 0,
+            olabel: 0,
             weight: weight.clone(),
-            encoded_nextstate: vec![0],
+            nextstate: 0,
         }
-    }
-
-    fn heap_bytes(&self, element: &Self::Element) -> usize {
-        element.encoded_ilabel.len()
-            + element.encoded_olabel.len()
-            + element.encoded_nextstate.len()
     }
 
     fn expand_weight(&self, element: &Self::Element) -> W {
         element.weight.clone()
     }
+
+    /// Returns `true`: the labels and target are stored as variable-length
+    /// integers in the packed bytes.
+    fn packs(&self) -> bool {
+        true
+    }
+
+    /// Appends the input label, the output label and the target as LEB128
+    /// variable-length integers (one to five bytes each) and the weight.
+    fn pack(&self, element: &Self::Element, bytes: &mut Vec<u8>, weights: &mut Vec<W>) {
+        push_varint(bytes, element.ilabel);
+        push_varint(bytes, element.olabel);
+        push_varint(bytes, element.nextstate);
+        weights.push(element.weight.clone());
+    }
+
+    fn unpack(&self, bytes: &[u8], weights: &[W]) -> Option<(Self::Element, usize, usize)> {
+        let (ilabel, a) = read_varint(bytes)?;
+        let (olabel, b) = read_varint(&bytes[a..])?;
+        let (nextstate, c) = read_varint(&bytes[a + b..])?;
+        let weight = weights.first()?.clone();
+        Some((
+            VarIntElement {
+                ilabel,
+                olabel,
+                weight,
+                nextstate,
+            },
+            a + b + c,
+            1,
+        ))
+    }
 }
 
-/// A stored element of [`VarIntCompactor`]: the arc's labels and target as
-/// variable-length integers, and its weight.
+/// A stored element of [`VarIntCompactor`]: the arc's labels, target and
+/// weight. [`CompactFst`] stores it packed: the labels and the target as
+/// LEB128 variable-length integers, the weight in the packed weights.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VarIntElement<W: Semiring> {
-    encoded_ilabel: Vec<u8>,
-    encoded_olabel: Vec<u8>,
+    ilabel: u32,
+    olabel: u32,
     weight: W,
-    encoded_nextstate: Vec<u8>,
+    nextstate: u32,
 }
 
-// Helper functions for variable-length integer encoding
-fn encode_varint(value: u32) -> Vec<u8> {
-    let mut result = Vec::new();
-    let mut val = value;
+/// Returns the number of bytes the LEB128 encoding of `value` takes (one
+/// per seven bits, at least one).
+fn varint_len(value: u32) -> usize {
+    (32 - (value | 1).leading_zeros() as usize).div_ceil(7)
+}
 
+/// Appends `value` as an LEB128 variable-length integer: seven bits per
+/// byte, least significant first, the high bit set on every byte but the
+/// last.
+fn push_varint(out: &mut Vec<u8>, value: u32) {
+    let mut val = value;
     while val >= 0x80 {
-        result.push((val & 0x7F) as u8 | 0x80);
+        out.push((val & 0x7F) as u8 | 0x80);
         val >>= 7;
     }
-    result.push(val as u8);
-
-    result
+    out.push(val as u8);
 }
 
-fn decode_varint(bytes: &[u8]) -> u32 {
-    let mut result = 0u32;
-    let mut shift = 0;
-
-    for &byte in bytes {
-        result |= ((byte & 0x7F) as u32) << shift;
+/// Reads an LEB128 variable-length integer from the front of `bytes`;
+/// returns it with the number of bytes it took, or `None` when `bytes`
+/// ends inside it or it does not fit 32 bits.
+fn read_varint(bytes: &[u8]) -> Option<(u32, usize)> {
+    let mut result = 0u64;
+    for (i, &byte) in bytes.iter().enumerate().take(5) {
+        result |= u64::from(byte & 0x7F) << (7 * i);
         if byte & 0x80 == 0 {
-            break;
+            return u32::try_from(result).ok().map(|v| (v, i + 1));
         }
-        shift += 7;
     }
+    None
+}
 
-    result
+/// Maps a signed difference to an unsigned one, small magnitudes to small
+/// values: 0, -1, 1, -2, ... to 0, 1, 2, 3, ... (zigzag encoding).
+fn zigzag(d: i16) -> u32 {
+    ((i32::from(d) << 1) ^ (i32::from(d) >> 15)) as u32
+}
+
+/// Inverts [`zigzag`]; `None` for a value no `i16` maps to.
+fn unzigzag(v: u32) -> Option<i16> {
+    let d = ((v >> 1) as i32) ^ -((v & 1) as i32);
+    i16::try_from(d).ok()
 }
 
 /// Run-length encoding compactor: one element per run of regularly spaced
@@ -2003,7 +2212,7 @@ impl<W: Semiring> HuffmanCompactor<W> {
     fn encode_label(codes: &HashMap<u32, (u64, u8)>, label: u32) -> LabelCode {
         match codes.get(&label) {
             Some(&(bits, len)) => LabelCode::Huffman { bits, len },
-            None => LabelCode::Raw(encode_varint(label)),
+            None => LabelCode::Raw(label),
         }
     }
 
@@ -2012,7 +2221,7 @@ impl<W: Semiring> HuffmanCompactor<W> {
             LabelCode::Huffman { bits, len } => *decode
                 .get(&(*bits, *len))
                 .expect("a Huffman code made by this compactor"),
-            LabelCode::Raw(bytes) => decode_varint(bytes),
+            LabelCode::Raw(label) => *label,
         }
     }
 }
@@ -2040,29 +2249,138 @@ impl<W: Semiring> Compactor<W> for HuffmanCompactor<W> {
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
         HuffmanElement {
-            encoded_ilabel: LabelCode::Raw(vec![0]),
-            encoded_olabel: LabelCode::Raw(vec![0]),
+            encoded_ilabel: LabelCode::Raw(0),
+            encoded_olabel: LabelCode::Raw(0),
             weight: weight.clone(),
             nextstate: 0,
         }
     }
 
-    fn heap_bytes(&self, element: &Self::Element) -> usize {
-        let raw = |c: &LabelCode| match c {
-            LabelCode::Raw(b) => b.len(),
-            LabelCode::Huffman { .. } => 0,
-        };
-        raw(&element.encoded_ilabel) + raw(&element.encoded_olabel)
-    }
-
     fn expand_weight(&self, element: &Self::Element) -> W {
         element.weight.clone()
+    }
+
+    /// Returns `true`: the labels are stored as a bit string in the packed
+    /// bytes.
+    fn packs(&self) -> bool {
+        true
+    }
+
+    /// Appends the labels as one bit string, most significant bit first:
+    /// a flag bit per label (1: coded), then each label's Huffman code, or
+    /// its 32 bits for a label without a code; the string is padded with
+    /// zeros to a whole byte, and the target follows as an LEB128 integer.
+    /// The weight goes to `weights`.
+    fn pack(&self, element: &Self::Element, bytes: &mut Vec<u8>, weights: &mut Vec<W>) {
+        let mut bits = BitWriter::new(bytes);
+        let coded = |c: &LabelCode| matches!(c, LabelCode::Huffman { .. });
+        bits.push(u64::from(coded(&element.encoded_ilabel)), 1);
+        bits.push(u64::from(coded(&element.encoded_olabel)), 1);
+        for c in [&element.encoded_ilabel, &element.encoded_olabel] {
+            match c {
+                LabelCode::Huffman { bits: b, len } => bits.push(*b, *len),
+                LabelCode::Raw(label) => bits.push(u64::from(*label), 32),
+            }
+        }
+        push_varint(bytes, element.nextstate);
+        weights.push(element.weight.clone());
+    }
+
+    fn unpack(&self, bytes: &[u8], weights: &[W]) -> Option<(Self::Element, usize, usize)> {
+        let mut bits = BitReader::new(bytes);
+        let (ic, oc) = (bits.read(1)? == 1, bits.read(1)? == 1);
+        let mut label = |coded: bool, decode: &HashMap<(u64, u8), u32>| -> Option<LabelCode> {
+            if !coded {
+                return Some(LabelCode::Raw(u32::try_from(bits.read(32)?).ok()?));
+            }
+            // prefix-free codes: read until the bits read are a code
+            let (mut code, mut len) = (0u64, 0u8);
+            while len < 64 {
+                code = (code << 1) | bits.read(1)?;
+                len += 1;
+                if decode.contains_key(&(code, len)) {
+                    return Some(LabelCode::Huffman { bits: code, len });
+                }
+            }
+            None
+        };
+        let encoded_ilabel = label(ic, &self.ilabel_decode)?;
+        let encoded_olabel = label(oc, &self.olabel_decode)?;
+        let n = bits.bytes_used();
+        let (nextstate, m) = read_varint(&bytes[n..])?;
+        Some((
+            HuffmanElement {
+                encoded_ilabel,
+                encoded_olabel,
+                weight: weights.first()?.clone(),
+                nextstate,
+            },
+            n + m,
+            1,
+        ))
+    }
+}
+
+/// Appends bit strings to a byte vector, most significant bit first.
+struct BitWriter<'a> {
+    out: &'a mut Vec<u8>,
+    /// bits of the last byte in use (0 when a new byte starts)
+    used: u8,
+}
+
+impl<'a> BitWriter<'a> {
+    fn new(out: &'a mut Vec<u8>) -> Self {
+        Self { out, used: 0 }
+    }
+
+    /// Appends the low `len` bits of `value`, most significant first.
+    fn push(&mut self, value: u64, len: u8) {
+        for i in (0..len).rev() {
+            if self.used == 0 {
+                self.out.push(0);
+            }
+            let bit = ((value >> i) & 1) as u8;
+            let last = self.out.last_mut().expect("a byte was pushed");
+            *last |= bit << (7 - self.used);
+            self.used = (self.used + 1) % 8;
+        }
+    }
+}
+
+/// Reads bit strings written by [`BitWriter`].
+struct BitReader<'a> {
+    bytes: &'a [u8],
+    /// bits read so far
+    pos: usize,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    /// Reads `len` bits (at most 64) as the low bits of a value; `None`
+    /// past the end of the bytes.
+    fn read(&mut self, len: u8) -> Option<u64> {
+        let mut v = 0u64;
+        for _ in 0..len {
+            let byte = *self.bytes.get(self.pos / 8)?;
+            v = (v << 1) | u64::from((byte >> (7 - self.pos % 8)) & 1);
+            self.pos += 1;
+        }
+        Some(v)
+    }
+
+    /// Returns the whole bytes the bits read so far occupy.
+    fn bytes_used(&self) -> usize {
+        self.pos.div_ceil(8)
     }
 }
 
 /// A stored element of [`HuffmanCompactor`]: the labels as Huffman codes
-/// (or as variable-length integers for labels without a code), the weight
-/// and the target state.
+/// (or as themselves for labels without a code), the weight and the target
+/// state. [`CompactFst`] stores it packed (see [`Compactor::pack`] of
+/// [`HuffmanCompactor`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HuffmanElement<W: Semiring> {
     encoded_ilabel: LabelCode,
@@ -2071,11 +2389,11 @@ pub struct HuffmanElement<W: Semiring> {
     nextstate: StateId,
 }
 
-/// A label as a Huffman code or as a variable-length integer.
+/// A label as a Huffman code, or as itself for a label without a code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LabelCode {
     Huffman { bits: u64, len: u8 },
-    Raw(Vec<u8>),
+    Raw(u32),
 }
 
 /// Compactor that stores repeated runs of arcs as references to their
@@ -2359,11 +2677,22 @@ impl<W: Semiring> ContextCompactor<W> {
         self.adaptation_threshold
     }
 
+    /// The packed size of `arc` as an absolute element: the header byte,
+    /// three variable-length integers and the weight.
     fn varint_size(arc: &Arc<W>) -> usize {
-        encode_varint(arc.ilabel).len()
-            + encode_varint(arc.olabel).len()
-            + encode_varint(arc.nextstate).len()
+        1 + varint_len(arc.ilabel)
+            + varint_len(arc.olabel)
+            + varint_len(arc.nextstate)
             + std::mem::size_of::<W>()
+    }
+
+    /// The packed size of a delta element: the header byte, the distance
+    /// back and the three differences as variable-length integers, and the
+    /// weight when it is stored.
+    fn delta_size(back: usize, deltas: [i16; 3], weight: bool) -> usize {
+        1 + varint_len(back as u32)
+            + deltas.iter().map(|d| varint_len(zigzag(*d))).sum::<usize>()
+            + if weight { std::mem::size_of::<W>() } else { 0 }
     }
 
     fn step(a: &Arc<W>, b: &Arc<W>) -> Option<[i16; 3]> {
@@ -2394,7 +2723,7 @@ impl<W: Semiring> ContextCompactor<W> {
             let base = &arcs[i - back];
             if let Some(deltas) = Self::step(base, arc) {
                 let weight = (base.weight != arc.weight).then(|| arc.weight.clone());
-                let size = 1 + 6 + weight.as_ref().map_or(0, |_| std::mem::size_of::<W>());
+                let size = Self::delta_size(back, deltas, weight.is_some());
                 if best.as_ref().is_none_or(|(s, _)| size < *s) {
                     best = Some((
                         size,
@@ -2416,15 +2745,7 @@ impl<W: Semiring> ContextCompactor<W> {
                     data,
                 }
             }
-            _ => ContextElement {
-                mode: CompressionMode::VarInt,
-                data: ContextData::VarInt {
-                    encoded_ilabel: encode_varint(arc.ilabel),
-                    encoded_olabel: encode_varint(arc.olabel),
-                    weight: arc.weight.clone(),
-                    encoded_nextstate: encode_varint(arc.nextstate),
-                },
-            },
+            _ => self.compact(arc),
         }
     }
 }
@@ -2436,10 +2757,10 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         ContextElement {
             mode: CompressionMode::VarInt,
             data: ContextData::VarInt {
-                encoded_ilabel: encode_varint(arc.ilabel),
-                encoded_olabel: encode_varint(arc.olabel),
+                ilabel: arc.ilabel,
+                olabel: arc.olabel,
                 weight: arc.weight.clone(),
-                encoded_nextstate: encode_varint(arc.nextstate),
+                nextstate: arc.nextstate,
             },
         }
     }
@@ -2453,30 +2774,17 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         match &element.data {
             ContextData::VarInt {
-                encoded_ilabel,
-                encoded_olabel,
+                ilabel,
+                olabel,
                 weight,
-                encoded_nextstate,
-            } => Arc::new(
-                decode_varint(encoded_ilabel),
-                decode_varint(encoded_olabel),
-                weight.clone(),
-                decode_varint(encoded_nextstate),
-            ),
+                nextstate,
+            } => Arc::new(*ilabel, *olabel, weight.clone(), *nextstate),
             _ => panic!("a context delta or run decodes only after the arcs it refers to"),
         }
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
-        ContextElement {
-            mode: CompressionMode::VarInt,
-            data: ContextData::VarInt {
-                encoded_ilabel: vec![0],
-                encoded_olabel: vec![0],
-                weight: weight.clone(),
-                encoded_nextstate: vec![0],
-            },
-        }
+        self.compact(&Arc::new(0, 0, weight.clone(), 0))
     }
 
     /// Returns the weight of an absolute element.
@@ -2524,16 +2832,101 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         true
     }
 
-    fn heap_bytes(&self, element: &Self::Element) -> usize {
+    /// Returns `true`: elements are stored as a header byte, variable-length
+    /// integers and the weights they hold.
+    fn packs(&self) -> bool {
+        true
+    }
+
+    /// Appends a header byte (the mode in the low two bits: 0 absolute,
+    /// 1 delta, 2 run; bit 2 set when a delta stores its weight), then for
+    /// an absolute arc its labels and target as LEB128 integers and its
+    /// weight; for a delta the distance back and the three differences in
+    /// zigzag form as LEB128 integers, and the weight when stored; for a
+    /// run its count as an LEB128 integer.
+    fn pack(&self, element: &Self::Element, bytes: &mut Vec<u8>, weights: &mut Vec<W>) {
         match &element.data {
             ContextData::VarInt {
-                encoded_ilabel,
-                encoded_olabel,
-                encoded_nextstate,
-                ..
-            } => encoded_ilabel.len() + encoded_olabel.len() + encoded_nextstate.len(),
-            _ => 0,
+                ilabel,
+                olabel,
+                weight,
+                nextstate,
+            } => {
+                bytes.push(0);
+                push_varint(bytes, *ilabel);
+                push_varint(bytes, *olabel);
+                push_varint(bytes, *nextstate);
+                weights.push(weight.clone());
+            }
+            ContextData::Delta {
+                back,
+                deltas,
+                weight,
+            } => {
+                bytes.push(1 | if weight.is_some() { 4 } else { 0 });
+                push_varint(bytes, u32::from(*back));
+                for d in deltas {
+                    push_varint(bytes, zigzag(*d));
+                }
+                weights.extend(weight.iter().cloned());
+            }
+            ContextData::RunLength { count } => {
+                bytes.push(2);
+                push_varint(bytes, *count);
+            }
         }
+    }
+
+    fn unpack(&self, bytes: &[u8], weights: &[W]) -> Option<(Self::Element, usize, usize)> {
+        let header = *bytes.first()?;
+        let mut n = 1;
+        let mut next = || -> Option<u32> {
+            let (v, k) = read_varint(&bytes[n..])?;
+            n += k;
+            Some(v)
+        };
+        let (mode, data, nw) = match header {
+            0 => {
+                let (ilabel, olabel, nextstate) = (next()?, next()?, next()?);
+                let weight = weights.first()?.clone();
+                (
+                    CompressionMode::VarInt,
+                    ContextData::VarInt {
+                        ilabel,
+                        olabel,
+                        weight,
+                        nextstate,
+                    },
+                    1,
+                )
+            }
+            1 | 5 => {
+                let back = u8::try_from(next()?).ok()?;
+                let deltas = [unzigzag(next()?)?, unzigzag(next()?)?, unzigzag(next()?)?];
+                let weight = if header == 5 {
+                    Some(weights.first()?.clone())
+                } else {
+                    None
+                };
+                let nw = usize::from(weight.is_some());
+                (
+                    CompressionMode::Delta,
+                    ContextData::Delta {
+                        back,
+                        deltas,
+                        weight,
+                    },
+                    nw,
+                )
+            }
+            2 => (
+                CompressionMode::RunLength,
+                ContextData::RunLength { count: next()? },
+                0,
+            ),
+            _ => return None,
+        };
+        Some((ContextElement { mode, data }, n, nw))
     }
 
     fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
@@ -2607,16 +3000,16 @@ pub enum CompressionMode {
 /// The data of a [`ContextElement`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContextData<W: Semiring> {
-    /// One arc with absolute fields.
+    /// One arc with absolute fields, packed as variable-length integers.
     VarInt {
-        /// Input label as a variable-length integer.
-        encoded_ilabel: Vec<u8>,
-        /// Output label as a variable-length integer.
-        encoded_olabel: Vec<u8>,
+        /// Input label.
+        ilabel: u32,
+        /// Output label.
+        olabel: u32,
         /// The arc's weight.
         weight: W,
-        /// Target state as a variable-length integer.
-        encoded_nextstate: Vec<u8>,
+        /// Target state.
+        nextstate: u32,
     },
     /// One arc as differences from the arc `back` positions before it.
     Delta {
@@ -2721,19 +3114,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     where
         C: Default,
     {
-        Self {
-            states: Vec::new(),
-            data: Vec::new(),
-            final_weights: Vec::new(),
-            start: None,
-            properties: FstProperties::default(),
-            compactor: C::default(),
-            cache: ArcCache::default(),
-            symbols: [None, None],
-            spill: None,
-            limits: Limits::default(),
-            _phantom: PhantomData,
-        }
+        Self::with_compactor(C::default())
     }
 
     /// Create a new compact FST with a specific compactor configuration
@@ -2763,6 +3144,9 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         Self {
             states: Vec::new(),
             data: Vec::new(),
+            bytes: Vec::new(),
+            weights: Vec::new(),
+            element_count: 0,
             final_weights: Vec::new(),
             start: None,
             properties: FstProperties::default(),
@@ -2832,18 +3216,17 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 
         // compress and store each state's arcs
         let mut arcs = Vec::new();
+        let mut store = Store::default();
         for state_idx in 0..fst.num_states() {
             arcs.clear();
             arcs.extend(fst.arcs(state_idx as StateId));
-            let start = compact_fst.data.len();
-            compact_fst
-                .compactor
-                .compact_arcs(&arcs, &mut compact_fst.data);
+            let mut elements = Vec::new();
+            compact_fst.compactor.compact_arcs(&arcs, &mut elements);
             let st = &mut compact_fst.states[state_idx];
-            st.arcs_start = start as u32;
+            store.push_state(&compact_fst.compactor, st, &elements);
             st.num_arcs = arcs.len() as u32;
-            st.num_elements = (compact_fst.data.len() - start) as u32;
         }
+        compact_fst.install(store);
 
         compact_fst
     }
@@ -2868,10 +3251,15 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         <Self as MutableFst<W>>::add_state(self)
     }
 
+    /// Returns the compactor that stores the machine's arcs.
+    pub fn compactor(&self) -> &C {
+        &self.compactor
+    }
+
     /// Returns the number of stored elements: one per arc for compactors that
     /// store arcs one by one, one per run for [`RunLengthCompactor`].
     pub fn num_elements(&self) -> usize {
-        self.data.len()
+        self.element_count
     }
 
     /// Returns the stored elements of `state`'s arcs, in order.
@@ -2880,19 +3268,27 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     /// [`Compactor::expand_nth_after`] with the arcs before it, gives the
     /// state's arcs.
     ///
+    /// For a compactor that packs ([`Compactor::packs`]) the elements are
+    /// unpacked from the state's bytes and weights, so the result is owned;
+    /// otherwise it borrows the stored elements.
+    ///
     /// # Panics
     ///
     /// Panics if `state` is not a state of the machine.
-    pub fn state_elements(&self, state: StateId) -> &[C::Element] {
+    pub fn state_elements(&self, state: StateId) -> std::borrow::Cow<'_, [C::Element]> {
         self.elements(state as usize)
     }
 
     /// Returns the bytes the compressed storage takes: the inline size of
     /// every element, state record and final weight, plus the heap bytes
-    /// the compactor reports for each element ([`Compactor::heap_bytes`]).
-    /// The arc cache is not counted.
+    /// the compactor reports for each element ([`Compactor::heap_bytes`]);
+    /// for a compactor that packs, the packed bytes and the inline size of
+    /// the packed weights in place of the elements. The arc cache is not
+    /// counted.
     pub fn storage_bytes(&self) -> usize {
         std::mem::size_of_val(&*self.data)
+            + self.bytes.len()
+            + std::mem::size_of_val(&*self.weights)
             + std::mem::size_of_val(&*self.states)
             + std::mem::size_of_val(&*self.final_weights)
             + self
@@ -2902,11 +3298,64 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
                 .sum::<usize>()
     }
 
+    /// Returns the end of `state`'s packed bytes and weights: where the
+    /// next state's begin, or the ends of the arrays for the last state.
+    fn packed_end(&self, state: usize) -> (usize, usize) {
+        match self.states.get(state + 1) {
+            Some(next) => (next.arcs_start as usize, next.weights_start as usize),
+            None => (self.bytes.len(), self.weights.len()),
+        }
+    }
+
     /// The stored elements of `state`'s arcs.
-    fn elements(&self, state: usize) -> &[C::Element] {
+    fn elements(&self, state: usize) -> std::borrow::Cow<'_, [C::Element]> {
         let s = &self.states[state];
         let start = s.arcs_start as usize;
-        &self.data[start..start + s.num_elements as usize]
+        if !self.compactor.packs() {
+            return std::borrow::Cow::Borrowed(&self.data[start..start + s.num_elements as usize]);
+        }
+        let (bend, wend) = self.packed_end(state);
+        let (mut b, mut w) = (
+            &self.bytes[start..bend],
+            &self.weights[s.weights_start as usize..wend],
+        );
+        let mut out = Vec::with_capacity(s.num_elements as usize);
+        for _ in 0..s.num_elements {
+            let (e, nb, nw) = self
+                .compactor
+                .unpack(b, w)
+                .expect("packed elements written by the same compactor");
+            out.push(e);
+            b = &b[nb..];
+            w = &w[nw..];
+        }
+        std::borrow::Cow::Owned(out)
+    }
+
+    /// Replaces the element storage by `store`, built in state order.
+    fn install(&mut self, store: Store<W, C::Element>) {
+        self.data = store.data;
+        self.bytes = store.bytes;
+        self.weights = store.weights;
+        self.element_count = store.count;
+    }
+
+    /// Rebuilds the element storage in state order, state `q` holding
+    /// `elements_of(self, q)` (its arc count unchanged), without spare
+    /// capacity.
+    fn rebuild(&mut self, mut elements_of: impl FnMut(&Self, usize) -> Vec<C::Element>) {
+        let all: Vec<Vec<C::Element>> = (0..self.states.len())
+            .map(|q| elements_of(self, q))
+            .collect();
+        let mut store = Store::default();
+        for (st, elements) in self.states.iter_mut().zip(&all) {
+            store.push_state(&self.compactor, st, elements);
+        }
+        store.data.shrink_to_fit();
+        store.bytes.shrink_to_fit();
+        store.weights.shrink_to_fit();
+        self.install(store);
+        self.states.shrink_to_fit();
     }
 
     /// Decodes `state`'s arcs in order.
@@ -2927,7 +3376,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             });
         }
         let mut out = Vec::with_capacity(self.states[state].num_arcs as usize);
-        for e in self.elements(state) {
+        for e in self.elements(state).iter() {
             for k in 0..self.compactor.arcs_in(e) {
                 let arc = self.compactor.expand_nth_after(e, k, &out);
                 out.push(arc);
@@ -2939,16 +3388,95 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     /// Replaces `state`'s stored elements by `elements` holding `num_arcs`
     /// arcs, shifting the ranges of the later states.
     fn splice_state(&mut self, state: usize, elements: Vec<C::Element>, num_arcs: usize) {
-        let start = self.states[state].arcs_start as usize;
-        let old = self.states[state].num_elements as usize;
-        let new = elements.len();
-        self.data.splice(start..start + old, elements);
-        self.states[state].num_elements = new as u32;
+        self.replace_elements(state, false, elements);
         self.states[state].num_arcs = num_arcs as u32;
+    }
+
+    /// Stores `elements` in place of `state`'s elements, or after them when
+    /// `append` is set, shifting the ranges of the later states (the ranges
+    /// follow the state order, so every later range starts at or after the
+    /// end of this one, including empty ranges that start exactly there).
+    fn replace_elements(&mut self, state: usize, append: bool, elements: Vec<C::Element>) {
+        let st = &self.states[state];
+        let old = if append { 0 } else { st.num_elements as usize };
+        let new = elements.len();
+        let (shift_b, shift_w): (isize, isize) = if self.compactor.packs() {
+            let (bend, wend) = self.packed_end(state);
+            let (bstart, wstart) = if append {
+                (bend, wend)
+            } else {
+                (st.arcs_start as usize, st.weights_start as usize)
+            };
+            let (mut b, mut w) = (Vec::new(), Vec::new());
+            for e in &elements {
+                self.compactor.pack(e, &mut b, &mut w);
+            }
+            let shift = (
+                b.len() as isize - (bend - bstart) as isize,
+                w.len() as isize - (wend - wstart) as isize,
+            );
+            self.bytes.splice(bstart..bend, b);
+            self.weights.splice(wstart..wend, w);
+            shift
+        } else {
+            let start = (st.arcs_start + st.num_elements) as usize - old;
+            self.data.splice(start..start + old, elements);
+            (new as isize - old as isize, 0)
+        };
+        let st = &mut self.states[state];
+        st.num_elements = (st.num_elements as usize - old + new) as u32;
+        self.element_count = self.element_count - old + new;
         for later in &mut self.states[state + 1..] {
-            later.arcs_start = (later.arcs_start as usize + new - old) as u32;
+            later.arcs_start = (later.arcs_start as isize + shift_b) as u32;
+            later.weights_start = (later.weights_start as isize + shift_w) as u32;
         }
         self.cache.invalidate(state);
+    }
+}
+
+/// Element storage under construction, appended state by state.
+struct Store<W, E> {
+    data: Vec<E>,
+    bytes: Vec<u8>,
+    weights: Vec<W>,
+    count: usize,
+}
+
+impl<W, E> Default for Store<W, E> {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            bytes: Vec::new(),
+            weights: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<W: Semiring, E> Store<W, E> {
+    /// Appends one state's elements, packed when `compactor` packs, and
+    /// points the state's record at them.
+    fn push_state<C: Compactor<W, Element = E>>(
+        &mut self,
+        compactor: &C,
+        st: &mut CompactState,
+        elements: &[E],
+    ) where
+        E: Clone,
+    {
+        if compactor.packs() {
+            st.arcs_start = self.bytes.len() as u32;
+            st.weights_start = self.weights.len() as u32;
+            for e in elements {
+                compactor.pack(e, &mut self.bytes, &mut self.weights);
+            }
+        } else {
+            st.arcs_start = self.data.len() as u32;
+            st.weights_start = 0;
+            self.data.extend_from_slice(elements);
+        }
+        st.num_elements = elements.len() as u32;
+        self.count += elements.len();
     }
 }
 
@@ -2987,8 +3515,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 /// ```
 #[derive(Debug)]
 pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
-    /// the state's stored elements
-    data: &'a [C::Element],
+    /// the state's stored elements (unpacked when the compactor packs)
+    data: std::borrow::Cow<'a, [C::Element]>,
     /// Reference to the compactor for decompression
     compactor: &'a C,
     /// current element
@@ -3006,7 +3534,7 @@ pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
 }
 
 impl<'a, W: Semiring, C: Compactor<W>> CompactArcIterator<'a, W, C> {
-    fn new(data: &'a [C::Element], compactor: &'a C) -> Self {
+    fn new(data: std::borrow::Cow<'a, [C::Element]>, compactor: &'a C) -> Self {
         Self {
             data,
             compactor,
@@ -3096,14 +3624,14 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
     fn arcs(&self, state: StateId) -> Self::ArcIter<'_> {
         let q = state as usize;
         if q < self.states.len() && self.is_spilled(q) {
-            let mut it = CompactArcIterator::new(&[], &self.compactor);
+            let mut it = CompactArcIterator::new(std::borrow::Cow::Borrowed(&[]), &self.compactor);
             it.decoded = self.arcs_slice(state);
             return it;
         }
         let data = if q < self.states.len() {
             self.elements(q)
         } else {
-            &[]
+            std::borrow::Cow::Borrowed(&[][..])
         };
         CompactArcIterator::new(data, &self.compactor)
     }
@@ -3140,9 +3668,14 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         let new_state_id = self.states.len() as StateId;
 
         // Add new compact state with default values
+        let (arcs_start, weights_start) = if self.compactor.packs() {
+            (self.bytes.len() as u32, self.weights.len() as u32)
+        } else {
+            (self.data.len() as u32, 0)
+        };
         self.states.push(CompactState {
-            final_weight_idx: None,
-            arcs_start: self.data.len() as u32,
+            arcs_start,
+            weights_start,
             num_arcs: 0,
             num_elements: 0,
         });
@@ -3171,22 +3704,11 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
 
         // the one-arc element of the new arc goes after the state's elements
         let compact_arc = self.compactor.compact(&arc);
-        let st = &self.states[state_idx];
-        let insert_pos = (st.arcs_start + st.num_elements) as usize;
-        self.data.insert(insert_pos, compact_arc);
+        self.replace_elements(state_idx, true, vec![compact_arc]);
         self.states[state_idx].num_arcs += 1;
-        self.states[state_idx].num_elements += 1;
-        self.cache.invalidate(state_idx);
-
-        // the ranges follow the state order, so every later state's range
-        // starts at or after the insertion point, including empty ranges
-        // that start exactly there.
-        for later in &mut self.states[state_idx + 1..] {
-            later.arcs_start += 1;
-        }
 
         // Trigger recompression if data array is getting fragmented
-        if self.data.len() > self.states.len() * 10 {
+        if self.element_count > self.states.len() * 10 {
             self.maybe_recompress();
         }
         self.check_limits();
@@ -3202,13 +3724,6 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         let state_idx = state as usize;
         if state_idx < self.final_weights.len() {
             self.final_weights[state_idx] = Some(weight);
-
-            // Update the compact state to indicate it has a final weight
-            if state_idx < self.states.len() {
-                // For simplicity, we don't compress final weights in this implementation
-                // A full implementation would manage compressed final weight storage
-                self.states[state_idx].final_weight_idx = Some(state_idx as u32);
-            }
         }
     }
 
@@ -3255,13 +3770,20 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
     }
 
     fn reserve_arcs(&mut self, _state: StateId, n: usize) {
-        // Reserve space in the data array for compressed arcs
-        self.data.reserve(n);
+        // room for one element per arc
+        if self.compactor.packs() {
+            self.weights.reserve(n);
+        } else {
+            self.data.reserve(n);
+        }
     }
 
     fn clear(&mut self) {
         self.states.clear();
         self.data.clear();
+        self.bytes.clear();
+        self.weights.clear();
+        self.element_count = 0;
         self.final_weights.clear();
         self.cache.entries.clear();
         if let Some(sp) = &mut self.spill {
@@ -3281,7 +3803,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     fn maybe_recompress(&mut self) {
         // Simple heuristic: recompress if we have significant fragmentation
         let total_arcs: usize = self.states.iter().map(|s| s.num_arcs as usize).sum();
-        let data_overhead = self.data.len().saturating_sub(total_arcs);
+        let data_overhead = self.element_count.saturating_sub(total_arcs);
 
         // Recompress if overhead exceeds 20% of useful data
         if data_overhead > total_arcs / 5 {
@@ -3295,32 +3817,15 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     /// eliminating fragmentation and applying the most effective compression
     /// strategy for the current data distribution.
     fn recompress_data(&mut self) {
-        let mut new_data = Vec::new();
-        let mut new_states = Vec::new();
-
-        for (q, state) in self.states.iter().enumerate() {
-            // decode the state's arcs and store them again, letting the
-            // compactor group them
-            let new_arcs_start = new_data.len() as u32;
-            if !self.is_spilled(q) {
-                let state_arcs = self.decode_state(q);
-                self.compactor.compact_arcs(&state_arcs, &mut new_data);
+        // decode each state's arcs and store them again, letting the
+        // compactor group them; spilled states keep no elements
+        self.rebuild(|m, q| {
+            let mut elements = Vec::new();
+            if !m.is_spilled(q) {
+                m.compactor.compact_arcs(&m.decode_state(q), &mut elements);
             }
-            new_states.push(CompactState {
-                final_weight_idx: state.final_weight_idx,
-                arcs_start: new_arcs_start,
-                num_arcs: state.num_arcs,
-                num_elements: new_data.len() as u32 - new_arcs_start,
-            });
-        }
-
-        // Replace old data with recompressed data
-        self.states = new_states;
-        self.data = new_data;
-
-        // Shrink to fit after recompression
-        self.states.shrink_to_fit();
-        self.data.shrink_to_fit();
+            elements
+        });
     }
 
     /// Returns the size of the compressed storage relative to the arcs and
@@ -3551,7 +4056,10 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
                 label_entropy: calculate_entropy(&label_distribution),
                 has_repetitive_patterns: detect_repetitive_patterns(&self.states),
             },
-            memory_usage: std::mem::size_of_val(&*self.data) + std::mem::size_of_val(&*self.states),
+            memory_usage: std::mem::size_of_val(&*self.data)
+                + self.bytes.len()
+                + std::mem::size_of_val(&*self.weights)
+                + std::mem::size_of_val(&*self.states),
         }
     }
 
@@ -3794,22 +4302,13 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         }
         if moved > 0 {
             // drop the spilled states' elements
-            let mut data = Vec::with_capacity(self.data.len());
-            let old = std::mem::take(&mut self.data);
-            let mut old = old.into_iter();
-            for q in 0..self.states.len() {
-                let n = self.states[q].num_elements as usize;
-                let start = data.len() as u32;
-                if self.is_spilled(q) {
-                    old.by_ref().take(n).for_each(drop);
-                    self.states[q].num_elements = 0;
+            self.rebuild(|m, q| {
+                if m.is_spilled(q) {
+                    Vec::new()
                 } else {
-                    data.extend(old.by_ref().take(n));
+                    m.elements(q).into_owned()
                 }
-                self.states[q].arcs_start = start;
-            }
-            data.shrink_to_fit();
-            self.data = data;
+            });
             self.clear_arc_cache();
         }
         Ok(moved)
@@ -4611,26 +5110,27 @@ mod tests {
     #[test]
     fn test_compact_state_structure() {
         let state = CompactState {
-            final_weight_idx: Some(42),
             arcs_start: 100,
+            weights_start: 7,
             num_arcs: 5,
             num_elements: 5,
         };
 
-        assert_eq!(state.final_weight_idx, Some(42));
         assert_eq!(state.arcs_start, 100);
+        assert_eq!(state.weights_start, 7);
         assert_eq!(state.num_arcs, 5);
 
-        let state_no_final = CompactState {
-            final_weight_idx: None,
+        let empty = CompactState {
             arcs_start: 0,
+            weights_start: 0,
             num_arcs: 0,
             num_elements: 0,
         };
 
-        assert_eq!(state_no_final.final_weight_idx, None);
-        assert_eq!(state_no_final.arcs_start, 0);
-        assert_eq!(state_no_final.num_arcs, 0);
+        assert_eq!(empty.arcs_start, 0);
+        assert_eq!(empty.num_arcs, 0);
+        // four 32-bit fields; final weights are kept in their own array
+        assert_eq!(std::mem::size_of::<CompactState>(), 16);
     }
 
     #[test]
@@ -4638,7 +5138,7 @@ mod tests {
         let data: Vec<CompactElement<TropicalWeight>> = vec![];
         let compactor = DefaultCompactor::<TropicalWeight>::default();
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator::new(&data, &compactor);
+            CompactArcIterator::new(std::borrow::Cow::Borrowed(&data[..]), &compactor);
 
         assert_eq!(iter.next(), None);
         assert_eq!(iter.next(), None); // Should stay None
@@ -4654,10 +5154,10 @@ mod tests {
         let arc2 = Arc::new(3, 4, TropicalWeight::new(2.0), 20);
 
         let compactor = DefaultCompactor::<TropicalWeight>::default();
-        let data = vec![compactor.compact(&arc1), compactor.compact(&arc2)];
+        let data = [compactor.compact(&arc1), compactor.compact(&arc2)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator::new(&data, &compactor);
+            CompactArcIterator::new(std::borrow::Cow::Borrowed(&data[..]), &compactor);
 
         // First arc
         let first = iter.next().unwrap();
@@ -4681,10 +5181,10 @@ mod tests {
     fn test_compact_arc_iterator_reset() {
         let arc = Arc::new(1, 2, TropicalWeight::new(1.0), 10);
         let compactor = DefaultCompactor::<TropicalWeight>::default();
-        let data = vec![compactor.compact(&arc)];
+        let data = [compactor.compact(&arc)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator::new(&data, &compactor);
+            CompactArcIterator::new(std::borrow::Cow::Borrowed(&data[..]), &compactor);
 
         // Consume the iterator
         assert!(iter.next().is_some());
@@ -4711,7 +5211,7 @@ mod tests {
         // Iterator for arcs 1-2 (middle range): a state's iterator holds its
         // own elements
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator::new(&data[1..3], &compactor);
+            CompactArcIterator::new(std::borrow::Cow::Borrowed(&data[1..3]), &compactor);
 
         // Should get arc 2 (index 1)
         let first = iter.next().unwrap();
@@ -4893,19 +5393,131 @@ mod tests {
         assert_eq!(expanded.weight, arc.weight);
         assert_eq!(expanded.nextstate, arc.nextstate);
 
-        // Test delta variant (manual creation for testing)
+        // a lone delta is taken from the arc (0, 0, one, 0): (10, 5, 0.5, 1)
         let delta = DeltaElement::Delta {
             ilabel_delta: 10,
-            olabel_delta: -5,
-            weight: TropicalWeight::new(0.5),
+            olabel_delta: 5,
+            weight: Some(TropicalWeight::new(0.5)),
             nextstate_delta: 1,
         };
+        assert_eq!(
+            compactor.expand(&delta),
+            Arc::new(10, 5, TropicalWeight::new(0.5), 1)
+        );
+        // without a weight it takes the base's, one
+        let delta = DeltaElement::Delta {
+            ilabel_delta: 10,
+            olabel_delta: 5,
+            weight: None,
+            nextstate_delta: 1,
+        };
+        assert_eq!(
+            compactor.expand(&delta),
+            Arc::new(10, 5, TropicalWeight::one(), 1)
+        );
+        // after an arc it is taken from that arc: (100 + 10, 200 + 5, 1.5, 300 + 1)
+        assert_eq!(
+            compactor.expand_nth_after(&delta, 0, std::slice::from_ref(&arc)),
+            Arc::new(110, 205, TropicalWeight::new(1.5), 301)
+        );
+        // a difference that leaves the range of u32 has no arc: 0 - 5 < 0
+        let below = DeltaElement::Delta {
+            ilabel_delta: 10,
+            olabel_delta: -5,
+            weight: None,
+            nextstate_delta: 1,
+        };
+        assert_eq!(
+            DeltaCompactor::apply_delta(&Arc::new(0, 0, TropicalWeight::one(), 0), &below),
+            None
+        );
+    }
 
-        let delta_expanded = compactor.expand(&delta);
-        assert_eq!(delta_expanded.ilabel, 10);
-        assert_eq!(delta_expanded.olabel, 0); // Negative deltas are clamped to 0 in simplified implementation
-        assert_eq!(delta_expanded.weight, TropicalWeight::new(0.5));
-        assert_eq!(delta_expanded.nextstate, 1);
+    #[test]
+    #[should_panic(expected = "stays in range")]
+    fn test_delta_compactor_refuses_a_delta_below_zero() {
+        // 0 - 5 is not a label: the element was not stored by compact_arcs
+        let compactor = DeltaCompactor::<TropicalWeight>::default();
+        compactor.expand(&DeltaElement::Delta {
+            ilabel_delta: 10,
+            olabel_delta: -5,
+            weight: None,
+            nextstate_delta: 1,
+        });
+    }
+
+    #[test]
+    fn test_delta_compactor_stores_deltas() {
+        // arcs 1 -> 2 -> 3 with one weight, then a jump past i16 and a new
+        // weight: absolute, delta (1, 1, None, 1), delta (1, 1, None, 1),
+        // absolute (70000 - 3 > 32767), delta (1, 0, Some(2), 0)
+        let w = TropicalWeight::new;
+        let arcs = vec![
+            Arc::new(1, 1, w(1.0), 1),
+            Arc::new(2, 2, w(1.0), 2),
+            Arc::new(3, 3, w(1.0), 3),
+            Arc::new(70_000, 3, w(1.0), 3),
+            Arc::new(70_001, 3, w(2.0), 3),
+        ];
+        let compactor = DeltaCompactor::<TropicalWeight>::default();
+        let mut out = Vec::new();
+        compactor.compact_arcs(&arcs, &mut out);
+        let unit = DeltaElement::Delta {
+            ilabel_delta: 1,
+            olabel_delta: 1,
+            weight: None,
+            nextstate_delta: 1,
+        };
+        assert!(matches!(out[0], DeltaElement::Absolute { ilabel: 1, .. }));
+        assert_eq!(out[1], unit);
+        assert_eq!(out[2], unit);
+        assert!(matches!(
+            out[3],
+            DeltaElement::Absolute { ilabel: 70_000, .. }
+        ));
+        assert_eq!(
+            out[4],
+            DeltaElement::Delta {
+                ilabel_delta: 1,
+                olabel_delta: 0,
+                weight: Some(w(2.0)),
+                nextstate_delta: 0,
+            }
+        );
+        // packed: header and one byte per difference for a delta without a
+        // weight (4 bytes); header, 3 + 1 + 1 varint bytes and a weight for
+        // the absolute 70000 (70000 needs 17 bits, 3 bytes)
+        let (mut bytes, mut weights) = (Vec::new(), Vec::new());
+        compactor.pack(&out[1], &mut bytes, &mut weights);
+        assert_eq!((bytes.len(), weights.len()), (4, 0));
+        bytes.clear();
+        compactor.pack(&out[3], &mut bytes, &mut weights);
+        assert_eq!((bytes.len(), weights.len()), (6, 1));
+        // and the machine decodes them
+        let mut f = crate::fst::VectorFst::<TropicalWeight>::new();
+        let q = f.add_state();
+        f.add_state();
+        f.add_state();
+        f.add_state();
+        for a in &arcs {
+            f.add_arc(q, a.clone());
+        }
+        let c = CompactFst::<_, DeltaCompactor<_>>::from_fst(&f);
+        assert_eq!(c.arcs(q).collect::<Vec<_>>(), arcs);
+        assert_eq!(&c.state_elements(q)[..], &out[..]);
+    }
+
+    fn encode_varint(value: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_varint(&mut out, value);
+        assert_eq!(out.len(), varint_len(value));
+        out
+    }
+
+    fn decode_varint(bytes: &[u8]) -> u32 {
+        let (v, n) = read_varint(bytes).expect("a whole varint");
+        assert_eq!(n, bytes.len());
+        v
     }
 
     #[test]
@@ -4936,10 +5548,22 @@ mod tests {
 
         // Test compression
         let compressed = compactor.compact(&arc);
-        assert_eq!(compressed.encoded_ilabel, encode_varint(42));
-        assert_eq!(compressed.encoded_olabel, encode_varint(128));
+        assert_eq!(compressed.ilabel, 42);
+        assert_eq!(compressed.olabel, 128);
         assert_eq!(compressed.weight, TropicalWeight::new(std::f32::consts::PI));
-        assert_eq!(compressed.encoded_nextstate, encode_varint(1000));
+        assert_eq!(compressed.nextstate, 1000);
+        // packed: 42 in one byte, 128 = 0b1_0000000 as [0x80, 0x01], 1000 =
+        // 0b111_1101000 as [0xE8, 0x07]; the weight apart
+        let (mut bytes, mut weights) = (Vec::new(), Vec::new());
+        compactor.pack(&compressed, &mut bytes, &mut weights);
+        assert_eq!(bytes, vec![42, 0x80, 0x01, 0xE8, 0x07]);
+        assert_eq!(weights, vec![TropicalWeight::new(std::f32::consts::PI)]);
+        assert_eq!(
+            compactor.unpack(&bytes, &weights),
+            Some((compressed.clone(), 5, 1))
+        );
+        // a truncated element is refused
+        assert_eq!(compactor.unpack(&bytes[..2], &weights), None);
 
         // Test expansion
         let expanded = compactor.expand(&compressed);
@@ -5167,10 +5791,12 @@ mod tests {
         }
 
         // Test applying delta
-        let applied = DeltaCompactor::<TropicalWeight>::apply_delta(&base_arc, &delta);
+        let applied =
+            DeltaCompactor::<TropicalWeight>::apply_delta(&base_arc, &delta).expect("in range");
         assert_eq!(applied.ilabel, next_arc.ilabel);
         assert_eq!(applied.olabel, next_arc.olabel);
         assert_eq!(applied.nextstate, next_arc.nextstate);
+        assert_eq!(applied.weight, next_arc.weight);
     }
 
     #[test]

@@ -1349,10 +1349,12 @@ fn context_compactor_predicts_a_regular_step() {
     }
     let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&f);
     let e = c.state_elements(0);
-    // the first arc has no context; the second is a delta from the first:
-    // 1 + 3 * 2 = 7 bytes (weight equal, not stored) against the absolute
-    // 3 + 1 + 1 varint bytes and a 4-byte weight, 9 bytes, and 7 <= 0.8 * 9;
-    // the step between them predicts the other 28
+    // packed sizes: the second arc absolute is a header byte, 100002 in 3
+    // varint bytes, 3 and 2 in one each, and a 4-byte weight, 10 bytes; as
+    // a delta from the first it is a header byte, the distance 1, and the
+    // differences (2, 0, 1) in zigzag form (4, 0, 2), one byte each, 5
+    // bytes (weight equal, not stored), and 5 <= 0.8 * 10; the step between
+    // the two predicts the other 28
     assert_eq!(e.len(), 3);
     assert!(matches!(e[0].data(), ContextData::VarInt { .. }));
     assert!(matches!(
@@ -1366,9 +1368,8 @@ fn context_compactor_predicts_a_regular_step() {
     assert!(matches!(e[2].data(), ContextData::RunLength { count: 28 }));
     assert_eq!(c.arcs(0).collect::<Vec<_>>(), f.arcs(0).collect::<Vec<_>>());
     assert!(c.storage_bytes() < CompactFst::<_, VarIntCompactor<_>>::from_fst(&f).storage_bytes());
-    // small labels: the delta (7 bytes) does not beat the absolute arc
-    // (1 + 1 + 1 + 4 = 7 bytes) by the threshold, so the second arc is
-    // absolute; the run is predicted all the same
+    // small labels: the absolute arc is 1 + 1 + 1 + 1 + 4 = 8 bytes and the
+    // delta 5, and 5 <= 0.8 * 8, so the second arc is a delta here too
     let mut g = VectorFst::<TropicalWeight>::new();
     for _ in 0..40 {
         g.add_state();
@@ -1380,26 +1381,194 @@ fn context_compactor_predicts_a_regular_step() {
     let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&g);
     let e = c.state_elements(0);
     assert_eq!(e.len(), 3);
-    assert!(matches!(e[1].data(), ContextData::VarInt { .. }));
+    assert!(matches!(
+        e[1].data(),
+        ContextData::Delta {
+            back: 1,
+            weight: None,
+            ..
+        }
+    ));
     assert!(matches!(e[2].data(), ContextData::RunLength { count: 28 }));
-    // with threshold 0 a delta of equal size is taken
+    assert_eq!(c.arcs(0).collect::<Vec<_>>(), g.arcs(0).collect::<Vec<_>>());
+    // equal sizes: (200, 3, 1.5, 1) then (201, 3, 2.5, 2); absolute, the
+    // second is 1 + 2 (201 > 127) + 1 + 1 + 4 = 9 bytes; as a delta it
+    // stores its new weight, 1 + 1 + 3 + 4 = 9 bytes; 9 > 0.8 * 9, so the
+    // default threshold keeps it absolute, and threshold 0 takes the delta
+    let mut h = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        h.add_state();
+    }
+    h.set_start(0);
+    h.add_arc(0, Arc::new(200, 3, TropicalWeight::new(1.5), 1));
+    h.add_arc(0, Arc::new(201, 3, TropicalWeight::new(2.5), 2));
+    let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&h);
+    assert!(matches!(
+        c.state_elements(0)[1].data(),
+        ContextData::VarInt { .. }
+    ));
     let mut c0 = CompactFst::<_, _>::with_compactor(ContextCompactor::new(4, 0.0));
-    for _ in 0..40 {
+    for _ in 0..3 {
         c0.add_state();
     }
     c0.set_start(0);
-    for a in g.arcs(0) {
+    for a in h.arcs(0) {
         c0.add_arc(0, a);
     }
     c0.force_recompress();
     assert!(matches!(
         c0.state_elements(0)[1].data(),
-        ContextData::Delta { back: 1, .. }
+        ContextData::Delta {
+            back: 1,
+            weight: Some(_),
+            ..
+        }
     ));
     assert_eq!(
         c0.arcs(0).collect::<Vec<_>>(),
-        g.arcs(0).collect::<Vec<_>>()
+        h.arcs(0).collect::<Vec<_>>()
     );
+    // the packed bytes are the sizes derived above: 1 + 2 + 1 + 1 for the
+    // first arc and 1 + 1 + 3 for the delta, two weights
+    assert_eq!(
+        c0.storage_bytes(),
+        5 + 5 + 2 * 4 + 3 * 16 + 3 * std::mem::size_of::<Option<TropicalWeight>>()
+    );
+}
+
+// === packed storage: varint, delta, Huffman and context compactors ===
+
+/// Machines whose labels and targets range from one to five varint bytes
+/// and whose consecutive arcs differ by small and by large steps, so every
+/// packed form occurs: one-byte and five-byte integers, deltas within and
+/// beyond `i16`, repeated and new weights.
+fn wide_spec() -> impl Strategy<Value = VectorFst<TropicalWeight>> {
+    let label = prop_oneof![
+        4 => 0u32..200,
+        2 => 30_000u32..40_000,
+        1 => 4_000_000_000u32..=u32::MAX,
+    ];
+    let arc = (label.clone(), label, 0usize..6, 0u8..3);
+    (
+        1usize..6,
+        prop::collection::vec((0usize..6, prop::collection::vec(arc, 0..12)), 0..6),
+    )
+        .prop_map(|(n, states)| {
+            let mut f = VectorFst::<TropicalWeight>::new();
+            for _ in 0..n {
+                f.add_state();
+            }
+            f.set_start(0);
+            f.set_final((n - 1) as StateId, TropicalWeight::new(0.25));
+            for (q, arcs) in states {
+                for (i, o, t, w) in arcs {
+                    f.add_arc(
+                        (q % n) as StateId,
+                        Arc::new(i, o, TropicalWeight::new(f32::from(w)), (t % n) as StateId),
+                    );
+                }
+            }
+            f
+        })
+}
+
+/// Checks a packing compactor's machine against `f` through a sequence of
+/// edits applied to both, and the packing law on every state's elements.
+fn packed_matches<C>(
+    f: &VectorFst<TropicalWeight>,
+    mut m: arcweight::fst::CompactFst<TropicalWeight, C>,
+    edits: &[(usize, usize, u32)],
+) -> std::result::Result<(), String>
+where
+    C: arcweight::fst::Compactor<TropicalWeight>,
+    C::Element: PartialEq,
+{
+    let law = |m: &arcweight::fst::CompactFst<TropicalWeight, C>,
+               c: &C|
+     -> std::result::Result<(), String> {
+        for q in 0..m.num_states() as StateId {
+            let elements = m.state_elements(q);
+            let (mut bytes, mut weights) = (Vec::new(), Vec::new());
+            for e in elements.iter() {
+                c.pack(e, &mut bytes, &mut weights);
+            }
+            let (mut b, mut w) = (&bytes[..], &weights[..]);
+            for e in elements.iter() {
+                let (u, nb, nw) = c.unpack(b, w).ok_or("unpack refused a packed element")?;
+                if &u != e {
+                    return Err("unpack(pack(e)) is not e".into());
+                }
+                b = &b[nb..];
+                w = &w[nw..];
+            }
+            if !b.is_empty() || !w.is_empty() {
+                return Err("unpack did not take every packed byte and weight".into());
+            }
+        }
+        Ok(())
+    };
+    let mut g = f.clone();
+    identical(&g, &m)?;
+    law(&m, m.compactor())?;
+    for &(q, k, label) in edits {
+        let q = (q % g.num_states()) as StateId;
+        match k % 3 {
+            0 if g.num_arcs(q) > 0 => {
+                let k = k % g.num_arcs(q);
+                g.delete_arc(q, k);
+                m.delete_arc(q, k);
+            }
+            1 => {
+                let a = Arc::new(label, label / 3, TropicalWeight::new(1.0), q);
+                g.add_arc(q, a.clone());
+                m.add_arc(q, a);
+            }
+            _ => {
+                g.delete_arcs(q);
+                m.delete_arcs(q);
+            }
+        }
+        identical(&g, &m)?;
+    }
+    m.force_recompress();
+    identical(&g, &m)?;
+    law(&m, m.compactor())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn packing_compactors_are_lossless_under_edits(
+        f in prop_oneof![wide_spec(), runny_spec(), cyclic_spec(formats_params()).prop_map(|s| crate::machines::build::<TropicalWeight>(&s))],
+        edits in prop::collection::vec((0usize..6, 0usize..30, prop_oneof![0u32..300, 4_000_000_000u32..=u32::MAX]), 0..8),
+    ) {
+        use arcweight::fst::{CompactFst, ContextCompactor, DeltaCompactor, HuffmanCompactor, VarIntCompactor};
+        let fail = |name: &'static str| move |e: String| TestCaseError::fail(format!("{name}: {e}"));
+        packed_matches(&f, CompactFst::<_, VarIntCompactor<_>>::from_fst(&f), &edits).map_err(fail("varint"))?;
+        packed_matches(&f, CompactFst::<_, DeltaCompactor<_>>::from_fst(&f), &edits).map_err(fail("delta"))?;
+        packed_matches(&f, CompactFst::<_, ContextCompactor<_>>::from_fst(&f), &edits).map_err(fail("context"))?;
+        packed_matches(&f, copy_into(&f, CompactFst::with_compactor(ContextCompactor::new(2, 0.0))), &edits).map_err(fail("context, threshold 0"))?;
+        // Huffman codes from the machine, so most labels are coded and the
+        // edits add labels without a code
+        let mut h = HuffmanCompactor::new();
+        h.analyze_fst(&f);
+        let mut m = CompactFst::with_compactor(h);
+        for _ in 0..f.num_states() {
+            m.add_state();
+        }
+        m.set_start(0);
+        for q in 0..f.num_states() as StateId {
+            if let Some(w) = f.final_weight(q) {
+                m.set_final(q, *w);
+            }
+            for a in f.arcs(q) {
+                m.add_arc(q, a);
+            }
+        }
+        m.force_recompress();
+        packed_matches(&f, m, &edits).map_err(fail("huffman"))?;
+    }
 }
 
 // === streaming construction and external storage (session 7) ===
@@ -1899,19 +2068,26 @@ fn compression_ratios_of_the_named_machines() {
     let documented: [(&str, [f64; 8]); 3] = [
         (
             "trie",
-            [0.330, 0.248, 0.330, 0.770, 0.472, 0.578, 0.330, 0.825],
+            [0.303, 0.220, 0.220, 0.220, 0.445, 0.220, 0.303, 0.221],
         ),
         (
             "random",
-            [0.889, 0.472, 0.889, 3.168, 1.737, 2.139, 0.889, 3.411],
+            [0.861, 0.444, 0.524, 0.501, 1.710, 0.475, 0.861, 0.519],
         ),
         (
             "edit",
-            [1.240, 0.497, 1.240, 5.141, 0.367, 3.469, 1.240, 1.506],
+            [1.240, 0.497, 0.265, 0.435, 0.367, 0.435, 1.240, 0.080],
         ),
     ];
     for ((name, row), (dname, d)) in table.iter().zip(documented) {
         assert_eq!(*name, dname);
+        // the packing compactors (delta, varint, Huffman, context) store
+        // every one of these machines in less than a vector machine
+        for (c, r) in row {
+            if ["delta", "varint", "huffman", "context"].contains(c) {
+                assert!(*r < 1.0, "{name} {c}: {r:.4} is not below 1");
+            }
+        }
         for ((c, r), e) in row.iter().zip(d) {
             assert!(
                 (r - e).abs() < 0.0005,

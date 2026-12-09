@@ -51,12 +51,15 @@
 //! | `final_weight(s)` | $`O(1)`$ | Direct array lookup |
 //! | `from_fst()` | $`O(V + E)`$ | Single pass construction |
 //!
-//! # SIMD Operations
+//! # Arc search
 //!
-//! The `simd` submodule provides AVX2-accelerated operations:
-//! - `find_arcs_by_ilabel_avx2`: Parallel label search
-//! - `min_weight_avx2`: Vectorized minimum reduction
-//! - `sum_weights_avx2`: Vectorized sum reduction
+//! [`CsrFst::find_arcs`] returns the positions of a state's arcs with a given
+//! input label; for tropical weights, [`CsrFst::best_arc`] finds the cheapest
+//! arc, and [`CsrFst::arc_weight_sum`] and [`CsrFst::arc_weight_product`]
+//! give the semiring sum and product of a state's arc weights. On x86_64
+//! with AVX2, detected when called, each reads eight labels or costs at a
+//! time from the parallel arrays; the results are the same on every
+//! platform.
 //!
 //! # Examples
 //!
@@ -94,7 +97,8 @@
 use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::fst::{Fst, Label, StateId};
-use crate::semiring::Semiring;
+use crate::semiring::{Semiring, TropicalWeight};
+use num_traits::Zero;
 
 /// Cache line size in bytes (64 bytes on most modern CPUs)
 #[allow(dead_code)]
@@ -382,6 +386,46 @@ impl<W: Semiring> CsrFst<W> {
         &self.arc_nextstates.as_slice()[range]
     }
 
+    /// Returns the positions of `state`'s arcs whose input label is
+    /// `ilabel`, in ascending order. A position counts the state's arcs in
+    /// the order [`arcs`](Fst::arcs) yields them, and indexes
+    /// [`state_ilabels`](Self::state_ilabels) and the other per-state
+    /// slices.
+    ///
+    /// The arcs need not be sorted. On x86_64 with AVX2 (detected when
+    /// called) the labels are compared eight at a time; the result is the
+    /// same on every platform.
+    ///
+    /// # Complexity
+    ///
+    /// $`O(d)`$ for a state with $`d`$ arcs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::CsrFst;
+    ///
+    /// let mut f = VectorFst::<TropicalWeight>::new();
+    /// let s = f.add_state();
+    /// for label in [3, 1, 3, 2] {
+    ///     f.add_arc(s, Arc::new(label, label, TropicalWeight::one(), s));
+    /// }
+    /// let csr = CsrFst::from_fst(&f)?;
+    /// assert_eq!(csr.find_arcs(s, 3), vec![0, 2]);
+    /// assert!(csr.find_arcs(s, 4).is_empty());
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn find_arcs(&self, state: StateId, ilabel: Label) -> Vec<usize> {
+        let labels = self.state_ilabels(state);
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 is present.
+            return unsafe { simd::find_arcs_by_ilabel_avx2(labels, ilabel) };
+        }
+        scalar::find_arcs_by_ilabel(labels, ilabel)
+    }
+
     /// Get the total number of arcs in the FST
     #[inline]
     pub fn total_arcs(&self) -> usize {
@@ -575,135 +619,315 @@ impl<W: Semiring> Fst<W> for CsrFst<W> {
     }
 }
 
-/// SIMD-accelerated operations for CSR FSTs
+/// The costs of tropical weights: a [`TropicalWeight`] is one `f32` in
+/// memory (`#[repr(transparent)]` over `OrderedFloat<f32>`, itself
+/// transparent over `f32`).
+fn costs(weights: &[TropicalWeight]) -> &[f32] {
+    const _: () = assert!(
+        std::mem::size_of::<TropicalWeight>() == std::mem::size_of::<f32>()
+            && std::mem::align_of::<TropicalWeight>() == std::mem::align_of::<f32>()
+    );
+    // SAFETY: `TropicalWeight` is transparent over `f32` (checked above),
+    // and every `f32` bit pattern is a valid weight.
+    unsafe { std::slice::from_raw_parts(weights.as_ptr().cast::<f32>(), weights.len()) }
+}
+
+impl CsrFst<TropicalWeight> {
+    /// Returns the position of `state`'s cheapest arc: the first arc whose
+    /// cost is the least among the arcs whose cost is not NaN. Returns
+    /// `None` when the state has no such arc. Positions are as in
+    /// [`find_arcs`](Self::find_arcs).
+    ///
+    /// The arc's weight is [`arc_weight_sum`](Self::arc_weight_sum), the
+    /// semiring sum of the state's arc weights, whenever there is one. On
+    /// x86_64 with AVX2 (detected when called) the costs are compared eight
+    /// at a time; the result is the same on every platform.
+    ///
+    /// # Complexity
+    ///
+    /// $`O(d)`$ for a state with $`d`$ arcs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::CsrFst;
+    ///
+    /// let mut f = VectorFst::<TropicalWeight>::new();
+    /// let s = f.add_state();
+    /// for cost in [2.0, 0.5, 3.0, 0.5] {
+    ///     f.add_arc(s, Arc::new(1, 1, TropicalWeight::new(cost), s));
+    /// }
+    /// let csr = CsrFst::from_fst(&f)?;
+    /// assert_eq!(csr.best_arc(s), Some(1));
+    /// assert_eq!(csr.arc_weight_sum(s), TropicalWeight::new(0.5));
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn best_arc(&self, state: StateId) -> Option<usize> {
+        let costs = costs(self.state_weights(state));
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 is present.
+            return unsafe { simd::first_min_avx2(costs) };
+        }
+        scalar::first_min(costs)
+    }
+
+    /// Returns the semiring sum ($`\oplus`$, the least cost) of `state`'s
+    /// arc weights: the weight of [`best_arc`](Self::best_arc), or the zero
+    /// (cost `+∞`) when there is none. It equals folding
+    /// [`plus`](Semiring::plus) over the arcs from the zero, bit for bit:
+    /// of two equal costs the earlier arc's is kept (`-0` before `+0` gives
+    /// `-0`), and a NaN cost is never the sum.
+    ///
+    /// # Complexity
+    ///
+    /// $`O(d)`$ for a state with $`d`$ arcs.
+    pub fn arc_weight_sum(&self, state: StateId) -> TropicalWeight {
+        match self.best_arc(state) {
+            Some(p) => self.state_weights(state)[p],
+            None => TropicalWeight::zero(),
+        }
+    }
+
+    /// Returns the semiring product ($`\otimes`$, the total cost) of
+    /// `state`'s arc weights, the one (cost `0`) for a state without arcs.
+    /// A zero (cost `+∞`) among them makes the product zero, as in
+    /// [`times`](Semiring::times), even beside a cost of `-∞`.
+    ///
+    /// Float addition is not associative, so the order of the additions is
+    /// fixed and the same on every platform: the arcs before the last
+    /// multiple of eight are multiplied into eight partial products (arc
+    /// $`p`$ into product $`p \bmod 8`$, in order, each from the one), the
+    /// partial products are combined as $`((q_0 q_4)(q_2 q_6))((q_1
+    /// q_5)(q_3 q_7))`$, and the remaining arcs are multiplied in, in order.
+    /// For a state with fewer than eight arcs this is the left-to-right
+    /// product. The result can differ in the last bits from a left-to-right
+    /// product of a longer row; a NaN result's payload is unspecified. On
+    /// x86_64 with AVX2 (detected when called) the eight partial products
+    /// are computed at once.
+    ///
+    /// # Complexity
+    ///
+    /// $`O(d)`$ for a state with $`d`$ arcs.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::CsrFst;
+    ///
+    /// let mut f = VectorFst::<TropicalWeight>::new();
+    /// let s = f.add_state();
+    /// for cost in [2.0, 0.5, 3.0] {
+    ///     f.add_arc(s, Arc::new(1, 1, TropicalWeight::new(cost), s));
+    /// }
+    /// let csr = CsrFst::from_fst(&f)?;
+    /// assert_eq!(csr.arc_weight_product(s), TropicalWeight::new(5.5));
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn arc_weight_product(&self, state: StateId) -> TropicalWeight {
+        let costs = costs(self.state_weights(state));
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 is present.
+            return TropicalWeight::new(unsafe { simd::tropical_product_avx2(costs) });
+        }
+        TropicalWeight::new(scalar::tropical_product(costs))
+    }
+}
+
+/// The arc searches on every platform; the AVX2 forms in [`simd`] return
+/// the same results.
+pub(crate) mod scalar {
+    use super::Label;
+
+    /// Positions of `ilabels` equal to `target`, ascending.
+    pub(crate) fn find_arcs_by_ilabel(ilabels: &[Label], target: Label) -> Vec<usize> {
+        ilabels
+            .iter()
+            .enumerate()
+            .filter_map(|(p, &l)| (l == target).then_some(p))
+            .collect()
+    }
+
+    /// Position of the first least cost that is not NaN.
+    pub(crate) fn first_min(costs: &[f32]) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for (p, &c) in costs.iter().enumerate() {
+            if !c.is_nan() && best.is_none_or(|(_, b)| c < b) {
+                best = Some((p, c));
+            }
+        }
+        best.map(|(p, _)| p)
+    }
+
+    /// The tropical product of two costs: `+inf` (the zero) annihilates.
+    #[inline]
+    pub(crate) fn times(a: f32, b: f32) -> f32 {
+        if a == f32::INFINITY || b == f32::INFINITY {
+            f32::INFINITY
+        } else {
+            a + b
+        }
+    }
+
+    /// Combines eight partial products in the fixed order
+    /// `((q0 q4)(q2 q6))((q1 q5)(q3 q7))`.
+    #[inline]
+    pub(crate) fn combine(q: [f32; 8]) -> f32 {
+        times(
+            times(times(q[0], q[4]), times(q[2], q[6])),
+            times(times(q[1], q[5]), times(q[3], q[7])),
+        )
+    }
+
+    /// The tropical product of `costs` in the association documented at
+    /// [`CsrFst::arc_weight_product`](super::CsrFst::arc_weight_product).
+    pub(crate) fn tropical_product(costs: &[f32]) -> f32 {
+        let body = costs.len() - costs.len() % 8;
+        let mut q = [0.0f32; 8];
+        for (p, &c) in costs[..body].iter().enumerate() {
+            q[p % 8] = times(q[p % 8], c);
+        }
+        let mut r = combine(q);
+        for &c in &costs[body..] {
+            r = times(r, c);
+        }
+        r
+    }
+}
+
+/// AVX2 forms of the arc searches in [`scalar`], with the same results.
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod simd {
-    use super::*;
+    use super::Label;
+    use super::scalar::{combine, times};
+    use std::arch::x86_64::*;
 
-    /// Find all arcs with a specific input label using SIMD
+    /// Positions of `ilabels` equal to `target`, ascending.
     ///
-    /// Returns indices of matching arcs within the state's arc range
-    #[allow(dead_code)]
+    /// # Safety
+    ///
+    /// The CPU supports AVX2.
     #[target_feature(enable = "avx2")]
-    pub(crate) unsafe fn find_arcs_by_ilabel_avx2(
-        ilabels: &[Label],
-        target_label: Label,
-    ) -> Vec<usize> {
-        unsafe {
-            use std::arch::x86_64::*;
-
-            let mut matches = Vec::new();
-            let target = _mm256_set1_epi32(target_label as i32);
-            let len = ilabels.len();
-            let mut i = 0;
-
-            // Process 8 labels at a time with AVX2
-            while i + 8 <= len {
-                let labels = _mm256_loadu_si256(ilabels.as_ptr().add(i) as *const __m256i);
-                let cmp = _mm256_cmpeq_epi32(labels, target);
-                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(cmp)) as u32;
-
-                if mask != 0 {
-                    for j in 0..8 {
-                        if (mask >> j) & 1 != 0 {
-                            matches.push(i + j);
-                        }
-                    }
-                }
-
-                i += 8;
+    pub(crate) unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target: Label) -> Vec<usize> {
+        let mut matches = Vec::new();
+        let wanted = _mm256_set1_epi32(target as i32);
+        let len = ilabels.len();
+        let mut i = 0;
+        while i + 8 <= len {
+            // SAFETY: `i + 8 <= len`, and the load is unaligned.
+            let labels = unsafe { _mm256_loadu_si256(ilabels.as_ptr().add(i).cast::<__m256i>()) };
+            let cmp = _mm256_cmpeq_epi32(labels, wanted);
+            let mask = _mm256_movemask_ps(_mm256_castsi256_ps(cmp)) as u32;
+            let mut m = mask;
+            while m != 0 {
+                matches.push(i + m.trailing_zeros() as usize);
+                m &= m - 1;
             }
-
-            // Handle remaining elements
-            while i < len {
-                if ilabels[i] == target_label {
-                    matches.push(i);
-                }
-                i += 1;
-            }
-
-            matches
+            i += 8;
         }
+        matches.extend((i..len).filter(|&p| ilabels[p] == target));
+        matches
     }
 
-    /// Compute minimum weight across all arcs using SIMD (for TropicalWeight)
-    #[allow(dead_code)]
+    /// Position of the first least cost that is not NaN.
+    ///
+    /// Each lane keeps the first least cost among its positions (and that
+    /// position); the lanes are then compared by cost, ties going to the
+    /// earlier position, and the remaining costs are scanned in order.
+    ///
+    /// # Safety
+    ///
+    /// The CPU supports AVX2.
     #[target_feature(enable = "avx2")]
-    pub(crate) unsafe fn min_weight_avx2(weights: &[f32]) -> f32 {
-        unsafe {
-            use std::arch::x86_64::*;
-
-            if weights.is_empty() {
-                return f32::INFINITY;
-            }
-
-            let len = weights.len();
-            let mut min_vec = _mm256_set1_ps(f32::INFINITY);
-            let mut i = 0;
-
-            // Process 8 floats at a time
-            while i + 8 <= len {
-                let w = _mm256_loadu_ps(weights.as_ptr().add(i));
-                min_vec = _mm256_min_ps(min_vec, w);
-                i += 8;
-            }
-
-            // Horizontal minimum
-            let low = _mm256_castps256_ps128(min_vec);
-            let high = _mm256_extractf128_ps(min_vec, 1);
-            let min128 = _mm_min_ps(low, high);
-            let min64 = _mm_min_ps(min128, _mm_movehl_ps(min128, min128));
-            let min32 = _mm_min_ss(min64, _mm_shuffle_ps(min64, min64, 1));
-            let mut result = _mm_cvtss_f32(min32);
-
-            // Handle remaining elements
-            while i < len {
-                result = result.min(weights[i]);
-                i += 1;
-            }
-
-            result
+    pub(crate) unsafe fn first_min_avx2(costs: &[f32]) -> Option<usize> {
+        let len = costs.len();
+        if len > i32::MAX as usize {
+            return super::scalar::first_min(costs);
         }
+        let unset = _mm256_set1_epi32(-1);
+        let mut acc = _mm256_set1_ps(f32::INFINITY);
+        let mut idx = unset;
+        let mut pos = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        let eight = _mm256_set1_epi32(8);
+        let mut i = 0;
+        while i + 8 <= len {
+            // SAFETY: `i + 8 <= len`, and the load is unaligned.
+            let w = unsafe { _mm256_loadu_ps(costs.as_ptr().add(i)) };
+            // strictly less (false for NaN), or the lane's first cost that is not NaN
+            let less = _mm256_cmp_ps::<_CMP_LT_OQ>(w, acc);
+            let first = _mm256_and_ps(
+                _mm256_castsi256_ps(_mm256_cmpeq_epi32(idx, unset)),
+                _mm256_cmp_ps::<_CMP_ORD_Q>(w, w),
+            );
+            let take = _mm256_or_ps(less, first);
+            acc = _mm256_blendv_ps(acc, w, take);
+            idx = _mm256_castps_si256(_mm256_blendv_ps(
+                _mm256_castsi256_ps(idx),
+                _mm256_castsi256_ps(pos),
+                take,
+            ));
+            pos = _mm256_add_epi32(pos, eight);
+            i += 8;
+        }
+        let mut lane_costs = [0.0f32; 8];
+        let mut lane_pos = [0i32; 8];
+        // SAFETY: both arrays hold eight lanes, and the stores are unaligned.
+        unsafe {
+            _mm256_storeu_ps(lane_costs.as_mut_ptr(), acc);
+            _mm256_storeu_si256(lane_pos.as_mut_ptr().cast::<__m256i>(), idx);
+        }
+        let mut best: Option<(usize, f32)> = None;
+        for (&p, &c) in lane_pos.iter().zip(&lane_costs) {
+            if p < 0 {
+                continue;
+            }
+            let p = p as usize;
+            if best.is_none_or(|(bp, b)| c < b || (c == b && p < bp)) {
+                best = Some((p, c));
+            }
+        }
+        for (p, &c) in costs.iter().enumerate().skip(i) {
+            if !c.is_nan() && best.is_none_or(|(_, b)| c < b) {
+                best = Some((p, c));
+            }
+        }
+        best.map(|(p, _)| p)
     }
 
-    /// Sum weights using SIMD (for probability computations)
-    #[allow(dead_code)]
+    /// The tropical product of `costs` in the association of
+    /// [`tropical_product`](super::scalar::tropical_product): eight lanes of
+    /// partial products, each step `+inf` when either side is `+inf`.
+    ///
+    /// # Safety
+    ///
+    /// The CPU supports AVX2.
     #[target_feature(enable = "avx2")]
-    pub(crate) unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 {
-        unsafe {
-            use std::arch::x86_64::*;
-
-            if weights.is_empty() {
-                return 0.0;
-            }
-
-            let len = weights.len();
-            let mut sum_vec = _mm256_setzero_ps();
-            let mut i = 0;
-
-            // Process 8 floats at a time
-            while i + 8 <= len {
-                let w = _mm256_loadu_ps(weights.as_ptr().add(i));
-                sum_vec = _mm256_add_ps(sum_vec, w);
-                i += 8;
-            }
-
-            // Horizontal sum
-            let low = _mm256_castps256_ps128(sum_vec);
-            let high = _mm256_extractf128_ps(sum_vec, 1);
-            let sum128 = _mm_add_ps(low, high);
-            let sum64 = _mm_add_ps(sum128, _mm_movehl_ps(sum128, sum128));
-            let sum32 = _mm_add_ss(sum64, _mm_shuffle_ps(sum64, sum64, 1));
-            let mut result = _mm_cvtss_f32(sum32);
-
-            // Handle remaining elements
-            while i < len {
-                result += weights[i];
-                i += 1;
-            }
-
-            result
+    pub(crate) unsafe fn tropical_product_avx2(costs: &[f32]) -> f32 {
+        let len = costs.len();
+        let inf = _mm256_set1_ps(f32::INFINITY);
+        let mut acc = _mm256_setzero_ps();
+        let mut i = 0;
+        while i + 8 <= len {
+            // SAFETY: `i + 8 <= len`, and the load is unaligned.
+            let w = unsafe { _mm256_loadu_ps(costs.as_ptr().add(i)) };
+            let zero = _mm256_or_ps(
+                _mm256_cmp_ps::<_CMP_EQ_OQ>(acc, inf),
+                _mm256_cmp_ps::<_CMP_EQ_OQ>(w, inf),
+            );
+            acc = _mm256_blendv_ps(_mm256_add_ps(acc, w), inf, zero);
+            i += 8;
         }
+        let mut q = [0.0f32; 8];
+        // SAFETY: the array holds eight lanes, and the store is unaligned.
+        unsafe { _mm256_storeu_ps(q.as_mut_ptr(), acc) };
+        let mut r = combine(q);
+        for &c in &costs[i..] {
+            r = times(r, c);
+        }
+        r
     }
 }
 
@@ -874,45 +1098,200 @@ mod tests {
         assert_eq!(iter.size_hint(), (10, Some(10)));
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn test_simd_find_arcs() {
-        if !is_x86_feature_detected!("avx2") {
-            return;
-        }
-
-        let ilabels: Vec<u32> = (1..=100).collect();
-        let target = 50;
-
-        let matches = unsafe { simd::find_arcs_by_ilabel_avx2(&ilabels, target) };
-
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0], 49); // 0-indexed position of label 50
+    /// Costs drawn from the values where the rules differ: both zeros, both
+    /// infinities, NaN, small integers (exact sums), fractions and values
+    /// near overflow; rows long enough for several SIMD blocks and a tail.
+    /// One row in five holds only zeros, NaN and `+inf`, and one only NaN
+    /// and `+inf`.
+    fn cost_rows() -> impl proptest::strategy::Strategy<Value = Vec<f32>> {
+        use proptest::prelude::*;
+        let cost = prop_oneof![
+            Just(0.0f32),
+            Just(-0.0f32),
+            Just(f32::INFINITY),
+            Just(f32::NEG_INFINITY),
+            Just(f32::NAN),
+            Just(f32::MAX),
+            (-4i8..5).prop_map(f32::from),
+            any::<f32>(),
+            (-1.0e3f32..1.0e3),
+        ];
+        // rows of zeros, NaN and +inf only, where ties and the rule for a
+        // least cost of +inf decide the result
+        let edge = prop_oneof![
+            Just(0.0f32),
+            Just(-0.0f32),
+            Just(f32::INFINITY),
+            Just(f32::NAN),
+        ];
+        prop_oneof![
+            3 => prop::collection::vec(cost, 0..41),
+            1 => prop::collection::vec(edge, 0..41),
+            1 => prop::collection::vec(prop_oneof![Just(f32::INFINITY), Just(f32::NAN)], 0..41),
+        ]
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn test_simd_min_weight() {
-        if !is_x86_feature_detected!("avx2") {
-            return;
-        }
-
-        let weights: Vec<f32> = vec![5.0, 3.0, 7.0, 1.0, 9.0, 2.0, 8.0, 4.0, 6.0, 0.5];
-        let min = unsafe { simd::min_weight_avx2(&weights) };
-
-        assert_eq!(min, 0.5);
+    /// Equal bits, or both NaN (a NaN's payload is unspecified).
+    fn same_cost(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
     }
 
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn test_simd_sum_weights() {
-        if !is_x86_feature_detected!("avx2") {
-            return;
+    /// The scalar forms against folds of the semiring operations.
+    mod scalar_forms {
+        use super::super::scalar;
+        use super::{cost_rows, same_cost};
+        use crate::semiring::{Semiring, TropicalWeight};
+        use num_traits::{One, Zero};
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
+
+            #[test]
+            fn first_min_gives_the_semiring_sum(costs in cost_rows()) {
+                let fold = costs
+                    .iter()
+                    .fold(TropicalWeight::zero(), |a, &c| a.plus(&TropicalWeight::new(c)));
+                let got = scalar::first_min(&costs).map_or(f32::INFINITY, |p| costs[p]);
+                prop_assert_eq!(got.to_bits(), fold.value().to_bits());
+                if let Some(p) = scalar::first_min(&costs) {
+                    // no earlier cost is as small, no later one smaller
+                    prop_assert!(costs[..p].iter().all(|&c| c.is_nan() || c > costs[p]));
+                    prop_assert!(costs[p..].iter().all(|&c| c.is_nan() || c >= costs[p]));
+                } else {
+                    prop_assert!(costs.iter().all(|c| c.is_nan()));
+                }
+            }
+
+            #[test]
+            fn the_product_is_the_semiring_product(costs in cost_rows()) {
+                let fold = costs
+                    .iter()
+                    .fold(TropicalWeight::one(), |a, &c| a.times(&TropicalWeight::new(c)));
+                let got = scalar::tropical_product(&costs);
+                if costs.len() < 8 || costs.iter().all(|c| c.fract() == 0.0 && c.abs() <= 4.0) {
+                    // left to right, or exact sums: the association cannot show
+                    prop_assert!(same_cost(got, *fold.value()), "{} vs {}", got, fold.value());
+                }
+                if costs.contains(&f32::INFINITY) {
+                    prop_assert_eq!(got, f32::INFINITY);
+                }
+            }
+
+            #[test]
+            fn label_search_finds_every_match(labels in prop::collection::vec(0u32..4, 0..41), t in 0u32..4) {
+                let got = scalar::find_arcs_by_ilabel(&labels, t);
+                let want: Vec<usize> = (0..labels.len()).filter(|&p| labels[p] == t).collect();
+                prop_assert_eq!(got, want);
+            }
         }
 
-        let weights: Vec<f32> = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
-        let sum = unsafe { simd::sum_weights_avx2(&weights) };
+        #[test]
+        fn the_partial_products_combine_in_the_documented_order() {
+            // 1e8 + 1 rounds back to 1e8 in f32 (the spacing there is 8), so
+            // the order shows: the left fold stays at 1e8, while the partial
+            // products add the ones in pairs and reach 1e8 + 8
+            let mut costs = vec![1.0f32; 16];
+            costs[0] = 1.0e8;
+            let q0 = (0..2).fold(0.0f32, |a, k| scalar::times(a, costs[8 * k]));
+            let mut q = [q0; 8];
+            for (j, slot) in q.iter_mut().enumerate().skip(1) {
+                *slot = scalar::times(costs[j], costs[j + 8]);
+            }
+            let want = scalar::times(
+                scalar::times(scalar::times(q[0], q[4]), scalar::times(q[2], q[6])),
+                scalar::times(scalar::times(q[1], q[5]), scalar::times(q[3], q[7])),
+            );
+            assert_eq!(scalar::tropical_product(&costs), want);
+            let left = costs.iter().fold(0.0f32, |a, &c| scalar::times(a, c));
+            assert_eq!(left, 1.0e8);
+            assert_eq!(want, 1.0e8 + 8.0);
+        }
+    }
 
-        assert!((sum - 55.0).abs() < 0.001);
+    /// The AVX2 forms against the scalar forms. Without AVX2 the forms
+    /// cannot run; `ARCWEIGHT_REQUIRE_AVX2=1` makes that a failure.
+    #[cfg(target_arch = "x86_64")]
+    mod avx2_forms {
+        use super::super::{scalar, simd};
+        use super::{cost_rows, same_cost};
+        use proptest::prelude::*;
+
+        fn avx2() -> bool {
+            let present = std::arch::is_x86_feature_detected!("avx2");
+            assert!(
+                present || std::env::var_os("ARCWEIGHT_REQUIRE_AVX2").is_none(),
+                "ARCWEIGHT_REQUIRE_AVX2 is set and this CPU has no AVX2"
+            );
+            present
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
+
+            #[test]
+            fn avx2_search_matches_the_scalar_search(
+                labels in prop::collection::vec(0u32..4, 0..41),
+                t in 0u32..4,
+            ) {
+                if avx2() {
+                    // SAFETY: AVX2 is present.
+                    let got = unsafe { simd::find_arcs_by_ilabel_avx2(&labels, t) };
+                    prop_assert_eq!(got, scalar::find_arcs_by_ilabel(&labels, t));
+                }
+            }
+
+            #[test]
+            fn avx2_first_min_matches_the_scalar_one(costs in cost_rows()) {
+                if avx2() {
+                    // SAFETY: AVX2 is present.
+                    let got = unsafe { simd::first_min_avx2(&costs) };
+                    prop_assert_eq!(got, scalar::first_min(&costs));
+                }
+            }
+
+            #[test]
+            fn avx2_product_matches_the_scalar_one(costs in cost_rows()) {
+                if avx2() {
+                    // SAFETY: AVX2 is present.
+                    let got = unsafe { simd::tropical_product_avx2(&costs) };
+                    let want = scalar::tropical_product(&costs);
+                    prop_assert!(same_cost(got, want), "{} vs {}", got, want);
+                }
+            }
+        }
+
+        #[test]
+        fn avx2_first_min_breaks_ties_by_position_across_lanes() {
+            if !avx2() {
+                return;
+            }
+            // +0 in lane 3 of the first block, -0 in lane 1 of the second:
+            // the earlier +0 is the sum, though -0 sits in a lower lane
+            let mut costs = vec![5.0f32; 16];
+            costs[3] = 0.0;
+            costs[9] = -0.0;
+            // SAFETY: AVX2 is present.
+            assert_eq!(unsafe { simd::first_min_avx2(&costs) }, Some(3));
+            costs.swap(3, 9);
+            // SAFETY: as above.
+            assert_eq!(unsafe { simd::first_min_avx2(&costs) }, Some(3));
+        }
+
+        #[test]
+        fn avx2_first_min_finds_a_least_cost_of_infinity() {
+            if !avx2() {
+                return;
+            }
+            // the sum is +inf, the first arc that is not NaN carries it
+            let mut costs = vec![f32::INFINITY; 16];
+            costs[0] = f32::NAN;
+            costs[1] = f32::NAN;
+            // SAFETY: AVX2 is present.
+            assert_eq!(unsafe { simd::first_min_avx2(&costs) }, Some(2));
+            assert_eq!(scalar::first_min(&costs), Some(2));
+            // SAFETY: as above.
+            assert_eq!(unsafe { simd::first_min_avx2(&[f32::NAN; 9]) }, None);
+        }
     }
 }

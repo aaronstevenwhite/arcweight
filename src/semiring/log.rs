@@ -270,6 +270,19 @@ impl LogWeight {
     }
 }
 
+impl StarSemiring for LogWeight {
+    /// Returns `a* = -ln(1 / (1 - e^{-a}))`, the closure when `a > 0`
+    /// (probability below one), and `-∞` (probability `+∞`, the value of the
+    /// divergent series) otherwise; [`Semiring::closure`] reports the
+    /// divergence instead.
+    fn star(&self) -> Self {
+        match self.closure() {
+            Closure::Converges(s) => s,
+            _ => Self::new(f64::NEG_INFINITY),
+        }
+    }
+}
+
 impl core::str::FromStr for LogWeight {
     type Err = core::num::ParseFloatError;
 

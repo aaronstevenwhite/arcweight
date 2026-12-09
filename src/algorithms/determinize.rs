@@ -159,6 +159,9 @@ impl<W: Semiring> WeightedSubset<W> {
     where
         W: DivisibleSemiring + Ord,
     {
+        // entries whose weights cancelled to zero (possible in the real
+        // semiring) carry no path: drop them before choosing the residual
+        self.states.retain(|_, w| !Semiring::is_zero(w));
         // Check if subset is empty
         if self.states.is_empty() {
             return None;

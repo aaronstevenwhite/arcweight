@@ -4,6 +4,7 @@
 
 use crate::machines::{self, Bridge, GenParams, Spec, acyclic_spec, cyclic_spec};
 use crate::oracle::{self, OArc, OMachine, OSemiring, Rational, Real, Relation, diff_relations};
+use arcweight::algorithms::distance::{Direction, ShortestDistanceOptions, shortest_distance_with};
 use arcweight::algorithms::synchronize;
 use arcweight::prelude::*;
 use arcweight::utils::PathIterExt;
@@ -433,4 +434,255 @@ fn kw23_threshold_filters_in_the_natural_order() {
         .collect();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].input_labels(), vec![2]);
+}
+
+// ---------------------------------------------------------------- KW-11, KW-12, KW-17
+
+#[test]
+fn kw11_minimize_keeps_a_minimal_machine() {
+    // one state, start, final 0, no arcs: already minimal.
+    let mut f = VectorFst::<TropicalWeight>::new();
+    f.add_state();
+    f.set_start(0);
+    f.set_final(0, TropicalWeight::new(0.0));
+    let m: VectorFst<TropicalWeight> = minimize(&f).unwrap();
+    assert_eq!(m.num_states(), 1);
+    assert_eq!(m.num_arcs_total(), 0);
+    assert_eq!(
+        m.final_weight(m.start().unwrap()),
+        Some(&TropicalWeight::new(0.0))
+    );
+}
+
+#[test]
+fn kw17_determinize_drops_cancelled_subset_entries() {
+    // eps/0.5 -> 2 (final -1); eps arcs -1, 0.5, 0.5 into the non-final
+    // state 1 (they cancel), which has four 1:1/-1 self-loops and no final
+    // weight. The only accepting path is the first: {"": -0.5}.
+    let mut f = VectorFst::<RealWeight>::new();
+    for _ in 0..3 {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.add_arc(0, Arc::epsilon(RealWeight::new(0.5), 2));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(-1.0), 1));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(0.5), 1));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(0.5), 1));
+    for _ in 0..4 {
+        f.add_arc(1, Arc::new(1, 1, RealWeight::new(-1.0), 1));
+    }
+    f.set_final(2, RealWeight::new(-1.0));
+    let d: VectorFst<RealWeight> = determinize(&f).unwrap();
+    let m = machines::to_oracle::<RealWeight, _>(&d);
+    let r = oracle::relation_bounded(&m, 4, 4, 32);
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!((r[&(vec![], vec![])].0 + 0.5).abs() < 1e-12);
+}
+
+#[test]
+fn kw12_push_refuses_cancelling_potentials() {
+    // 0 -1:1/1-> 1 (final 1), 0 -2:2/-1-> 1: V(0) = 1 - 1 = 0, yet 0 is on
+    // accepting paths ({1: 1, 2: -1}); no reweighting by V exists.
+    let mut f = VectorFst::<RealWeight>::new();
+    f.add_state();
+    f.add_state();
+    f.set_start(0);
+    f.set_final(1, RealWeight::one());
+    f.add_arc(0, Arc::new(1, 1, RealWeight::new(1.0), 1));
+    f.add_arc(0, Arc::new(2, 2, RealWeight::new(-1.0), 1));
+    let p: Result<VectorFst<RealWeight>> = arcweight::algorithms::push_weights(&f);
+    assert!(matches!(p, Err(Error::Precondition { .. })), "{p:?}");
+}
+
+/// The KW-12 / KW-17 machine over the reals: 0 -eps/0.5-> 3 (final -1),
+/// 0 -eps/-1-> 2 twice, 2 final 0.125. Relation {"": 0.5 * -1 + 2 * (-1 * 0.125)} = {"": -0.75}.
+fn cancelling_real_machine() -> VectorFst<RealWeight> {
+    let mut f = VectorFst::<RealWeight>::new();
+    for _ in 0..4 {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.set_final(3, RealWeight::new(-1.0));
+    f.set_final(2, RealWeight::new(0.125));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(0.5), 3));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(-1.0), 2));
+    f.add_arc(0, Arc::epsilon(RealWeight::new(-1.0), 2));
+    f
+}
+
+#[test]
+fn kw12_kw17_real_weights_with_cancellation() {
+    let f = cancelling_real_machine();
+    let expected = rel::<RealWeight, _>(&f).unwrap();
+    assert_eq!(expected[&(vec![], vec![])].0, -0.75);
+    let d: Result<VectorFst<RealWeight>> = determinize(&f);
+    match d {
+        Ok(d) => {
+            same::<Real>("determinize", &expected, &rel::<RealWeight, _>(&d).unwrap()).unwrap()
+        }
+        Err(e) => assert!(matches!(e, Error::SemiringRequirement { .. }), "{e:?}"),
+    }
+    let p: Result<VectorFst<RealWeight>> = arcweight::algorithms::push_weights(&f);
+    match p {
+        Ok(p) => same::<Real>(
+            "push_weights",
+            &expected,
+            &rel::<RealWeight, _>(&p).unwrap(),
+        )
+        .unwrap(),
+        Err(e) => assert!(
+            matches!(
+                e,
+                Error::SemiringRequirement { .. } | Error::Precondition { .. }
+            ),
+            "{e:?}"
+        ),
+    }
+}
+
+// ---------------------------------------------------------------- weight and label pushing
+
+fn check_push<W>(spec: &Spec) -> TestResult
+where
+    W: Bridge + DivisibleSemiring,
+{
+    let f = machines::build::<W>(spec);
+    let expected = machines::spec_relation::<W>(spec);
+    for to_initial in [true, false] {
+        let cfg = arcweight::algorithms::PushConfig {
+            push_to_initial: to_initial,
+            ..Default::default()
+        };
+        let p: VectorFst<W> =
+            arcweight::algorithms::push(&f, cfg.clone()).map_err(|e| e.to_string())?;
+        same::<W::O>(
+            &format!("push (to initial: {to_initial})"),
+            &expected,
+            &rel::<W, _>(&p)?,
+        )?;
+        // pushing twice changes nothing more (the potentials of a pushed
+        // machine are one, except at the start state)
+        let pp: VectorFst<W> = arcweight::algorithms::push(&p, cfg).map_err(|e| e.to_string())?;
+        same::<W::O>("push twice", &expected, &rel::<W, _>(&pp)?)?;
+        if to_initial {
+            // stochastic: at every non-start state on an accepting path, the
+            // weights leaving it (arcs and final) sum to one
+            let d = shortest_distance_with(
+                &p,
+                &ShortestDistanceOptions {
+                    direction: Direction::Reverse,
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            for q in p.states() {
+                if Some(q) == p.start() || Semiring::is_zero(&d[q as usize]) {
+                    continue;
+                }
+                if !d[q as usize].approx_eq(&W::one(), 1e-9) {
+                    return Err(format!(
+                        "state {q} of the pushed machine has potential {}",
+                        d[q as usize]
+                    ));
+                }
+            }
+        }
+    }
+    let l: VectorFst<W> = arcweight::algorithms::push_labels(&f).map_err(|e| e.to_string())?;
+    same::<W::O>("push_labels", &expected, &rel::<W, _>(&l)?)?;
+    // labels pushed: from every state of the input other than the start, the
+    // output strings to the final states have no common first symbol (the
+    // states added for output chains are in the middle of an emission)
+    let m = machines::to_oracle::<W, _>(&l);
+    for q in 0..spec.num_states.min(m.num_states) {
+        if Some(q) == m.start {
+            continue;
+        }
+        let mut mq = m.clone();
+        mq.start = Some(q);
+        let outs: Vec<Vec<u32>> = oracle::relation(&mq, m.num_states.max(1))
+            .into_keys()
+            .map(|(_, o)| o)
+            .collect();
+        if !outs.is_empty() && outs.iter().all(|o| !o.is_empty() && o[0] == outs[0][0]) {
+            return Err(format!(
+                "state {q} still has the common output prefix {}",
+                outs[0][0]
+            ));
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn push_preserves_the_relation(spec in acyclic_spec(GenParams::default())) {
+        check_push::<TropicalWeight>(&spec).map_err(TestCaseError::fail)?;
+        check_push::<LogWeight>(&spec).map_err(TestCaseError::fail)?;
+        check_push::<ProbabilityWeight>(&spec).map_err(TestCaseError::fail)?;
+    }
+
+    #[test]
+    fn minimize_and_determinize_preserve_the_relation(spec in acyclic_spec(GenParams::default())) {
+        // acceptors without epsilons, so determinization is defined and its
+        // result has one arc per label at each state
+        let mut a = spec.acceptor();
+        for arc in &mut a.arcs {
+            if arc.1 == 0 { arc.1 = 1; arc.2 = 1; }
+        }
+        let f = machines::build::<TropicalWeight>(&a);
+        let expected = machines::spec_relation::<TropicalWeight>(&a);
+        let d: VectorFst<TropicalWeight> = determinize(&f).unwrap();
+        same::<oracle::MinPlus>("determinize", &expected, &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+        for q in d.states() {
+            let mut labels: Vec<u32> = d.arcs(q).map(|x| x.ilabel).collect();
+            let n = labels.len();
+            labels.dedup();
+            labels.sort();
+            labels.dedup();
+            prop_assert_eq!(labels.len(), n, "determinized state {} has two arcs with one label", q);
+        }
+        let m: VectorFst<TropicalWeight> = minimize(&f).unwrap();
+        same::<oracle::MinPlus>("minimize", &expected, &rel::<TropicalWeight, _>(&m).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+        prop_assert!(m.num_states() <= d.num_states().max(1));
+        // KW-18: the probability semiring can be determinized and minimized
+        let pf = machines::build::<ProbabilityWeight>(&a);
+        let pe = machines::spec_relation::<ProbabilityWeight>(&a);
+        let pd: VectorFst<ProbabilityWeight> = determinize(&pf).unwrap();
+        same::<Real>("determinize (probability)", &pe, &rel::<ProbabilityWeight, _>(&pd).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+        let pm: VectorFst<ProbabilityWeight> = minimize(&pf).unwrap();
+        same::<Real>("minimize (probability)", &pe, &rel::<ProbabilityWeight, _>(&pm).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+        let lw = machines::build::<RealWeight>(&a);
+        let dr: VectorFst<RealWeight> = determinize(&lw).unwrap();
+        same::<Real>("determinize (real)", &machines::spec_relation::<RealWeight>(&a), &rel::<RealWeight, _>(&dr).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+    }
+}
+
+#[test]
+fn push_potentials_of_the_dropped_0_3_0_test() {
+    // restored from 0.3.0 `test_compute_potentials` (dropped in 8763478):
+    // tropical 0 -a/0-> 1 -b/0.5-> 2 (final 0): reverse potentials 0.5, 0.5, 0;
+    // pushing to the start leaves 0.5 on the first arc and 0 elsewhere.
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.set_final(2, TropicalWeight::new(0.0));
+    f.add_arc(0, Arc::new(1, 1, TropicalWeight::new(0.0), 1));
+    f.add_arc(1, Arc::new(2, 2, TropicalWeight::new(0.5), 2));
+    let p: VectorFst<TropicalWeight> = arcweight::algorithms::push_weights(&f).unwrap();
+    assert_eq!(p.arcs(0).next().unwrap().weight, TropicalWeight::new(0.5));
+    assert_eq!(p.arcs(1).next().unwrap().weight, TropicalWeight::new(0.0));
+    assert_eq!(p.final_weight(2), Some(&TropicalWeight::new(0.0)));
+}
+
+#[test]
+fn kw18_log_star_is_the_geometric_series() {
+    // a = -ln 0.5: a* = -ln(1 / (1 - 0.5)) = -ln 2.
+    let a = LogWeight::new(std::f64::consts::LN_2);
+    assert!((a.star().value() + std::f64::consts::LN_2).abs() < 1e-12);
+    assert_eq!(*LogWeight::new(0.0).star().value(), f64::NEG_INFINITY);
 }

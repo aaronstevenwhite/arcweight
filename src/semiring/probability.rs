@@ -286,7 +286,7 @@ use ordered_float::OrderedFloat;
 /// - [Core Concepts - Probability Semiring](../../docs/core-concepts/semirings.md#probability-semiring) for mathematical background
 /// - [`LogWeight`](crate::semiring::LogWeight) for numerically stable probability computation
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization problems
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProbabilityWeight(OrderedFloat<f64>);
 

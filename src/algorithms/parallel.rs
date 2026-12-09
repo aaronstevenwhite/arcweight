@@ -74,6 +74,7 @@
 
 #[cfg(feature = "parallel")]
 pub use crate::algorithms::compose::compose_parallel;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 #[cfg(feature = "parallel")]
@@ -1333,7 +1334,11 @@ where
 #[cfg(not(feature = "parallel"))]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord,
+    W: crate::semiring::DivisibleSemiring
+        + std::hash::Hash
+        + Eq
+        + Ord
+        + crate::semiring::Reversible<Reverse = W>,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {

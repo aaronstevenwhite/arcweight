@@ -177,7 +177,7 @@ impl<W: NaturallyOrderedSemiring> PartialOrd for Path<W> {
 impl<W: NaturallyOrderedSemiring> Ord for Path<W> {
     fn cmp(&self, other: &Self) -> Ordering {
         // Reverse ordering for min-heap behavior
-        other.weight.cmp(&self.weight)
+        other.weight.natural_cmp(&self.weight)
     }
 }
 
@@ -204,7 +204,7 @@ impl<W: NaturallyOrderedSemiring> PartialOrd for PathState<W> {
 
 impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.weight.cmp(&self.weight)
+        other.weight.natural_cmp(&self.weight)
     }
 }
 
@@ -603,7 +603,7 @@ where
 
     while let Some(PathState { state, weight, .. }) = heap.pop() {
         // Skip if we've found a better path to this state
-        if weight > distance[state as usize] {
+        if distance[state as usize].natural_less(&weight) {
             continue;
         }
 
@@ -617,7 +617,9 @@ where
             let total = weight.times(final_weight);
             match &best_final {
                 None => best_final = Some((state, total)),
-                Some((_, best_w)) if total < *best_w => best_final = Some((state, total)),
+                Some((_, best_w)) if total.natural_less(best_w) => {
+                    best_final = Some((state, total))
+                }
                 _ => {}
             }
         }
@@ -639,7 +641,7 @@ where
             let next_weight = weight.times(&arc.weight);
 
             if <W as num_traits::Zero>::is_zero(&distance[next_state as usize])
-                || next_weight < distance[next_state as usize]
+                || next_weight.natural_less(&distance[next_state as usize])
             {
                 distance[next_state as usize] = next_weight.clone();
                 parent[next_state as usize] = Some((state, arc.clone()));
@@ -781,7 +783,7 @@ where
 
             // Update if better path found
             if <W as num_traits::Zero>::is_zero(&distance[next_state as usize])
-                || next_weight < distance[next_state as usize]
+                || next_weight.natural_less(&distance[next_state as usize])
             {
                 distance[next_state as usize] = next_weight;
                 parent[next_state as usize] = Some((state, arc.clone()));
@@ -797,7 +799,9 @@ where
                 let total = distance[state as usize].times(final_weight);
                 match &best_final {
                     None => best_final = Some((state, total)),
-                    Some((_, best_w)) if total < *best_w => best_final = Some((state, total)),
+                    Some((_, best_w)) if total.natural_less(best_w) => {
+                        best_final = Some((state, total))
+                    }
                     _ => {}
                 }
             }

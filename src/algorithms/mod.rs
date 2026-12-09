@@ -209,7 +209,9 @@ pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
 pub use replace::{ReplaceConfig, ReplaceFst, replace};
 pub use reweight::{ReweightType, reweight};
-pub use rmepsilon::remove_epsilons;
+pub use rmepsilon::{
+    EpsilonProvenance, remove_epsilons, remove_epsilons_with, remove_epsilons_with_provenance,
+};
 pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;

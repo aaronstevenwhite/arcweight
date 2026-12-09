@@ -551,7 +551,8 @@ impl InvertibleSemiring for RealWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for RealWeight {}
+// the real semiring is not idempotent (a + a = 2a), so it has no natural
+// order and does not implement `NaturallyOrderedSemiring`.
 
 impl FromStr for RealWeight {
     type Err = std::num::ParseFloatError;

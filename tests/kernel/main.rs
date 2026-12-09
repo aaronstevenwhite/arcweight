@@ -10,6 +10,7 @@ mod provenance;
 
 mod chain;
 mod compose;
+mod defects;
 mod distance;
 mod expectations;
 mod golden;

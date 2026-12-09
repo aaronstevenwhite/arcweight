@@ -187,11 +187,11 @@ fn bench_shortest_path_by_semiring(c: &mut Criterion) {
         })
     });
 
-    // Only test semirings that support shortest path (NaturallyOrderedSemiring)
+    // the real semiring has no natural order, so no best path: its path sum
+    // (the shortest distance) is the comparable operation.
     group.bench_function("real", |b| {
         b.iter(|| {
-            let result: VectorFst<RealWeight> =
-                shortest_path(black_box(&real_fst), ShortestPathConfig::default()).unwrap();
+            let result = shortest_distance(black_box(&real_fst)).unwrap();
             black_box(result)
         })
     });

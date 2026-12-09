@@ -270,6 +270,15 @@ impl LogWeight {
     }
 }
 
+impl core::str::FromStr for LogWeight {
+    type Err = core::num::ParseFloatError;
+
+    /// Parses a value written by `Display`, or by OpenFst (`Infinity`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        super::normalize_float_text(s).parse::<f64>().map(Self::new)
+    }
+}
+
 impl fmt::Display for LogWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {

@@ -1,752 +1,280 @@
-//! Epsilon transition removal for weighted FSTs.
+//! Epsilon removal.
 //!
-//! This module implements epsilon removal, which eliminates $`\varepsilon`$-transitions
-//! from a weighted FST while preserving the weighted language. The resulting FST has
-//! no epsilon arcs but accepts the same input-output pairs with the same weights.
+//! An *epsilon arc* carries epsilon (label 0) on both tapes. Epsilon removal
+//! builds an equivalent machine without epsilon arcs. For states `p` and `q`,
+//! let `ε(p, q)` be the path sum over the paths from `p` to `q` that use only
+//! epsilon arcs (the empty path included, so `ε(p, p)` includes one). The
+//! result has, for each kept state `p`,
 //!
-//! # Mathematical Foundation
-//!
-//! For an FST $`T`$ with epsilon transitions, the epsilon-free equivalent $`T'`$
-//! is constructed by computing epsilon closures:
-//!
-//! ```text
-//! ε*(q) = {(p, w) : q →ε* p with total weight w}
+//! ```math
+//! p \xrightarrow{a:b \,/\, \varepsilon(p, q) \otimes w} r
+//! \quad\text{for every non-epsilon arc } q \xrightarrow{a:b/w} r,
+//! \qquad
+//! \rho'(p) = \bigoplus_q \varepsilon(p, q) \otimes \rho(q).
 //! ```
 //!
-//! For each non-epsilon arc $`q \xrightarrow{a:b/w} r`$, we add arcs
-//! $`p \xrightarrow{a:b/w' \otimes w} r`$ for all $`(p, w') \in \varepsilon^*(q)`$.
+//! Every accepting path of the input factors uniquely into epsilon runs and
+//! non-epsilon arcs, so the weighted relation is preserved in every semiring
+//! in which the epsilon path sums exist (Mohri 2002).
 //!
-//! # Complexity
+//! The result keeps the states and state numbers of the input (as OpenFst's
+//! `RmEpsilon` does before its final trimming step); states that only epsilon
+//! arcs enter become inaccessible, and
+//! [`connect`](crate::algorithms::structure::connect) removes them. The
+//! epsilon path sums are computed
+//! by [`shortest_distance_with`] on the epsilon subgraph, so epsilon cycles
+//! are closed exactly or iteratively as that function does, and divergent
+//! epsilon cycles are refused.
 //!
-//! | Operation | Time | Space |
-//! |-----------|------|-------|
-//! | Epsilon closure | $`O(V^2)`$ worst | $`O(V)`$ |
-//! | Full algorithm | $`O(V^2 + VE)`$ | $`O(V^2)`$ |
+//! | Task | Item |
+//! | --- | --- |
+//! | Remove epsilons, default options | [`remove_epsilons`] |
+//! | Remove epsilons with distance options | [`remove_epsilons_with`] |
+//! | Remove epsilons and report where each arc came from | [`remove_epsilons_with_provenance`] |
 //!
-//! For sparse FSTs, the practical complexity is often much better.
-//!
-//! # Semiring Requirements
-//!
-//! Requires [`StarSemiring`] for handling epsilon cycles:
-//!
-//! | Semiring | Supported | Convergence |
-//! |----------|-----------|-------------|
-//! | [`TropicalWeight`] | Yes | Idempotent plus guarantees convergence |
-//! | [`BooleanWeight`] | Yes | Trivial star: $`w^* = \bar{1}`$ |
-//! | [`LogWeight`] | Yes | Converges for bounded cycles |
-//! | [`ProbabilityWeight`] | Caution | May diverge for cycles with $`w \geq 1`$ |
-//!
-//! # Termination
-//!
-//! The algorithm terminates when:
-//! - FST is epsilon-acyclic (no epsilon cycles)
-//! - Semiring is k-closed ($`w^* = \bigoplus_{i=0}^{k} w^i`$ for some finite $`k`$)
-//! - Epsilon cycles converge (idempotent semirings always do)
-//!
-//! # Algorithm
-//!
-//! 1. For each state $`q`$, compute epsilon closure using BFS
-//! 2. For epsilon cycles, apply star operation to bound accumulated weight
-//! 3. For each non-epsilon arc from closure states, create direct arc
-//! 4. Propagate final weights through closures
-//!
-//! # Example
+//! # Examples
 //!
 //! ```rust
 //! use arcweight::prelude::*;
 //!
-//! let mut fst = VectorFst::<BooleanWeight>::new();
-//! let s0 = fst.add_state();
-//! let s1 = fst.add_state();
-//! let s2 = fst.add_state();
-//! fst.set_start(s0);
-//! fst.set_final(s2, BooleanWeight::one());
+//! # fn main() -> arcweight::Result<()> {
+//! // 0 -eps/0.5-> 1 -a/0.5-> 2 (final): the relation {a: 0.25}.
+//! let mut fst = VectorFst::<ProbabilityWeight>::new();
+//! for _ in 0..3 {
+//!     fst.add_state();
+//! }
+//! fst.set_start(0);
+//! fst.set_final(2, ProbabilityWeight::one());
+//! fst.add_arc(0, Arc::epsilon(ProbabilityWeight::new(0.5), 1));
+//! fst.add_arc(1, Arc::new(1, 1, ProbabilityWeight::new(0.5), 2));
 //!
-//! // Path: s0 --ε--> s1 --a--> s2
-//! fst.add_arc(s0, Arc::epsilon(BooleanWeight::one(), s1));
-//! fst.add_arc(s1, Arc::new(1, 1, BooleanWeight::one(), s2));
-//!
-//! // Remove epsilon transitions
-//! let no_eps: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
-//!
-//! // Now has direct arc: s0 --a--> s2
-//! # Ok::<(), arcweight::Error>(())
+//! let out: VectorFst<ProbabilityWeight> = remove_epsilons(&fst)?;
+//! assert_eq!(out.num_arcs(0), 1);
+//! let arc = out.arcs(0).next().unwrap();
+//! assert_eq!(arc.ilabel, 1);
+//! assert!((arc.weight.value() - 0.25).abs() < 1e-12);
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! # References
 //!
-//! \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
-//!     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
-//!
-//! \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
-//!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
-//!     DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
-//!
-//! \[3\] Allauzen, C. and Mohri, M. 2006. Efficient algorithms for the composition
-//!     of weighted finite-state transducers. In *Implementation and Application
-//!     of Automata (CIAA 2006)*, Springer, 161-173.
-//!
-//! [`StarSemiring`]: crate::semiring::StarSemiring
-//! [`TropicalWeight`]: crate::semiring::TropicalWeight
-//! [`BooleanWeight`]: crate::semiring::BooleanWeight
-//! [`LogWeight`]: crate::semiring::LogWeight
-//! [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
+//! - Mehryar Mohri. 2002. Generic ε-removal and input ε-normalization
+//!   algorithms for weighted transducers. *International Journal of
+//!   Foundations of Computer Science* 13, 1 (2002), 129–143.
+//!   <https://doi.org/10.1142/S0129054102000996>
+//! - Mehryar Mohri. 2002. Semiring frameworks and algorithms for
+//!   shortest-distance problems. *Journal of Automata, Languages and
+//!   Combinatorics* 7, 3 (2002), 321–350.
+//!   <https://doi.org/10.25596/jalc-2002-321>
 
 use crate::Result;
+use crate::algorithms::compose::ArcRef;
+use crate::algorithms::distance::{ShortestDistanceOptions, shortest_distance_with};
 use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst, StateId};
-use crate::semiring::StarSemiring;
-use rustc_hash::FxHashMap;
-use std::collections::VecDeque;
+use crate::fst::{Fst, MutableFst, StateId, VectorFst};
+use crate::semiring::Semiring;
 
-/// Remove epsilon (empty) transitions from an FST while preserving language semantics
+/// Where each state and arc of an epsilon-removed machine came from.
 ///
-/// Eliminates all epsilon transitions by computing epsilon closures and creating
-/// equivalent direct transitions. The resulting FST accepts the same language
-/// but with more efficient processing due to eliminated epsilon transitions.
-///
-/// # Algorithm Details
-///
-/// - **Epsilon Closure:** For each state, compute all states reachable via epsilon transitions
-/// - **Direct Transitions:** Create direct arcs bypassing epsilon paths
-/// - **Time Complexity:** O(|V| × (|V| + |E|)) = O(|V|² + |V| × |E|) in worst case
-/// - **Space Complexity:** O(|V|²) for storing epsilon closures
-/// - **Language Preservation:** L(remove_epsilons(T)) = L(T) exactly
-///
-/// # Mathematical Foundation
-///
-/// For an FST with epsilon transitions, the epsilon-free equivalent computes:
-/// - **Epsilon Closure:** ε*(q) = {p : q →ε* p} (states reachable via epsilon paths)
-/// - **Direct Arcs:** For each non-epsilon arc q →a p, add arcs r →a p for all r ∈ ε*(q)
-/// - **Final Weights:** Combine final weights through epsilon closures
-/// - **Weight Computation:** Uses semiring operations to combine path weights
-///
-/// # Algorithm Steps
-///
-/// 1. **Copy Structure:** Create new FST with same states as original
-/// 2. **Epsilon Closure:** For each state, compute epsilon-reachable states with weights
-/// 3. **Direct Arcs:** Add direct arcs bypassing epsilon transitions
-/// 4. **Final Weight Update:** Propagate final weights through epsilon closures
-/// 5. **Clean Result:** Result FST has no epsilon transitions
-///
-/// # Examples
-///
-/// ## Basic Epsilon Removal
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // FST with epsilon transitions: start --a--> s1 --ε--> s2 --b--> final
-/// let mut fst = VectorFst::<BooleanWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
-/// let s3 = fst.add_state();
-///
-/// fst.set_start(s0);
-/// fst.set_final(s3, BooleanWeight::one());
-///
-/// fst.add_arc(s0, Arc::new('a' as u32, 'a' as u32, BooleanWeight::one(), s1));
-/// fst.add_arc(s1, Arc::epsilon(BooleanWeight::one(), s2)); // epsilon transition
-/// fst.add_arc(s2, Arc::new('b' as u32, 'b' as u32, BooleanWeight::one(), s3));
-///
-/// // Remove epsilon transitions
-/// let no_eps: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
-///
-/// // Result accepts "ab" directly without intermediate epsilon
-/// assert_eq!(no_eps.num_states(), fst.num_states());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Multiple Epsilon Paths
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // FST with multiple epsilon paths
-/// let mut fst = VectorFst::<BooleanWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
-/// let s3 = fst.add_state();
-///
-/// fst.set_start(s0);
-/// fst.set_final(s3, BooleanWeight::one());
-///
-/// // Multiple epsilon paths: s0 --ε--> s1 --ε--> s2 --ε--> s3
-/// fst.add_arc(s0, Arc::epsilon(BooleanWeight::one(), s1));
-/// fst.add_arc(s1, Arc::epsilon(BooleanWeight::one(), s2));
-/// fst.add_arc(s2, Arc::epsilon(BooleanWeight::one(), s3));
-///
-/// // Also direct non-epsilon arc
-/// fst.add_arc(s1, Arc::new('x' as u32, 'x' as u32, BooleanWeight::one(), s3));
-///
-/// // Remove all epsilon chains
-/// let cleaned: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
-///
-/// // Result has direct paths without epsilon steps
-/// println!("Cleaned FST ready");
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Weighted Epsilon Removal
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // Weighted FST with epsilon transitions
-/// let mut fst = VectorFst::<BooleanWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
-///
-/// fst.set_start(s0);
-/// fst.set_final(s2, BooleanWeight::one());
-///
-/// // Path: s0 --a--> s1 --ε--> s2(final)
-/// fst.add_arc(s0, Arc::new('a' as u32, 'a' as u32, BooleanWeight::one(), s1));
-/// fst.add_arc(s1, Arc::epsilon(BooleanWeight::one(), s2));
-///
-/// // Epsilon removal creates direct final weight for s1
-/// let result: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
-///
-/// // s1 now has final weight due to epsilon closure to s2
-/// assert!(result.start().is_some());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Complex Epsilon Network
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // Complex epsilon transition network
-/// let mut fst = VectorFst::<BooleanWeight>::new();
-/// let states: Vec<_> = (0..5).map(|_| fst.add_state()).collect();
-///
-/// fst.set_start(states[0]);
-/// fst.set_final(states[4], BooleanWeight::one());
-///
-/// // Mix of epsilon and non-epsilon transitions
-/// fst.add_arc(states[0], Arc::new('a' as u32, 'a' as u32, BooleanWeight::one(), states[1]));
-/// fst.add_arc(states[1], Arc::epsilon(BooleanWeight::one(), states[2]));
-/// fst.add_arc(states[1], Arc::epsilon(BooleanWeight::one(), states[3]));
-/// fst.add_arc(states[2], Arc::new('b' as u32, 'b' as u32, BooleanWeight::one(), states[4]));
-/// fst.add_arc(states[3], Arc::new('c' as u32, 'c' as u32, BooleanWeight::one(), states[4]));
-///
-/// // Remove epsilon network, creating direct alternatives
-/// let simplified: VectorFst<BooleanWeight> = remove_epsilons(&fst)?;
-///
-/// // Result accepts "ab" and "ac" directly
-/// assert_eq!(simplified.num_states(), fst.num_states());
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// ## Optimization Pipeline Integration
-///
-/// ```rust
-/// use arcweight::prelude::*;
-///
-/// // Optimization pipeline with epsilon removal
-/// fn optimize_fst(fst: &VectorFst<BooleanWeight>) -> Result<VectorFst<BooleanWeight>> {
-///     // Step 1: Remove epsilon transitions for efficiency
-///     let no_epsilon: VectorFst<BooleanWeight> = remove_epsilons(fst)?;
-///     
-///     // Step 2: Remove unreachable states
-///     let connected: VectorFst<BooleanWeight> = connect(&no_epsilon)?;
-///     
-///     // Step 3: Determinize if needed (epsilon-free FSTs determinize better)
-///     // Note: determinize requires DivisibleSemiring, not available for BooleanWeight
-///     // let determinized: VectorFst<BooleanWeight> = determinize(&connected)?;
-///     
-///     Ok(connected)
-/// }
-///
-/// // Create test FST
-/// let mut test_fst = VectorFst::new();
-/// let s0 = test_fst.add_state();
-/// let s1 = test_fst.add_state();
-/// test_fst.set_start(s0);
-/// test_fst.set_final(s1, BooleanWeight::one());
-/// test_fst.add_arc(s0, Arc::epsilon(BooleanWeight::one(), s1));
-///
-/// let optimized = optimize_fst(&test_fst)?;
-/// println!("FST optimized");
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// # Use Cases
-///
-/// ## FST Preprocessing
-/// - **Algorithm Preparation:** Remove epsilons before determinization or minimization
-/// - **Performance Optimization:** Eliminate epsilon transitions for faster traversal
-/// - **Canonical Form:** Create epsilon-free canonical representation
-/// - **Memory Efficiency:** Reduce state space complexity
-///
-/// ## Regular Expression Processing
-/// - **Regex Compilation:** Remove epsilons from regex-derived FSTs
-/// - **Pattern Matching:** Optimize pattern matching automata
-/// - **Text Processing:** Eliminate empty transitions in text processors
-/// - **Lexical Analysis:** Clean up tokenizer automata
-///
-/// ## Natural Language Processing
-/// - **Grammar Cleanup:** Remove epsilon productions from CFG-derived FSTs
-/// - **Morphological Analysis:** Clean morphology automata
-/// - **Phonological Rules:** Optimize phonology rule FSTs
-/// - **Translation Models:** Simplify translation automata
-///
-/// ## Speech Processing
-/// - **Pronunciation Models:** Remove epsilon paths in pronunciation FSTs
-/// - **Acoustic Models:** Optimize acoustic model automata
-/// - **Language Models:** Clean statistical language model FSTs
-/// - **ASR Optimization:** Prepare FSTs for speech recognition
-///
-/// # Performance Characteristics
-///
-/// - **Time Complexity:** O(|V| × (|V| + |E|)) worst case for dense epsilon networks
-/// - **Space Complexity:** O(|V|²) for storing epsilon closure information
-/// - **Practical Performance:** Often much better than worst case for sparse graphs
-/// - **Memory Access:** Sequential state processing improves cache locality
-/// - **Convergence:** Guaranteed for k-closed semirings with proper star operation
-/// - **Dense Graph Analysis:** For |E| = Θ(|V|²), complexity is O(|V|³)
-///
-/// # Mathematical Properties
-///
-/// Epsilon removal preserves fundamental FST properties:
-/// - **Language Preservation:** L(remove_epsilons(T)) = L(T) exactly
-/// - **Weight Preservation:** All path weights maintained through semiring operations
-/// - **Structural Properties:** May change state connectivity but preserves semantics
-/// - **Determinism:** Epsilon-free FSTs are easier to determinize efficiently
-/// - **Compositionality:** remove_epsilons(T₁ ∘ T₂) relates to remove_epsilons(T₁) ∘ remove_epsilons(T₂)
-///
-/// # Implementation Details
-///
-/// The algorithm computes epsilon closures using breadth-first search with weight
-/// accumulation. For each state, it finds all epsilon-reachable states and their
-/// combined weights, then creates direct arcs that bypass epsilon paths.
-///
-/// Cycle handling relies on the semiring's plus operation to combine multiple
-/// paths to the same state, ensuring convergence when the semiring is k-closed.
-///
-/// # Semiring Considerations
-///
-/// Different semirings have different epsilon removal characteristics:
-/// - **Boolean Semiring:** Epsilon removal is always efficient and terminates
-/// - **Tropical Semiring:** Idempotent plus ensures convergence
-/// - **Probability Semiring:** May require careful handling of convergence
-/// - **Log Semiring:** Convergence depends on cycle weight properties
-///
-/// # Optimization Opportunities
-///
-/// After epsilon removal, consider these optimizations:
-/// - **Determinization:** Now more efficient without epsilon transitions
-/// - **Minimization:** Can reduce states further after epsilon elimination
-/// - **Connection:** Remove states that became unreachable
-/// - **Topological Sort:** Order states for optimal processing
+/// Epsilon removal does not form products of source weights alone: an arc's
+/// weight is the epsilon path sum `ε(p, q)` times the weight of one source
+/// arc leaving `q`. So instead of the product form of
+/// [`Provenance`](crate::algorithms::compose::Provenance), each result arc
+/// names its source state `p`, the state `q` the epsilon run ends in, and the
+/// source arc it copies; each result final weight lists the states `q` whose
+/// final weights contribute. A caller recomputes a weight as
+/// `ε(p, q) ⊗ w(arc)` with `ε` from [`shortest_distance_with`] on the
+/// epsilon subgraph started at `p`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EpsilonProvenance {
+    /// For each result state, the source state it copies (the identity:
+    /// epsilon removal keeps state numbers).
+    pub state_origin: Vec<StateId>,
+    /// For each result arc (state-major order), the source state at which the
+    /// epsilon run ends and the copied arc leaves.
+    pub arc_via: Vec<StateId>,
+    /// For each result arc, the copied source arc.
+    pub arc_source: Vec<ArcRef>,
+    /// For each result state, the source states whose final weights (times
+    /// their epsilon path sums) make up its final weight.
+    pub final_via: Vec<Vec<StateId>>,
+}
+
+/// Returns an equivalent machine without epsilon arcs, with default distance
+/// options. See [`remove_epsilons_with`].
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
-/// - The input FST is invalid, corrupted, or malformed
-/// - Memory allocation fails during epsilon closure computation
-/// - Epsilon closure computation encounters infinite loops or non-convergent weights
-/// - The semiring does not properly support required star operations
-/// - Weight computation overflows or produces invalid results
-///
-/// # References
-///
-/// \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for shortest-distance
-///     problems. *Journal of Automata, Languages and Combinatorics* 7, 3, 321-350.
-///
-/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
-///     Automata*, Springer, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
-///
-/// # See Also
-///
-/// - [`determinize`](crate::algorithms::determinize()) - Often applied after epsilon removal
-/// - [`minimize`](crate::algorithms::minimize()) - State reduction after epsilon removal
-/// - [`connect`](crate::algorithms::connect()) - Remove unreachable states
-/// - [`StarSemiring`] - Required trait for epsilon cycles
+/// As for [`remove_epsilons_with`].
 pub fn remove_epsilons<W, F, M>(fst: &F) -> Result<M>
 where
-    W: StarSemiring,
+    W: Semiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    remove_epsilons_with(fst, &ShortestDistanceOptions::default())
+}
+
+/// Returns an equivalent machine without epsilon arcs.
+///
+/// The result keeps the input's states. With `ε(p, q)` the path sum over the
+/// epsilon-only paths from `p` to `q`, state `p` gets an arc
+/// `p -a:b / ε(p, q) ⊗ w-> r` for every non-epsilon arc `q -a:b/w-> r` and the
+/// final weight `⊕_q ε(p, q) ⊗ ρ(q)`. Arcs that carry
+/// epsilon on one tape only are kept: they are not epsilon arcs. A machine
+/// without a start state gives the empty machine.
+///
+/// # Semiring requirements
+///
+/// The epsilon path sums must exist; see [`shortest_distance_with`]. The
+/// direction field of `options` is ignored (forward distances are used).
+///
+/// # Complexity
+///
+/// One distance computation on the epsilon subgraph per kept state: time
+/// $`O(V (V + E_\varepsilon) + V E)`$ when the epsilon subgraph is acyclic,
+/// more for cyclic epsilon components as [`shortest_distance_with`] states.
+///
+/// # Errors
+///
+/// Returns [`Error::Precondition`](crate::Error::Precondition) when an
+/// epsilon cycle diverges or does not converge within the options' budget.
+pub fn remove_epsilons_with<W, F, M>(fst: &F, options: &ShortestDistanceOptions) -> Result<M>
+where
+    W: Semiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    remove_epsilons_impl(fst, options, false).map(|(m, _)| m)
+}
+
+/// Returns an equivalent machine without epsilon arcs and the
+/// [`EpsilonProvenance`] of its states, arcs, and final weights.
+///
+/// # Errors
+///
+/// As for [`remove_epsilons_with`].
+pub fn remove_epsilons_with_provenance<W, F, M>(
+    fst: &F,
+    options: &ShortestDistanceOptions,
+) -> Result<(M, EpsilonProvenance)>
+where
+    W: Semiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    remove_epsilons_impl(fst, options, true)
+}
+
+fn remove_epsilons_impl<W, F, M>(
+    fst: &F,
+    options: &ShortestDistanceOptions,
+    record: bool,
+) -> Result<(M, EpsilonProvenance)>
+where
+    W: Semiring,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
     let mut result = M::default();
+    let mut prov = EpsilonProvenance::default();
+    let Some(start) = fst.start() else {
+        return Ok((result, prov));
+    };
+    let n = fst.num_states();
+    // the epsilon subgraph, with the same states
+    let mut eps = VectorFst::<W>::new();
+    for _ in 0..n {
+        eps.add_state();
+    }
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            if a.is_epsilon() {
+                eps.add_arc(q, Arc::new(0, 0, a.weight.clone(), a.nextstate));
+            }
+        }
+    }
+    let opts = ShortestDistanceOptions {
+        direction: crate::algorithms::distance::Direction::Forward,
+        ..*options
+    };
 
-    // copy states
-    for _ in 0..fst.num_states() {
+    for _ in 0..n {
         result.add_state();
     }
-
-    // set start
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // compute epsilon closure for each state
-    for state in fst.states() {
-        let closure = compute_epsilon_closure(fst, state)?;
-
-        // add non-epsilon arcs
-        for arc in fst.arcs(state) {
-            if !arc.is_epsilon() {
-                result.add_arc(state, arc.clone());
+    result.set_start(start);
+    for p in 0..n as StateId {
+        eps.set_start(p);
+        let d = shortest_distance_with(&eps, &opts)?;
+        if record {
+            prov.state_origin.push(p);
+        }
+        let mut final_weight = W::zero();
+        let mut final_via = Vec::new();
+        for (q, dq) in d.iter().enumerate() {
+            if Semiring::is_zero(dq) {
+                continue;
             }
-        }
-
-        // Initialize final weight for this state if it has one
-        let mut accumulated_final_weight = fst.final_weight(state).cloned();
-
-        // add arcs from epsilon closure
-        for &(closure_state, ref weight) in &closure {
-            if closure_state != state {
-                // add non-epsilon arcs from closure state
-                for arc in fst.arcs(closure_state) {
-                    if !arc.is_epsilon() {
-                        result.add_arc(
-                            state,
-                            Arc::new(
-                                arc.ilabel,
-                                arc.olabel,
-                                weight.times(&arc.weight),
-                                arc.nextstate,
-                            ),
-                        );
-                    }
+            let q = q as StateId;
+            for (position, a) in fst.arcs(q).enumerate() {
+                if a.is_epsilon() {
+                    continue;
                 }
-
-                // handle final weights from epsilon closure
-                if let Some(final_weight) = fst.final_weight(closure_state) {
-                    let propagated_weight = weight.times(final_weight);
-                    accumulated_final_weight = match accumulated_final_weight {
-                        Some(existing) => Some(existing.plus(&propagated_weight)),
-                        None => Some(propagated_weight),
-                    };
-                }
-            }
-        }
-
-        // Set the accumulated final weight if any
-        if let Some(final_weight) = accumulated_final_weight {
-            result.set_final(state, final_weight);
-        }
-    }
-
-    Ok(result)
-}
-
-/// Find strongly connected components in epsilon subgraph using Tarjan's algorithm
-fn find_epsilon_sccs<W: StarSemiring, F: Fst<W>>(
-    fst: &F,
-) -> (
-    FxHashMap<StateId, StateId>,
-    FxHashMap<StateId, Vec<StateId>>,
-) {
-    let n = fst.num_states();
-    let mut index_counter = 0;
-    let mut stack = Vec::new();
-    let mut indices = vec![None; n];
-    let mut lowlinks = vec![None; n];
-    let mut on_stack = vec![false; n];
-    let mut scc_map = FxHashMap::default();
-    let mut scc_id = 0;
-    let mut scc_states: FxHashMap<StateId, Vec<StateId>> = FxHashMap::default();
-
-    // Run DFS from each unvisited state
-    for state_idx in 0..n {
-        let state = state_idx as StateId;
-        if indices[state_idx].is_none() {
-            tarjan_epsilon_dfs(
-                fst,
-                state,
-                &mut index_counter,
-                &mut stack,
-                &mut indices,
-                &mut lowlinks,
-                &mut on_stack,
-                &mut scc_map,
-                &mut scc_id,
-                &mut scc_states,
-            );
-        }
-    }
-
-    (scc_map, scc_states)
-}
-
-/// Tarjan's DFS helper for epsilon subgraph
-#[allow(clippy::too_many_arguments)]
-fn tarjan_epsilon_dfs<W: StarSemiring, F: Fst<W>>(
-    fst: &F,
-    v: StateId,
-    index_counter: &mut usize,
-    stack: &mut Vec<StateId>,
-    indices: &mut Vec<Option<usize>>,
-    lowlinks: &mut Vec<Option<usize>>,
-    on_stack: &mut Vec<bool>,
-    scc_map: &mut FxHashMap<StateId, StateId>,
-    scc_id: &mut StateId,
-    scc_states: &mut FxHashMap<StateId, Vec<StateId>>,
-) {
-    let v_idx = v as usize;
-
-    // Set the depth index for v
-    indices[v_idx] = Some(*index_counter);
-    lowlinks[v_idx] = Some(*index_counter);
-    *index_counter += 1;
-    stack.push(v);
-    on_stack[v_idx] = true;
-
-    // Consider successors of v (only epsilon arcs)
-    for arc in fst.arcs(v) {
-        if arc.is_epsilon() {
-            let w = arc.nextstate;
-            let w_idx = w as usize;
-            if indices[w_idx].is_none() {
-                // Successor w has not yet been visited; recurse on it
-                tarjan_epsilon_dfs(
-                    fst,
-                    w,
-                    index_counter,
-                    stack,
-                    indices,
-                    lowlinks,
-                    on_stack,
-                    scc_map,
-                    scc_id,
-                    scc_states,
+                result.add_arc(
+                    p,
+                    Arc::new(a.ilabel, a.olabel, dq.times(&a.weight), a.nextstate),
                 );
-                lowlinks[v_idx] = Some(lowlinks[v_idx].unwrap().min(lowlinks[w_idx].unwrap()));
-            } else if on_stack[w_idx] {
-                // Successor w is in stack and hence in the current SCC
-                lowlinks[v_idx] = Some(lowlinks[v_idx].unwrap().min(indices[w_idx].unwrap()));
-            }
-        }
-    }
-
-    // If v is a root node, pop the stack and create an SCC
-    if lowlinks[v_idx] == indices[v_idx] {
-        let current_scc = *scc_id;
-        *scc_id += 1;
-        let mut scc = Vec::new();
-
-        loop {
-            let w = stack.pop().unwrap();
-            let w_idx = w as usize;
-            on_stack[w_idx] = false;
-            scc_map.insert(w, current_scc);
-            scc.push(w);
-            if w == v {
-                break;
-            }
-        }
-        scc_states.insert(current_scc, scc);
-    }
-}
-
-/// Compute cycle weight for an SCC in epsilon subgraph
-/// Returns the star of the cycle weight if the SCC is cyclic
-fn compute_scc_cycle_weight<W: StarSemiring, F: Fst<W>>(
-    fst: &F,
-    scc_states: &[StateId],
-) -> Option<W> {
-    if scc_states.is_empty() {
-        return None;
-    }
-
-    // For single state, check for self-loop
-    if scc_states.len() == 1 {
-        let state = scc_states[0];
-        for arc in fst.arcs(state) {
-            if arc.is_epsilon() && arc.nextstate == state {
-                // Self-loop: apply star operation
-                return Some(arc.weight.star());
-            }
-        }
-        return None; // No self-loop, not a cycle
-    }
-
-    // For multi-state SCC, find a simple cycle
-    // Use the first state as starting point
-    let start = scc_states[0];
-    find_cycle_weight_from_state(fst, start, scc_states).map(|w| w.star())
-}
-
-/// Find the weight of a cycle starting from a given state within an SCC
-fn find_cycle_weight_from_state<W: StarSemiring, F: Fst<W>>(
-    fst: &F,
-    start: StateId,
-    scc_states: &[StateId],
-) -> Option<W> {
-    // Use BFS to find shortest cycle back to start
-    let mut queue = VecDeque::new();
-    // Track (state, accumulated_weight, path_length)
-    let mut visited: FxHashMap<(StateId, usize), W> = FxHashMap::default();
-
-    // Start BFS from start state's neighbors
-    for arc in fst.arcs(start) {
-        if arc.is_epsilon() && scc_states.contains(&arc.nextstate) {
-            let next = arc.nextstate;
-            if next == start {
-                // Direct self-loop (should have been caught in single-state case, but handle it)
-                return Some(arc.weight.clone());
-            }
-            queue.push_back((next, arc.weight.clone(), 1));
-            visited.insert((next, 1), arc.weight.clone());
-        }
-    }
-
-    // Limit search depth to prevent infinite loops.
-    // A simple cycle can have at most |SCC| edges, but complex graphs may need
-    // more exploration to find all cycle paths. Use 2*|SCC| as a conservative limit.
-    let max_depth = scc_states.len() * 2;
-
-    while let Some((state, weight, depth)) = queue.pop_front() {
-        if depth > max_depth {
-            continue;
-        }
-
-        for arc in fst.arcs(state) {
-            if arc.is_epsilon() && scc_states.contains(&arc.nextstate) {
-                let next = arc.nextstate;
-                let next_weight = weight.times(&arc.weight);
-                let next_depth = depth + 1;
-
-                // If we've returned to start, we found a cycle
-                if next == start {
-                    return Some(next_weight);
+                if record {
+                    prov.arc_via.push(q);
+                    prov.arc_source.push(ArcRef {
+                        state: q,
+                        position: position as u32,
+                    });
                 }
-
-                // Continue BFS if we haven't seen this state at this depth with better weight
-                let key = (next, next_depth);
-                let should_explore = match visited.get(&key) {
-                    Some(existing) => {
-                        let combined = existing.plus(&next_weight);
-                        if combined != *existing {
-                            visited.insert(key, combined.clone());
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    None => {
-                        visited.insert(key, next_weight.clone());
-                        true
-                    }
-                };
-
-                if should_explore && next_depth <= max_depth {
-                    queue.push_back((next, visited[&key].clone(), next_depth));
+            }
+            if let Some(f) = fst.final_weight(q) {
+                final_weight = final_weight.plus(&dq.times(f));
+                if record {
+                    final_via.push(q);
                 }
             }
         }
+        if !Semiring::is_zero(&final_weight) {
+            result.set_final(p, final_weight);
+        }
+        if record {
+            prov.final_via.push(final_via);
+        }
     }
-
-    None
+    Ok((result, prov))
 }
 
-fn compute_epsilon_closure<W: StarSemiring, F: Fst<W>>(
+/// The epsilon closure of `state`: every state `q` with `ε(state, q)` not
+/// zero, with that path sum, in increasing state order.
+#[cfg(test)]
+fn compute_epsilon_closure<W: Semiring, F: Fst<W>>(
     fst: &F,
-    start: StateId,
+    state: StateId,
 ) -> Result<Vec<(StateId, W)>> {
-    // Find SCCs in epsilon subgraph for cycle detection
-    let (scc_map, scc_states_map) = find_epsilon_sccs(fst);
-
-    // Compute star weights for cyclic SCCs
-    let mut scc_star_weights: FxHashMap<StateId, W> = FxHashMap::default();
-    for (scc_id, states) in &scc_states_map {
-        if let Some(star_weight) = compute_scc_cycle_weight(fst, states) {
-            scc_star_weights.insert(*scc_id, star_weight);
-        }
+    let mut eps = VectorFst::<W>::new();
+    for _ in 0..fst.num_states() {
+        eps.add_state();
     }
-
-    let mut closure = FxHashMap::default();
-    let mut queue = VecDeque::new();
-
-    queue.push_back((start, W::one()));
-    closure.insert(start, W::one());
-
-    while let Some((state, weight)) = queue.pop_front() {
-        // Update closure with current weight
-        let mut current_best = match closure.get(&state) {
-            Some(existing) => {
-                let combined = existing.plus(&weight);
-                if combined != *existing {
-                    // Weight improved, update closure
-                    closure.insert(state, combined.clone());
-                    combined
-                } else {
-                    // Weight didn't improve - for idempotent semirings, this means
-                    // we've already seen this path. But we should still process arcs
-                    // in case there are new arcs or the state was reached via a different path.
-                    // However, to avoid infinite loops, we only process if this is a new
-                    // state-weight combination we haven't fully explored.
-                    // For now, always process arcs - the should_update check will prevent
-                    // adding redundant states to queue
-                    existing.clone()
-                }
-            }
-            None => {
-                // New state, add to closure
-                closure.insert(state, weight.clone());
-                weight.clone()
-            }
-        };
-
-        // Handle cycles: if state is in a cyclic SCC, account for cycle traversal
-        // Only apply if this SCC actually has a cycle (not just an SCC)
-        let state_scc = scc_map.get(&state).copied();
-        if let Some(scc_id) = state_scc {
-            // Check if this is a cyclic SCC (has cycle weight computed)
-            if let Some(star_weight) = scc_star_weights.get(&scc_id) {
-                // We can traverse the cycle zero or more times
-                // Weight with cycle: current_best * star(cycle_weight)
-                let cycle_enhanced = current_best.times(star_weight);
-                // Take the best of direct path and cycle path
-                let best_with_cycle = current_best.plus(&cycle_enhanced);
-                if best_with_cycle != current_best {
-                    closure.insert(state, best_with_cycle.clone());
-                    current_best = best_with_cycle;
-                }
-            }
-        }
-
-        // Follow epsilon transitions (normal BFS)
-        // Use current_best which accounts for cycles
-        for arc in fst.arcs(state) {
-            if arc.is_epsilon() {
-                let next_state = arc.nextstate;
-                let next_weight = current_best.times(&arc.weight);
-
-                let should_update = match closure.get(&next_state) {
-                    Some(existing) => {
-                        let combined = existing.plus(&next_weight);
-                        if combined != *existing {
-                            closure.insert(next_state, combined.clone());
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    None => {
-                        closure.insert(next_state, next_weight.clone());
-                        true
-                    }
-                };
-
-                if should_update {
-                    queue.push_back((next_state, closure[&next_state].clone()));
-                }
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            if a.is_epsilon() {
+                eps.add_arc(q, Arc::new(0, 0, a.weight.clone(), a.nextstate));
             }
         }
     }
-
-    // Convert FxHashMap to Vec for compatibility
-    let mut result: Vec<(StateId, W)> = closure.into_iter().collect();
-    result.sort_by_key(|(state, _)| *state);
-    Ok(result)
+    eps.set_start(state);
+    let d = shortest_distance_with(&eps, &ShortestDistanceOptions::default())?;
+    Ok(d.into_iter()
+        .enumerate()
+        .filter(|(_, w)| !Semiring::is_zero(w))
+        .map(|(q, w)| (q as StateId, w))
+        .collect())
 }
 
 #[cfg(test)]

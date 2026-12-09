@@ -284,7 +284,12 @@ impl Semiring for BooleanWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for BooleanWeight {}
+impl NaturallyOrderedSemiring for BooleanWeight {
+    // true (one) is the better weight: true or false = true.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.cmp(self)
+    }
+}
 
 impl StarSemiring for BooleanWeight {
     fn star(&self) -> Self {

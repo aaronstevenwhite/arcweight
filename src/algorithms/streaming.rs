@@ -47,7 +47,7 @@ impl<W: NaturallyOrderedSemiring> PartialOrd for PathState<W> {
 impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
     fn cmp(&self, other: &Self) -> Ordering {
         // Reverse ordering for min-heap: smaller weights have higher priority
-        other.weight.cmp(&self.weight)
+        other.weight.natural_cmp(&self.weight)
     }
 }
 
@@ -102,7 +102,7 @@ where
             // Skip if we've already found a better path to this state
             // This can happen because we may add the same state multiple times with different weights
             if let Some(ref best_dist) = self.distances[state as usize] {
-                if dist >= *best_dist {
+                if !dist.natural_less(best_dist) {
                     continue;
                 }
             }
@@ -119,7 +119,7 @@ where
                 // For naturally ordered semirings, smaller is better (e.g., tropical semiring)
                 let should_update = match &self.distances[next_state as usize] {
                     None => true,
-                    Some(old_dist) => new_dist < *old_dist,
+                    Some(old_dist) => new_dist.natural_less(old_dist),
                 };
 
                 if should_update {

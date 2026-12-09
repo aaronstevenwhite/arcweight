@@ -168,6 +168,26 @@ pub fn hashing(c: &mut Criterion) {
     g.finish();
 }
 
+/// The machine with every output label redrawn from `1..=labels`, or epsilon with
+/// probability `epsilon_per_mille / 1000`, by a [`inputs::SplitMix64`] seeded with `seed`.
+fn with_drawn_outputs(
+    mut fst: VectorFst<TropicalWeight>,
+    labels: u32,
+    epsilon_per_mille: u32,
+    seed: u64,
+) -> VectorFst<TropicalWeight> {
+    let mut rng = inputs::SplitMix64::new(seed);
+    for s in 0..fst.num_states() as StateId {
+        let arcs: Vec<_> = fst.arcs(s).collect();
+        fst.delete_arcs(s);
+        for a in arcs {
+            let o = rng.label(labels, epsilon_per_mille);
+            fst.add_arc(s, Arc::new(a.ilabel, o, a.weight, a.nextstate));
+        }
+    }
+    fst
+}
+
 /// Replaces `core/difference.rs`, `core/intersect.rs`, `core/projection.rs`,
 /// `core/synchronize.rs`, `core/sorting.rs`, `core/closure_ops.rs`, `core/concat.rs`,
 /// `core/union.rs`, `core/reverse.rs` (union, concat, closure, reverse and arc sort are in
@@ -188,8 +208,14 @@ pub fn more_structure(c: &mut Criterion) {
     g.bench_function("project_input/5000", |bench| {
         bench.iter(|| project::<_, _, VectorFst<_>>(&t, ProjectTape::Input).unwrap())
     });
-    g.bench_function("synchronize/5000", |bench| {
-        bench.iter(|| synchronize::<_, _, VectorFst<_>>(&t).unwrap())
+    // synchronization is defined for transducers of bounded delay (every cycle reads as many
+    // input as output symbols); `t` is cyclic with epsilons on each tape, so its delay is
+    // unbounded and synchronize refuses it. This transducer is the lexicon with its output
+    // tape redrawn, a quarter of it epsilon: acyclic, so its delay is at most the word
+    // length, and every path buffers symbols
+    let delayed = with_drawn_outputs(inputs::lexicon(2000, 8, 20, 41, trop), 20, 250, 42);
+    g.bench_function("synchronize/delayed-lexicon-2000", |bench| {
+        bench.iter(|| synchronize::<_, _, VectorFst<_>>(&delayed).unwrap())
     });
     g.bench_function("state_sort-dfs/5000", |bench| {
         bench.iter(|| state_sort(&t, StateSortType::DepthFirst).unwrap())

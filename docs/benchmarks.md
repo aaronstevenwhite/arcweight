@@ -23,6 +23,52 @@ In CI the suite runs in two ways (`.github/workflows/bench.yml`):
   compared with the base branch and a regression fails the check;
 - on a schedule, wall clock, with the Criterion report uploaded as an artifact.
 
+### Local wall-clock numbers
+
+Measured 2026-12-09 at `089621c` on the 2-core machine above with
+
+```sh
+cargo bench --bench suite --all-features -- "compose/|determinize|shortest_distance/|plan_evaluation/"
+```
+
+(the groups that match the filter; Criterion's estimate with its 95% interval, 20
+samples). Another build was running on the machine (load average about 5 to 6), so these
+times are upper bounds; CodSpeed's instruction counts in CI are the gating figures.
+
+| Benchmark | Median | Low | High |
+|---|---:|---:|---:|
+| `compose/random-no-eps/200` | 8.7102 µs | 8.6261 µs | 8.8463 µs |
+| `compose/random-no-eps/1000` | 2.2003 µs | 2.0641 µs | 2.3254 µs |
+| `compose/string-x-random/5000` | 272.21 ns | 253.11 ns | 294.45 ns |
+| `determinize/lattice/10x4` | 660.08 µs | 596.31 µs | 720.12 µs |
+| `determinize/lattice/20x4` | 7.5994 ms | 7.3087 ms | 7.8695 ms |
+| `determinize/lexicon/2000` | 1.5814 ms | 1.4652 ms | 1.6859 ms |
+| `shortest_distance/random-tropical/5000` | 2.1670 ms | 2.1463 ms | 2.1910 ms |
+| `shortest_distance/lattice-log/50x20` | 1.1769 ms | 1.0327 ms | 1.2827 ms |
+| `optimization/determinize-minimize/lexicon-2000` | 2.1922 s | 2.1714 s | 2.2120 s |
+| `parallel/compose/random-no-eps/1000` | 38.963 µs | 37.958 µs | 40.188 µs |
+| `parallel/determinize/lexicon/2000` | 3.2314 ms | 3.0175 ms | 3.5243 ms |
+| `parallel/shortest_distance/random-tropical/5000` | 3.7569 ms | 3.6813 ms | 3.8160 ms |
+| `semiring-shortest_distance/tropical/lattice-30x10` | 109.60 µs | 107.09 µs | 113.52 µs |
+| `semiring-shortest_distance/log/lattice-30x10` | 175.09 µs | 172.03 µs | 178.53 µs |
+| `semiring-shortest_distance/probability/lattice-30x10` | 111.85 µs | 108.45 µs | 115.98 µs |
+| `semiring-shortest_distance/real/lattice-30x10` | 107.99 µs | 106.42 µs | 109.77 µs |
+| `semiring-shortest_distance/boolean/lattice-30x10` | 101.12 µs | 100.27 µs | 102.24 µs |
+| `semiring-shortest_distance/min/lattice-30x10` | 112.86 µs | 109.73 µs | 117.19 µs |
+| `semiring-shortest_distance/max/lattice-30x10` | 111.80 µs | 110.42 µs | 113.79 µs |
+| `plan_evaluation/compile/50` | 1.2671 ms | 1.2040 ms | 1.3541 ms |
+| `plan_evaluation/evaluate/50` | 617.06 µs | 505.28 µs | 670.69 µs |
+| `plan_evaluation/compile/100` | 8.9276 ms | 8.7932 ms | 9.1394 ms |
+| `plan_evaluation/evaluate/100` | 2.7509 ms | 2.7129 ms | 2.8046 ms |
+| `plan_evaluation/compile/1000` | 1.8319 s | 1.6881 s | 1.9772 s |
+| `plan_evaluation/evaluate/1000` | 178.73 ms | 171.93 ms | 186.25 ms |
+| `plan_evaluation/batch256/n50/compile` | 481.56 ms | 423.44 ms | 511.90 ms |
+| `plan_evaluation/batch256/n50` | 118.17 ms | 97.614 ms | 162.24 ms |
+
+`optimization/determinize-minimize/lexicon-2000` (determinize then minimize, 2.2 s) is
+three orders of magnitude above `determinize/lexicon/2000` (1.6 ms) alone; the minimization
+of the determinized lexicon is recorded as a performance defect for the kernel.
+
 ## Comparison with rustfst and OpenFst
 
 `bench-compare/` builds the same seeded inputs in ArcWeight, rustfst 1.3.1 and OpenFst

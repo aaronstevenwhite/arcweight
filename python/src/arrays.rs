@@ -1,60 +1,106 @@
-//! NumPy import and export of machines.
-//!
-//! # Schema `arcweight.machine/0-draft`
-//!
-//! A machine with `n` states and `m` arcs is the following arrays (index base 0, label 0
-//! is epsilon, arcs of a state are contiguous and in the machine's stored order):
-//!
-//! | field | dtype | shape | meaning |
-//! |---|---|---|---|
-//! | `final_weights` | weight dtype | `(n,)` | final weight; the semiring's zero if not final |
-//! | `arc_offsets` | `int64` | `(n + 1,)` | arcs of state `s` are `arc_offsets[s]..arc_offsets[s+1]` |
-//! | `ilabels` | `uint32` | `(m,)` | input label |
-//! | `olabels` | `uint32` | `(m,)` | output label |
-//! | `weights` | weight dtype | `(m,)` | arc weight |
-//! | `nextstates` | `uint32` | `(m,)` | target state |
-//!
-//! plus the scalars `semiring` (name) and `start` (`-1` when there is no start state).
-//! The weight dtype is fixed per semiring ([`crate::weights::SemiringKind::dtype`]).
-//!
-//! The schema is a draft: the kernel workstream defines the versioned interchange schema
-//! in the core crate (plan item A1.10/A1.11). When it lands, this module wraps those
-//! functions and the version string changes.
+//! NumPy import and export of machines and provenance, through the core crate's
+//! versioned interchange schema (`arcweight::interchange`, `SCHEMA_VERSION` 1).
 //!
 //! # Copies
 //!
-//! Export fills fresh vectors in one pass over the machine and moves them into NumPy
-//! arrays without a further copy; the arrays do not alias the machine, because the
-//! machine's storage (per-state arc vectors) has no flat layout to alias. Import reads
-//! the caller's arrays in place (no copy of the input buffers) and builds the machine's
-//! own storage from them, which is one copy, unavoidable for the same reason.
+//! Export calls `interchange::to_arrays`, which fills owned vectors in one pass, and moves
+//! each vector into a NumPy array without a further copy; the arrays do not alias the
+//! machine. `arc_labels` is a `(T, A)` view of one buffer (a reshape, not a copy).
+//!
+//! Import copies each NumPy array once into the core crate's `MachineArrays` (whose
+//! fields are owned vectors), validates it there, and `interchange::from_arrays` builds the
+//! machine's own storage: two copies of the arc data. A borrowed form of the core struct
+//! would remove the first (KW-25 in the tooling progress log).
 
-use arcweight::prelude::*;
-use numpy::{PyArray1, PyReadonlyArray1, PyUntypedArrayMethods};
-use pyo3::exceptions::PyTypeError;
+use std::sync::OnceLock;
+
+use arcweight::interchange::{self, MachineArrays, SCHEMA_VERSION, WeightEncoding};
+use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 
-use crate::errors::InvalidMachineError;
+use crate::errors::to_py_err;
 use crate::fst::PyFst;
 use crate::machine::Machine;
-use crate::weights::{PyWeight, SemiringKind, semiring_arg};
+use crate::symbols::PySymbolTable;
+use crate::weights::SemiringKind;
 
-/// The version string of the array schema.
-pub const SCHEMA: &str = "arcweight.machine/0-draft";
+/// The name of an encoding in Python.
+pub fn encoding_name(e: WeightEncoding) -> &'static str {
+    match e {
+        WeightEncoding::Tropical => "tropical",
+        WeightEncoding::NegativeLog => "negative_log",
+        WeightEncoding::Probability => "probability",
+        WeightEncoding::Real => "real",
+        WeightEncoding::Boolean => "boolean",
+        WeightEncoding::Integer => "integer",
+        WeightEncoding::Min => "min",
+        WeightEncoding::Max => "max",
+        _ => "unknown",
+    }
+}
 
-/// A machine as flat NumPy arrays (schema ``arcweight.machine/0-draft``).
+fn parse_encoding(name: &str) -> PyResult<WeightEncoding> {
+    Ok(match name {
+        "tropical" => WeightEncoding::Tropical,
+        "negative_log" => WeightEncoding::NegativeLog,
+        "probability" => WeightEncoding::Probability,
+        "real" => WeightEncoding::Real,
+        "boolean" => WeightEncoding::Boolean,
+        "integer" => WeightEncoding::Integer,
+        "min" => WeightEncoding::Min,
+        "max" => WeightEncoding::Max,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown weight encoding {other:?}; expected tropical, negative_log, probability, \
+                 real, boolean, integer, min or max"
+            )));
+        }
+    })
+}
+
+/// The semiring whose weights an encoding stores.
+pub fn kind_of(e: WeightEncoding) -> PyResult<SemiringKind> {
+    Ok(match e {
+        WeightEncoding::Tropical => SemiringKind::Tropical,
+        WeightEncoding::NegativeLog => SemiringKind::Log,
+        WeightEncoding::Probability => SemiringKind::Probability,
+        WeightEncoding::Real => SemiringKind::Real,
+        WeightEncoding::Boolean => SemiringKind::Boolean,
+        WeightEncoding::Integer => SemiringKind::Integer,
+        WeightEncoding::Min => SemiringKind::Min,
+        WeightEncoding::Max => SemiringKind::Max,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported encoding {other:?}"
+            )));
+        }
+    })
+}
+
+/// A machine as flat NumPy arrays, in the interchange schema of the core crate
+/// (``arcweight::interchange``, schema version 1).
 ///
-/// A machine with ``n`` states and ``m`` arcs is stored as ``final_weights`` (shape
-/// ``(n,)``, the semiring's zero for a non-final state), ``arc_offsets`` (``int64``,
-/// shape ``(n + 1,)``; the arcs of state ``s`` occupy positions
-/// ``arc_offsets[s]:arc_offsets[s + 1]``), and the per-arc arrays ``ilabels``,
-/// ``olabels``, ``nextstates`` (``uint32``) and ``weights``. Weight arrays have the
-/// semiring's dtype: ``float32`` for tropical, min and max; ``float64`` for log,
-/// probability and real; ``bool`` for boolean; ``int64`` for integer. Label 0 is epsilon.
-/// ``start`` is ``-1`` when the machine has no start state.
+/// A machine with ``S`` states, ``A`` arcs and ``T`` tapes is:
 ///
-/// Instances are immutable. They hold references to the arrays they were built from, so
-/// :meth:`from_numpy` does not copy, and :meth:`Fst.from_arrays` reads the arrays in place.
+/// - ``final_weights``: ``float64``, shape ``(S,)``; the semiring's zero for a non-final
+///   state.
+/// - ``arc_offsets``: ``int64``, shape ``(S + 1,)``; the arcs of state ``s`` are
+///   ``arc_offsets[s]:arc_offsets[s + 1]`` (CSR, state-major).
+/// - ``arc_targets``: ``int64``, shape ``(A,)``.
+/// - ``arc_labels``: ``int64``, shape ``(T, A)``; row ``t`` holds the labels of tape
+///   ``t`` (0 is the input tape, 1 the output tape). Label 0 is epsilon.
+/// - ``arc_weights``: ``float64``, shape ``(A,)``.
+/// - ``start``: the start state, or ``-1``.
+/// - ``encoding``: the convention of every weight value: ``"tropical"`` (costs),
+///   ``"negative_log"`` (``-ln p``, the log semiring), ``"probability"``, ``"real"``,
+///   ``"boolean"`` (``0``/``1``), ``"integer"``, ``"min"``, ``"max"``.
+/// - ``symbols``: one :class:`SymbolTable` or ``None`` per tape.
+///
+/// Import refuses arrays whose encoding differs from the target semiring's, so a value is
+/// never reinterpreted under another convention, and refuses a value the semiring cannot
+/// hold exactly (NaN, a negative probability, a non-integer integer weight).
 ///
 /// Examples
 /// --------
@@ -62,172 +108,215 @@ pub const SCHEMA: &str = "arcweight.machine/0-draft";
 /// >>> from arcweight import Fst, MachineArrays
 /// >>> arrays = MachineArrays.from_numpy(
 /// ...     "tropical", start=0,
-/// ...     final_weights=np.array([np.inf, 0.0], dtype=np.float32),
-/// ...     arc_offsets=np.array([0, 1, 1], dtype=np.int64),
-/// ...     ilabels=np.array([3], dtype=np.uint32),
-/// ...     olabels=np.array([4], dtype=np.uint32),
-/// ...     weights=np.array([0.5], dtype=np.float32),
-/// ...     nextstates=np.array([1], dtype=np.uint32))
+/// ...     final_weights=np.array([np.inf, 0.0]),
+/// ...     arc_offsets=np.array([0, 1, 1]),
+/// ...     arc_targets=np.array([1]),
+/// ...     arc_labels=np.array([[3], [4]]),
+/// ...     arc_weights=np.array([0.5]))
 /// >>> fst = Fst.from_arrays(arrays)
 /// >>> fst.arcs(0)
 /// [Arc(ilabel=3, olabel=4, weight=0.5, nextstate=1)]
-/// >>> fst.to_arrays().ilabels.tolist()
-/// [3]
+/// >>> fst.to_arrays().arc_labels.tolist()
+/// [[3], [4]]
 #[pyclass(module = "arcweight", name = "MachineArrays", frozen)]
 #[derive(Debug)]
 pub struct PyMachineArrays {
-    kind: SemiringKind,
     #[pyo3(get)]
     start: i64,
+    #[pyo3(get)]
+    num_tapes: usize,
+    encoding: WeightEncoding,
     #[pyo3(get)]
     final_weights: Py<PyAny>,
     #[pyo3(get)]
     arc_offsets: Py<PyAny>,
     #[pyo3(get)]
-    ilabels: Py<PyAny>,
+    arc_targets: Py<PyAny>,
     #[pyo3(get)]
-    olabels: Py<PyAny>,
+    arc_labels: Py<PyAny>,
     #[pyo3(get)]
-    weights: Py<PyAny>,
-    #[pyo3(get)]
-    nextstates: Py<PyAny>,
+    arc_weights: Py<PyAny>,
+    symbols: Vec<Option<Py<PySymbolTable>>>,
+    /// The validated core-crate arrays, built on first use.
+    core: OnceLock<MachineArrays>,
 }
 
-fn require<'py, T: numpy::Element>(
+fn take1<'py, T: numpy::Element + Copy>(
     name: &str,
     value: &Bound<'py, PyAny>,
     dtype: &str,
-) -> PyResult<PyReadonlyArray1<'py, T>> {
+) -> PyResult<Vec<T>> {
     let array: PyReadonlyArray1<'py, T> = value.extract().map_err(|_| {
         PyTypeError::new_err(format!(
-            "{name} must be a one-dimensional numpy array of dtype {dtype}; convert with \
-             numpy.ascontiguousarray(x, dtype=numpy.{dtype}) (that call copies)"
+            "{name} must be a one-dimensional numpy array of dtype {dtype}"
         ))
     })?;
-    if !array.is_c_contiguous() {
-        return Err(PyTypeError::new_err(format!(
-            "{name} must be C-contiguous; convert with numpy.ascontiguousarray (that call copies)"
-        )));
-    }
-    Ok(array)
+    Ok(array.as_array().iter().copied().collect())
 }
 
-fn check_weights<W: PyWeight>(
-    py: Python<'_>,
-    final_weights: &Bound<'_, PyAny>,
-    weights: &Bound<'_, PyAny>,
-) -> PyResult<(usize, usize)> {
-    let _ = py;
-    let fw = require::<W::Elem>("final_weights", final_weights, W::KIND.dtype())?;
-    let w = require::<W::Elem>("weights", weights, W::KIND.dtype())?;
-    Ok((fw.len(), w.len()))
+impl PyMachineArrays {
+    /// Returns the validated core arrays (copying from NumPy on first use).
+    pub fn core(&self, py: Python<'_>) -> PyResult<&MachineArrays> {
+        if let Some(core) = self.core.get() {
+            return Ok(core);
+        }
+        let labels: PyReadonlyArray2<'_, i64> =
+            self.arc_labels.bind(py).extract().map_err(|_| {
+                PyTypeError::new_err("arc_labels must be a two-dimensional int64 array")
+            })?;
+        let core = MachineArrays {
+            schema_version: SCHEMA_VERSION,
+            encoding: self.encoding,
+            num_tapes: self.num_tapes,
+            start: self.start,
+            final_weights: take1("final_weights", self.final_weights.bind(py), "float64")?,
+            arc_offsets: take1("arc_offsets", self.arc_offsets.bind(py), "int64")?,
+            arc_targets: take1("arc_targets", self.arc_targets.bind(py), "int64")?,
+            arc_labels: labels.as_array().iter().copied().collect(),
+            arc_weights: take1("arc_weights", self.arc_weights.bind(py), "float64")?,
+            symbols: self
+                .symbols
+                .iter()
+                .map(|t| t.as_ref().map(|t| t.borrow(py).inner.clone()))
+                .collect(),
+        };
+        core.validate().map_err(to_py_err)?;
+        let _ = self.core.set(core);
+        Ok(self.core.get().expect("set above"))
+    }
+
+    /// Wraps core arrays, moving each vector into NumPy.
+    pub fn from_core(
+        py: Python<'_>,
+        core: MachineArrays,
+        symbols: Vec<Option<Py<PySymbolTable>>>,
+    ) -> PyResult<Self> {
+        let MachineArrays {
+            encoding,
+            num_tapes,
+            start,
+            final_weights,
+            arc_offsets,
+            arc_targets,
+            arc_labels,
+            arc_weights,
+            ..
+        } = core;
+        let num_arcs = arc_targets.len();
+        let labels = PyArray1::from_vec(py, arc_labels).reshape([num_tapes, num_arcs])?;
+        Ok(PyMachineArrays {
+            start,
+            num_tapes,
+            encoding,
+            final_weights: PyArray1::from_vec(py, final_weights).into_any().unbind(),
+            arc_offsets: PyArray1::from_vec(py, arc_offsets).into_any().unbind(),
+            arc_targets: PyArray1::from_vec(py, arc_targets).into_any().unbind(),
+            arc_labels: labels.into_any().unbind(),
+            arc_weights: PyArray1::from_vec(py, arc_weights).into_any().unbind(),
+            symbols,
+            core: OnceLock::new(),
+        })
+    }
+
+    /// The semiring the encoding stores.
+    pub fn kind(&self) -> PyResult<SemiringKind> {
+        kind_of(self.encoding)
+    }
+
+    /// The symbol tables, one per tape.
+    pub fn symbol_tables(&self, py: Python<'_>) -> Vec<Option<Py<PySymbolTable>>> {
+        self.symbols
+            .iter()
+            .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
+            .collect()
+    }
 }
 
 #[pymethods]
 impl PyMachineArrays {
-    /// Validates raw arrays against the schema and wraps them without copying.
+    /// Validates raw arrays against the schema and wraps them.
     ///
     /// Parameters
     /// ----------
-    /// semiring : Semiring or str
-    ///     The semiring of the weights.
+    /// encoding : str
+    ///     The weight encoding; a semiring name is accepted for every semiring except log,
+    ///     whose encoding is ``"negative_log"`` (``"log"`` is also accepted).
     /// start : int
-    ///     The start state, or ``-1`` for none.
-    /// final_weights, arc_offsets, ilabels, olabels, weights, nextstates : numpy.ndarray
-    ///     One-dimensional C-contiguous arrays with the schema's dtypes.
+    ///     The start state, or ``-1``.
+    /// final_weights, arc_weights : array_like of float64
+    /// arc_offsets, arc_targets : array_like of int64
+    /// arc_labels : array_like of int64, shape (T, A)
+    /// symbols : sequence of SymbolTable or None, optional
+    ///     One per tape; all ``None`` when omitted.
     ///
     /// Raises
     /// ------
     /// TypeError
-    ///     If an array has the wrong dtype, dimension or layout. No conversion is made,
-    ///     because a conversion would copy.
+    ///     If an array has the wrong dtype or number of dimensions (no conversion is made).
     /// InvalidMachineError
-    ///     If the shapes disagree, the offsets are not non-decreasing from 0 to ``m``, a
-    ///     next state or the start state is out of range.
+    ///     If the arrays violate the schema (lengths, offsets, targets, start state).
     #[staticmethod]
-    #[pyo3(signature = (semiring, *, start, final_weights, arc_offsets, ilabels, olabels, weights, nextstates))]
+    #[pyo3(signature = (encoding, *, start, final_weights, arc_offsets, arc_targets, arc_labels, arc_weights, symbols = None))]
     #[allow(clippy::too_many_arguments)]
     fn from_numpy(
         py: Python<'_>,
-        semiring: &Bound<'_, PyAny>,
+        encoding: &str,
         start: i64,
         final_weights: &Bound<'_, PyAny>,
         arc_offsets: &Bound<'_, PyAny>,
-        ilabels: &Bound<'_, PyAny>,
-        olabels: &Bound<'_, PyAny>,
-        weights: &Bound<'_, PyAny>,
-        nextstates: &Bound<'_, PyAny>,
+        arc_targets: &Bound<'_, PyAny>,
+        arc_labels: &Bound<'_, PyAny>,
+        arc_weights: &Bound<'_, PyAny>,
+        symbols: Option<Vec<Option<Py<PySymbolTable>>>>,
     ) -> PyResult<Self> {
-        let kind = semiring_arg(semiring)?;
-        let (n, m) = match kind {
-            SemiringKind::Tropical => check_weights::<TropicalWeight>(py, final_weights, weights)?,
-            SemiringKind::Log => check_weights::<LogWeight>(py, final_weights, weights)?,
-            SemiringKind::Probability => {
-                check_weights::<ProbabilityWeight>(py, final_weights, weights)?
-            }
-            SemiringKind::Real => check_weights::<RealWeight>(py, final_weights, weights)?,
-            SemiringKind::Boolean => check_weights::<BooleanWeight>(py, final_weights, weights)?,
-            SemiringKind::Integer => check_weights::<IntegerWeight>(py, final_weights, weights)?,
-            SemiringKind::Min => check_weights::<MinWeight>(py, final_weights, weights)?,
-            SemiringKind::Max => check_weights::<MaxWeight>(py, final_weights, weights)?,
+        let encoding = if encoding == "log" {
+            WeightEncoding::NegativeLog
+        } else {
+            parse_encoding(encoding)?
         };
-        let offsets = require::<i64>("arc_offsets", arc_offsets, "int64")?;
-        let il = require::<u32>("ilabels", ilabels, "uint32")?;
-        let ol = require::<u32>("olabels", olabels, "uint32")?;
-        let ns = require::<u32>("nextstates", nextstates, "uint32")?;
-        let invalid = |msg: String| Err(InvalidMachineError::new_err(msg));
-        if offsets.len() != n + 1 {
-            return invalid(format!(
-                "arc_offsets has length {}, expected num_states + 1 = {}",
-                offsets.len(),
-                n + 1
-            ));
-        }
-        if il.len() != m || ol.len() != m || ns.len() != m {
-            return invalid(format!(
-                "ilabels, olabels, weights and nextstates must have one length; got {}, {}, {}, {}",
-                il.len(),
-                ol.len(),
-                m,
-                ns.len()
-            ));
-        }
-        let offsets = offsets.as_slice()?;
-        if offsets[0] != 0 || offsets[n] != m as i64 || offsets.windows(2).any(|w| w[0] > w[1]) {
-            return invalid(format!(
-                "arc_offsets must be non-decreasing from 0 to the number of arcs ({m})"
-            ));
-        }
-        if let Some(bad) = ns.as_slice()?.iter().find(|&&t| t as usize >= n) {
-            return invalid(format!("next state {bad} is out of range for {n} states"));
-        }
-        if start < -1 || start >= n as i64 {
-            return invalid(format!(
-                "start state {start} is out of range for {n} states"
-            ));
-        }
-        Ok(PyMachineArrays {
-            kind,
+        let labels: PyReadonlyArray2<'_, i64> = arc_labels.extract().map_err(|_| {
+            PyTypeError::new_err("arc_labels must be a two-dimensional numpy array of dtype int64")
+        })?;
+        let num_tapes = labels.shape()[0];
+        let symbols = symbols.unwrap_or_else(|| (0..num_tapes).map(|_| None).collect());
+        let arrays = PyMachineArrays {
             start,
+            num_tapes,
+            encoding,
             final_weights: final_weights.clone().unbind(),
             arc_offsets: arc_offsets.clone().unbind(),
-            ilabels: ilabels.clone().unbind(),
-            olabels: olabels.clone().unbind(),
-            weights: weights.clone().unbind(),
-            nextstates: nextstates.clone().unbind(),
-        })
+            arc_targets: arc_targets.clone().unbind(),
+            arc_labels: arc_labels.clone().unbind(),
+            arc_weights: arc_weights.clone().unbind(),
+            symbols,
+            core: OnceLock::new(),
+        };
+        arrays.core(py)?;
+        Ok(arrays)
     }
 
-    /// The semiring of the weights, as its name.
-    #[getter]
-    fn semiring(&self) -> &'static str {
-        self.kind.name()
-    }
-
-    /// The schema version string, ``"arcweight.machine/0-draft"``.
+    /// The interchange schema version (1).
     #[classattr]
-    fn schema() -> &'static str {
-        SCHEMA
+    fn schema_version() -> u32 {
+        SCHEMA_VERSION
+    }
+
+    /// The weight encoding.
+    #[getter]
+    fn encoding(&self) -> &'static str {
+        encoding_name(self.encoding)
+    }
+
+    /// The semiring that stores weights in this encoding.
+    #[getter]
+    fn semiring(&self) -> PyResult<&'static str> {
+        Ok(self.kind()?.name())
+    }
+
+    /// The symbol tables, one per tape (``None`` where a tape has none).
+    #[getter]
+    fn symbols<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.symbol_tables(py))
     }
 
     /// The number of states.
@@ -239,13 +328,14 @@ impl PyMachineArrays {
     /// The number of arcs.
     #[getter]
     fn num_arcs(&self, py: Python<'_>) -> PyResult<usize> {
-        self.ilabels.bind(py).len()
+        self.arc_targets.bind(py).len()
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
-            "MachineArrays(semiring={:?}, num_states={}, num_arcs={}, start={})",
-            self.kind.name(),
+            "MachineArrays(encoding={:?}, num_tapes={}, num_states={}, num_arcs={}, start={})",
+            encoding_name(self.encoding),
+            self.num_tapes,
             self.num_states(py)?,
             self.num_arcs(py)?,
             self.start
@@ -253,145 +343,33 @@ impl PyMachineArrays {
     }
 }
 
-struct Flat<E> {
-    final_weights: Vec<E>,
-    offsets: Vec<i64>,
-    ilabels: Vec<u32>,
-    olabels: Vec<u32>,
-    weights: Vec<E>,
-    nextstates: Vec<u32>,
-    start: i64,
-}
-
-fn flatten<W: PyWeight>(f: &VectorFst<W>) -> Flat<W::Elem> {
-    let n = f.num_states();
-    let m = f.num_arcs_total();
-    let mut flat = Flat {
-        final_weights: Vec::with_capacity(n),
-        offsets: Vec::with_capacity(n + 1),
-        ilabels: Vec::with_capacity(m),
-        olabels: Vec::with_capacity(m),
-        weights: Vec::with_capacity(m),
-        nextstates: Vec::with_capacity(m),
-        start: f.start().map_or(-1, i64::from),
-    };
-    flat.offsets.push(0);
-    for s in f.states() {
-        flat.final_weights.push(
-            f.final_weight(s)
-                .map_or_else(|| W::zero().to_elem(), |w| w.to_elem()),
-        );
-        for a in f.arcs(s) {
-            flat.ilabels.push(a.ilabel);
-            flat.olabels.push(a.olabel);
-            flat.weights.push(a.weight.to_elem());
-            flat.nextstates.push(a.nextstate);
-        }
-        flat.offsets.push(flat.ilabels.len() as i64);
-    }
-    flat
-}
-
-fn export_typed<W: PyWeight>(py: Python<'_>, f: &VectorFst<W>) -> PyMachineArrays {
-    let flat = py.detach(|| flatten(f));
-    PyMachineArrays {
-        kind: W::KIND,
-        start: flat.start,
-        final_weights: PyArray1::from_vec(py, flat.final_weights)
-            .into_any()
-            .unbind(),
-        arc_offsets: PyArray1::from_vec(py, flat.offsets).into_any().unbind(),
-        ilabels: PyArray1::from_vec(py, flat.ilabels).into_any().unbind(),
-        olabels: PyArray1::from_vec(py, flat.olabels).into_any().unbind(),
-        weights: PyArray1::from_vec(py, flat.weights).into_any().unbind(),
-        nextstates: PyArray1::from_vec(py, flat.nextstates).into_any().unbind(),
-    }
-}
-
-/// Exports a machine (see the module documentation for the copy behaviour).
+/// Exports a two-tape machine.
 pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
-    Ok(crate::with_machine!(&fst.machine, f => export_typed(py, f)))
+    let m = &fst.machine;
+    let core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
+    let symbols = vec![
+        fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+        fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+    ];
+    PyMachineArrays::from_core(py, core, symbols)
 }
 
-fn import_typed<W: PyWeight>(py: Python<'_>, a: &PyMachineArrays) -> PyResult<VectorFst<W>> {
-    let fw = a
-        .final_weights
-        .bind(py)
-        .extract::<PyReadonlyArray1<'_, W::Elem>>()?;
-    let w = a
-        .weights
-        .bind(py)
-        .extract::<PyReadonlyArray1<'_, W::Elem>>()?;
-    let off = a
-        .arc_offsets
-        .bind(py)
-        .extract::<PyReadonlyArray1<'_, i64>>()?;
-    let il = a.ilabels.bind(py).extract::<PyReadonlyArray1<'_, u32>>()?;
-    let ol = a.olabels.bind(py).extract::<PyReadonlyArray1<'_, u32>>()?;
-    let ns = a
-        .nextstates
-        .bind(py)
-        .extract::<PyReadonlyArray1<'_, u32>>()?;
-    let (fw, w, off, il, ol, ns) = (
-        fw.as_slice()?,
-        w.as_slice()?,
-        off.as_slice()?,
-        il.as_slice()?,
-        ol.as_slice()?,
-        ns.as_slice()?,
-    );
-    // the arrays were validated by `from_numpy`, but they are mutable numpy arrays and
-    // may have changed since: re-check what indexing depends on
-    let n = fw.len();
-    let m = w.len();
-    if off.len() != n + 1
-        || off[0] != 0
-        || off[n] != m as i64
-        || off.windows(2).any(|p| p[0] > p[1])
-        || il.len() != m
-        || ol.len() != m
-        || ns.len() != m
-        || ns.iter().any(|&t| t as usize >= n)
-        || a.start >= n as i64
-    {
-        return Err(InvalidMachineError::new_err(
-            "the arrays no longer satisfy the schema (were they modified after validation?)",
-        ));
-    }
-    let mut fst = VectorFst::<W>::new();
-    fst.reserve_states(n);
-    for _ in 0..n {
-        fst.add_state();
-    }
-    let zero = W::zero();
-    for s in 0..n {
-        let fwt = W::from_elem(fw[s]).map_err(InvalidMachineError::new_err)?;
-        if fwt != zero {
-            fst.set_final(s as u32, fwt);
-        }
-        let (lo, hi) = (off[s] as usize, off[s + 1] as usize);
-        fst.reserve_arcs(s as u32, hi - lo);
-        for i in lo..hi {
-            let wt = W::from_elem(w[i]).map_err(InvalidMachineError::new_err)?;
-            fst.add_arc(s as u32, Arc::new(il[i], ol[i], wt, ns[i]));
-        }
-    }
-    if a.start >= 0 {
-        fst.set_start(a.start as u32);
-    }
-    Ok(fst)
-}
-
-/// Imports a machine from validated arrays.
+/// Imports a two-tape machine.
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
-    Ok(match a.kind {
-        SemiringKind::Tropical => Machine::Tropical(import_typed(py, a)?),
-        SemiringKind::Log => Machine::Log(import_typed(py, a)?),
-        SemiringKind::Probability => Machine::Probability(import_typed(py, a)?),
-        SemiringKind::Real => Machine::Real(import_typed(py, a)?),
-        SemiringKind::Boolean => Machine::Boolean(import_typed(py, a)?),
-        SemiringKind::Integer => Machine::Integer(import_typed(py, a)?),
-        SemiringKind::Min => Machine::Min(import_typed(py, a)?),
-        SemiringKind::Max => Machine::Max(import_typed(py, a)?),
+    use interchange::from_arrays;
+    let core = a.core(py)?;
+    let kind = a.kind()?;
+    py.detach(|| {
+        Ok(match kind {
+            SemiringKind::Tropical => Machine::Tropical(from_arrays(core)?),
+            SemiringKind::Log => Machine::Log(from_arrays(core)?),
+            SemiringKind::Probability => Machine::Probability(from_arrays(core)?),
+            SemiringKind::Real => Machine::Real(from_arrays(core)?),
+            SemiringKind::Boolean => Machine::Boolean(from_arrays(core)?),
+            SemiringKind::Integer => Machine::Integer(from_arrays(core)?),
+            SemiringKind::Min => Machine::Min(from_arrays(core)?),
+            SemiringKind::Max => Machine::Max(from_arrays(core)?),
+        })
     })
+    .map_err(to_py_err)
 }

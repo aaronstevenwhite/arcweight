@@ -100,3 +100,6 @@ class Semiring(enum.StrEnum):
     INTEGER = "integer"
     MIN = "min"
     MAX = "max"
+    #: The structure-only weight (``arcweight::semiring::UnitWeight``), which is the
+    #: Boolean semiring: an alias of ``BOOLEAN``.
+    UNIT = "boolean"

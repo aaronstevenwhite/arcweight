@@ -38,8 +38,11 @@ pub mod fst;
 pub mod io;
 pub mod lazy;
 pub mod machine;
+pub mod multitape;
 pub mod paths;
 pub mod properties;
+pub mod provenance;
+pub mod structure;
 pub mod symbols;
 pub mod weight_classes;
 pub mod weights;
@@ -48,7 +51,10 @@ pub mod weights;
 #[pymodule]
 fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add("ARRAY_SCHEMA", arrays::SCHEMA)?;
+    m.add(
+        "ARRAY_SCHEMA_VERSION",
+        arcweight::interchange::SCHEMA_VERSION,
+    )?;
     m.add(
         "SEMIRINGS",
         weights::SemiringKind::ALL
@@ -61,6 +67,10 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<arrays::PyMachineArrays>()?;
     m.add_class::<lazy::PyLazyComposition>()?;
     m.add_class::<const_fst::PyConstFst>()?;
+    m.add_class::<provenance::PyProvenanceArrays>()?;
+    m.add_class::<provenance::PyStateMap>()?;
+    m.add_class::<provenance::PyComponents>()?;
+    m.add_class::<multitape::PyMultiTapeFst>()?;
     m.add_class::<failure::PyFailureFst>()?;
     m.add_class::<properties::PyFstProperties>()?;
     m.add_class::<paths::PyFstPath>()?;
@@ -128,6 +138,23 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(drawing::draw_fst, m)?,
         wrap_pyfunction!(encode::encode, m)?,
         wrap_pyfunction!(encode::decode, m)?,
+        wrap_pyfunction!(structure::compose_with_provenance, m)?,
+        wrap_pyfunction!(structure::compose_chain, m)?,
+        wrap_pyfunction!(structure::union_with_provenance, m)?,
+        wrap_pyfunction!(structure::concat_with_provenance, m)?,
+        wrap_pyfunction!(structure::closure_with_provenance, m)?,
+        wrap_pyfunction!(structure::project_with_provenance, m)?,
+        wrap_pyfunction!(structure::invert, m)?,
+        wrap_pyfunction!(structure::invert_with_provenance, m)?,
+        wrap_pyfunction!(structure::reverse_with_provenance, m)?,
+        wrap_pyfunction!(structure::topsort_with_provenance, m)?,
+        wrap_pyfunction!(structure::connect_with_provenance, m)?,
+        wrap_pyfunction!(structure::components, m)?,
+        wrap_pyfunction!(structure::epsilon_components, m)?,
+        wrap_pyfunction!(structure::topological_order, m)?,
+        wrap_pyfunction!(multitape::join, m)?,
+        wrap_pyfunction!(multitape::auto_intersect, m)?,
+        wrap_pyfunction!(multitape::join_on, m)?,
     ] {
         m.add_function(f)?;
     }

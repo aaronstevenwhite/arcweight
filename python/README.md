@@ -95,11 +95,15 @@ operands whose identified tapes carry different tables.
 ## NumPy arrays
 
 `Fst.to_arrays` and `Fst.from_arrays` convert a machine to and from flat arrays in
-compressed sparse row form (schema `arcweight.machine/0-draft`, documented on
-`MachineArrays`). `MachineArrays.from_numpy` keeps the caller's arrays without copying and
-refuses an array of the wrong dtype or layout instead of converting it. Building a machine
-from arrays, and exporting one, each copy once, because the machine stores the arcs of each
-state in its own vector.
+compressed sparse row form, in the core crate's interchange schema (version 1, documented
+on `MachineArrays`): `int64` offsets, targets and labels (one row per tape), `float64`
+weights in the encoding the arrays name (`"negative_log"` for the log semiring), and one
+symbol table per tape. Export moves the core crate's buffers into NumPy without a copy.
+`MachineArrays.from_numpy` refuses an array of the wrong dtype or shape instead of
+converting it, and validates a copy of the arrays; building the machine copies again.
+Provenance (`compose_with_provenance`, `compose_chain`, the `*_with_provenance` functions)
+and index maps (`connect_with_provenance`, `components`, `topological_order`) are NumPy
+arrays too.
 
 ```python
 >>> fst = aw.Fst("probability")
@@ -108,8 +112,8 @@ state in its own vector.
 >>> fst.add_arc(s, 1, 2, 0.5, t)
 >>> fst.set_final(t)
 >>> arrays = fst.to_arrays()
->>> arrays.arc_offsets.tolist(), arrays.ilabels.tolist(), arrays.weights.dtype
-([0, 1, 1], [1], dtype('float64'))
+>>> arrays.arc_offsets.tolist(), arrays.arc_labels.tolist(), arrays.arc_weights.tolist()
+([0, 1, 1], [[1], [2]], [0.5])
 >>> aw.Fst.from_arrays(arrays) == fst
 True
 

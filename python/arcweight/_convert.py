@@ -6,11 +6,8 @@ from collections.abc import Callable
 
 import numpy as np
 
-from ._arcweight import SEMIRINGS, Fst, MachineArrays
+from ._arcweight import Fst, MachineArrays
 from ._types import Semiring, Weight
-
-_DTYPES = dict(SEMIRINGS)
-
 
 def _zero(semiring: str) -> Weight:
     # the final weight of a non-final state is the semiring's zero
@@ -71,24 +68,57 @@ def weight_convert(
     """
     target = str(Semiring(semiring if semiring is not None else fst.semiring))
     source = fst.to_arrays()
-    dtype = np.dtype(_DTYPES[target])
-    finals_in = source.final_weights
     source_zero = _zero(fst.semiring)
     target_zero = _zero(target)
     finals = np.array(
-        [target_zero if w == source_zero else func(w.item()) for w in finals_in], dtype=dtype
+        [
+            _as_float(target_zero) if _same(w.item(), source_zero, fst.semiring)
+            else _as_float(func(_scalar(fst.semiring, w.item())))
+            for w in source.final_weights
+        ],
+        dtype=np.float64,
     )
-    weights = np.array([func(w.item()) for w in source.weights], dtype=dtype)
+    weights = np.array(
+        [_as_float(func(_scalar(fst.semiring, w.item()))) for w in source.arc_weights],
+        dtype=np.float64,
+    )
     arrays = MachineArrays.from_numpy(
-        target,
+        _ENCODINGS[target],
         start=source.start,
         final_weights=finals,
         arc_offsets=source.arc_offsets,
-        ilabels=source.ilabels,
-        olabels=source.olabels,
-        weights=weights,
-        nextstates=source.nextstates,
+        arc_targets=source.arc_targets,
+        arc_labels=source.arc_labels,
+        arc_weights=weights,
+        symbols=list(source.symbols),
     )
-    return Fst.from_arrays(
-        arrays, input_symbols=fst.input_symbols, output_symbols=fst.output_symbols
-    )
+    return Fst.from_arrays(arrays)
+
+
+_ENCODINGS = {
+    "tropical": "tropical",
+    "log": "negative_log",
+    "probability": "probability",
+    "real": "real",
+    "boolean": "boolean",
+    "integer": "integer",
+    "min": "min",
+    "max": "max",
+}
+
+
+def _scalar(semiring: str, value: float) -> Weight:
+    # the arrays store every weight as float64; give func the semiring's Python type
+    if semiring == "boolean":
+        return bool(value)
+    if semiring == "integer":
+        return int(value)
+    return value
+
+
+def _as_float(value: Weight) -> float:
+    return float(value)
+
+
+def _same(value: float, zero: Weight, semiring: str) -> bool:
+    return _scalar(semiring, value) == zero

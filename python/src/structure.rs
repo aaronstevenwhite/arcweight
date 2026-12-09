@@ -1,0 +1,480 @@
+//! Provenance-carrying forms of the rational operations, composition and the structure
+//! passes, with their index maps.
+//!
+//! Each `*_with_provenance` function returns the result machine and a
+//! [`PyProvenanceArrays`] whose leaves are the operands, in order. The GIL is released
+//! during the computation.
+
+use arcweight::algorithms::ComposeOptions;
+use arcweight::algorithms::compose::{
+    Leaf, LookaheadFilter, Provenance, SequenceFilter, compose_chain_materialize,
+    compose_with_provenance as core_compose,
+};
+use arcweight::algorithms::rational::{self, ProjectTape};
+use arcweight::algorithms::structure::{self, EpsilonTapes, StateMap};
+use arcweight::prelude::*;
+use numpy::PyArray1;
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+use crate::errors::{SemiringError, to_py_err};
+use crate::fst::PyFst;
+use crate::machine::Machine;
+use crate::provenance::{PyComponents, PyProvenanceArrays, PyStateMap};
+use crate::symbols::check_compatible;
+
+type WithProv<W> = (VectorFst<W>, Provenance);
+
+macro_rules! unary_prov {
+    ($py:expr, $fst:expr, $f:ident => $call:expr) => {{
+        let py = $py;
+        let fst: &PyFst = $fst;
+        macro_rules! arm {
+            ($variant:ident, $inner:expr) => {{
+                let $f = $inner;
+                let (out, prov): WithProv<_> = py.detach(|| $call).map_err(to_py_err)?;
+                let arrays = PyProvenanceArrays::build(py, &prov, &[$f])?;
+                (Machine::$variant(out), arrays, prov)
+            }};
+        }
+        match &fst.machine {
+            Machine::Tropical(x) => arm!(Tropical, x),
+            Machine::Log(x) => arm!(Log, x),
+            Machine::Probability(x) => arm!(Probability, x),
+            Machine::Real(x) => arm!(Real, x),
+            Machine::Boolean(x) => arm!(Boolean, x),
+            Machine::Integer(x) => arm!(Integer, x),
+            Machine::Min(x) => arm!(Min, x),
+            Machine::Max(x) => arm!(Max, x),
+        }
+    }};
+}
+
+macro_rules! binary_prov {
+    ($py:expr, $a:expr, $b:expr, $op:literal, $f:ident, $g:ident => $call:expr) => {{
+        let py = $py;
+        let (a, b): (&PyFst, &PyFst) = ($a, $b);
+        macro_rules! arm {
+            ($variant:ident, $x:expr, $y:expr) => {{
+                let ($f, $g) = ($x, $y);
+                let (out, prov): WithProv<_> = py.detach(|| $call).map_err(to_py_err)?;
+                let arrays = PyProvenanceArrays::build(py, &prov, &[$f, $g])?;
+                (Machine::$variant(out), arrays)
+            }};
+        }
+        use Machine as M;
+        match (&a.machine, &b.machine) {
+            (M::Tropical(x), M::Tropical(y)) => arm!(Tropical, x, y),
+            (M::Log(x), M::Log(y)) => arm!(Log, x, y),
+            (M::Probability(x), M::Probability(y)) => arm!(Probability, x, y),
+            (M::Real(x), M::Real(y)) => arm!(Real, x, y),
+            (M::Boolean(x), M::Boolean(y)) => arm!(Boolean, x, y),
+            (M::Integer(x), M::Integer(y)) => arm!(Integer, x, y),
+            (M::Min(x), M::Min(y)) => arm!(Min, x, y),
+            (M::Max(x), M::Max(y)) => arm!(Max, x, y),
+            (x, y) => {
+                return Err(SemiringError::new_err(format!(
+                    "{} needs operands over one semiring, got {} and {}",
+                    $op,
+                    x.kind().name(),
+                    y.kind().name()
+                )));
+            }
+        }
+    }};
+}
+
+/// Composes two machines and returns the result with its provenance.
+///
+/// Parameters
+/// ----------
+/// a, b : Fst
+/// method : {"default", "lookahead"}, default "default"
+///     The composition filter: epsilon sequencing, or epsilon sequencing with label
+///     lookahead (see :func:`compose`).
+/// max_states : int, optional
+///     A state budget (:class:`BudgetExceededError` when exceeded).
+///
+/// Returns
+/// -------
+/// tuple of (Fst, ProvenanceArrays)
+///     Leaf 0 is ``a`` and leaf 1 is ``b``.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::compose_with_provenance``.
+///
+/// Examples
+/// --------
+/// >>> from arcweight import Fst, compose_with_provenance
+/// >>> a, b = Fst(), Fst()
+/// >>> for m, (i, o, w) in ((a, (1, 2, 0.5)), (b, (2, 3, 0.25))):
+/// ...     s, t = m.add_state(), m.add_state()
+/// ...     m.start = s
+/// ...     m.add_arc(s, i, o, w, t)
+/// ...     m.set_final(t)
+/// >>> out, prov = compose_with_provenance(a, b)
+/// >>> prov.state_leaves.tolist()
+/// [[0, 0], [1, 1]]
+/// >>> # output arc 0 combines arc 0 of a and arc 0 of b
+/// >>> prov.arc_source_indices.tolist(), prov.arc_source_kinds.tolist()
+/// ([0, 0], [0, 0])
+#[pyfunction]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None))]
+pub fn compose_with_provenance(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+    method: &str,
+    max_states: Option<usize>,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    check_compatible(
+        "compose_with_provenance",
+        a.output_symbols.as_ref(),
+        b.input_symbols.as_ref(),
+        py,
+    )?;
+    let options = ComposeOptions {
+        max_states,
+        ..ComposeOptions::default()
+    };
+    let seq = SequenceFilter::default();
+    let (machine, arrays) = match method {
+        "default" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, seq, &options))
+        }
+        "lookahead" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, LookaheadFilter::new(seq), &options))
+        }
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown composition method {other:?}"
+            )));
+        }
+    };
+    let out = PyFst::wrap(
+        machine,
+        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, arrays))
+}
+
+macro_rules! chain_arm {
+    ($py:expr, $machines:expr, $variant:ident, $options:expr) => {{
+        let leaves: Vec<&VectorFst<_>> = $machines
+            .iter()
+            .map(|m| match &m.machine {
+                Machine::$variant(f) => Ok(f),
+                other => Err(SemiringError::new_err(format!(
+                    "compose_chain needs machines over one semiring, got {}",
+                    other.kind().name()
+                ))),
+            })
+            .collect::<PyResult<_>>()?;
+        let (out, prov): WithProv<_> = $py
+            .detach(|| compose_chain_materialize(&leaves, $options))
+            .map_err(to_py_err)?;
+        let arrays = PyProvenanceArrays::build($py, &prov, &leaves)?;
+        (Machine::$variant(out), arrays)
+    }};
+}
+
+/// Composes ``machines[0] ∘ machines[1] ∘ ... ∘ machines[n-1]`` without materializing the
+/// intermediate compositions, and returns the result with its provenance over all ``n``
+/// leaves.
+///
+/// Parameters
+/// ----------
+/// machines : sequence of Fst
+///     At least one machine, all over one semiring.
+/// max_states : int, optional
+///     A state budget for the result.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::compose::compose_chain_materialize`` (nested on-demand
+/// expansion).
+#[pyfunction]
+#[pyo3(signature = (machines, *, max_states = None))]
+pub fn compose_chain(
+    py: Python<'_>,
+    machines: Vec<PyRef<'_, PyFst>>,
+    max_states: Option<usize>,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let Some(first) = machines.first() else {
+        return Err(PyValueError::new_err(
+            "compose_chain needs at least one machine",
+        ));
+    };
+    for pair in machines.windows(2) {
+        check_compatible(
+            "compose_chain",
+            pair[0].output_symbols.as_ref(),
+            pair[1].input_symbols.as_ref(),
+            py,
+        )?;
+    }
+    let options = ComposeOptions {
+        max_states,
+        ..ComposeOptions::default()
+    };
+    use crate::weights::SemiringKind as K;
+    let (machine, arrays) = match first.machine.kind() {
+        K::Tropical => chain_arm!(py, machines, Tropical, &options),
+        K::Log => chain_arm!(py, machines, Log, &options),
+        K::Probability => chain_arm!(py, machines, Probability, &options),
+        K::Real => chain_arm!(py, machines, Real, &options),
+        K::Boolean => chain_arm!(py, machines, Boolean, &options),
+        K::Integer => chain_arm!(py, machines, Integer, &options),
+        K::Min => chain_arm!(py, machines, Min, &options),
+        K::Max => chain_arm!(py, machines, Max, &options),
+    };
+    let last = machines.last().expect("non-empty");
+    let out = PyFst::wrap(
+        machine,
+        first.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+        last.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, arrays))
+}
+
+/// Returns the union of two machines with its provenance (leaves ``a``, ``b``).
+#[pyfunction]
+pub fn union_with_provenance(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p) = binary_prov!(py, a, b, "union_with_provenance", x, y => rational::union_with_provenance(x, y));
+    Ok((a.with_machine(py, m), p))
+}
+
+/// Returns the concatenation of two machines with its provenance (leaves ``a``, ``b``).
+#[pyfunction]
+pub fn concat_with_provenance(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p) = binary_prov!(py, a, b, "concat_with_provenance", x, y => rational::concat_with_provenance(x, y));
+    Ok((a.with_machine(py, m), p))
+}
+
+/// Returns the closure (``plus=False``: star; ``plus=True``: plus) with its provenance.
+#[pyfunction]
+#[pyo3(signature = (fst, *, plus = false))]
+pub fn closure_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+    plus: bool,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p, _) = if plus {
+        unary_prov!(py, fst, f => rational::closure_plus_with_provenance(f))
+    } else {
+        unary_prov!(py, fst, f => rational::closure_with_provenance(f))
+    };
+    Ok((fst.with_machine(py, m), p))
+}
+
+fn tape_of(tape: &str) -> PyResult<ProjectTape> {
+    match tape {
+        "input" => Ok(ProjectTape::Input),
+        "output" => Ok(ProjectTape::Output),
+        _ => Err(PyValueError::new_err(
+            "tape must be \"input\" or \"output\"",
+        )),
+    }
+}
+
+/// Returns the projection onto one tape with its provenance.
+#[pyfunction]
+#[pyo3(signature = (fst, tape = "input"))]
+pub fn project_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+    tape: &str,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let t = tape_of(tape)?;
+    let (m, p, _) = unary_prov!(py, fst, f => rational::project_with_provenance(f, t));
+    let kept = if tape == "input" {
+        &fst.input_symbols
+    } else {
+        &fst.output_symbols
+    };
+    let out = PyFst::wrap(
+        m,
+        kept.as_ref().map(|t| t.clone_ref(py)),
+        kept.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, p))
+}
+
+/// Returns the inversion: the result maps ``y`` to ``x`` whenever the input maps ``x`` to
+/// ``y``, with the same weight (input and output labels swapped).
+///
+/// Calls ``arcweight::algorithms::invert``. The symbol tables are swapped too.
+#[pyfunction]
+pub fn invert(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
+    let (out, _) = invert_with_provenance(py, fst)?;
+    Ok(out)
+}
+
+/// Returns the inversion with its provenance.
+#[pyfunction]
+pub fn invert_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p, _) = unary_prov!(py, fst, f => rational::invert_with_provenance(f));
+    let out = PyFst::wrap(
+        m,
+        fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+        fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, p))
+}
+
+/// Returns the reversal with its provenance.
+#[pyfunction]
+pub fn reverse_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p, _) = unary_prov!(py, fst, f => rational::reverse_with_provenance(f));
+    Ok((fst.with_machine(py, m), p))
+}
+
+/// Returns the topologically sorted machine with its provenance.
+#[pyfunction]
+pub fn topsort_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let (m, p, _) = unary_prov!(py, fst, f => structure::topsort_with_provenance(f));
+    Ok((fst.with_machine(py, m), p))
+}
+
+/// Trims a machine to the states that are accessible and coaccessible, and returns the
+/// result, its provenance, and the state renumbering.
+///
+/// Returns
+/// -------
+/// tuple of (Fst, ProvenanceArrays, StateMap)
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::structure::connect_with_provenance`` and
+/// ``StateMap::from_provenance``.
+///
+/// Examples
+/// --------
+/// >>> from arcweight import Fst, connect_with_provenance
+/// >>> fst = Fst()
+/// >>> fst.add_states(3)
+/// range(0, 3)
+/// >>> fst.start = 0
+/// >>> fst.add_arc(0, 1, 1, 0.0, 2)
+/// >>> fst.set_final(2)
+/// >>> out, prov, states = connect_with_provenance(fst)
+/// >>> states.old_to_new.tolist(), states.new_to_old.tolist()
+/// ([0, -1, 1], [0, 2])
+#[pyfunction]
+pub fn connect_with_provenance(
+    py: Python<'_>,
+    fst: &PyFst,
+) -> PyResult<(PyFst, PyProvenanceArrays, PyStateMap)> {
+    let n = fst.num_states_internal();
+    let (m, p, prov) = unary_prov!(py, fst, f => structure::connect_with_provenance(f));
+    let map = StateMap::from_provenance(&prov, n);
+    Ok((fst.with_machine(py, m), p, PyStateMap::from_core(py, map)))
+}
+
+/// Returns the strongly connected components of a machine (see :class:`Components`).
+///
+/// Calls ``arcweight::algorithms::structure::components``.
+#[pyfunction]
+pub fn components(py: Python<'_>, fst: &PyFst) -> PyResult<PyComponents> {
+    crate::with_machine!(&fst.machine, f => {
+        let c = py.detach(|| structure::components(f));
+        PyComponents::build(py, c, f)
+    })
+}
+
+/// Returns the strongly connected components of the subgraph of epsilon arcs, and for
+/// each component whether it has an epsilon cycle.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// tapes : {"input", "output", "both"}, default "both"
+///     Which arcs count as epsilon arcs: epsilon on the input tape, on the output tape, or
+///     on both.
+///
+/// Returns
+/// -------
+/// tuple of (Components, numpy.ndarray)
+///     The components and a ``bool`` array with one entry per component.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::structure::epsilon_components``.
+#[pyfunction]
+#[pyo3(signature = (fst, tapes = "both"))]
+pub fn epsilon_components<'py>(
+    py: Python<'py>,
+    fst: &PyFst,
+    tapes: &str,
+) -> PyResult<(PyComponents, Bound<'py, PyAny>)> {
+    let t = match tapes {
+        "input" => EpsilonTapes::Input,
+        "output" => EpsilonTapes::Output,
+        "both" => EpsilonTapes::Both,
+        _ => {
+            return Err(PyValueError::new_err(
+                "tapes must be \"input\", \"output\" or \"both\"",
+            ));
+        }
+    };
+    crate::with_machine!(&fst.machine, f => {
+        let (c, loops) = py.detach(|| structure::epsilon_components(f, t));
+        Ok((PyComponents::build(py, c, f)?, PyArray1::from_vec(py, loops).into_any()))
+    })
+}
+
+/// Returns the states in a topological order (``int64`` array).
+///
+/// Raises
+/// ------
+/// InvalidMachineError
+///     If the machine is cyclic.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::structure::topological_order``.
+#[pyfunction]
+pub fn topological_order<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'py, PyAny>> {
+    let order =
+        crate::with_machine!(&fst.machine, f => py.detach(|| structure::topological_order(f)))
+            .map_err(to_py_err)?;
+    Ok(PyArray1::from_vec(py, order.into_iter().map(i64::from).collect::<Vec<_>>()).into_any())
+}
+
+/// Expands a lazy composition with provenance (used by `LazyComposition`).
+pub fn lazy_materialize<W: Semiring>(
+    pair: &(VectorFst<W>, VectorFst<W>),
+    max_states: Option<usize>,
+) -> Result<WithProv<W>> {
+    use arcweight::algorithms::compose::LazyCompose;
+    let options = ComposeOptions {
+        max_states,
+        ..ComposeOptions::default()
+    };
+    let lazy = LazyCompose::new(
+        Leaf(&pair.0),
+        Leaf(&pair.1),
+        SequenceFilter::default(),
+        &options,
+    )?;
+    lazy.materialize::<VectorFst<W>>()
+}

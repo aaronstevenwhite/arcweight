@@ -94,6 +94,11 @@ impl PyFst {
         )
     }
 
+    /// Returns the number of states.
+    pub fn num_states_internal(&self) -> usize {
+        with_machine!(&self.machine, f => f.num_states())
+    }
+
     /// Returns a machine that shares this machine's symbol tables.
     pub fn with_machine(&self, py: Python<'_>, machine: Machine) -> Self {
         let (i, o) = self.clone_symbols(py);
@@ -443,30 +448,30 @@ impl PyFst {
 
     /// Exports the machine as NumPy arrays (see :class:`MachineArrays`).
     ///
-    /// The arrays are filled in one pass over the machine and handed to NumPy without a
-    /// further copy; they do not alias the machine.
+    /// The arrays are filled in one pass over the machine (``interchange::to_arrays``) and
+    /// moved into NumPy without a further copy; they do not alias the machine. The input
+    /// and output symbol tables become the tables of tapes 0 and 1.
     fn to_arrays(&self, py: Python<'_>) -> PyResult<crate::arrays::PyMachineArrays> {
         crate::arrays::export(py, self)
     }
 
     /// Builds a machine from NumPy arrays (see :class:`MachineArrays`).
     ///
-    /// Parameters
-    /// ----------
-    /// arrays : MachineArrays
-    ///     The arrays; :meth:`MachineArrays.from_numpy` validates and wraps raw arrays.
-    /// input_symbols, output_symbols : SymbolTable, optional
-    ///     Symbol tables for the new machine.
+    /// The semiring is the one the arrays' encoding names (``"negative_log"`` is the log
+    /// semiring). The symbol tables of tapes 0 and 1 become the input and output tables.
+    ///
+    /// Raises
+    /// ------
+    /// InvalidMachineError
+    ///     If the arrays do not have two tapes, or hold a value the semiring cannot hold
+    ///     exactly.
     #[staticmethod]
-    #[pyo3(signature = (arrays, *, input_symbols = None, output_symbols = None))]
-    fn from_arrays(
-        py: Python<'_>,
-        arrays: &crate::arrays::PyMachineArrays,
-        input_symbols: Option<Py<PySymbolTable>>,
-        output_symbols: Option<Py<PySymbolTable>>,
-    ) -> PyResult<Self> {
+    fn from_arrays(py: Python<'_>, arrays: &crate::arrays::PyMachineArrays) -> PyResult<Self> {
         let machine = crate::arrays::import(py, arrays)?;
-        Ok(PyFst::wrap(machine, input_symbols, output_symbols))
+        let mut tables = arrays.symbol_tables(py).into_iter();
+        let input = tables.next().flatten();
+        let output = tables.next().flatten();
+        Ok(PyFst::wrap(machine, input, output))
     }
 
     /// Structural equality: same semiring, states, start state, final weights, and arcs in

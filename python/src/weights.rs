@@ -76,6 +76,10 @@ impl SemiringKind {
 
     /// Parses a Python semiring name; refuses unknown names with `ValueError`.
     pub fn parse(name: &str) -> PyResult<Self> {
+        // `UnitWeight`, the structure-only weight of the core crate, is `BooleanWeight`
+        if name == "unit" {
+            return Ok(SemiringKind::Boolean);
+        }
         SemiringKind::ALL
             .into_iter()
             .find(|k| k.name() == name)

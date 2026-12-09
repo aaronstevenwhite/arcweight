@@ -59,20 +59,7 @@ fn expand_typed<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
     max_states: Option<usize>,
 ) -> Result<VectorFst<W>> {
-    use arcweight::algorithms::ComposeOptions;
-    use arcweight::algorithms::compose::{LazyCompose, Leaf, SequenceFilter};
-    let options = ComposeOptions {
-        max_states,
-        ..ComposeOptions::default()
-    };
-    let lazy = LazyCompose::new(
-        Leaf(&pair.0),
-        Leaf(&pair.1),
-        SequenceFilter::default(),
-        &options,
-    )?;
-    let (fst, _provenance) = lazy.materialize::<VectorFst<W>>()?;
-    Ok(fst)
+    Ok(crate::structure::lazy_materialize(pair, max_states)?.0)
 }
 
 macro_rules! expand_all {
@@ -163,6 +150,49 @@ impl PyLazyComposition {
     #[pyo3(signature = (*, max_states = None))]
     fn expand(&self, py: Python<'_>, max_states: Option<usize>) -> PyResult<PyFst> {
         self.expand_machine(py, max_states)
+    }
+
+    /// Expands the reachable part of the composition and returns it with its provenance
+    /// (leaf 0 is the left operand, leaf 1 the right one).
+    ///
+    /// Raises
+    /// ------
+    /// BudgetExceededError
+    ///     If more than ``max_states`` states are reachable.
+    #[pyo3(signature = (*, max_states = None))]
+    fn expand_with_provenance(
+        &self,
+        py: Python<'_>,
+        max_states: Option<usize>,
+    ) -> PyResult<(PyFst, crate::provenance::PyProvenanceArrays)> {
+        use crate::provenance::PyProvenanceArrays as P;
+        use crate::structure::lazy_materialize as lm;
+        macro_rules! arm {
+            ($p:expr, $v:ident) => {{
+                let pair = $p;
+                let (f, prov) = py
+                    .detach(|| lm(pair, max_states))
+                    .map_err(crate::errors::to_py_err)?;
+                let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
+                (Machine::$v(f), arrays)
+            }};
+        }
+        let (machine, arrays) = match &self.operands {
+            Operands::Tropical(p) => arm!(p.as_ref(), Tropical),
+            Operands::Log(p) => arm!(p.as_ref(), Log),
+            Operands::Probability(p) => arm!(p.as_ref(), Probability),
+            Operands::Real(p) => arm!(p.as_ref(), Real),
+            Operands::Boolean(p) => arm!(p.as_ref(), Boolean),
+            Operands::Integer(p) => arm!(p.as_ref(), Integer),
+            Operands::Min(p) => arm!(p.as_ref(), Min),
+            Operands::Max(p) => arm!(p.as_ref(), Max),
+        };
+        let fst = PyFst::wrap(
+            machine,
+            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+        );
+        Ok((fst, arrays))
     }
 
     /// Expands the composition and exports it as :class:`MachineArrays`.

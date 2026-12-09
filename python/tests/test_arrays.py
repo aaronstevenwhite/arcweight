@@ -1,6 +1,8 @@
-"""NumPy import and export of machines."""
+"""NumPy import and export through the core crate's interchange schema (version 1)."""
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 import pytest
@@ -10,52 +12,52 @@ from hypothesis import strategies as st
 import arcweight as aw
 from strategies import SEMIRINGS, machines
 
-DTYPE = dict(aw._arcweight.SEMIRINGS)
+ENCODING = {
+    "tropical": "tropical", "log": "negative_log", "probability": "probability",
+    "real": "real", "boolean": "boolean", "integer": "integer", "min": "min", "max": "max",
+}
 
 
-def arrays_for(semiring="tropical", **overrides):
-    w = np.dtype(DTYPE[semiring])
+def arrays_for(encoding="tropical", **overrides):
     fields = dict(
         start=0,
-        final_weights=np.array([np.inf, 0.0], dtype=w) if semiring == "tropical" else np.zeros(2, w),
+        final_weights=np.array([math.inf, 0.0]),
         arc_offsets=np.array([0, 1, 1], dtype=np.int64),
-        ilabels=np.array([3], dtype=np.uint32),
-        olabels=np.array([4], dtype=np.uint32),
-        weights=np.ones(1, dtype=w),
-        nextstates=np.array([1], dtype=np.uint32),
+        arc_targets=np.array([1], dtype=np.int64),
+        arc_labels=np.array([[3], [4]], dtype=np.int64),
+        arc_weights=np.array([0.5]),
     )
     fields.update(overrides)
-    return aw.MachineArrays.from_numpy(semiring, **fields)
+    return aw.MachineArrays.from_numpy(encoding, **fields)
 
 
 @settings(max_examples=60)
 @given(st.sampled_from(SEMIRINGS).flatmap(lambda s: machines(s, acyclic=False)))
 def test_round_trip_is_exact(fst):
     arrays = fst.to_arrays()
+    assert arrays.encoding == ENCODING[fst.semiring]
     assert arrays.semiring == fst.semiring
-    assert arrays.num_states == fst.num_states
-    assert arrays.num_arcs == fst.num_arcs
+    assert (arrays.num_states, arrays.num_arcs, arrays.num_tapes) == (fst.num_states, fst.num_arcs, 2)
     assert aw.Fst.from_arrays(arrays) == fst
 
 
 @pytest.mark.parametrize("semiring", SEMIRINGS)
-def test_export_dtypes_and_layout(semiring):
+def test_export_dtypes(semiring):
     fst = aw.Fst(semiring)
     fst.add_states(3)
     fst.start = 1
-    arrays = fst.to_arrays()
-    assert arrays.final_weights.dtype == np.dtype(DTYPE[semiring])
-    assert arrays.weights.dtype == np.dtype(DTYPE[semiring])
-    assert arrays.arc_offsets.dtype == np.int64
-    assert arrays.arc_offsets.tolist() == [0, 0, 0, 0]
-    for name in ("ilabels", "olabels", "nextstates"):
-        assert getattr(arrays, name).dtype == np.uint32
-    assert arrays.start == 1
-    assert aw.MachineArrays.schema == aw.ARRAY_SCHEMA == "arcweight.machine/0-draft"
+    a = fst.to_arrays()
+    assert a.final_weights.dtype == np.float64 and a.arc_weights.dtype == np.float64
+    for name in ("arc_offsets", "arc_targets", "arc_labels"):
+        assert getattr(a, name).dtype == np.int64
+    assert a.arc_labels.shape == (2, 0)
+    assert a.arc_offsets.tolist() == [0, 0, 0, 0]
+    assert a.start == 1
+    assert aw.MachineArrays.schema_version == aw.ARRAY_SCHEMA_VERSION == 1
 
 
 def test_export_layout_matches_the_schema():
-    # state 0 has arcs a, b; state 1 has none; state 2 has arc c
+    # state 0 has arcs (1:2/5 -> 1) and (3:4/6 -> 2); state 1 none; state 2 (7:8/9 -> 0)
     fst = aw.Fst("integer")
     fst.add_states(3)
     fst.start = 0
@@ -65,43 +67,52 @@ def test_export_layout_matches_the_schema():
     fst.set_final(1, 11)
     a = fst.to_arrays()
     assert a.arc_offsets.tolist() == [0, 2, 2, 3]
-    assert a.ilabels.tolist() == [1, 3, 7]
-    assert a.olabels.tolist() == [2, 4, 8]
-    assert a.weights.tolist() == [5, 6, 9]
-    assert a.nextstates.tolist() == [1, 2, 0]
+    assert a.arc_labels.tolist() == [[1, 3, 7], [2, 4, 8]]
+    assert a.arc_weights.tolist() == [5.0, 6.0, 9.0]
+    assert a.arc_targets.tolist() == [1, 2, 0]
     # integer zero (0) marks the non-final states
-    assert a.final_weights.tolist() == [0, 11, 0]
+    assert a.final_weights.tolist() == [0.0, 11.0, 0.0]
 
 
-def test_exported_arrays_own_their_memory():
+def test_log_weights_are_negative_logs():
+    fst = aw.Fst("log")
+    s, t = fst.add_states(2)
+    fst.start = s
+    fst.add_arc(s, 1, 1, -math.log(0.25), t)
+    fst.set_final(t)
+    a = fst.to_arrays()
+    assert a.encoding == "negative_log"
+    assert math.exp(-a.arc_weights[0]) == pytest.approx(0.25)
+
+
+def test_exported_arrays_do_not_alias_the_machine():
     fst = aw.Fst()
     fst.add_states(2)
     fst.add_arc(0, 1, 1, 1.0, 1)
     a = fst.to_arrays()
-    a.weights[0] = 5.0
-    # writing to the export does not change the machine
+    a.arc_weights[0] = 5.0
     assert fst.arcs(0)[0].weight == 1.0
-    assert a.weights.flags.owndata or a.weights.base is not None
 
 
-def test_from_numpy_keeps_the_given_arrays():
-    ilabels = np.array([3], dtype=np.uint32)
-    arrays = arrays_for(ilabels=ilabels)
-    assert arrays.ilabels is ilabels
+def test_from_numpy_keeps_the_given_arrays_and_validates_a_copy():
+    targets = np.array([1], dtype=np.int64)
+    arrays = arrays_for(arc_targets=targets)
+    assert arrays.arc_targets is targets
+    # the validated copy is what import uses: later writes to the array do not reach it
+    targets[0] = 7
+    assert aw.Fst.from_arrays(arrays).arcs(0)[0].nextstate == 1
 
 
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("ilabels", np.array([3], dtype=np.int64)),
-        ("weights", np.ones(1, dtype=np.float64)),
-        ("arc_offsets", np.array([0, 1, 1], dtype=np.int32)),
-        ("ilabels", [3]),
-        ("ilabels", np.array([[3]], dtype=np.uint32)),
-        ("olabels", np.array([3, 0, 4, 0], dtype=np.uint32)[::2]),
+        ("arc_targets", np.array([1], dtype=np.int32)),
+        ("arc_weights", np.array([1], dtype=np.int64)),
+        ("arc_labels", np.array([3, 4], dtype=np.int64)),
+        ("final_weights", [math.inf, 0.0]),
     ],
 )
-def test_wrong_dtype_shape_or_layout_is_refused_without_conversion(field, value):
+def test_wrong_dtype_or_shape_is_refused_without_conversion(field, value):
     with pytest.raises(TypeError):
         arrays_for(**{field: value})
 
@@ -112,10 +123,9 @@ def test_wrong_dtype_shape_or_layout_is_refused_without_conversion(field, value)
         {"arc_offsets": np.array([0, 1], dtype=np.int64)},
         {"arc_offsets": np.array([1, 1, 1], dtype=np.int64)},
         {"arc_offsets": np.array([0, 2, 1], dtype=np.int64)},
-        {"nextstates": np.array([2], dtype=np.uint32)},
+        {"arc_targets": np.array([2], dtype=np.int64)},
         {"start": 2},
-        {"start": -2},
-        {"olabels": np.array([4, 4], dtype=np.uint32)},
+        {"arc_labels": np.array([[3, 3], [4, 4]], dtype=np.int64)},
     ],
 )
 def test_inconsistent_arrays_are_refused(overrides):
@@ -123,23 +133,33 @@ def test_inconsistent_arrays_are_refused(overrides):
         arrays_for(**overrides)
 
 
-def test_arrays_modified_after_validation_are_refused():
-    nextstates = np.array([1], dtype=np.uint32)
-    arrays = arrays_for(nextstates=nextstates)
-    nextstates[0] = 7
-    with pytest.raises(aw.InvalidMachineError, match="modified"):
+@pytest.mark.parametrize(
+    ("encoding", "weights"),
+    [
+        ("tropical", [math.nan]),
+        ("probability", [-0.5]),
+        ("integer", [0.5]),
+        ("boolean", [2.0]),
+    ],
+)
+def test_import_refuses_values_the_semiring_cannot_hold(encoding, weights):
+    arrays = arrays_for(encoding, final_weights=np.array([0.0, 0.0]), arc_weights=np.array(weights))
+    with pytest.raises(aw.InvalidMachineError):
         aw.Fst.from_arrays(arrays)
 
 
-def test_import_refuses_values_outside_the_semiring():
-    w = np.array([np.nan], dtype=np.float32)
-    arrays = arrays_for(weights=w)
-    with pytest.raises(aw.InvalidMachineError, match="NaN"):
+def test_three_tapes_are_refused_by_a_two_tape_machine():
+    arrays = arrays_for(arc_labels=np.array([[1], [2], [3]], dtype=np.int64), symbols=[None, None, None])
+    with pytest.raises(aw.InvalidMachineError):
         aw.Fst.from_arrays(arrays)
+    assert aw.MultiTapeFst.from_arrays(arrays).arcs(0) == [((1, 2, 3), 0.5, 1)]
 
 
-def test_import_attaches_symbol_tables():
-    table = aw.SymbolTable(["x"])
-    fst = aw.Fst.from_arrays(arrays_for(), input_symbols=table)
-    assert fst.input_symbols is table
-    assert fst.output_symbols is None
+def test_symbol_tables_travel_with_the_arrays():
+    x, y = aw.SymbolTable(["x"]), aw.SymbolTable(["y"])
+    fst = aw.Fst(input_symbols=x, output_symbols=y)
+    fst.add_state()
+    arrays = fst.to_arrays()
+    assert arrays.symbols == (x, y)
+    back = aw.Fst.from_arrays(arrays)
+    assert back.input_symbols is x and back.output_symbols is y

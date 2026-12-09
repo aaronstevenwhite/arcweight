@@ -1,0 +1,16 @@
+name: Capability request
+description: An algorithm, semiring, file format, or interface that ArcWeight does not provide.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: capability
+    attributes:
+      label: Capability
+      description: What it computes, with a reference to its definition (paper, OpenFst operation).
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: Use
+      description: The task it is needed for.

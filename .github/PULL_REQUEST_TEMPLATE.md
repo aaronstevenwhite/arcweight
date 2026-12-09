@@ -1,42 +1,19 @@
-<!-- Thank you for contributing to ArcWeight! Please fill out this template to help us review your pull request. -->
+## What this changes
 
-## Motivation
+<!-- What the library does after this change that it did not do before, or did differently. -->
 
-<!-- Explain the context and reason for this change. What problem does it solve? -->
+## How it is tested
 
-## Solution
+<!-- The tests that check the change against an independent expectation: an oracle
+comparison, a hand-derived value (with its derivation in the test), or a property. -->
 
-<!-- Describe your solution and any important implementation details. -->
+## Checklist
 
-## Testing
-
-<!-- Describe how you tested your changes -->
-
-- [ ] Added unit tests for new functionality
-- [ ] Added integration tests if applicable
-- [ ] Added doc tests with examples
-- [ ] All existing tests pass (`cargo test --all-features`)
-- [ ] Benchmarks compile (`cargo bench --no-run`)
-
-## Documentation
-
-- [ ] Added/updated documentation for public APIs
-- [ ] Added examples demonstrating usage
-- [ ] Updated CHANGELOG.md if applicable
-
-## Code Quality
-
-- [ ] Code follows project style guidelines (`cargo fmt`)
-- [ ] Passed linting checks (`cargo clippy --all-features --all-targets -- -D warnings`)
-- [ ] Documentation builds without warnings (`cargo doc --all-features --no-deps`)
-
-## Breaking Changes
-
-<!-- Does this PR introduce any breaking changes? If so, describe them and the migration path. -->
-
-- [ ] This PR includes breaking changes
-- [ ] Updated version number appropriately
-
-## Additional Notes
-
-<!-- Any additional context, concerns, or discussion points -->
+- [ ] `just ci` passes locally (or the CI jobs it mirrors).
+- [ ] New behaviour is tested against an independent expectation; no test was weakened,
+      ignored or skipped (a disabled test carries a linked reason).
+- [ ] Public items are documented (summary line, `# Errors`, `# Panics`, examples that
+      run as doctests); the Python API has docstrings with examples and type stubs.
+- [ ] No capability of an earlier release is removed (`docs/capability-map-python.md`
+      and the Rust capability map are updated for any renamed or merged entry point).
+- [ ] `CHANGELOG.md` has an entry under `[Unreleased]`; breaking changes are marked.

@@ -5,6 +5,89 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Entries for the Python package, the build, and the release process. Entries for the
+library's algorithms are added by the kernel workstream. **Breaking** marks a change that
+requires code using 0.3.0 to change; `docs/capability-map-python.md` maps every 0.3.0
+Python entry point, feature and benchmark to its 0.4.0 form.
+
+### Added
+
+- Python: every semiring is selectable for a machine: `Fst("tropical" | "log" |
+  "probability" | "real" | "boolean" | "integer" | "min" | "max" | "unit")`, with each
+  semiring's value convention documented on `arcweight.Semiring`.
+- Python: NumPy interchange in the core crate's versioned schema (`MachineArrays`,
+  `Fst.to_arrays`, `Fst.from_arrays`, `MultiTapeFst.to_arrays`/`from_arrays`), one
+  `SymbolTable` per tape carried by machines and arrays.
+- Python: provenance and index maps as NumPy arrays: `compose_with_provenance`,
+  `compose_chain` (n-way composition), `LazyComposition` with `expand_with_provenance`,
+  `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`,
+  `project_with_provenance`, `invert_with_provenance`, `reverse_with_provenance`,
+  `topsort_with_provenance`, `connect_with_provenance` (with `StateMap`), `components`,
+  `epsilon_components`, `topological_order`.
+- Python: `MultiTapeFst`, `join`, `auto_intersect`, `join_on`, `invert`.
+- Python: shortest distances with the component-wise algorithm's options (`closure`,
+  `queue`, `delta`, `max_relaxations`, `exact_threshold`, `reverse`),
+  `shortest_distance_f64`, and `total_weight`, `arc_posteriors`, `entropy`,
+  `expectation`, `variance`.
+- Python: exception hierarchy `arcweight.errors` (`StateError`, `SemiringError`,
+  `InvalidMachineError`, `AlgorithmError`, `BudgetExceededError`, `FormatError`,
+  `SymbolTableError`), each also a subclass of the matching built-in exception.
+- Python: type stubs and `py.typed`; docstrings with examples that run as tests.
+- Python: `weight_convert` takes any Python callable and a target semiring.
+- Python: `read_far`, `write_far` (whole archives), `Fst.paths`, `FstProperties.true_properties`.
+- Wheels for Linux aarch64 and musllinux, macOS x86_64 and arm64, and Windows, each an
+  abi3 wheel for CPython 3.11 and later, smoke-tested before upload.
+- `arcweight::FastAlloc` (with `fast-alloc`): mimalloc for binaries that opt in.
+- A benchmark suite with seeded inputs (`benches/suite`), CodSpeed instruction-count
+  benchmarks on pull requests, and an on-demand comparison with rustfst and OpenFst.
+
+### Changed
+
+- **Breaking**, Python: the minimum Python version is 3.11 (3.8, 3.9 and 3.10 have reached
+  their end of life). The package is built with PyO3 0.30 and maturin 1.16.
+- **Breaking**, Python: `VectorFst` is `Fst`; `set_start(s)` is `fst.start = s`;
+  `num_states()`, `num_arcs_total()` are the properties `num_states`, `num_arcs`;
+  `num_arcs(s)` is `num_arcs_of(s)`; weights are plain Python scalars (the weight classes
+  remain for semiring arithmetic and are accepted as weights).
+- **Breaking**, Python: algorithm variants are options of one function:
+  `compose(method=..., max_states=...)` (was `compose_with_lookahead`, `compose_parallel`,
+  `compose_bounded`), `determinize(parallel=...)`, `minimize(method="hopcroft",
+  parallel=...)`, `shortest_distance(method="acyclic" | "auto" | "parallel", reverse=...)`,
+  `shortest_path(method="single")`, `project(fst, "input" | "output")`,
+  `closure(plus=...)`. The `_py` function names are the plain names (`read_text`, ...).
+- **Breaking**, Python: errors are specific exception types instead of `RuntimeError`;
+  `FstProperties.has_property` raises `ValueError` for an unknown name instead of
+  returning `False`.
+- **Breaking**: the `fast-alloc` feature no longer installs a global allocator in every
+  program that depends on ArcWeight; a program opts in with `arcweight::FastAlloc`.
+- Optional dependencies are private to their features: the implicit features `rayon`,
+  `bincode`, `rkyv`, `memmap2`, `wgpu`, `pollster`, `bytemuck`, `mimalloc` are gone; use
+  `parallel`, `serde`, `zero-copy`, `gpu`, `fast-alloc`.
+- The release profile unwinds on panic, so a panic in the Python extension raises
+  `pyo3_runtime.PanicException` instead of aborting the interpreter.
+- Artifacts built in the repository (wheels, benchmarks) no longer require AVX2 or the
+  build machine's CPU: `.cargo/config.toml` sets no `target-cpu`.
+- The workspace has one version, in `[workspace.package]`; `Cargo.lock` is committed.
+- Releases are tag-driven and publish to crates.io and PyPI by trusted publishing
+  (`PUBLISHING.md`); a failed upload fails the release.
+
+### Removed
+
+- `Cargo-workspace.toml`, the root `pyproject.toml`, the `py/` directory and
+  `scripts/ci-check.sh`: replaced by the workspace manifest, `python/pyproject.toml`,
+  `python/arcweight/` and `justfile` respectively (every step of the script is a recipe).
+
+### Fixed
+
+- Python: `FarReader.list` returns keys in sorted order (was hash-map order).
+- Python: `weight_convert` refuses an unknown conversion instead of returning the input.
+- Python: state numbers are checked; a missing state raises `StateError` instead of
+  panicking.
+- Dependency advisories RUSTSEC-2026-0097, -0122, -0186, -0190, -0204, -0233, -0234,
+  -0235 (lock file updates).
+
 ## [0.3.0] - 2026-01-31
 
 Performance optimization release focused on speed improvements across the library.

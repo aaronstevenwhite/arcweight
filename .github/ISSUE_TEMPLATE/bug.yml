@@ -1,0 +1,32 @@
+name: Defect
+description: A result that differs from the definition, a crash, or a refusal of valid input.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: The call, the input machine (as code, or OpenFst text format), the result, and the error message if any.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: The expected result and how it follows from the definition (a hand-derived value, a reference, or OpenFst's output).
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Crate or Python package version, and the Rust or Python version.
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      options: [Rust crate, Python package]
+    validations:
+      required: true

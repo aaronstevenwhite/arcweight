@@ -6,20 +6,20 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17371992.svg)](https://doi.org/10.5281/zenodo.17371992)
 
-A high-performance Rust library for weighted finite-state transducers with comprehensive semiring support.
+A Rust library for weighted finite-state transducers over a choice of semirings, with Python bindings.
 
-ArcWeight provides efficient algorithms for constructing, combining, and optimizing weighted finite-state transducers (WFSTs), making it suitable for natural language processing, speech recognition, and computational linguistics applications.
+ArcWeight constructs, combines, optimizes and searches weighted finite-state transducers (WFSTs), as used in natural language processing, speech recognition, and computational linguistics. Performance figures are measured by the benchmark suite; see [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Features
 
 - **Core FST Operations**: Composition, determinization, minimization, closure, union, concatenation
 - **Advanced Algorithms**: Shortest path, weight pushing, epsilon removal, pruning, synchronization
-- **High-Performance Minimization**: Hopcroft's O(n log n) algorithm and Brzozowski's algorithm
-- **Rich Semiring Support**: Tropical, log, probability, boolean, integer, product, and Gallic weights
+- **Minimization**: Hopcroft's O(n log n) algorithm and Brzozowski's algorithm
+- **Semirings**: Tropical, log, probability, boolean, integer, product, and Gallic weights
 - **Multiple FST Implementations**: Vector-based, constant, compact, lazy evaluation, CSR format, and cached
 - **Type-Safe Design**: Zero-cost abstractions with trait-based polymorphism
-- **OpenFST Compatible**: Read and write OpenFST format files
-- **Python Bindings**: Full-featured Python API via PyO3 for easy integration
+- **OpenFst Compatible**: Read and write OpenFst format files
+- **Python Bindings**: the Python package `arcweight` (PyO3), with every semiring selectable, NumPy array interchange, provenance, and type stubs
 - **Pure Rust**: Memory-safe implementation with no C++ dependencies
 - **Parallel Processing**: Rayon-based parallelization with work-stealing for large FSTs
 - **SIMD Optimizations**: AVX2/AVX-512 vectorized weight operations (where available)
@@ -31,7 +31,7 @@ Add ArcWeight to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-arcweight = "0.3"
+arcweight = "0.4"
 ```
 
 ### Basic Example
@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Python Bindings
 
-ArcWeight also provides Python bindings for easy integration into Python projects:
+The Python package wraps the library; wheels are published for CPython 3.11 and later on Linux, macOS and Windows:
 
 ```bash
 pip install arcweight
@@ -77,32 +77,24 @@ pip install arcweight
 ```python
 import arcweight
 
-# Create a new FST
-fst = arcweight.VectorFst()
-
-# Add states
-s0 = fst.add_state()
-s1 = fst.add_state()
-
-# Set start state
-fst.set_start(s0)
-
-# Add an arc: from s0 to s1, input=1, output=1, weight=1.0
+# a machine over the tropical semiring (any semiring can be chosen: "log", "probability", ...)
+fst = arcweight.Fst("tropical")
+s0, s1 = fst.add_states(2)
+fst.start = s0
+# an arc from s0 to s1 reading 1, writing 1, with weight 1.0
 fst.add_arc(s0, 1, 1, 1.0, s1)
-
-# Set final state
 fst.set_final(s1, 0.5)
 
-# Perform operations
-minimized = arcweight.minimize(fst)
-composed = arcweight.compose(fst1, fst2)
+minimized = arcweight.minimize(arcweight.determinize(fst))
+composed = arcweight.compose(fst, fst)
+arrays = fst.to_arrays()  # NumPy arrays in the interchange schema
 ```
 
-The Python API provides full access to all FST operations and algorithms. See the [Python bindings documentation](py/arcweight/README.md) for more details.
+The Python API exposes the algorithms, machine types and file formats of the crate. See the [Python package documentation](python/README.md).
 
 ## Examples
 
-ArcWeight includes comprehensive examples demonstrating real-world applications:
+ArcWeight includes example programs that apply it to common tasks:
 
 ```bash
 # String edit distance
@@ -130,13 +122,13 @@ See the [`examples/`](examples/) directory for complete implementations with det
 
 ## Minimum Supported Rust Version (MSRV)
 
-ArcWeight requires Rust 1.85.0 or later.
+ArcWeight requires Rust 1.85.0 or later (the floor of edition 2024).
 
-The MSRV is explicitly tested in CI and will only be increased in minor version updates. When the MSRV is increased, the previous two stable releases will still be supported for six months.
+The MSRV is tested in CI (`cargo hack check --rust-version`). It is raised only in a minor release, and never above the stable release before the previous one.
 
 ## Performance
 
-ArcWeight is designed for high performance:
+ArcWeight uses the following techniques; the benchmark suite measures their effect ([docs/benchmarks.md](docs/benchmarks.md)):
 
 - Zero-copy arc iteration minimizes allocations
 - Cache-friendly data structures optimize memory access (CSR format, SmallVec inline storage)
@@ -145,12 +137,12 @@ ArcWeight is designed for high performance:
 - SIMD-accelerated weight operations (AVX2/AVX-512)
 - Custom allocator support (mimalloc via `fast-alloc` feature)
 - FxHashMap for faster hash operations in composition and determinization
-- LTO and single-codegen-unit builds for release optimization
+- LTO and single-codegen-unit builds for ArcWeight's own release artifacts (the Python wheels)
 
-Run benchmarks on your system:
+Run the benchmark suite on your system:
 
 ```bash
-cargo bench
+cargo bench --bench suite --all-features
 ```
 
 ### Performance Features
@@ -159,23 +151,24 @@ Enable additional optimizations:
 
 ```toml
 [dependencies]
-arcweight = { version = "0.3", features = ["fast-alloc", "parallel"] }
+arcweight = { version = "0.4", features = ["fast-alloc", "parallel"] }
+```
+
+and, in the binary that should use mimalloc:
+
+```rust,ignore
+#[global_allocator]
+static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
 ```
 
 Available performance features:
-- `fast-alloc` - Use mimalloc allocator for reduced allocation overhead
+- `fast-alloc` - Makes `arcweight::FastAlloc` (mimalloc) available; the library never installs a global allocator itself
 - `parallel` - Enable Rayon-based parallel algorithms (enabled by default)
-- `gpu` - Experimental GPU acceleration via wgpu
+- `gpu` - GPU kernels for semiring vector reductions via wgpu (tested on a software Vulkan adapter in CI)
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-Quick checklist:
-- Follow existing code style (run `cargo fmt`)
-- Add tests for new functionality (run `cargo test`)
-- Update documentation for public APIs (run `cargo doc`)
-- Ensure all CI checks pass (run `cargo clippy`)
+See [CONTRIBUTING.md](CONTRIBUTING.md): `just ci` runs the checks CI runs. Security reports: [SECURITY.md](SECURITY.md).
 
 ## Getting Help
 
@@ -206,7 +199,7 @@ If you use ArcWeight in your research, please cite:
 ArcWeight implements algorithms based on:
 
 - Mehryar Mohri. 1997. [Finite-State Transducers in Language and Speech Processing](https://aclanthology.org/J97-2003/). *Computational Linguistics* 23(2):269-311.
-- Mehryar Mohri. 2002. [Semiring Frameworks and Algorithms for Shortest-Distance Problems](https://doi.org/10.1016/S0304-3975(99)00014-6). *Journal of Automata, Languages and Combinatorics* 7(3):321-350.
+- Mehryar Mohri. 2002. [Semiring Frameworks and Algorithms for Shortest-Distance Problems](https://doi.org/10.25596/jalc-2002-321). *Journal of Automata, Languages and Combinatorics* 7(3):321-350.
 - Mehryar Mohri. 2009. [Weighted Automata Algorithms](https://doi.org/10.1007/978-3-642-01492-5_6). In *Handbook of Weighted Automata*, pages 213-254. Springer.
 
 # Acknowledgments

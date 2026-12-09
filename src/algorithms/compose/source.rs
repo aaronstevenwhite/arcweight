@@ -71,6 +71,11 @@ pub trait ArcSource<W: Semiring> {
         position: u32,
         visit: &mut dyn FnMut(usize, ArcRef),
     ) -> Result<()>;
+    /// Returns the states created and moves examined by every composition
+    /// inside this source so far; zero for a leaf.
+    fn stats(&self) -> super::ComposeStats {
+        super::ComposeStats::default()
+    }
 }
 
 /// A leaf machine: an [`ExpandedFst`] read as an [`ArcSource`].
@@ -179,5 +184,8 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
         visit: &mut dyn FnMut(usize, ArcRef),
     ) -> Result<()> {
         (**self).arc_leaves(state, position, visit)
+    }
+    fn stats(&self) -> super::ComposeStats {
+        (**self).stats()
     }
 }

@@ -259,6 +259,10 @@ impl Mul for BooleanWeight {
 }
 
 impl Semiring for BooleanWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some(if *self.value() { 1.0 } else { 0.0 })
+    }
+
     type Value = bool;
 
     fn new(value: Self::Value) -> Self {
@@ -284,7 +288,12 @@ impl Semiring for BooleanWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for BooleanWeight {}
+impl NaturallyOrderedSemiring for BooleanWeight {
+    // true (one) is the better weight: true or false = true.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.cmp(self)
+    }
+}
 
 impl StarSemiring for BooleanWeight {
     fn star(&self) -> Self {

@@ -74,6 +74,7 @@
 
 #[cfg(feature = "parallel")]
 pub use crate::algorithms::compose::compose_parallel;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 #[cfg(feature = "parallel")]
@@ -307,15 +308,35 @@ where
         .collect()
 }
 
-/// Parallel shortest distance computation
+/// Returns the forward shortest distances, computing independent strongly
+/// connected components in parallel.
 ///
-/// Computes shortest distances from the start state to all reachable states
-/// using parallel relaxation with Bellman-Ford style convergence checking.
+/// The result equals [`shortest_distance`](crate::algorithms::shortest_distance())
+/// in every semiring (up to the order of floating-point sums). The
+/// components of the machine are grouped into layers of the condensation:
+/// a component's layer is one more than the largest layer of a component
+/// with an arc into it. Layers are processed in order; within a layer the
+/// components run in parallel. Each state's incoming sum is pulled from its
+/// predecessors in earlier layers, whose distances are final, so no locks are
+/// needed and no path is counted twice. A cyclic component is closed by
+/// [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with)
+/// on the component alone, entered from a new start state through arcs
+/// weighted by the incoming sums, so it is exact or refused exactly as the
+/// sequential function would be.
+///
+/// # Semiring requirements
+///
+/// As for [`shortest_distance`](crate::algorithms::shortest_distance()).
 ///
 /// # Complexity
 ///
-/// - **Time:** O(V * E / P) worst case where P = number of processors
-/// - **Space:** O(V) for distance storage
+/// Work $`O(V + E)`$ plus the closures of the cyclic components; span
+/// proportional to the number of layers.
+///
+/// # Errors
+///
+/// As for [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with):
+/// a divergent or non-converging cyclic component is refused.
 ///
 /// # Examples
 ///
@@ -323,16 +344,17 @@ where
 /// use arcweight::prelude::*;
 /// use arcweight::algorithms::parallel::shortest_distance_parallel;
 ///
-/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let mut fst = VectorFst::<LogWeight>::new();
 /// let s0 = fst.add_state();
 /// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
 /// fst.set_start(s0);
-/// fst.set_final(s2, TropicalWeight::one());
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
-/// fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(2.0), s2));
+/// fst.set_final(s1, LogWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, LogWeight::new(0.0), s1));
 ///
-/// let distances = shortest_distance_parallel(&fst).unwrap();
+/// // one path of weight one: the distance of state 1 is one (0 in -ln form).
+/// let d = shortest_distance_parallel(&fst)?;
+/// assert_eq!(*d[1].value(), 0.0);
+/// # Ok::<(), arcweight::Error>(())
 /// ```
 #[cfg(feature = "parallel")]
 pub fn shortest_distance_parallel<W, F>(fst: &F) -> Result<Vec<W>>
@@ -340,66 +362,102 @@ where
     W: Semiring + Send + Sync,
     F: Fst<W> + Sync,
 {
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(Vec::new());
+    use crate::algorithms::distance::{ShortestDistanceOptions, shortest_distance_with};
+    use crate::algorithms::structure::components;
+    use crate::fst::VectorFst;
+
+    let n = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Ok(vec![W::zero(); n]);
+    };
+    let comps = components(fst);
+    let k = comps.num_components;
+    // incoming arcs, and the layer of each component
+    let mut incoming: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            incoming[a.nextstate as usize].push((q, a.weight.clone()));
+        }
+    }
+    let mut members: Vec<Vec<StateId>> = vec![Vec::new(); k];
+    for q in 0..n {
+        members[comps.component[q] as usize].push(q as StateId);
+    }
+    let mut layer = vec![0usize; k];
+    for c in 0..k {
+        for &q in &members[c] {
+            for (src, _) in &incoming[q as usize] {
+                let d = comps.component[*src as usize] as usize;
+                if d != c {
+                    layer[c] = layer[c].max(layer[d] + 1);
+                }
+            }
+        }
+    }
+    let num_layers = layer.iter().max().map_or(0, |m| m + 1);
+    let mut by_layer: Vec<Vec<usize>> = vec![Vec::new(); num_layers];
+    for (c, &l) in layer.iter().enumerate() {
+        by_layer[l].push(c);
     }
 
-    let start = match fst.start() {
-        Some(s) => s,
-        None => return Ok(vec![W::zero(); num_states]),
-    };
-
-    // Initialize distances
-    let distances: Vec<Mutex<W>> = (0..num_states)
-        .map(|i| {
-            if i as StateId == start {
-                Mutex::new(W::one())
-            } else {
-                Mutex::new(W::zero())
-            }
-        })
-        .collect();
-
-    // Use Bellman-Ford style relaxation with convergence check
-    // For idempotent semirings (like tropical), this converges quickly
-    let max_iterations = num_states;
-    let changed = StdArc::new(std::sync::atomic::AtomicBool::new(true));
-
-    for _ in 0..max_iterations {
-        // Use Acquire to synchronize with Release stores from previous iteration
-        if !changed.load(std::sync::atomic::Ordering::Acquire) {
-            break;
-        }
-        // Use Release to ensure all distance updates are visible before next iteration checks
-        changed.store(false, std::sync::atomic::Ordering::Release);
-
-        // Parallel relaxation of all edges
-        (0..num_states as StateId)
-            .into_par_iter()
-            .for_each(|state| {
-                let state_dist = distances[state as usize].lock().unwrap().clone();
-
-                if !<W as num_traits::Zero>::is_zero(&state_dist) {
-                    for arc in fst.arcs(state) {
-                        let new_dist = state_dist.times(&arc.weight);
-                        let mut target = distances[arc.nextstate as usize].lock().unwrap();
-                        let combined = target.plus(&new_dist);
-                        if combined != *target {
-                            *target = combined;
-                            // Use Release to ensure distance update is visible before setting flag
-                            changed.store(true, std::sync::atomic::Ordering::Release);
+    let mut dist = vec![W::zero(); n];
+    for comps_here in &by_layer {
+        let results: Vec<Result<Vec<(StateId, W)>>> = comps_here
+            .par_iter()
+            .map(|&c| {
+                let states = &members[c];
+                let inside = |q: StateId| comps.component[q as usize] as usize == c;
+                let mut acc: Vec<W> = Vec::with_capacity(states.len());
+                let mut cyclic = false;
+                for &q in states {
+                    let mut sum = if q == start { W::one() } else { W::zero() };
+                    for (src, w) in &incoming[q as usize] {
+                        if inside(*src) {
+                            cyclic = true;
+                        } else if !Semiring::is_zero(&dist[*src as usize]) {
+                            sum = sum.plus(&dist[*src as usize].times(w));
+                        }
+                    }
+                    acc.push(sum);
+                }
+                if !cyclic {
+                    return Ok(states.iter().copied().zip(acc).collect());
+                }
+                // the component alone, entered from a new start state
+                let mut local = vec![StateId::MAX; n];
+                let mut sub = VectorFst::<W>::new();
+                for (i, &q) in states.iter().enumerate() {
+                    local[q as usize] = i as StateId;
+                    sub.add_state();
+                }
+                let s = sub.add_state();
+                sub.set_start(s);
+                for (i, w) in acc.iter().enumerate() {
+                    if !Semiring::is_zero(w) {
+                        sub.add_arc(s, Arc::new(0, 0, w.clone(), i as StateId));
+                    }
+                }
+                for &q in states {
+                    for a in fst.arcs(q) {
+                        if inside(a.nextstate) {
+                            sub.add_arc(
+                                local[q as usize],
+                                Arc::new(0, 0, a.weight.clone(), local[a.nextstate as usize]),
+                            );
                         }
                     }
                 }
-            });
+                let d = shortest_distance_with(&sub, &ShortestDistanceOptions::default())?;
+                Ok(states.iter().copied().zip(d).collect())
+            })
+            .collect();
+        for r in results {
+            for (q, w) in r? {
+                dist[q as usize] = w;
+            }
+        }
     }
-
-    // Extract final distances
-    Ok(distances
-        .into_iter()
-        .map(|m| m.into_inner().unwrap())
-        .collect())
+    Ok(dist)
 }
 
 /// Non-parallel fallback for shortest_distance_parallel
@@ -461,10 +519,23 @@ where
 /// assert_eq!(*distances[2].value(), 3.0); // Via both arcs
 /// ```
 ///
+/// # Errors
+///
+/// - [`Error::SemiringRequirement`] unless the semiring is idempotent with
+///   the path property (tropical-like: the bucket of a state is its distance
+///   value divided by `delta`).
+/// - [`Error::Precondition`] for a negative arc weight (delta stepping needs
+///   non-negative weights) or a `delta` that is not positive and finite.
+///
+/// The result equals
+/// [`shortest_distance`](crate::algorithms::shortest_distance()); the
+/// kernel tests check it on random cyclic machines.
+///
 /// # References
 ///
-/// Meyer, U., & Sanders, P. (2003). "Δ-stepping: A parallelizable shortest path algorithm."
-/// Journal of Algorithms, 49(1), 114-152.
+/// - Ulrich Meyer and Peter Sanders. 2003. Δ-stepping: a parallelizable
+///   shortest path algorithm. *Journal of Algorithms* 49, 1 (2003), 114–152.
+///   <https://doi.org/10.1016/S0196-6774(03)00076-2>
 #[cfg(feature = "parallel")]
 pub fn delta_stepping_shortest_distance<W, F>(fst: &F, delta: f64) -> Result<Vec<W>>
 where
@@ -472,234 +543,112 @@ where
     W::Value: Into<f64> + Copy,
     F: Fst<W> + Sync,
 {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::collections::{BTreeMap, BTreeSet};
 
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(Vec::new());
-    }
-
-    let start = match fst.start() {
-        Some(s) => s,
-        None => return Ok(vec![W::zero(); num_states]),
+    let n = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Ok(vec![W::zero(); n]);
     };
-
-    // Initialize distances (using Mutex for thread-safe updates)
-    let distances: Vec<Mutex<W>> = (0..num_states)
-        .map(|i| {
-            if i as StateId == start {
-                Mutex::new(W::one())
-            } else {
-                Mutex::new(W::zero())
+    let props = W::properties();
+    if !(props.idempotent && props.path) {
+        return Err(Error::SemiringRequirement {
+            algorithm: "delta stepping",
+            requirement: "idempotent with the path property (a tropical-like semiring)",
+        });
+    }
+    if !(delta > 0.0 && delta.is_finite()) {
+        return Err(Error::Precondition {
+            algorithm: "delta stepping",
+            message: format!("bucket width {delta} must be positive and finite"),
+        });
+    }
+    let value = |w: &W| -> f64 { (*w.value()).into() };
+    let mut light: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    let mut heavy: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            let v = value(&a.weight);
+            if v < 0.0 {
+                return Err(Error::Precondition {
+                    algorithm: "delta stepping",
+                    message: format!("arc from state {q} has negative weight {v}"),
+                });
             }
-        })
-        .collect();
-
-    // Pre-compute light and heavy edges for each state
-    // Light edges: weight < delta (in appropriate semiring metric)
-    // Heavy edges: weight >= delta
-    let light_edges: Vec<Vec<(StateId, W)>> = (0..num_states)
-        .map(|state| {
-            fst.arcs(state as StateId)
-                .filter(|arc| is_light_edge(&arc.weight, delta))
-                .map(|arc| (arc.nextstate, arc.weight.clone()))
-                .collect()
-        })
-        .collect();
-
-    let heavy_edges: Vec<Vec<(StateId, W)>> = (0..num_states)
-        .map(|state| {
-            fst.arcs(state as StateId)
-                .filter(|arc| !is_light_edge(&arc.weight, delta))
-                .map(|arc| (arc.nextstate, arc.weight.clone()))
-                .collect()
-        })
-        .collect();
-
-    // Buckets: array of sets of nodes
-    // Using a simpler approach with atomic flags for bucket membership
-    let max_buckets = ((num_states as f64) * 2.0 / delta).ceil() as usize + 1;
-    let buckets: Vec<Mutex<FxHashSet<StateId>>> = (0..max_buckets)
-        .map(|_| Mutex::new(FxHashSet::default()))
-        .collect();
-
-    // Add start node to bucket 0
-    buckets[0].lock().unwrap().insert(start);
-
-    // Current bucket index
-    let current_bucket = AtomicUsize::new(0);
-    let any_updates = AtomicBool::new(true);
-
-    // Process buckets
-    while any_updates.load(Ordering::Relaxed) {
-        any_updates.store(false, Ordering::Relaxed);
-
-        let bucket_idx = current_bucket.load(Ordering::Relaxed);
-
-        // Get nodes in current bucket
-        let mut current_nodes: Vec<StateId> = Vec::new();
-        {
-            let mut bucket = buckets[bucket_idx].lock().unwrap();
-            current_nodes.extend(bucket.drain());
-        }
-
-        if current_nodes.is_empty() {
-            // Move to next non-empty bucket
-            let next_bucket = buckets
-                .iter()
-                .enumerate()
-                .skip(bucket_idx + 1)
-                .take(max_buckets - bucket_idx - 1)
-                .find(|(_, b)| !b.lock().unwrap().is_empty())
-                .map(|(i, _)| i);
-
-            if let Some(next_idx) = next_bucket {
-                current_bucket.store(next_idx, Ordering::Relaxed);
-                any_updates.store(true, Ordering::Relaxed);
+            if Semiring::is_zero(&a.weight) {
                 continue;
-            } else {
-                break;
             }
+            let list = if v < delta { &mut light } else { &mut heavy };
+            list[q as usize].push((a.nextstate, a.weight.clone()));
         }
+    }
+    let bucket_of = |w: &W| -> u64 { (value(w) / delta).floor() as u64 };
 
-        any_updates.store(true, Ordering::Relaxed);
+    let mut dist = vec![W::zero(); n];
+    let mut buckets: BTreeMap<u64, BTreeSet<StateId>> = BTreeMap::new();
+    dist[start as usize] = W::one();
+    buckets
+        .entry(bucket_of(&dist[start as usize]))
+        .or_default()
+        .insert(start);
 
-        // Phase 1: Relax light edges (may add nodes back to current bucket)
-        let mut light_iterations = 0;
-        let max_light_iterations = num_states; // Prevent infinite loops
-
-        loop {
-            if current_nodes.is_empty() || light_iterations >= max_light_iterations {
-                break;
-            }
-            light_iterations += 1;
-
-            // Parallel relaxation of light edges
-            let updates: Vec<Vec<(StateId, W)>> = current_nodes
-                .par_iter()
-                .map(|&node| {
-                    let node_dist = distances[node as usize].lock().unwrap().clone();
-                    let mut local_updates = Vec::new();
-
-                    if !<W as num_traits::Zero>::is_zero(&node_dist) {
-                        for (next_state, weight) in &light_edges[node as usize] {
-                            let new_dist = node_dist.times(weight);
-                            local_updates.push((*next_state, new_dist));
+    // relaxes a request; moves the state to the bucket of its new distance
+    let relax =
+        |dist: &mut Vec<W>, buckets: &mut BTreeMap<u64, BTreeSet<StateId>>, v: StateId, d: W| {
+            let old = &dist[v as usize];
+            let better = old.plus(&d);
+            if better != *old {
+                if !Semiring::is_zero(old) {
+                    let ob = bucket_of(old);
+                    if let Some(set) = buckets.get_mut(&ob) {
+                        set.remove(&v);
+                        if set.is_empty() {
+                            buckets.remove(&ob);
                         }
                     }
-
-                    local_updates
-                })
-                .collect();
-
-            // Apply updates and collect nodes that improved
-            current_nodes.clear();
-            for node_updates in updates {
-                for (next_state, new_dist) in node_updates {
-                    let mut target = distances[next_state as usize].lock().unwrap();
-                    let combined = target.plus(&new_dist);
-                    if combined != *target {
-                        *target = combined;
-                        // Re-add to current bucket for further processing
-                        current_nodes.push(next_state);
-                    }
                 }
+                buckets.entry(bucket_of(&better)).or_default().insert(v);
+                dist[v as usize] = better;
             }
-
-            // Deduplicate
-            current_nodes.sort();
-            current_nodes.dedup();
-        }
-
-        // Phase 2: Relax heavy edges (add nodes to future buckets)
-        // Get all nodes that were processed (including those added during light phase)
-        let processed_nodes: Vec<StateId> = {
-            let mut nodes: Vec<StateId> = (0..num_states as StateId)
-                .filter(|&s| {
-                    let dist = distances[s as usize].lock().unwrap();
-                    !<W as num_traits::Zero>::is_zero(&dist)
-                })
-                .collect();
-            nodes.sort();
-            nodes.dedup();
-            nodes
         };
 
-        // Parallel relaxation of heavy edges
-        let heavy_updates: Vec<Vec<(StateId, W)>> = processed_nodes
-            .par_iter()
-            .map(|&node| {
-                let node_dist = distances[node as usize].lock().unwrap().clone();
-                let mut local_updates = Vec::new();
-
-                if !<W as num_traits::Zero>::is_zero(&node_dist) {
-                    for (next_state, weight) in &heavy_edges[node as usize] {
-                        let new_dist = node_dist.times(weight);
-                        local_updates.push((*next_state, new_dist));
-                    }
-                }
-
-                local_updates
-            })
-            .collect();
-
-        // Apply heavy edge updates
-        for node_updates in heavy_updates {
-            for (next_state, new_dist) in node_updates {
-                let mut target = distances[next_state as usize].lock().unwrap();
-                let combined = target.plus(&new_dist);
-                if combined != *target {
-                    // Compute bucket for the combined distance
-                    let actual_bucket = compute_bucket_index(&combined, delta, max_buckets);
-                    *target = combined;
-                    // Add to appropriate future bucket if it's ahead of current
-                    if actual_bucket > bucket_idx && actual_bucket < max_buckets {
-                        buckets[actual_bucket].lock().unwrap().insert(next_state);
-                    }
-                }
+    while let Some((&i, _)) = buckets.iter().next() {
+        let mut settled: Vec<StateId> = Vec::new();
+        // light phases: states may re-enter bucket i
+        while let Some(current) = buckets.remove(&i) {
+            let current: Vec<StateId> = current.into_iter().collect();
+            settled.extend(&current);
+            let requests: Vec<(StateId, W)> = current
+                .par_iter()
+                .flat_map_iter(|&u| {
+                    let du = dist[u as usize].clone();
+                    light[u as usize]
+                        .iter()
+                        .map(move |(v, w)| (*v, du.times(w)))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for (v, d) in requests {
+                relax(&mut dist, &mut buckets, v, d);
             }
         }
-
-        // Move to next bucket
-        current_bucket.fetch_add(1, Ordering::Relaxed);
+        // heavy phase from every state settled in this bucket
+        settled.sort_unstable();
+        settled.dedup();
+        let requests: Vec<(StateId, W)> = settled
+            .par_iter()
+            .flat_map_iter(|&u| {
+                let du = dist[u as usize].clone();
+                heavy[u as usize]
+                    .iter()
+                    .map(move |(v, w)| (*v, du.times(w)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (v, d) in requests {
+            relax(&mut dist, &mut buckets, v, d);
+        }
     }
-
-    // Extract final distances
-    Ok(distances
-        .into_iter()
-        .map(|m| m.into_inner().unwrap())
-        .collect())
-}
-
-/// Helper: Check if an edge is "light" (weight < delta in appropriate metric)
-///
-/// For numeric semirings like TropicalWeight, extracts the value and compares with delta.
-/// Light edges (weight < delta) are processed more frequently in the delta-stepping algorithm.
-#[cfg(feature = "parallel")]
-fn is_light_edge<W: Semiring>(weight: &W, delta: f64) -> bool
-where
-    W::Value: Into<f64> + Copy,
-{
-    let weight_val: f64 = (*weight.value()).into();
-    weight_val < delta
-}
-
-/// Helper: Compute bucket index for a given distance
-///
-/// For numeric semirings, bucket = floor(dist / delta), which distributes
-/// nodes across buckets based on their tentative distance.
-#[cfg(feature = "parallel")]
-fn compute_bucket_index<W: Semiring>(dist: &W, delta: f64, max_buckets: usize) -> usize
-where
-    W::Value: Into<f64> + Copy,
-{
-    if <W as num_traits::Zero>::is_zero(dist) {
-        max_buckets // Unreachable nodes go to last bucket
-    } else {
-        let dist_val: f64 = (*dist.value()).into();
-        let bucket = (dist_val / delta).floor() as usize;
-        bucket.min(max_buckets - 1)
-    }
+    Ok(dist)
 }
 
 /// Non-parallel fallback for delta_stepping_shortest_distance
@@ -1333,7 +1282,11 @@ where
 #[cfg(not(feature = "parallel"))]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord,
+    W: crate::semiring::DivisibleSemiring
+        + std::hash::Hash
+        + Eq
+        + Ord
+        + crate::semiring::Reversible<Reverse = W>,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {

@@ -44,6 +44,9 @@ pub(crate) struct StateTable<FS> {
     pub filter_states: Vec<FS>,
     filter_index: FxHashMap<FS, u32>,
     max_states: Option<usize>,
+    /// Moves examined so far, and the budget for them.
+    pub work: usize,
+    max_work: Option<usize>,
     algorithm: &'static str,
 }
 
@@ -55,7 +58,21 @@ impl<FS: Clone + Eq + std::hash::Hash> StateTable<FS> {
             filter_states: Vec::new(),
             filter_index: FxHashMap::default(),
             max_states,
+            work: 0,
+            max_work: None,
             algorithm,
+        }
+    }
+
+    /// Charges `n` examined moves against the work budget.
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.work += n;
+        match self.max_work {
+            Some(limit) if self.work > limit => Err(Error::WorkBudgetExceeded {
+                algorithm: self.algorithm,
+                limit,
+            }),
+            _ => Ok(()),
         }
     }
 
@@ -157,6 +174,20 @@ where
         })
     }
 
+    /// Sets the work budget (see [`ComposeOptions::max_work`](super::ComposeOptions::max_work)).
+    pub fn with_max_work(mut self, max_work: Option<usize>) -> Self {
+        self.table.max_work = max_work;
+        self
+    }
+
+    /// Returns the states created and moves examined so far.
+    pub fn stats(&self) -> super::ComposeStats {
+        super::ComposeStats {
+            visited_states: self.table.tuples.len(),
+            examined_arcs: self.table.work,
+        }
+    }
+
     /// Returns whether the filter rewrites weights.
     pub fn reweights(&self) -> bool {
         self.filter.reweights()
@@ -195,6 +226,7 @@ where
     /// Adds the targets of computed moves to the table, in order, and
     /// returns the expansion.
     pub(crate) fn intern(&mut self, moves: Moves<W, F::State>) -> Result<Expansion<W>> {
+        self.table.charge(moves.examined)?;
         let mut out = Expansion {
             final_weight: moves.final_weight,
             arcs: Vec::with_capacity(moves.pending.len()),
@@ -214,6 +246,7 @@ where
         &mut self,
         moves: Moves<W, F::State>,
     ) -> Result<(Expansion<W>, bool)> {
+        self.table.charge(moves.examined)?;
         let mut out = Expansion {
             final_weight: moves.final_weight,
             arcs: Vec::with_capacity(moves.pending.len()),
@@ -275,6 +308,8 @@ pub(crate) struct Pending<W, FS> {
 pub(crate) struct Moves<W, FS> {
     final_weight: Option<W>,
     pending: Vec<Pending<W, FS>>,
+    /// Moves offered to the filter, admitted or not.
+    examined: usize,
 }
 
 /// Computes the moves of composed state `(s1, s2)` in filter state `fs`.
@@ -355,8 +390,10 @@ where
     let n2 = arcs2.len();
 
     let mut pending = Vec::new();
+    let mut examined = 0usize;
     for (p1, a1) in arcs1.iter().enumerate() {
         if a1.olabel == 0 {
+            examined += 1;
             let mut w = a1.weight.clone();
             if let Some(nfs) = filter.filter_move(&Move::Left(a1), &mut w) {
                 pending.push(Pending {
@@ -373,6 +410,7 @@ where
         while k < n2 && label_at(k) == a1.olabel {
             let p2 = position_at(k);
             let a2 = &arcs2[p2];
+            examined += 1;
             let mut w = a1.weight.times(&a2.weight);
             let mv = Move::Match {
                 left: a1,
@@ -392,6 +430,7 @@ where
     }
     for (p2, a2) in arcs2.iter().enumerate() {
         if a2.ilabel == 0 {
+            examined += 1;
             let mut w = a2.weight.clone();
             if let Some(nfs) = filter.filter_move(&Move::Right(a2), &mut w) {
                 pending.push(Pending {
@@ -407,6 +446,7 @@ where
     Ok(Moves {
         final_weight,
         pending,
+        examined,
     })
 }
 

@@ -1,99 +1,120 @@
-//! Weight and label pushing algorithms.
+//! Weight pushing and label pushing.
 //!
-//! Pushes weights toward the initial state or final states to redistribute arc weights
-//! while preserving the total weight of all paths. Weight pushing is fundamental to
-//! FST normalization and optimization.
+//! *Weight pushing* moves weight toward the start state (or toward the final
+//! states) without changing the weighted relation. With potentials
+//! `V(q)`, the reverse shortest distance of `q` (the path sum from `q` to the
+//! final states), pushing toward the start state reweights
 //!
-//! Weight pushing transforms an FST by computing shortest-distance potentials and
-//! redistributing weights so that they accumulate at either the initial state
-//! (forward pushing) or final states (backward pushing). This can improve numerical
-//! stability and enable more efficient composition.
+//! ```math
+//! w'(p \to q) = V(p)^{-1} \otimes w \otimes V(q), \qquad
+//! \rho'(q) = V(q)^{-1} \otimes \rho(q),
+//! ```
 //!
-//! # Semiring Requirements
+//! and puts `V(s)` back at the start state `s`, so every accepting path
+//! keeps its weight and, in the result, the weights leaving each state other
+//! than the start sum to one (the machine is *stochastic*). Pushing toward the
+//! final states uses the forward distances `d(q)` the same way with
+//! `w' = d(p) ⊗ w ⊗ d(q)^{-1}` and `ρ' = d(q) ⊗ ρ(q)`.
 //!
-//! Weight pushing requires the semiring to be **weakly left divisible** and **zero-sum-free**
-//! (implemented via [`DivisibleSemiring`]):
-//! - Division enables potential computation for weight redistribution
-//! - Zero-sum-free property prevents division by zero during normalization
+//! *Label pushing* moves output labels toward the start state: with `P(q)`
+//! the longest common prefix of the output strings of the paths from `q` to a
+//! final state, the arc `p -a:o/w-> q` emits `P(p)^{-1} o P(q)` (a string,
+//! spread over a chain of arcs when it is longer than one symbol), and the
+//! start state emits `P(s)` first. Each path emits the same output string as
+//! before, so the weighted relation is unchanged.
 //!
-//! **Supported semirings:**
-//! - [`TropicalWeight`] - Implements [`DivisibleSemiring`], zero-sum-free
-//! - [`LogWeight`] - Implements [`DivisibleSemiring`], zero-sum-free
+//! | Task | Item |
+//! | --- | --- |
+//! | Push weights toward the start state | [`push_weights`] |
+//! | Push labels toward the start state | [`push_labels`] |
+//! | Choose direction, labels, and epsilon removal | [`push`] with [`PushConfig`] |
+//! | Reweight by given potentials | [`reweight`](crate::algorithms::reweight()) |
 //!
-//! **Unsupported semirings:**
-//! - `ProbabilityWeight` - Not weakly left divisible
-//! - String semirings - Generally not zero-sum-free
+//! # Semiring requirements
 //!
-//! # Complexity
+//! Weight pushing divides by potentials, so the semiring must be
+//! [`DivisibleSemiring`] and commutative (the division of
+//! [`DivisibleSemiring`] is on the right). Every state that lies on an
+//! accepting path must have a non-zero potential. In a zero-sum-free semiring
+//! (tropical, log, probability) this always holds; in the real semiring the
+//! path sums from a state can cancel to zero, and pushing is refused there.
+//! Label pushing has no semiring requirement.
 //!
-//! **Acyclic FSTs:**
-//! - **Time:** $`O(|V| + |E|)`$ via topological sort and single forward pass
-//! - **Guaranteed termination:** Always terminates in linear time
+//! # Examples
 //!
-//! **Cyclic FSTs:**
-//! - **Time:** $`O(k \times (|V| + |E|))`$ where $`k`$ is the iteration count
-//! - **Method:** Bellman-Ford style iterative algorithm
-//! - **Convergence:** Requires k-closed semiring property for guaranteed convergence
+//! ```rust
+//! use arcweight::prelude::*;
+//! use arcweight::algorithms::push_weights;
+//!
+//! # fn main() -> arcweight::Result<()> {
+//! // two paths of probability 0.2 and 0.6 from state 0.
+//! let mut fst = VectorFst::<ProbabilityWeight>::new();
+//! for _ in 0..2 {
+//!     fst.add_state();
+//! }
+//! fst.set_start(0);
+//! fst.set_final(1, ProbabilityWeight::one());
+//! fst.add_arc(0, Arc::new(1, 1, ProbabilityWeight::new(0.2), 1));
+//! fst.add_arc(0, Arc::new(2, 2, ProbabilityWeight::new(0.6), 1));
+//!
+//! let pushed: VectorFst<ProbabilityWeight> = push_weights(&fst)?;
+//! // the start state keeps the total weight 0.8 on its arcs; the arc weights
+//! // are unchanged here because state 1 has potential one.
+//! let w: Vec<f64> = pushed.arcs(0).map(|a| *a.weight.value()).collect();
+//! assert!((w[0] - 0.2).abs() < 1e-12 && (w[1] - 0.6).abs() < 1e-12);
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # References
 //!
-//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech processing.
-//!   *Computational Linguistics* 23, 2 (1997), 269-311.
-//! - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
-//!   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
-//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of Weighted
-//!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
-//!   Berlin, Heidelberg, 213-254.
-//!
-//! [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
-//! [`TropicalWeight`]: crate::semiring::TropicalWeight
-//! [`LogWeight`]: crate::semiring::LogWeight
+//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech
+//!   processing. *Computational Linguistics* 23, 2 (1997), 269–311.
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of
+//!   Weighted Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.).
+//!   Springer, Berlin, Heidelberg, 213–254.
+//!   <https://doi.org/10.1007/978-3-642-01492-5_6>
 
-use crate::Result;
+use crate::algorithms::distance::{Direction, ShortestDistanceOptions, shortest_distance_with};
+use crate::algorithms::rmepsilon::remove_epsilons;
+use crate::algorithms::structure::{accessible, coaccessible};
 use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst, StateId};
-use crate::properties::PropertyFlags;
+use crate::fst::{Fst, Label, MutableFst, StateId};
 use crate::semiring::{DivisibleSemiring, Semiring};
-use std::collections::{HashMap, VecDeque};
+use crate::{Error, Result};
 
-/// Configuration for the weight pushing algorithm.
-///
-/// Controls the direction of pushing, convergence parameters for cyclic FSTs,
-/// and optional post-processing operations.
+/// Configuration of [`push`].
 ///
 /// # Examples
 ///
 /// ```rust
 /// use arcweight::algorithms::PushConfig;
 ///
-/// // Push weights toward initial state (default)
-/// let forward_config = PushConfig::default();
-///
-/// // Push weights toward final states
-/// let backward_config = PushConfig {
+/// // push weights toward the final states, then labels, then remove epsilons.
+/// let config = PushConfig {
 ///     push_to_initial: false,
-///     ..Default::default()
-/// };
-///
-/// // Full pipeline with label pushing and epsilon removal
-/// let full_config = PushConfig {
-///     push_to_initial: true,
 ///     push_labels: true,
 ///     remove_epsilon: true,
 ///     ..Default::default()
 /// };
+/// assert_eq!(config.delta, 1e-6);
 /// ```
 #[derive(Debug, Clone)]
 pub struct PushConfig {
-    /// Push direction: `true` for initial state, `false` for final states.
+    /// Push weights toward the start state (`true`) or the final states.
     pub push_to_initial: bool,
-    /// Maximum iterations for cyclic FSTs (default: 1000).
+    /// The relaxation budget of the potential computation per state of the
+    /// machine: the potential computation may perform this many relaxations
+    /// times the number of states per strongly connected component (see
+    /// [`ShortestDistanceOptions::max_relaxations`]); default 1000.
     pub max_iterations: usize,
-    /// Convergence threshold for iterative algorithms (default: 1e-6).
+    /// The convergence tolerance of the potential computation (see
+    /// [`ShortestDistanceOptions::delta`]); default `1e-6`.
     pub delta: f64,
-    /// Remove epsilon transitions after pushing.
+    /// Remove epsilon arcs after pushing, with
+    /// [`remove_epsilons`](crate::algorithms::remove_epsilons()).
     pub remove_epsilon: bool,
-    /// Enable label pushing (in addition to weight pushing).
+    /// Push output labels toward the start state after pushing weights.
     pub push_labels: bool,
 }
 
@@ -109,104 +130,55 @@ impl Default for PushConfig {
     }
 }
 
-/// Pushes weights and/or labels in an FST according to the given configuration.
+/// Pushes weights, and optionally labels, as `config` says, preserving the
+/// weighted relation.
 ///
-/// Redistributes weights throughout the FST while preserving the total weight of all
-/// paths. The direction of pushing (toward initial or final states) is controlled by
-/// the configuration.
+/// See the module documentation of [`push_weights`] and [`push_labels`] for
+/// the two constructions. A machine without a start state gives the empty
+/// machine.
 ///
-/// # Arguments
+/// # Semiring requirements
 ///
-/// * `fst` - The input FST to transform
-/// * `config` - Configuration controlling push direction and options
-///
-/// # Type Parameters
-///
-/// * `W` - Weight type implementing [`DivisibleSemiring`]
-/// * `F` - Input FST type implementing [`Fst<W>`]
-/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
-///
-/// # Returns
-///
-/// A new FST with weights redistributed according to the configuration.
+/// Commutative and [`DivisibleSemiring`]; the potentials must exist (see
+/// [`shortest_distance_with`]).
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
-/// - Weight pushing does not converge within `max_iterations` (cyclic FSTs)
-/// - Division by zero occurs during potential computation
+/// - [`Error::SemiringRequirement`] for a non-commutative semiring.
+/// - [`Error::Precondition`] when a state on an accepting path has potential
+///   zero (cancelling path sums in the real semiring), or when the potential
+///   computation diverges or does not converge.
 ///
-/// # Examples
+/// # Complexity
 ///
-/// ```rust
-/// use arcweight::prelude::*;
-/// use arcweight::algorithms::{push, PushConfig};
-///
-/// let mut fst = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst.add_state();
-/// let s1 = fst.add_state();
-/// fst.set_start(s0);
-/// fst.set_final(s1, TropicalWeight::new(2.0));
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(3.0), s1));
-///
-/// let config = PushConfig {
-///     push_to_initial: true,
-///     ..Default::default()
-/// };
-/// let pushed: VectorFst<TropicalWeight> = push(&fst, config)?;
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-///
-/// # References
-///
-/// - Mehryar Mohri and Michael Riley. 2001. A weight pushing algorithm for large
-///   vocabulary speech recognition. In *Proceedings of Eurospeech 2001*, 1603-1606.
-///
-/// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
+/// The cost of one shortest-distance computation plus a pass over the arcs;
+/// label pushing adds `O(L (V + E))` for the prefix computation, with `L` the
+/// longest output prefix.
 pub fn push<W, F, M>(fst: &F, config: PushConfig) -> Result<M>
 where
     W: DivisibleSemiring,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result = if config.push_to_initial {
-        push_weights_forward(fst, &config)?
-    } else {
-        push_weights_backward(fst, &config)?
-    };
-
+    let mut result: M = push_weights_impl(fst, &config)?;
     if config.push_labels {
-        result = push_labels_impl(&result, &config)?;
+        result = push_labels(&result)?;
     }
-
     if config.remove_epsilon {
         result = remove_epsilons(&result)?;
     }
-
     Ok(result)
 }
 
-/// Pushes weights toward the initial state using default configuration.
+/// Pushes weights toward the start state with the default configuration.
 ///
-/// This is a convenience function equivalent to calling [`push`] with default
-/// configuration. Weights are redistributed toward the initial state while
-/// preserving total path weights.
-///
-/// # Type Parameters
-///
-/// * `W` - Weight type implementing [`DivisibleSemiring`]
-/// * `F` - Input FST type implementing [`Fst<W>`]
-/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
-///
-/// # Returns
-///
-/// A new FST with weights pushed toward the initial state.
+/// The result has the input's states (plus a new start state when arcs enter
+/// the start state) and the same weighted relation; the weights leaving every
+/// state other than the start state sum to one.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if pushing fails.
-///
-/// [`DivisibleSemiring`]: crate::semiring::DivisibleSemiring
+/// As for [`push`].
 pub fn push_weights<W, F, M>(fst: &F) -> Result<M>
 where
     W: DivisibleSemiring,
@@ -216,570 +188,305 @@ where
     push(fst, PushConfig::default())
 }
 
-/// Push weights with forward direction
-fn push_weights_forward<W, F, M>(fst: &F, config: &PushConfig) -> Result<M>
+fn push_weights_impl<W, F, M>(fst: &F, config: &PushConfig) -> Result<M>
 where
     W: DivisibleSemiring,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    if fst.num_states() == 0 || fst.start().is_none() {
-        return Ok(M::default());
+    if !W::properties().commutative {
+        return Err(Error::SemiringRequirement {
+            algorithm: "push",
+            requirement: "commutative",
+        });
     }
-
-    // Check if FST is acyclic for optimized algorithm
-    let properties = fst.properties();
-    let potentials = if properties.contains(PropertyFlags::ACYCLIC) {
-        compute_potentials_acyclic(fst)?
-    } else {
-        compute_potentials_cyclic(fst, config)?
+    let Some(start) = fst.start() else {
+        return Ok(M::default());
+    };
+    let to_initial = config.push_to_initial;
+    let options = ShortestDistanceOptions {
+        direction: if to_initial {
+            Direction::Reverse
+        } else {
+            Direction::Forward
+        },
+        delta: config.delta,
+        max_relaxations: config
+            .max_iterations
+            .saturating_mul(fst.num_states().max(1)),
+        ..ShortestDistanceOptions::default()
+    };
+    let v = shortest_distance_with(fst, &options)?;
+    let acc = accessible(fst);
+    let coacc = coaccessible(fst);
+    let live = |q: usize| acc[q] && coacc[q];
+    for (q, vq) in v.iter().enumerate() {
+        if live(q) && Semiring::is_zero(vq) {
+            return Err(Error::Precondition {
+                algorithm: "push",
+                message: format!(
+                    "state {q} lies on an accepting path but its path sums cancel to zero; \
+                     weight pushing needs non-zero potentials (a zero-sum-free semiring)"
+                ),
+            });
+        }
+    }
+    let divide = |a: &W, b: &W, at: usize| {
+        a.divide(b).ok_or_else(|| Error::Precondition {
+            algorithm: "push",
+            message: format!("the potential of state {at} does not divide its weights"),
+        })
     };
 
-    build_pushed_fst(fst, &potentials)
-}
-
-/// Push weights with backward direction (toward final states)
-fn push_weights_backward<W, F, M>(fst: &F, config: &PushConfig) -> Result<M>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
-    if fst.num_states() == 0 || fst.start().is_none() {
-        return Ok(M::default());
-    }
-
-    // Compute backward potentials (distance to final states)
-    let potentials = compute_backward_potentials(fst, config)?;
-    build_pushed_fst_backward(fst, &potentials)
-}
-
-/// Compute potentials for acyclic FSTs using topological sort
-fn compute_potentials_acyclic<W, F>(fst: &F) -> Result<Vec<W>>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-{
-    let num_states = fst.num_states();
-    let mut potentials = vec![W::zero(); num_states];
-
-    // Get topological order
-    let topo_order = topological_sort(fst)?;
-
-    // Initialize start state
-    if let Some(start) = fst.start() {
-        potentials[start as usize] = W::one();
-    }
-
-    // Process states in topological order
-    for &state in &topo_order {
-        let state_potential = potentials[state as usize].clone();
-
-        for arc in fst.arcs(state) {
-            let next = arc.nextstate as usize;
-            let new_distance = state_potential.times(&arc.weight);
-
-            // Update if better path found
-            if potentials[next] == W::zero() || new_distance < potentials[next] {
-                potentials[next] = new_distance;
-            }
-        }
-    }
-
-    Ok(potentials)
-}
-
-/// Compute potentials for cyclic FSTs using iterative algorithm
-fn compute_potentials_cyclic<W, F>(fst: &F, config: &PushConfig) -> Result<Vec<W>>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-{
-    let num_states = fst.num_states();
-    let mut potentials = vec![W::zero(); num_states];
-    let mut new_potentials = vec![W::zero(); num_states];
-
-    // Initialize start state
-    if let Some(start) = fst.start() {
-        potentials[start as usize] = W::one();
-        new_potentials[start as usize] = W::one();
-    }
-
-    // Bellman-Ford style iteration
-    let mut changed = true;
-    let mut iteration = 0;
-
-    while changed && iteration < config.max_iterations {
-        changed = false;
-
-        for state in fst.states() {
-            let state_idx = state as usize;
-            let state_potential = &potentials[state_idx];
-
-            if *state_potential == W::zero() {
-                continue; // Skip unreachable states
-            }
-
-            for arc in fst.arcs(state) {
-                let next_idx = arc.nextstate as usize;
-                let new_distance = state_potential.times(&arc.weight);
-
-                if new_potentials[next_idx] == W::zero() {
-                    new_potentials[next_idx] = new_distance;
-                    changed = true;
-                } else {
-                    let combined = new_potentials[next_idx].plus(&new_distance);
-                    if combined != new_potentials[next_idx] {
-                        new_potentials[next_idx] = combined;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        // Check convergence
-        if !changed {
-            break;
-        }
-
-        // Check for significant changes using delta
-        let mut max_change = 0.0;
-        for i in 0..num_states {
-            if let (Some(old_val), Some(new_val)) = (
-                extract_weight_value(&potentials[i]),
-                extract_weight_value(&new_potentials[i]),
-            ) {
-                let change = (new_val - old_val).abs();
-                if change > max_change {
-                    max_change = change;
-                }
-            }
-        }
-
-        if max_change < config.delta {
-            break;
-        }
-
-        // Swap buffers
-        std::mem::swap(&mut potentials, &mut new_potentials);
-        iteration += 1;
-    }
-
-    if iteration >= config.max_iterations {
-        return Err(crate::Error::Algorithm(
-            "Weight pushing did not converge within maximum iterations".into(),
-        ));
-    }
-
-    Ok(potentials)
-}
-
-/// Compute backward potentials (distance to final states)
-fn compute_backward_potentials<W, F>(fst: &F, config: &PushConfig) -> Result<Vec<W>>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-{
-    let num_states = fst.num_states();
-    let mut potentials = vec![W::zero(); num_states];
-
-    // Initialize final states
-    for state in fst.states() {
-        if let Some(weight) = fst.final_weight(state) {
-            potentials[state as usize] = weight.clone();
-        }
-    }
-
-    // Build reverse arc index
-    let mut reverse_arcs: Vec<Vec<(StateId, W)>> = vec![vec![]; num_states];
-    for state in fst.states() {
-        for arc in fst.arcs(state) {
-            reverse_arcs[arc.nextstate as usize].push((state, arc.weight.clone()));
-        }
-    }
-
-    // Backward iteration
-    let mut changed = true;
-    let mut iteration = 0;
-
-    while changed && iteration < config.max_iterations {
-        changed = false;
-        let mut new_potentials = potentials.clone();
-
-        for state in 0..num_states {
-            if potentials[state] == W::zero() {
-                continue;
-            }
-
-            for &(prev_state, ref weight) in &reverse_arcs[state] {
-                let new_distance = weight.times(&potentials[state]);
-                let prev_idx = prev_state as usize;
-
-                if new_potentials[prev_idx] == W::zero() {
-                    new_potentials[prev_idx] = new_distance;
-                    changed = true;
-                } else {
-                    let combined = new_potentials[prev_idx].plus(&new_distance);
-                    if combined != new_potentials[prev_idx] {
-                        new_potentials[prev_idx] = combined;
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        potentials = new_potentials;
-        iteration += 1;
-    }
-
-    Ok(potentials)
-}
-
-/// Build the pushed FST using computed potentials
-fn build_pushed_fst<W, F, M>(fst: &F, potentials: &[W]) -> Result<M>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
+    let n = fst.num_states();
     let mut result = M::default();
-
-    // Copy states
-    for _ in 0..fst.num_states() {
+    for _ in 0..n {
         result.add_state();
     }
-
-    // Set start
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // Reweight arcs and final weights
-    for state in fst.states() {
-        let state_idx = state as usize;
-        let state_potential = &potentials[state_idx];
-
-        // Skip unreachable states
-        if *state_potential == W::zero() {
+    for p in 0..n {
+        let ps = p as StateId;
+        if !live(p) {
             continue;
         }
-
-        // Adjust final weight
-        if let Some(weight) = fst.final_weight(state) {
-            if let Some(pushed) = weight.divide(state_potential) {
-                result.set_final(state, pushed);
-            }
-        }
-
-        // Adjust arc weights
-        for arc in fst.arcs(state) {
-            let next_idx = arc.nextstate as usize;
-            let next_potential = &potentials[next_idx];
-
-            // new_weight = old_weight * next_potential / state_potential
-            let weighted = arc.weight.times(next_potential);
-            if let Some(reweighted) = weighted.divide(state_potential) {
-                result.add_arc(
-                    state,
-                    Arc::new(arc.ilabel, arc.olabel, reweighted, arc.nextstate),
-                );
-            }
-        }
-    }
-
-    Ok(result)
-}
-
-/// Build the backward-pushed FST
-fn build_pushed_fst_backward<W, F, M>(fst: &F, potentials: &[W]) -> Result<M>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
-    let mut result = M::default();
-
-    // Copy states
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-
-    // Set start
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // Reweight arcs and final weights
-    for state in fst.states() {
-        let state_idx = state as usize;
-        let state_potential = &potentials[state_idx];
-
-        // Set final weight directly (already includes potential)
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, weight.clone());
-        }
-
-        // Adjust arc weights for backward pushing
-        for arc in fst.arcs(state) {
-            let next_idx = arc.nextstate as usize;
-            let next_potential = &potentials[next_idx];
-
-            if *next_potential == W::zero() {
-                // Keep original weight if destination is not final-reachable
-                result.add_arc(state, arc.clone());
+        if let Some(f) = fst.final_weight(ps) {
+            let fw = if to_initial {
+                divide(f, &v[p], p)?
             } else {
-                // new_weight = old_weight * state_potential / next_potential
-                let weighted = arc.weight.times(state_potential);
-                if let Some(reweighted) = weighted.divide(next_potential) {
-                    result.add_arc(
-                        state,
-                        Arc::new(arc.ilabel, arc.olabel, reweighted, arc.nextstate),
-                    );
-                }
+                v[p].times(f)
+            };
+            result.set_final(ps, fw);
+        }
+        for a in fst.arcs(ps) {
+            let q = a.nextstate as usize;
+            if !live(q) {
+                continue;
             }
+            let w = if to_initial {
+                divide(&a.weight.times(&v[q]), &v[p], p)?
+            } else {
+                divide(&v[p].times(&a.weight), &v[q], q)?
+            };
+            result.add_arc(ps, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
         }
     }
-
+    // the start weight: V(s) toward the start state; toward the final
+    // states d(s) is one, so nothing is left over.
+    let total = if to_initial {
+        v[start as usize].clone()
+    } else {
+        W::one()
+    };
+    place_start_weight(&mut result, start, total);
     Ok(result)
 }
 
-/// Pushes labels toward the initial state.
+/// Makes `start` the start state of `result` and multiplies `weight` into
+/// every path from it: on its arcs and final weight when no arc enters it,
+/// otherwise on an epsilon arc from a new start state.
+pub(crate) fn place_start_weight<W: Semiring, M: MutableFst<W>>(
+    result: &mut M,
+    start: StateId,
+    weight: W,
+) {
+    result.set_start(start);
+    if weight == W::one() {
+        return;
+    }
+    let entered = result
+        .states()
+        .any(|q| result.arcs(q).any(|a| a.nextstate == start));
+    if entered {
+        let s = result.add_state();
+        result.add_arc(s, Arc::new(0, 0, weight, start));
+        result.set_start(s);
+        return;
+    }
+    let arcs: Vec<Arc<W>> = result.arcs(start).collect();
+    result.delete_arcs(start);
+    for a in arcs {
+        result.add_arc(
+            start,
+            Arc::new(a.ilabel, a.olabel, weight.times(&a.weight), a.nextstate),
+        );
+    }
+    if let Some(f) = result.final_weight(start).cloned() {
+        result.set_final(start, weight.times(&f));
+    }
+}
+
+/// Pushes output labels toward the start state.
 ///
-/// Analyzes common label prefixes at each state and redistributes labels to
-/// appear as early as possible in the FST paths, which can improve composition
-/// efficiency.
+/// With `P(q)` the longest common prefix of the output strings of the
+/// accepting paths from `q`, the arc `p -a:o/w-> q` emits the string
+/// `P(p)^{-1} o P(q)`; when that string has more than one symbol the arc
+/// becomes a chain whose first arc reads `a` with weight `w` and whose other
+/// arcs read epsilon with weight one; when it is empty the arc emits epsilon.
+/// The start state emits `P(s)` before anything else (on its own arcs when
+/// no arc enters it, otherwise on a chain from a new start state). States
+/// not on an accepting path are dropped with their arcs. The weighted
+/// relation is unchanged.
 ///
-/// # Type Parameters
+/// # Semiring requirements
 ///
-/// * `W` - Weight type implementing [`Semiring`]
-/// * `F` - Input FST type implementing [`Fst<W>`]
-/// * `M` - Output FST type implementing [`MutableFst<W>`] and [`Default`]
+/// None.
 ///
-/// # Returns
+/// # Complexity
 ///
-/// A new FST with labels pushed toward the initial state.
+/// The prefixes are computed by relaxation from the final states: each
+/// relaxation shortens a prefix or sets it for the first time, so there are
+/// at most `L (V + 1)` rounds over the arcs, with `L` the longest prefix set.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if the operation fails.
-///
-/// [`Semiring`]: crate::semiring::Semiring
+/// None; the `Result` is kept for uniformity with [`push`].
 pub fn push_labels<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let config = PushConfig {
-        push_labels: true,
-        ..Default::default()
-    };
-    push_labels_impl(fst, &config)
-}
-
-/// Implementation of label pushing
-fn push_labels_impl<W, F, M>(fst: &F, _config: &PushConfig) -> Result<M>
-where
-    W: Semiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
     let mut result = M::default();
+    let Some(start) = fst.start() else {
+        return Ok(result);
+    };
+    let n = fst.num_states();
+    let acc = accessible(fst);
+    let coacc = coaccessible(fst);
+    let live = |q: usize| acc[q] && coacc[q];
 
-    // Copy structure
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // Compute label prefixes for each state
-    let label_prefixes = compute_label_prefixes(fst);
-
-    // Apply label pushing
-    for state in fst.states() {
-        // Copy final weight
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, weight.clone());
-        }
-
-        // Get pushed prefix for this state
-        let _prefix = label_prefixes.get(&state).cloned().unwrap_or(0);
-
-        // Process arcs
-        for arc in fst.arcs(state) {
-            let _next_prefix = label_prefixes.get(&arc.nextstate).cloned().unwrap_or(0);
-
-            // Adjust labels based on pushed prefixes
-            let new_ilabel = if arc.ilabel == 0 { 0 } else { arc.ilabel };
-            let new_olabel = if arc.olabel == 0 { 0 } else { arc.olabel };
-
-            result.add_arc(
-                state,
-                Arc::new(new_ilabel, new_olabel, arc.weight.clone(), arc.nextstate),
-            );
+    // prefixes by relaxation from the final states (none = not yet set)
+    let mut prefix: Vec<Option<Vec<Label>>> = vec![None; n];
+    for (q, pq) in prefix.iter_mut().enumerate() {
+        if live(q) && fst.final_weight(q as StateId).is_some() {
+            *pq = Some(Vec::new());
         }
     }
-
-    Ok(result)
-}
-
-/// Compute label prefixes for label pushing
-fn compute_label_prefixes<W, F>(fst: &F) -> HashMap<StateId, u32>
-where
-    W: Semiring,
-    F: Fst<W>,
-{
-    let mut prefixes = HashMap::new();
-
-    // Simple implementation: analyze common prefixes at each state
-    for state in fst.states() {
-        let arcs: Vec<_> = fst.arcs(state).collect();
-        if arcs.is_empty() {
-            continue;
-        }
-
-        // Find common input label prefix
-        let mut common_prefix = None;
-        for arc in &arcs {
-            if arc.ilabel != 0 {
-                match common_prefix {
-                    None => common_prefix = Some(arc.ilabel),
-                    Some(prefix) if prefix != arc.ilabel => {
-                        common_prefix = Some(0); // No common prefix
-                        break;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for p in 0..n {
+            if !live(p) {
+                continue;
+            }
+            for a in fst.arcs(p as StateId) {
+                let q = a.nextstate as usize;
+                let Some(pq) = prefix[q].clone() else {
+                    continue;
+                };
+                let mut cand = Vec::with_capacity(pq.len() + 1);
+                if a.olabel != 0 {
+                    cand.push(a.olabel);
+                }
+                cand.extend(pq);
+                let next = match &prefix[p] {
+                    None => cand,
+                    Some(cur) => {
+                        let k = cur.iter().zip(&cand).take_while(|(x, y)| x == y).count();
+                        cur[..k].to_vec()
                     }
-                    _ => {}
+                };
+                if prefix[p].as_ref() != Some(&next) {
+                    prefix[p] = Some(next);
+                    changed = true;
                 }
             }
         }
-
-        if let Some(prefix) = common_prefix {
-            if prefix != 0 {
-                prefixes.insert(state, prefix);
-            }
-        }
     }
 
-    prefixes
-}
-
-/// Remove epsilon transitions from FST
-fn remove_epsilons<W, F, M>(fst: &F) -> Result<M>
-where
-    W: Semiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
-    // Basic implementation: copy non-epsilon arcs
-    let mut result = M::default();
-
-    // Copy structure
-    for _ in 0..fst.num_states() {
+    for _ in 0..n {
         result.add_state();
     }
-
-    if let Some(start) = fst.start() {
+    let pre = |q: usize| prefix[q].as_deref().unwrap_or(&[]);
+    let entered = (0..n).any(|p| live(p) && fst.arcs(p as StateId).any(|a| a.nextstate == start));
+    let start_prefix = pre(start as usize).to_vec();
+    for p in 0..n {
+        if !live(p) {
+            continue;
+        }
+        let ps = p as StateId;
+        // a final state has an empty prefix, so its final weight needs no
+        // output and the start's prefix is empty when the start is final.
+        if let Some(f) = fst.final_weight(ps) {
+            result.set_final(ps, f.clone());
+        }
+        for a in fst.arcs(ps) {
+            let q = a.nextstate as usize;
+            if !live(q) {
+                continue;
+            }
+            // the emitted string P(p)^{-1} o P(q), after P(s) at an unentered start
+            let mut out: Vec<Label> = Vec::new();
+            if p == start as usize && !entered {
+                out.extend_from_slice(&start_prefix);
+            }
+            let mut full: Vec<Label> = Vec::new();
+            if a.olabel != 0 {
+                full.push(a.olabel);
+            }
+            full.extend_from_slice(pre(q));
+            let k = pre(p).len();
+            debug_assert!(full.starts_with(pre(p)));
+            out.extend_from_slice(&full[k..]);
+            emit_chain(
+                &mut result,
+                ps,
+                a.ilabel,
+                &out,
+                a.weight.clone(),
+                a.nextstate,
+            );
+        }
+    }
+    if entered && !start_prefix.is_empty() {
+        let s = result.add_state();
+        emit_chain(&mut result, s, 0, &start_prefix, W::one(), start);
+        result.set_start(s);
+    } else {
         result.set_start(start);
     }
-
-    // Copy non-epsilon arcs and final weights
-    for state in fst.states() {
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, weight.clone());
-        }
-
-        for arc in fst.arcs(state) {
-            if arc.ilabel != 0 || arc.olabel != 0 {
-                result.add_arc(state, arc.clone());
-            }
-        }
-    }
-
     Ok(result)
 }
 
-/// Topological sort for acyclic FSTs
+/// Adds a chain of arcs from `from` to `to` that reads `ilabel` and emits
+/// `out`: the first arc carries the input label and the weight.
+fn emit_chain<W: Semiring, M: MutableFst<W>>(
+    result: &mut M,
+    from: StateId,
+    ilabel: Label,
+    out: &[Label],
+    weight: W,
+    to: StateId,
+) {
+    if out.len() <= 1 {
+        let o = out.first().copied().unwrap_or(0);
+        result.add_arc(from, Arc::new(ilabel, o, weight, to));
+        return;
+    }
+    let mut cur = from;
+    for (i, &o) in out.iter().enumerate() {
+        let (il, w) = if i == 0 {
+            (ilabel, weight.clone())
+        } else {
+            (0, W::one())
+        };
+        let next = if i + 1 == out.len() {
+            to
+        } else {
+            result.add_state()
+        };
+        result.add_arc(cur, Arc::new(il, o, w, next));
+        cur = next;
+    }
+}
+
+/// Topological order of an acyclic machine (kept for the unit tests).
+#[cfg(test)]
 fn topological_sort<W, F>(fst: &F) -> Result<Vec<StateId>>
 where
     W: Semiring,
     F: Fst<W>,
 {
-    let num_states = fst.num_states();
-    let mut in_degree = vec![0; num_states];
-    let mut result = Vec::with_capacity(num_states);
-
-    // Calculate in-degrees
-    for state in fst.states() {
-        for arc in fst.arcs(state) {
-            in_degree[arc.nextstate as usize] += 1;
-        }
-    }
-
-    // Initialize queue with states having no incoming arcs
-    let mut queue = VecDeque::new();
-    for state in fst.states() {
-        if in_degree[state as usize] == 0 {
-            queue.push_back(state);
-        }
-    }
-
-    // Process states in topological order
-    while let Some(state) = queue.pop_front() {
-        result.push(state);
-
-        for arc in fst.arcs(state) {
-            let next_idx = arc.nextstate as usize;
-            in_degree[next_idx] -= 1;
-            if in_degree[next_idx] == 0 {
-                queue.push_back(arc.nextstate);
-            }
-        }
-    }
-
-    if result.len() != num_states {
-        return Err(crate::Error::Algorithm(
-            "FST contains cycles, cannot perform topological sort".into(),
-        ));
-    }
-
-    Ok(result)
-}
-
-/// Extract numeric value from weight for convergence checking
-fn extract_weight_value<W: Semiring>(weight: &W) -> Option<f64> {
-    // This is a simplified extraction for common weight types
-    let weight_str = format!("{weight:?}");
-    if weight_str.contains("TropicalWeight") || weight_str.contains("LogWeight") {
-        weight_str
-            .split('(')
-            .nth(1)?
-            .split(')')
-            .next()?
-            .parse()
-            .ok()
-    } else {
-        None
-    }
-}
-
-/// Compute shortest distance potentials (simplified for basic case)
-#[allow(dead_code)]
-fn compute_potentials<W, F>(fst: &F) -> Result<Vec<W>>
-where
-    W: DivisibleSemiring,
-    F: Fst<W>,
-{
-    let config = PushConfig::default();
-    let properties = fst.properties();
-
-    if properties.contains(PropertyFlags::ACYCLIC) {
-        compute_potentials_acyclic(fst)
-    } else {
-        compute_potentials_cyclic(fst, &config)
-    }
+    crate::algorithms::structure::topological_order(fst)
 }
 
 #[cfg(test)]
@@ -891,7 +598,8 @@ mod tests {
         assert_eq!(topo.len(), 3);
 
         // Verify topological order
-        let pos: HashMap<_, _> = topo.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+        let pos: std::collections::HashMap<_, _> =
+            topo.iter().enumerate().map(|(i, &s)| (s, i)).collect();
 
         // s0 should come before s1, s1 before s2
         assert!(pos[&s0] < pos[&s1]);

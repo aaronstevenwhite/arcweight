@@ -270,6 +270,28 @@ impl LogWeight {
     }
 }
 
+impl StarSemiring for LogWeight {
+    /// Returns `a* = -ln(1 / (1 - e^{-a}))`, the closure when `a > 0`
+    /// (probability below one), and `-∞` (probability `+∞`, the value of the
+    /// divergent series) otherwise; [`Semiring::closure`] reports the
+    /// divergence instead.
+    fn star(&self) -> Self {
+        match self.closure() {
+            Closure::Converges(s) => s,
+            _ => Self::new(f64::NEG_INFINITY),
+        }
+    }
+}
+
+impl core::str::FromStr for LogWeight {
+    type Err = core::num::ParseFloatError;
+
+    /// Parses a value written by `Display`, or by OpenFst (`Infinity`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        super::normalize_float_text(s).parse::<f64>().map(Self::new)
+    }
+}
+
 impl fmt::Display for LogWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {
@@ -326,6 +348,10 @@ impl Mul for LogWeight {
 }
 
 impl Semiring for LogWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some((-*self.value()).exp())
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {

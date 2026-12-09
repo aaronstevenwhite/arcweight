@@ -1,161 +1,114 @@
-//! # ArcWeight - Weighted Finite State Transducers for Rust
+//! # ArcWeight
 //!
-//! A high-performance, type-safe library for constructing, combining, optimizing,
-//! and searching weighted finite state transducers (WFSTs) and automata.
+//! Weighted finite-state machines over semirings: construction, rational
+//! operations, exact composition with provenance, optimization, search,
+//! sampling, and file and array interchange.
 //!
-//! ## Overview
+//! ## The model
 //!
-//! ArcWeight provides a toolkit for working with finite state machines,
-//! from simple acceptors to complex weighted transducers. Built with performance and
-//! correctness in mind, it leverages Rust's type system to ensure compile-time safety
-//! while maintaining the flexibility needed for FST operations.
+//! A *machine* has a finite set of *states* numbered from 0, at most one
+//! *start state*, and a *final weight* for each final state. An *arc* goes
+//! from one state to another and carries a *label* on each *tape* and a
+//! *weight*. A two-tape machine is a *transducer* (input and output tapes);
+//! an *acceptor* has equal labels on both tapes; a
+//! [*multi-tape machine*](multitape::MultiTapeFst) has any number of tapes.
+//! Label 0 is *epsilon*, the empty string. Weights come from a
+//! [*semiring*](semiring::Semiring) `(K, ⊕, ⊗, 0, 1)`. A *path* is a
+//! sequence of arcs; its *path weight* is the product of its arc weights,
+//! and an *accepting path* runs from the start state to a final state, its
+//! weight multiplied by that state's final weight. The weighted relation of
+//! a machine maps each tuple of label strings to the *path sum*, the sum of
+//! the weights of the accepting paths that read it; the path sum to each
+//! state is its *shortest distance*. *Provenance* records which input arcs
+//! and final weights a derived machine's weights are products of. A
+//! *symbol table* names the labels of a tape.
 //!
-//! The library implements the theoretical framework of weighted finite-state transducers
-//! as formalized by Mohri, providing efficient algorithms for composition, determinization,
-//! minimization, and shortest-path computation over arbitrary semirings.
+//! OpenFst calls arcs *transitions* in places and uses *FST* for any
+//! machine; this crate uses the terms above.
 //!
-//! ## Key Features
+//! ## Modules
 //!
-//! ### FST Support
-//! - **Multiple implementations:** [`fst::VectorFst`] for construction, [`fst::ConstFst`] for deployment
-//! - **Lazy evaluation:** On-demand computation with [`fst::LazyFstImpl`]
-//! - **Memory efficiency:** Compact representations and caching strategies
+//! | Module | Contents |
+//! | --- | --- |
+//! | [`mod@fst`] | the [`Fst`] traits and machine types: [`fst::VectorFst`], [`fst::ConstFst`], [`fst::CompactFst`], [`fst::CsrFst`], cached and lazy machines, [`fst::ConcurrentFst`] |
+//! | [`semiring`] | tropical, log, probability, real, Boolean, integer, min, max, string, product, Gallic, and expectation semirings |
+//! | [`algorithms`] | composition and its filters, rational operations, structure passes, shortest distance and path, determinization, minimization, pushing, epsilon removal, sampling, and the rest |
+//! | [`multitape`] | multi-tape machines, join, auto-intersection |
+//! | [`plan`] | compiling a recipe of operations into one trimmed machine with provenance |
+//! | [`interchange`] | flat arrays of machines and provenance, versioned ([`interchange::SCHEMA_VERSION`]) |
+//! | [`io`] | text, native binary, OpenFst binary, FST archive, and zero-copy (`rkyv`) formats |
+//! | [`properties`] | machine properties (determinism, cycles, sorting, epsilons) |
+//! | [`optimization`] | SIMD weight operations and cache-friendly layouts |
+//! | [`utils`] | symbol tables, path iteration, encoding |
+//! | [`prelude`] | the common items in one import |
 //!
-//! ### Extensible Semiring Library
-//! - **Wide variety of semirings**, including:
-//!   - [`semiring::TropicalWeight`]
-//!   - [`semiring::ProbabilityWeight`]
-//!   - [`semiring::BooleanWeight`]
-//!   - [`semiring::LogWeight`]
-//!   - [`semiring::ProductWeight`]
-//!   - [`semiring::StringWeight`]
-//! - **Extensible framework:** Implement custom semirings via traits
+//! ## Feature flags
 //!
-//! ### Extensive Algorithm Library
-//! - **Core operations:** [`algorithms::compose`](fn@algorithms::compose), [`algorithms::concat`], [`algorithms::union`], [`algorithms::closure`]
-//! - **Optimizations:** [`algorithms::minimize`], [`algorithms::determinize`], [`algorithms::remove_epsilons`]
-//! - **Path algorithms:** [`algorithms::shortest_path`], [`algorithms::randgen`]
-//! - **Additional transforms:** [`algorithms::synchronize`], [`algorithms::push_weights`]
+//! | Flag | Default | Enables |
+//! | --- | --- | --- |
+//! | `parallel` | yes | rayon-based parallel algorithms in [`algorithms::parallel`] |
+//! | `serde` | yes | serde for weights and the native binary format |
+//! | `fast-alloc` | no | the mimalloc global allocator |
+//! | `zero-copy` | no | the `rkyv` format and memory-mapped loading |
+//! | `gpu` | no | wgpu compute kernels in [`gpu`] |
 //!
-//! ### Property Analysis
-//! - **Automatic property tracking:** Detect determinism, cyclicity, connectivity
-//! - **Optimization guidance:** Algorithm selection based on FST properties
-//! - **Efficient computation:** $`O(|V| + |E|)`$ property analysis
+//! ## Example
 //!
-//! ## Quick Start
+//! The acceptor of `a b+` with costs, its best path, and its minimal form.
 //!
 //! ```rust
 //! use arcweight::prelude::*;
 //!
-//! // Build a simple acceptor for the pattern "ab+"
 //! let mut fst = VectorFst::<TropicalWeight>::new();
 //! let s0 = fst.add_state();
 //! let s1 = fst.add_state();
 //! let s2 = fst.add_state();
-//!
 //! fst.set_start(s0);
 //! fst.set_final(s2, TropicalWeight::one());
-//!
-//! // Add transitions: 'a' -> 'b' -> 'b'*
 //! fst.add_arc(s0, Arc::new('a' as u32, 'a' as u32, TropicalWeight::new(1.0), s1));
 //! fst.add_arc(s1, Arc::new('b' as u32, 'b' as u32, TropicalWeight::new(0.5), s2));
 //! fst.add_arc(s2, Arc::new('b' as u32, 'b' as u32, TropicalWeight::new(0.5), s2));
 //!
-//! // Find shortest accepting path
-//! let shortest: VectorFst<TropicalWeight> = shortest_path(&fst, ShortestPathConfig::default())?;
+//! // the best accepting path reads "ab" with cost 1.5
+//! let best: VectorFst<TropicalWeight> = shortest_path(&fst, ShortestPathConfig::default())?;
+//! assert_eq!(best.num_arcs_total(), 2);
+//! // the path sum from the start state is the same cost
+//! let d = arcweight::algorithms::distance::shortest_distance_with(
+//!     &fst,
+//!     &arcweight::algorithms::distance::ShortestDistanceOptions {
+//!         direction: arcweight::algorithms::distance::Direction::Reverse,
+//!         ..Default::default()
+//!     },
+//! )?;
+//! assert_eq!(d[0], TropicalWeight::new(1.5));
 //!
-//! // Minimize the FST
 //! let minimal: VectorFst<TropicalWeight> = minimize(&fst)?;
+//! assert_eq!(minimal.num_states(), 3);
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
-//! ## Common Use Cases
+//! Composition of two transducers is [`algorithms::compose`](fn@algorithms::compose);
+//! it is exact in every commutative semiring, epsilons included.
 //!
-//! ### Building a Transducer
+//! ## Properties and algorithm choice
 //!
-//! ```
-//! use arcweight::prelude::*;
-//!
-//! // Create a transducer that uppercases ASCII letters
-//! let mut fst = VectorFst::<TropicalWeight>::new();
-//! let state = fst.add_state();
-//! fst.set_start(state);
-//! fst.set_final(state, TropicalWeight::one());
-//!
-//! // Add lowercase->uppercase mappings
-//! for c in b'a'..=b'z' {
-//!     let lower = c as u32;
-//!     let upper = (c - 32) as u32;  // ASCII uppercase
-//!     fst.add_arc(state, Arc::new(lower, upper, TropicalWeight::one(), state));
-//! }
-//! ```
-//!
-//! ### Composing FSTs
-//!
-//! ```
-//! use arcweight::prelude::*;
-//!
-//! // Compose two transducers to create a pipeline
-//! fn create_pipeline() -> Result<VectorFst<TropicalWeight>> {
-//!     let fst1 = VectorFst::<TropicalWeight>::new();  // First transducer
-//!     let fst2 = VectorFst::<TropicalWeight>::new();  // Second transducer
-//!
-//!     // Compose: output of fst1 feeds into input of fst2
-//!     compose(&fst1, &fst2)
-//! }
-//! ```
-//!
-//! ## Module Organization
-//!
-//! The library is organized into focused modules, each handling a specific aspect
-//! of FST functionality:
-//!
-//! ### Core Modules
-//!
-//! - [`arc`] - Arc types representing FST transitions
-//! - [`mod@fst`] - FST implementations and traits
-//! - [`semiring`] - Weight types and algebraic operations
-//!
-//! ### Algorithm Modules
-//!
-//! - [`algorithms`] - FST algorithms and transformations
-//! - [`properties`] - Property computation and analysis
-//!
-//! ### Support Modules
-//!
-//! - [`io`] - Serialization and file format support
-//! - [`utils`] - Symbol tables and utility types
-//! - [`prelude`] - Convenient re-exports of common types
-//!
-//! ## Performance Guidelines
-//!
-//! 1. **Choose the right FST type:** Use [`fst::VectorFst`] for construction, [`fst::ConstFst`] for deployment
-//! 2. **Leverage properties:** Let the library detect and optimize based on FST properties
-//! 3. **Batch operations:** Combine multiple operations when possible
-//! 4. **Use lazy evaluation:** For large FSTs, consider lazy implementations
-//!
-//! ## Additional Topics
-//!
-//! - **Custom Semirings:** Implement the [`Semiring`] trait for domain-specific weights
-//! - **Lazy Computation:** Use [`fst::LazyFstImpl`] for on-demand arc generation
-//! - **Memory Optimization:** Employ [`fst::CompactFst`] for memory-constrained environments
-//! - **Parallel Algorithms:** Some algorithms support parallel execution (feature-gated)
+//! [`properties`] computes structural properties in $`O(V + E)`$. Some
+//! algorithms choose their method from the machine: shortest distance closes
+//! small cyclic components exactly and larger ones iteratively, and acyclic
+//! machines take one pass in topological order.
 //!
 //! ## References
 //!
-//! The algorithms and data structures in this library are based on foundational
-//! work in weighted finite-state transducer theory:
-//!
-//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech processing.
-//!   *Computational Linguistics* 23, 2 (June 1997), 269-311.
-//!
-//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted finite-state
-//!   transducers in speech recognition. *Computer Speech & Language* 16, 1 (2002), 69-88.
-//!
-//! - Cyril Allauzen, Michael Riley, Johan Schalkwyk, Wojciech Skut, and Mehryar Mohri.
-//!   2007. OpenFst: A general and efficient weighted finite-state transducer library.
-//!   In *Proceedings of the 12th International Conference on Implementation and
-//!   Application of Automata (CIAA'07)*. Springer-Verlag, Berlin, Heidelberg, 11-23.
+//! - Mehryar Mohri. 1997. Finite-state transducers in language and speech
+//!   processing. *Computational Linguistics* 23, 2 (June 1997), 269–311.
+//! - Mehryar Mohri, Fernando Pereira, and Michael Riley. 2002. Weighted
+//!   finite-state transducers in speech recognition. *Computer Speech &
+//!   Language* 16, 1 (2002), 69–88. <https://doi.org/10.1006/csla.2001.0184>
+//! - Cyril Allauzen, Michael Riley, Johan Schalkwyk, Wojciech Skut, and
+//!   Mehryar Mohri. 2007. OpenFst: A general and efficient weighted
+//!   finite-state transducer library. In *Implementation and Application of
+//!   Automata (CIAA 2007)*, LNCS 4783. Springer, 11–23.
+//!   <https://doi.org/10.1007/978-3-540-76336-9_3>
 
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
@@ -179,6 +132,7 @@ pub mod io;
 pub mod macros;
 pub mod multitape;
 pub mod optimization;
+pub mod plan;
 pub mod properties;
 pub mod semiring;
 pub mod utils;
@@ -294,6 +248,16 @@ pub enum Error {
     /// An on-demand expansion exceeded its state budget.
     #[error("{algorithm} exceeded its budget of {limit} states")]
     BudgetExceeded {
+        /// The algorithm that stopped.
+        algorithm: &'static str,
+        /// The budget that was exceeded.
+        limit: usize,
+    },
+
+    /// An expansion exceeded its work budget: the number of moves (operand
+    /// arc matches) it may examine.
+    #[error("{algorithm} exceeded its work budget of {limit} examined moves")]
+    WorkBudgetExceeded {
         /// The algorithm that stopped.
         algorithm: &'static str,
         /// The budget that was exceeded.

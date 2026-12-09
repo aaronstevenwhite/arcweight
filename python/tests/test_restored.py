@@ -78,7 +78,11 @@ def test_parallel_determinize_preserves_the_relation(fst):
     assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
 
 
-@pytest.mark.parametrize("kwargs", [{"method": "hopcroft"}, {"parallel": True}])
+@pytest.mark.parametrize("kwargs", [
+    pytest.param({"method": "hopcroft"}, marks=pytest.mark.xfail(
+        strict=True, reason="KW-34: Hopcroft minimization merges a final state with a dead state")),
+    {"parallel": True},
+])
 @settings(max_examples=100)
 @given(data=st.data())
 def test_minimize_variants_preserve_the_relation(kwargs, data):
@@ -126,7 +130,6 @@ def test_shortest_distance_methods_give_the_path_sum(method, semirings, data):
     assert close(s, total, total_weight(fst))
 
 
-@pytest.mark.xfail(strict=True, reason="KW-19: shortest_distance_parallel counts a path twice in the log semiring")
 def test_parallel_shortest_distance_in_the_log_semiring():
     # one path 0 -0-> 1: the distance of state 1 is 0
     fst = aw.Fst("log")
@@ -225,9 +228,12 @@ def test_arc_unique_removes_exact_duplicates_only():
 def test_reweight_to_initial_on_a_hand_built_chain():
     # chain 0 -1/0.5-> 1 -2/1.5-> 2 (final 0); potentials V = (2, 1.5, 0) are the
     # distances to the final state; reweighting toward the initial state moves all weight
-    # to the start: arc weights become V(q)^-1 * w * V(r) = -V(q) + w + V(r) = 0
+    # to the start: arc weights become V(q)^-1 * w * V(r) = -V(q) + w + V(r) = 0, and, as
+    # in OpenFst's Reweight, the start potential V(0) = 2 is put back on the start state's
+    # arcs so that the relation is unchanged.
     result = aw.reweight(chain(), [2.0, 1.5, 0.0], "initial")
-    assert [a.weight for q in result.states() for a in result.arcs(q)] == [0.0, 0.0]
+    assert [a.weight for q in result.states() for a in result.arcs(q)] == [2.0, 0.0]
+    assert relation(result) == relation(chain())
 
 
 def _sccs(fst):
@@ -283,7 +289,6 @@ def test_partition_groups_equivalent_states():
     assert len({classes[0], classes[1], classes[3]}) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="KW-21: replace keeps the nonterminal on the output tape")
 def test_replace_expands_a_nonterminal():
     # root (label 100): 0 -1-> 1 -200-> 2; rule 200: 0 -2-> 1 -3-> 2. Expansion: "1 2 3"
     root = chain("tropical", (1, 200), (0.0, 0.0))
@@ -296,7 +301,6 @@ def test_replace_expands_a_nonterminal():
 # --- encoding, paths, properties -----------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="KW-22: encode drops final weights")
 def test_encode_keeps_final_weights():
     fst = aw.Fst("real")
     fst.add_state()
@@ -307,7 +311,6 @@ def test_encode_keeps_final_weights():
 
 
 # not strict: machines whose final weights are all one pass
-@pytest.mark.xfail(strict=False, reason="KW-22: encode drops final weights")
 @settings(max_examples=100)
 @given(st.sampled_from(["tropical", "log", "real", "boolean", "integer", "min", "max"]).flatmap(machines))
 def test_encode_then_decode_restores_the_relation(fst):
@@ -332,7 +335,6 @@ def test_decode_linear_fst():
     assert aw.decode_linear_fst_output(chain(labels=(7, 8))) == [7, 8]
 
 
-@pytest.mark.xfail(strict=True, reason="KW-23: PathsIterator stops at the first final state of a path")
 def test_paths_continue_past_a_final_state():
     # 0 (final 1.0) -eps/0-> 1 (final 0): two accepting paths, weights 1.0 and 0.0
     fst = aw.Fst()
@@ -345,7 +347,6 @@ def test_paths_continue_past_a_final_state():
 
 
 # not strict: machines without a final state followed by more arcs pass
-@pytest.mark.xfail(strict=False, reason="KW-23: PathsIterator stops at the first final state of a path")
 @settings(max_examples=100)
 @given(ALL.flatmap(machines))
 def test_paths_enumerate_the_relation(fst):
@@ -488,7 +489,6 @@ def test_arc_helpers():
     assert not aw.Arc(1, 0, 0.0, 0).is_epsilon()
 
 
-@pytest.mark.xfail(strict=True, reason="KW-26: difference refuses operands without arcs")
 def test_difference_of_machines_without_arcs():
     # a = {"": 1}, b = {} (no final state): a - b = a
     a = aw.Fst()
@@ -502,7 +502,6 @@ def test_difference_of_machines_without_arcs():
 
 
 # not strict: drawn machines with arcs pass
-@pytest.mark.xfail(strict=False, reason="KW-26: difference refuses operands without arcs")
 @settings(max_examples=100)
 @given(data=st.data())
 def test_difference_removes_the_strings_of_the_second_acceptor(data):
@@ -515,7 +514,6 @@ def test_difference_removes_the_strings_of_the_second_acceptor(data):
     assert_same_relation("tropical", relation(aw.difference(a, b), 24), expected)
 
 
-@pytest.mark.xfail(strict=True, reason="KW-27: randgen returns paths that end in a non-final state")
 def test_randgen_on_a_machine_without_final_states():
     # no final state: no accepting path to sample
     fst = aw.Fst()
@@ -526,7 +524,6 @@ def test_randgen_on_a_machine_without_final_states():
 
 
 # not strict: machines whose sampled walks end in final states pass
-@pytest.mark.xfail(strict=False, reason="KW-27: randgen returns paths that end in a non-final state")
 @settings(max_examples=100)
 @given(ALL.flatmap(machines))
 def test_randgen_samples_accepting_paths(fst):

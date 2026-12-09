@@ -35,12 +35,10 @@ where
         Self::new(value.0, W::new(value.1))
     }
 
+    /// Returns `(labels, weight value)`, built on first call and cached.
     fn value(&self) -> &Self::Value {
-        // Note: This requires storing the tuple, but for efficiency we compute on demand
-        // This is a limitation - we'd need to cache this value similar to ProductWeight
-        // For now, we'll use a simple implementation that works but may allocate
-        // In a production implementation, consider using OnceLock like ProductWeight
-        unimplemented!("GallicWeight::value() requires caching - use labels() and weight() instead")
+        self.cached_value
+            .get_or_init(|| (self.labels.clone(), self.weight.value().clone()))
     }
 
     fn plus(&self, other: &Self) -> Self {
@@ -68,6 +66,8 @@ where
     }
 
     fn plus_assign(&mut self, other: &Self) {
+        // the cached value describes the old labels and weight
+        self.cached_value = std::sync::OnceLock::new();
         // Handle zero (additive identity) specially
         if Semiring::is_zero(&self.weight) {
             self.labels = other.labels.clone();
@@ -84,6 +84,7 @@ where
     }
 
     fn times_assign(&mut self, other: &Self) {
+        self.cached_value = std::sync::OnceLock::new();
         self.labels.extend_from_slice(&other.labels);
         self.weight.times_assign(&other.weight);
     }

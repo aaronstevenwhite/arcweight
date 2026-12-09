@@ -87,7 +87,7 @@
 //! [`minimize_hopcroft`]: crate::algorithms::minimize_hopcroft()
 
 use crate::Result;
-use crate::algorithms::{connect, determinize, reverse};
+use crate::algorithms::{connect, determinize, remove_epsilons, reverse};
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::DivisibleSemiring;
 use core::hash::Hash;
@@ -288,9 +288,15 @@ where
     // 3. reverse
     // 4. determinize
 
+    // reversal adds a start state with epsilon arcs to the old final
+    // states; determinization treats epsilon as a symbol, so those arcs are
+    // removed before each determinization (Brzozowski's construction is on
+    // epsilon-free reversed machines)
     let rev1: M = reverse(fst)?;
+    let rev1: M = remove_epsilons(&rev1)?;
     let det1: M = determinize(&rev1)?;
     let rev2: M = reverse(&det1)?;
+    let rev2: M = remove_epsilons(&rev2)?;
     let det2: M = determinize(&rev2)?;
 
     // ensure connected

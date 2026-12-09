@@ -336,8 +336,9 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 /// Raises
 /// ------
 /// SemiringError
-///     If the semiring is not naturally ordered (the library supports tropical, real,
-///     boolean, min and max).
+///     If the semiring is not naturally ordered (the library supports tropical, boolean,
+///     min and max; real has no natural order, so its comparable operation is
+///     ``shortest_distance``, the path sum).
 #[pyfunction]
 #[pyo3(signature = (fst, n = 1, *, unique = false, method = "default"))]
 pub fn shortest_path(
@@ -352,7 +353,7 @@ pub fn shortest_path(
         "single" if n == 1 && !unique => {
             return unary(py, fst, |m| {
                 map_machine!(m, f => arcweight::algorithms::shortest_path_single(f),
-                    [Tropical, Real, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
+                    [Tropical, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
             });
         }
         "single" => {
@@ -372,7 +373,7 @@ pub fn shortest_path(
     };
     unary(py, fst, |m| {
         map_machine!(m, f => arcweight::algorithms::shortest_path(f, config.clone()),
-            [Tropical, Real, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
+            [Tropical, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
     })
 }
 
@@ -588,7 +589,8 @@ pub fn shortest_distance_f64<'py>(
 /// Raises
 /// ------
 /// SemiringError
-///     If the semiring is not supported (tropical, real, min, max are).
+///     If the semiring is not supported (tropical, min and max are; real has no natural
+///     order in the library, so no best path to prune against).
 #[pyfunction]
 pub fn prune(py: Python<'_>, fst: &PyFst, threshold: f64) -> PyResult<PyFst> {
     let config = PruneConfig {
@@ -597,7 +599,7 @@ pub fn prune(py: Python<'_>, fst: &PyFst, threshold: f64) -> PyResult<PyFst> {
     };
     unary(py, fst, |m| {
         map_machine!(m, f => arcweight::algorithms::prune(f, config.clone()),
-            [Tropical, Real, Min, Max], "prune", "a naturally ordered semiring with real-valued weights")
+            [Tropical, Min, Max], "prune", "a naturally ordered semiring with real-valued weights")
     })
 }
 

@@ -221,6 +221,15 @@ impl MinWeight {
     }
 }
 
+impl core::str::FromStr for MinWeight {
+    type Err = core::num::ParseFloatError;
+
+    /// Parses a value written by `Display`, or by OpenFst (`Infinity`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        super::normalize_float_text(s).parse::<f32>().map(Self::new)
+    }
+}
+
 impl fmt::Display for MinWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {
@@ -295,7 +304,11 @@ impl Semiring for MinWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for MinWeight {}
+impl NaturallyOrderedSemiring for MinWeight {
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.cmp(other)
+    }
+}
 
 /// Max weight for maximization optimization and capacity problems.
 ///
@@ -560,6 +573,15 @@ impl MaxWeight {
     }
 }
 
+impl core::str::FromStr for MaxWeight {
+    type Err = core::num::ParseFloatError;
+
+    /// Parses a value written by `Display`, or by OpenFst (`Infinity`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        super::normalize_float_text(s).parse::<f32>().map(Self::new)
+    }
+}
+
 impl fmt::Display for MaxWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {
@@ -634,7 +656,12 @@ impl Semiring for MaxWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for MaxWeight {}
+impl NaturallyOrderedSemiring for MaxWeight {
+    // plus is max, so the larger value is the better one.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.cmp(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {

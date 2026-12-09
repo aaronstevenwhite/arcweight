@@ -108,7 +108,7 @@ use crate::Result;
 use crate::fst::VectorFst;
 use crate::semiring::TropicalWeight;
 use byteorder::{LittleEndian, WriteBytesExt};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, Write};
 
 /// Reader for FST Archive (FAR) files.
@@ -149,7 +149,7 @@ use std::io::{Read, Seek, Write};
 #[derive(Debug)]
 pub struct FarReader<R: Read + Seek> {
     reader: R,
-    entries: HashMap<String, usize>, // name -> offset
+    entries: BTreeMap<String, usize>, // name -> offset
 }
 
 impl<R: Read + Seek> FarReader<R> {
@@ -199,7 +199,7 @@ impl<R: Read + Seek> FarReader<R> {
 
         // Read number of entries
         let num_entries = reader.read_u32::<LittleEndian>()? as usize;
-        let mut entries = HashMap::with_capacity(num_entries);
+        let mut entries = BTreeMap::new();
 
         // Read each entry
         for _ in 0..num_entries {
@@ -221,8 +221,8 @@ impl<R: Read + Seek> FarReader<R> {
 
     /// Lists all FST names in the archive.
     ///
-    /// Returns references to all FST names stored in the archive. The order
-    /// is not guaranteed (depends on HashMap iteration order).
+    /// Returns references to all FST names stored in the archive, in sorted
+    /// order (as OpenFst's sorted-table archives list them).
     ///
     /// # Returns
     ///

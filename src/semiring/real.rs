@@ -497,6 +497,11 @@ impl Mul for RealWeight {
 }
 
 impl Semiring for RealWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        let v = *self.value();
+        (v >= 0.0).then_some(v)
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {
@@ -551,7 +556,8 @@ impl InvertibleSemiring for RealWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for RealWeight {}
+// the real semiring is not idempotent (a + a = 2a), so it has no natural
+// order and does not implement `NaturallyOrderedSemiring`.
 
 impl FromStr for RealWeight {
     type Err = std::num::ParseFloatError;

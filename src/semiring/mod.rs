@@ -200,6 +200,17 @@ pub use string::StringWeight;
 pub use traits::*;
 pub use tropical::TropicalWeight;
 
+/// Normalizes the infinity spellings that the weights' `Display` impls write
+/// (`∞`, `-∞`) and that OpenFst writes (`Infinity`, `-Infinity`) to a form
+/// that the standard float parsers accept.
+pub(crate) fn normalize_float_text(s: &str) -> &str {
+    match s.trim() {
+        "∞" | "+∞" => "inf",
+        "-∞" => "-inf",
+        t => t,
+    }
+}
+
 /// The weight for structure-only machines: machines built for their
 /// topology, whose numeric weights are kept elsewhere and attached later
 /// through [`Provenance`](crate::algorithms::compose::Provenance).

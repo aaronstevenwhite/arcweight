@@ -110,12 +110,55 @@ pub struct ComposeOptions {
     /// limit. Composition fails with [`Error::BudgetExceeded`] when it would
     /// create more.
     pub max_states: Option<usize>,
+    /// The largest number of moves to examine (pairs of matching operand
+    /// arcs and single-sided epsilon moves offered to the filter), or `None`
+    /// for no limit. Composition fails with [`Error::WorkBudgetExceeded`]
+    /// when it would examine more. In a nested composition every node counts
+    /// its own moves against its own budget.
+    pub max_work: Option<usize>,
+}
+
+/// What a composition expanded: the states it created and the moves it
+/// examined (the quantities [`ComposeOptions::max_states`] and
+/// [`ComposeOptions::max_work`] bound).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ComposeStats {
+    /// Composed states created, before any trimming.
+    pub visited_states: usize,
+    /// Moves examined.
+    pub examined_arcs: usize,
+}
+
+impl std::ops::Add for ComposeStats {
+    type Output = ComposeStats;
+
+    /// Returns the componentwise sum.
+    fn add(self, other: ComposeStats) -> ComposeStats {
+        ComposeStats {
+            visited_states: self.visited_states + other.visited_states,
+            examined_arcs: self.examined_arcs + other.examined_arcs,
+        }
+    }
 }
 
 fn run_eager<W, A, B, F, M>(
+    engine: Engine<W, A, B, F>,
+    provenance: Option<&mut Provenance>,
+) -> Result<M>
+where
+    W: Semiring,
+    A: ArcSource<W>,
+    B: ArcSource<W>,
+    F: ComposeFilter<W>,
+    M: MutableFst<W> + Default,
+{
+    run_eager_counted(engine, provenance).map(|(m, _)| m)
+}
+
+fn run_eager_counted<W, A, B, F, M>(
     mut engine: Engine<W, A, B, F>,
     mut provenance: Option<&mut Provenance>,
-) -> Result<M>
+) -> Result<(M, ComposeStats)>
 where
     W: Semiring,
     A: ArcSource<W>,
@@ -128,7 +171,7 @@ where
         prov.set_reweighted(engine.reweights());
     }
     let Some(start) = engine.start() else {
-        return Ok(out);
+        return Ok((out, engine.stats()));
     };
     let mut s = 0usize;
     let mut refs = Vec::new();
@@ -178,7 +221,7 @@ where
         s += 1;
     }
     out.set_start(start);
-    Ok(out)
+    Ok((out, engine.stats()))
 }
 
 /// Returns the composition of `left` with `right` under the
@@ -319,7 +362,8 @@ where
         options.matcher,
         options.max_states,
         "composition",
-    )?;
+    )?
+    .with_max_work(options.max_work);
     run_eager(engine, None)
 }
 
@@ -392,10 +436,45 @@ where
         options.matcher,
         options.max_states,
         "composition",
-    )?;
+    )?
+    .with_max_work(options.max_work);
     let mut prov = Provenance::new(2, 1);
     let m = run_eager(engine, Some(&mut prov))?;
     Ok((m, prov))
+}
+
+/// Returns the composition with its provenance, as
+/// [`compose_with_provenance`], and the [`ComposeStats`] of the expansion.
+///
+/// # Errors
+///
+/// As for [`compose_with_provenance`], and [`Error::WorkBudgetExceeded`]
+/// when [`ComposeOptions::max_work`] is exceeded.
+pub fn compose_with_provenance_stats<W, F1, F2, M, F>(
+    left: &F1,
+    right: &F2,
+    filter: F,
+    options: &ComposeOptions,
+) -> Result<(M, Provenance, ComposeStats)>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+    F: ComposeFilter<W>,
+{
+    let engine = Engine::new(
+        Leaf(left),
+        Leaf(right),
+        filter,
+        options.matcher,
+        options.max_states,
+        "composition",
+    )?
+    .with_max_work(options.max_work);
+    let mut prov = Provenance::new(2, 1);
+    let (m, stats) = run_eager_counted(engine, Some(&mut prov))?;
+    Ok((m, prov, stats))
 }
 
 /// Checks that every arc of every state of `fst` has equal input and output

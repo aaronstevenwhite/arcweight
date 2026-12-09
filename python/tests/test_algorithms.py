@@ -197,12 +197,7 @@ def test_synchronize_keeps_parallel_epsilon_arcs():
     assert relation(aw.synchronize(fst)) == {((), ()): 0.0}
 
 
-test_synchronize_keeps_parallel_epsilon_arcs = pytest.mark.xfail(
-    strict=True, reason="KW-9: synchronize returns an empty machine"
-)(test_synchronize_keeps_parallel_epsilon_arcs)
 
-
-@pytest.mark.xfail(strict=True, reason="KW-9: synchronize loses paths")
 @settings(max_examples=100)
 @given(ALL.flatmap(machines))
 def test_synchronize_preserves_the_relation(fst):
@@ -229,7 +224,7 @@ SHORTEST_PATH_SEMIRINGS = [
     "tropical",
     "min",
     "boolean",
-    pytest.param("max", marks=pytest.mark.xfail(strict=True, reason="KW-10: shortest_path ignores the max semiring's order")),
+    "max",
 ]
 
 
@@ -261,7 +256,7 @@ def test_shortest_path_n_best_on_a_hand_built_machine():
     assert r == {((2,), (2,)): 1.0, ((3,), (3,)): 2.0}
 
 
-@pytest.mark.parametrize("semiring", ["log", "probability", "integer"])
+@pytest.mark.parametrize("semiring", ["log", "probability", "integer", "real"])
 def test_shortest_path_refuses_semirings_without_a_natural_order(semiring):
     with pytest.raises(aw.SemiringError, match="naturally ordered"):
         aw.shortest_path(aw.Fst(semiring))
@@ -274,11 +269,10 @@ DETERMINIZE_SEMIRINGS = [
     "tropical",
     "log",
     # not strict: only some drawn machines expose the defect, so a run may pass
-    pytest.param("real", marks=pytest.mark.xfail(strict=False, reason="KW-17: determinize loses weight that cancels over signed reals")),
+    "real",
 ]
 
 
-@pytest.mark.xfail(strict=True, reason="KW-17: determinize loses weight that cancels over signed reals")
 def test_determinize_real_epsilon_paths():
     # eps/0.5 -> 2 (final -1); eps arcs into the non-final state 1, which has
     # four 1:1/-1 self-loops; the only accepting path is the first: "" with weight -0.5
@@ -314,7 +308,6 @@ def test_minimize_preserves_the_relation(fst):
     assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
 
 
-@pytest.mark.xfail(strict=True, reason="KW-11: minimize adds states")
 def test_minimize_does_not_grow_a_single_final_state():
     # one final state, no arcs: already minimal
     fst = aw.Fst()
@@ -327,11 +320,10 @@ def test_minimize_does_not_grow_a_single_final_state():
 RMEPS_SEMIRINGS = [
     "tropical",
     "boolean",
-    pytest.param("probability", marks=pytest.mark.xfail(strict=True, reason="KW-16: remove_epsilons changes probability path sums")),
+    "probability",
 ]
 
 
-@pytest.mark.xfail(strict=True, reason="KW-16: remove_epsilons changes probability path sums")
 def test_remove_epsilons_on_an_epsilon_path_in_the_probability_semiring():
     # 0 -eps/0.25-> 1, state 1 final with 0.25: the empty string has weight 0.0625
     fst = aw.Fst("probability")
@@ -356,7 +348,7 @@ def test_remove_epsilons_preserves_the_relation(semiring, data):
 PUSH_SEMIRINGS = [
     "tropical",
     "log",
-    pytest.param("real", marks=pytest.mark.xfail(strict=True, reason="KW-12: push_weights changes the relation over signed reals")),
+    "real",
 ]
 
 
@@ -365,7 +357,50 @@ PUSH_SEMIRINGS = [
 @given(data=st.data())
 def test_push_weights_preserves_the_relation(semiring, data):
     fst = data.draw(machines(semiring))
-    assert_same_relation(fst.semiring, relation(aw.push_weights(fst), 24), relation(fst))
+    try:
+        pushed = aw.push_weights(fst)
+    except aw.InvalidMachineError:
+        # Pushing divides by the potential (the weight from a state to the final states);
+        # over signed reals a potential can cancel to zero, where the library refuses.
+        assert semiring == "real"
+        assert any(_cancels_from(fst, q) for q in fst.states())
+        return
+    assert_same_relation(fst.semiring, relation(pushed, 24), relation(fst))
+
+
+def _reaches(fst, sources):
+    seen, stack = set(sources), list(sources)
+    while stack:
+        p = stack.pop()
+        for a in fst.arcs(p):
+            if a.nextstate not in seen:
+                seen.add(a.nextstate)
+                stack.append(a.nextstate)
+    return seen
+
+
+def _cancels_from(fst, q):
+    """Whether ``q`` lies on an accepting path and the paths from ``q`` to the final
+    states sum to zero (the oracle's sum)."""
+    if fst.start is None or q not in _reaches(fst, [fst.start]):
+        return False
+    if not any(fst.is_final(r) for r in _reaches(fst, [q])):
+        return False
+    from_q = fst.copy()
+    from_q.start = q
+    return abs(sum(relation(from_q, 24).values())) < 1e-9
+
+
+def test_push_weights_refuses_a_cancelling_potential():
+    # 0 -1/1-> 1, 0 -2/-1-> 1, 1 final: the potential of state 0 is 1 + (-1) = 0.
+    fst = aw.Fst("real")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(0, 2, 2, -1.0, 1)
+    fst.set_final(1, 1.0)
+    with pytest.raises(aw.InvalidMachineError):
+        aw.push_weights(fst)
 
 
 @settings(max_examples=100)

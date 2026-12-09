@@ -1,0 +1,7 @@
+arc_type standard
+start 2
+final 0 -1.78407538
+final 1 1.17585146
+final 2 -0.478349179
+arc 2 3 8 1.59871304 2
+arc 2 1 9 0.372014314 0

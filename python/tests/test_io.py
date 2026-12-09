@@ -59,7 +59,6 @@ def test_rkyv_round_trip_is_exact(tmp_path, fst):
     assert aw.read_rkyv(path, fst.semiring) == fst
 
 
-@pytest.mark.xfail(strict=True, reason="KW-14: an empty machine reads back with start state u32::MAX")
 def test_far_round_trip_keeps_keys_in_order(tmp_path):
     a, b = aw.Fst(), aw.Fst()
     a.add_states(2)

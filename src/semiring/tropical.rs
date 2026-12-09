@@ -230,6 +230,10 @@ impl Mul for TropicalWeight {
 }
 
 impl Semiring for TropicalWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some((-(*self.value() as f64)).exp())
+    }
+
     type Value = f32;
 
     fn new(value: Self::Value) -> Self {
@@ -268,7 +272,11 @@ impl Semiring for TropicalWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for TropicalWeight {}
+impl NaturallyOrderedSemiring for TropicalWeight {
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.cmp(other)
+    }
+}
 
 impl DivisibleSemiring for TropicalWeight {
     fn divide(&self, other: &Self) -> Option<Self> {
@@ -310,11 +318,7 @@ impl FromStr for TropicalWeight {
     type Err = std::num::ParseFloatError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s == "∞" || s == "inf" || s == "infinity" {
-            Ok(Self::INFINITY)
-        } else {
-            s.parse::<f32>().map(Self::new)
-        }
+        super::normalize_float_text(s).parse::<f32>().map(Self::new)
     }
 }
 

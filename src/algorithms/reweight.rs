@@ -10,8 +10,15 @@
 //!
 //! where $`p(e)`$ is the source state and $`n(e)`$ is the destination state of arc $`e`$.
 //!
-//! This maintains path weights: any path from start to final state has the same total
-//! weight before and after reweighting.
+//! and the start state's potential is multiplied back into every path from
+//! the start state (on its arcs and final weight when no arc enters it,
+//! otherwise on an epsilon arc from a new start state), as OpenFst's
+//! `Reweight` does. So every accepting path keeps its weight, whatever the
+//! potentials, provided every potential on an accepting path is non-zero.
+//! Pushing toward the final states uses
+//! $`w'(e) = V[p(e)] \otimes w(e) \otimes V[n(e)]^{-1}`$ and
+//! $`\rho'[s] = V[s] \otimes \rho[s]`$, with the start's potential divided
+//! back out.
 //!
 //! # Complexity
 //!
@@ -106,9 +113,11 @@ pub enum ReweightType {
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidOperation`] if:
-/// - Potentials vector length doesn't match number of states
-/// - Division by a potential fails (zero or undefined value)
+/// - [`Error::InvalidOperation`] if the potentials vector length differs
+///   from the number of states, or a weight is not divisible by a potential.
+/// - [`Error::SemiringRequirement`] for a non-commutative semiring: the
+///   division of [`DivisibleSemiring`] is on the right, and the formulas need
+///   it on both sides.
 ///
 /// # Examples
 ///
@@ -148,7 +157,6 @@ where
     W: Semiring + DivisibleSemiring,
     F: Fst<W>,
 {
-    // Validate input
     if potentials.len() != fst.num_states() {
         return Err(Error::InvalidOperation(format!(
             "Potentials length {} doesn't match FST states {}",
@@ -156,79 +164,59 @@ where
             fst.num_states()
         )));
     }
-
-    // Create output FST with same structure
+    if !W::properties().commutative {
+        return Err(Error::SemiringRequirement {
+            algorithm: "reweight",
+            requirement: "commutative",
+        });
+    }
+    let divide = |a: &W, b: &W, at: StateId| {
+        a.divide(b).ok_or_else(|| {
+            Error::InvalidOperation(format!("Cannot divide by the potential of state {at}"))
+        })
+    };
+    let to_initial = reweight_type == ReweightType::ToInitial;
     let mut result = VectorFst::<W>::new();
-
-    // Add states
     for _ in 0..fst.num_states() {
         result.add_state();
     }
-
-    // Set start state
+    for p in fst.states() {
+        let vp = &potentials[p as usize];
+        let zero_p = Semiring::is_zero(vp);
+        // as OpenFst: a state of potential zero keeps its weights
+        if let Some(f) = fst.final_weight(p) {
+            let fw = if zero_p {
+                f.clone()
+            } else if to_initial {
+                divide(f, vp, p)?
+            } else {
+                vp.times(f)
+            };
+            result.set_final(p, fw);
+        }
+        for arc in fst.arcs(p) {
+            let vq = &potentials[arc.nextstate as usize];
+            let w = if zero_p || Semiring::is_zero(vq) {
+                arc.weight.clone()
+            } else if to_initial {
+                divide(&arc.weight.times(vq), vp, p)?
+            } else {
+                divide(&vp.times(&arc.weight), vq, arc.nextstate)?
+            };
+            result.add_arc(p, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+        }
+    }
     if let Some(start) = fst.start() {
-        result.set_start(start);
+        let vs = &potentials[start as usize];
+        let w = if Semiring::is_zero(vs) {
+            W::one()
+        } else if to_initial {
+            vs.clone()
+        } else {
+            divide(&W::one(), vs, start)?
+        };
+        crate::algorithms::push::place_start_weight(&mut result, start, w);
     }
-
-    // Process all states
-    for state_idx in 0..fst.num_states() {
-        let state = state_idx as StateId;
-
-        // Reweight final weights
-        if let Some(final_weight) = fst.final_weight(state) {
-            let new_final_weight = match reweight_type {
-                ReweightType::ToInitial => {
-                    // ρ'[s] = V[s]⁻¹ ⊗ ρ[s]
-                    final_weight.divide(&potentials[state_idx]).ok_or_else(|| {
-                        Error::InvalidOperation(format!(
-                            "Cannot divide by potential at state {}",
-                            state
-                        ))
-                    })?
-                }
-                ReweightType::ToFinal => {
-                    // ρ'[s] = V[s] ⊗ ρ[s]
-                    potentials[state_idx].times(final_weight)
-                }
-            };
-            result.set_final(state, new_final_weight);
-        }
-
-        // Reweight arcs
-        for arc in fst.arcs(state) {
-            let new_weight = match reweight_type {
-                ReweightType::ToInitial => {
-                    // w'(e) = V[source(e)]⁻¹ ⊗ w(e) ⊗ V[dest(e)]
-                    let temp = arc.weight.divide(&potentials[state_idx]).ok_or_else(|| {
-                        Error::InvalidOperation(format!(
-                            "Cannot divide by source potential at state {}",
-                            state
-                        ))
-                    })?;
-                    temp.times(&potentials[arc.nextstate as usize])
-                }
-                ReweightType::ToFinal => {
-                    // w'(e) = V[dest(e)]⁻¹ ⊗ w(e) ⊗ V[source(e)]
-                    let temp = arc
-                        .weight
-                        .divide(&potentials[arc.nextstate as usize])
-                        .ok_or_else(|| {
-                            Error::InvalidOperation(format!(
-                                "Cannot divide by destination potential at state {}",
-                                arc.nextstate
-                            ))
-                        })?;
-                    temp.times(&potentials[state_idx])
-                }
-            };
-
-            result.add_arc(
-                state,
-                Arc::new(arc.ilabel, arc.olabel, new_weight, arc.nextstate),
-            );
-        }
-    }
-
     Ok(result)
 }
 
@@ -468,8 +456,26 @@ mod tests {
 
         let result = reweight(&fst, &potentials, ReweightType::ToInitial).unwrap();
 
-        assert_eq!(result.num_states(), 2);
-        assert_eq!(result.arcs(0).count(), 1);
-        assert_eq!(result.arcs(1).count(), 1);
+        // an arc enters the start state, so the start potential 0.5 goes on an
+        // epsilon arc from a new start state 2 (as OpenFst). Then
+        // w'(0->1) = 1 + 1.5 - 0.5 = 2, w'(1->0) = 2 + 0.5 - 1.5 = 1,
+        // rho'(1) = 0 - 1.5 = -1.5: the path 0->1 keeps 0.5 + 2 - 1.5 = 1 and
+        // the cycle keeps 2 + 1 = 3, as in the input.
+        assert_eq!(result.num_states(), 3);
+        assert_eq!(result.start(), Some(2));
+        let e: Vec<_> = result.arcs(2).collect();
+        assert_eq!(
+            (e.len(), e[0].nextstate, e[0].weight),
+            (1, 0, TropicalWeight::new(0.5))
+        );
+        assert_eq!(
+            result.arcs(0).next().unwrap().weight,
+            TropicalWeight::new(2.0)
+        );
+        assert_eq!(
+            result.arcs(1).next().unwrap().weight,
+            TropicalWeight::new(1.0)
+        );
+        assert_eq!(result.final_weight(1), Some(&TropicalWeight::new(-1.5)));
     }
 }

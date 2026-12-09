@@ -1,0 +1,9 @@
+arc_type standard
+start -1
+isym 0 <eps>
+isym 1 s1
+isym 2 s2
+isym 3 s3
+isym 7 s7
+isym 9 s9
+isym 1000 s1000

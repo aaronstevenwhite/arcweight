@@ -682,14 +682,9 @@ where
     }
 }
 
-impl<W1, W2> NaturallyOrderedSemiring for ProductWeight<W1, W2>
-where
-    W1: NaturallyOrderedSemiring,
-    W2: NaturallyOrderedSemiring,
-    W1::Value: Clone + Send + Sync,
-    W2::Value: Clone + Send + Sync,
-{
-}
+// a product of selective semirings is not selective (min(a, b) taken per
+// component need not be either operand), so its natural order is partial and
+// it does not implement `NaturallyOrderedSemiring`.
 
 // Default implementation for convenient construction
 impl<W1: Semiring + Default, W2: Semiring + Default> Default for ProductWeight<W1, W2> {

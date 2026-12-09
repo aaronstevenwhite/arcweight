@@ -140,7 +140,6 @@ def _one(semiring):
     return probe.final_weight(0)
 
 
-@pytest.mark.xfail(strict=True, reason="KW-30: expectations check the encoding only per weight")
 def test_expectations_refuse_an_empty_tropical_machine():
     with pytest.raises(aw.SemiringError):
         aw.total_weight(aw.Fst("tropical"))

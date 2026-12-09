@@ -315,6 +315,20 @@ pub trait Semiring:
     fn closure(&self) -> Closure<Self> {
         Closure::Unknown
     }
+
+    /// Returns the weight read as a non-negative sampling mass, when the
+    /// semiring has such a reading.
+    ///
+    /// Weighted random generation
+    /// ([`randgen`](crate::algorithms::randgen())) samples arcs in proportion
+    /// to it. The probability and real semirings return the value (`None` for
+    /// a negative real), the log and tropical semirings `e^{-v}` (their values
+    /// are negated logarithms, as in OpenFst's log-probability arc selector),
+    /// the Boolean semiring 1 or 0, and the integer semiring its value when
+    /// non-negative. The default is `None`.
+    fn sampling_mass(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Properties of a semiring that determine algorithmic optimizations and guarantees.
@@ -552,80 +566,59 @@ pub trait StarSemiring: Semiring {
     fn star(&self) -> Self;
 }
 
-/// Trait for semirings with natural ordering compatible with semiring operations.
+/// A selective semiring compared in its natural order.
 ///
-/// A **naturally ordered semiring** has a partial order $`\leq`$ that is compatible with
-/// both addition and multiplication operations. This ordering enables efficient
-/// shortest-path algorithms (like Dijkstra's) and provides convergence guarantees
-/// for iterative procedures.
+/// The *natural order* of an idempotent semiring is `a ≤ b` if and only if
+/// `a ⊕ b = a`: `a` is at least as good as `b`. In a selective semiring
+/// (`a ⊕ b` is always `a` or `b`, the path property) it is a total order, and
+/// the path sum of a set of paths is the weight of its least path, so
+/// shortest-path and pruning algorithms may search paths in natural order.
 ///
-/// # Mathematical Definition
+/// [`natural_cmp`](Self::natural_cmp) gives that order. It is not the order of
+/// the [`Ord`] supertrait, which is a storage order (for maps and sorting) and
+/// can run the other way: [`MaxWeight`](crate::semiring::MaxWeight) is ordered
+/// by value, while its natural order puts the larger value first.
 ///
-/// A semiring $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ is naturally ordered if there
-/// exists a partial order $`\leq`$ such that for all $`a, b, c \in K`$:
+/// # Laws
 ///
-/// 1. **Compatibility with $\oplus$:**
-///    - $`a \leq a \oplus b`$ and $`b \leq a \oplus b`$
+/// For all `a`, `b`, `c`:
 ///
-/// 2. **Monotonicity of $\oplus$:**
-///    - If $`a \leq b`$, then $`a \oplus c \leq b \oplus c`$
+/// - `natural_cmp` is a total order, and `a.natural_cmp(&b)` is `Less` or
+///   `Equal` exactly when `a.plus(&b) == a`;
+/// - it is monotone: `a ≤ b` implies `a ⊗ c ≤ b ⊗ c` and `c ⊗ a ≤ c ⊗ b`;
+/// - the semiring zero is the greatest element.
 ///
-/// 3. **Monotonicity of $\otimes$:**
-///    - If $`a \leq b`$, then $`a \otimes c \leq b \otimes c`$ and $`c \otimes a \leq c \otimes b`$
-///
-/// # Algorithmic Benefits
-///
-/// Natural ordering enables several important algorithmic optimizations:
-/// - **Monotonic algorithms:** Shortest-path algorithms maintain ordering invariants
-/// - **Early termination:** Can stop when optimal solution is proven
-/// - **Priority queues:** Efficient implementation of Dijkstra's algorithm variants
-/// - **Convergence proofs:** Mathematical guarantees for iterative procedures
+/// The tropical, min, max, and Boolean semirings implement it. The real,
+/// probability, log, and product semirings do not: they are not idempotent, or
+/// (product) not selective, so they have no total natural order.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use arcweight::prelude::*;
+/// use std::cmp::Ordering;
 ///
-/// // Tropical semiring is naturally ordered by ≤ on real numbers
-/// let w1 = TropicalWeight::new(2.0);
-/// let w2 = TropicalWeight::new(3.0);
-/// assert!(w1 <= w2);  // 2.0 ≤ 3.0
-///
-/// // Addition preserves ordering: min(2,3) = 2 ≤ max(2,3) = 3
-/// let sum = w1.plus(&w2);
-/// assert!(sum <= w1 && sum <= w2);  // min(a,b) ≤ a,b
-///
-/// // Boolean semiring is naturally ordered by false ≤ true  
-/// let false_w = BooleanWeight::zero();
-/// let true_w = BooleanWeight::one();
-/// assert!(false_w <= true_w);
+/// // in the max semiring, plus is max, so the larger value is better.
+/// let (a, b) = (MaxWeight::new(3.0), MaxWeight::new(1.0));
+/// assert_eq!(a.natural_cmp(&b), Ordering::Less);
+/// assert_eq!(a.plus(&b), a);
 /// ```
-///
-/// # Implementation Requirements
-///
-/// Types implementing this trait must:
-/// 1. Implement [`Ord`] with total ordering compatible with semiring structure
-/// 2. Ensure ordering is preserved by semiring operations
-/// 3. Provide efficient comparison operations for algorithm performance
-///
-/// # See Also
-///
-/// - [`TropicalWeight`] implements this trait
-/// - [`BooleanWeight`] implements this trait
-/// - [`MinWeight`] and [`MaxWeight`] implement this trait
-/// - Shortest-path algorithms that require natural ordering
 ///
 /// # References
 ///
-/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
-///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
-///   Section 3: "Naturally ordered semirings."
-///
-/// [`TropicalWeight`]: crate::semiring::TropicalWeight
-/// [`BooleanWeight`]: crate::semiring::BooleanWeight
-/// [`MinWeight`]: crate::semiring::MinWeight
-/// [`MaxWeight`]: crate::semiring::MaxWeight
-pub trait NaturallyOrderedSemiring: Semiring + Ord {}
+/// - Mehryar Mohri. 2002. Semiring frameworks and algorithms for
+///   shortest-distance problems. *Journal of Automata, Languages and
+///   Combinatorics* 7, 3 (2002), 321–350.
+///   <https://doi.org/10.25596/jalc-2002-321>
+pub trait NaturallyOrderedSemiring: Semiring + Ord {
+    /// Compares two weights in the natural order: `Less` means better.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering;
+
+    /// Returns whether `self` is strictly better than `other`.
+    fn natural_less(&self, other: &Self) -> bool {
+        self.natural_cmp(other) == core::cmp::Ordering::Less
+    }
+}
 
 /// Trait for semirings that support multiplicative inverse operations.
 ///

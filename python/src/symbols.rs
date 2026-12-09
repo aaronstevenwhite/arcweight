@@ -109,6 +109,23 @@ impl PySymbolTable {
         self.symbol_list()
     }
 
+    /// Returns the labels in increasing order, ``list(range(len(self)))``.
+    fn keys(&self) -> Vec<u32> {
+        self.inner.keys().collect()
+    }
+
+    /// Returns whether a label is bound.
+    fn has_label(&self, label: u32) -> bool {
+        self.inner.contains_key(label)
+    }
+
+    /// Removes every symbol except epsilon.
+    ///
+    /// Machines that hold the table see the change.
+    fn clear(&mut self) {
+        self.inner = SymbolTable::new();
+    }
+
     /// Returns a new table with the same bindings.
     fn copy(&self) -> Self {
         self.clone()

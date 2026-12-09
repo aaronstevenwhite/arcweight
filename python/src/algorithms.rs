@@ -41,6 +41,13 @@ fn unary(
 /// ----------
 /// a, b : Fst
 ///     Machines over one semiring.
+/// method : {"default", "lookahead", "parallel"}, default "default"
+///     ``"default"`` calls ``arcweight::algorithms::compose_default``; ``"lookahead"``
+///     calls ``compose_with_lookahead`` with the label lookahead filter; ``"parallel"``
+///     calls ``arcweight::algorithms::parallel::compose_parallel`` (Rayon threads).
+/// max_states : int, optional
+///     With the default method, a state budget: calls ``compose_bounded`` and fails when
+///     the result would exceed it.
 ///
 /// Returns
 /// -------
@@ -53,11 +60,13 @@ fn unary(
 ///     If the semirings differ.
 /// SymbolTableError
 ///     If ``a.output_symbols`` and ``b.input_symbols`` are both set and differ.
+/// ValueError
+///     If ``method`` is unknown, or ``max_states`` is combined with another method.
 ///
 /// Notes
 /// -----
-/// Calls ``arcweight::algorithms::compose_default``. See KW-7 in the known failures:
-/// with epsilons on both tapes the result can contain redundant paths.
+/// See KW-7 in the known failures: with epsilons on both tapes the result can contain
+/// redundant and wrong paths.
 ///
 /// Examples
 /// --------
@@ -71,17 +80,41 @@ fn unary(
 /// >>> compose(a, b).arcs(0)
 /// [Arc(ilabel=1, olabel=3, weight=0.75, nextstate=1)]
 #[pyfunction]
-pub fn compose(py: Python<'_>, a: &PyFst, b: &PyFst) -> PyResult<PyFst> {
+#[pyo3(signature = (a, b, *, method = "default", max_states = None))]
+pub fn compose(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+    method: &str,
+    max_states: Option<usize>,
+) -> PyResult<PyFst> {
+    use arcweight::algorithms::parallel::compose_parallel;
+    use arcweight::algorithms::{LabelLookaheadFilter, compose_bounded, compose_with_lookahead};
     check_compatible(
         "compose",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),
         py,
     )?;
+    if max_states.is_some() && method != "default" {
+        return Err(PyValueError::new_err(
+            "max_states applies only to method=\"default\"",
+        ));
+    }
     let (ma, mb) = (&a.machine, &b.machine);
-    let result = py.detach(|| {
-        map_machine2!(ma, mb, x, y => arcweight::algorithms::compose_default(x, y),
-            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", "a semiring")
+    let all = "a semiring";
+    let result = py.detach(|| match (method, max_states) {
+        ("default", None) => map_machine2!(ma, mb, x, y => arcweight::algorithms::compose_default(x, y),
+            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
+        ("default", Some(n)) => map_machine2!(ma, mb, x, y => compose_bounded(x, y, n),
+            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
+        ("lookahead", _) => map_machine2!(ma, mb, x, y => compose_with_lookahead(x, y, LabelLookaheadFilter),
+            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
+        ("parallel", _) => map_machine2!(ma, mb, x, y => compose_parallel(x, y),
+            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
+        (other, _) => Err(PyValueError::new_err(format!(
+            "unknown composition method {other:?}; expected \"default\", \"lookahead\" or \"parallel\""
+        ))),
     })?;
     Ok(PyFst::wrap(
         result,
@@ -147,22 +180,6 @@ macro_rules! unary_fn {
     };
 }
 
-unary_fn!(
-    determinize,
-    arcweight::algorithms::determinize,
-    "determinize",
-    [Tropical, Log, Real],
-    "a weakly left divisible semiring with a total order on weights",
-    "Returns a deterministic machine equivalent to the input.\n\nCalls ``arcweight::algorithms::determinize``. Determinization terminates only for\nmachines with the twins property; see the Rust documentation for the conditions.\n\nRaises\n------\nSemiringError\n    If the semiring is not weakly left divisible.\nAlgorithmError\n    If the library refuses the input."
-);
-unary_fn!(
-    minimize,
-    arcweight::algorithms::minimize,
-    "minimize",
-    [Tropical, Log, Real],
-    "a weakly left divisible semiring with a total order on weights",
-    "Returns a minimal deterministic machine equivalent to a deterministic input.\n\nCalls ``arcweight::algorithms::minimize``.\n\nRaises\n------\nSemiringError\n    If the semiring is not supported.\nAlgorithmError\n    If the library refuses the input."
-);
 unary_fn!(
     remove_epsilons,
     arcweight::algorithms::remove_epsilons,
@@ -312,6 +329,9 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 ///     The number of paths.
 /// unique : bool, default False
 ///     Keep only the best path for each distinct label sequence.
+/// method : {"default", "single"}, default "default"
+///     ``"single"`` calls ``arcweight::algorithms::shortest_path_single``, the
+///     single-best-path search (``n=1``).
 ///
 /// Raises
 /// ------
@@ -331,12 +351,22 @@ pub fn shortest_path(py: Python<'_>, fst: &PyFst, n: usize, unique: bool) -> PyR
     })
 }
 
-fn distances_typed<'py, W: PyWeight + PartialEq>(
+fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
     py: Python<'py>,
     f: &VectorFst<W>,
+    method: &str,
+    reverse: bool,
 ) -> PyResult<Bound<'py, PyAny>> {
+    use arcweight::algorithms as alg;
     let d = py
-        .detach(|| arcweight::algorithms::shortest_distance(f))
+        .detach(|| match (method, reverse) {
+            ("generic", false) => alg::shortest_distance(f),
+            ("acyclic", false) => alg::shortest_distance_acyclic(f),
+            ("acyclic", true) => alg::shortest_distance_acyclic_reverse(f),
+            ("auto", false) => alg::shortest_distance_auto(f),
+            ("parallel", false) => alg::parallel::shortest_distance_parallel(f),
+            _ => unreachable!("checked by the caller"),
+        })
         .map_err(to_py_err)?;
     let mut out: Vec<W::Elem> = d.iter().map(PyWeight::to_elem).collect();
     // the library returns one entry per state it reached; pad with zero to num_states
@@ -344,20 +374,37 @@ fn distances_typed<'py, W: PyWeight + PartialEq>(
     Ok(PyArray1::from_vec(py, out).into_any())
 }
 
-/// Returns the shortest distance (path sum) from the start state to every state.
+/// Returns the shortest distance (path sum) from the start state to every state, or with
+/// ``reverse=True`` from every state to the final states.
 ///
 /// Entry ``q`` is the ⊕-sum over all paths from the start state to ``q`` of the path
 /// weight, in the semiring's value convention, with the semiring's zero for states that
-/// are not reachable.
+/// are not reachable. The reverse distance of ``q`` is the ⊕-sum over paths from ``q`` to a
+/// final state, final weight included.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// method : {"generic", "acyclic", "auto", "parallel"}, default "generic"
+///     ``"generic"`` calls ``arcweight::algorithms::shortest_distance``;
+///     ``"acyclic"`` calls ``shortest_distance_acyclic`` (topological order, linear time,
+///     refuses cyclic input); ``"auto"`` calls ``shortest_distance_auto`` (acyclic when
+///     the machine is); ``"parallel"`` calls ``parallel::shortest_distance_parallel``.
+/// reverse : bool, default False
+///     Reverse distances; supported with ``method="acyclic"``.
 ///
 /// Returns
 /// -------
 /// numpy.ndarray
 ///     Shape ``(num_states,)``, dtype of the semiring.
 ///
-/// Notes
-/// -----
-/// Calls ``arcweight::algorithms::shortest_distance``.
+/// Raises
+/// ------
+/// ValueError
+///     If ``method`` is unknown, or ``reverse`` is combined with a method other than
+///     ``"acyclic"``.
+/// AlgorithmError
+///     For ``method="acyclic"`` on a cyclic machine.
 ///
 /// Examples
 /// --------
@@ -372,8 +419,27 @@ fn distances_typed<'py, W: PyWeight + PartialEq>(
 /// >>> round(float(d[1]), 6)
 /// 0.306853
 #[pyfunction]
-pub fn shortest_distance<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'py, PyAny>> {
-    with_machine!(&fst.machine, f => distances_typed(py, f))
+#[pyo3(signature = (fst, *, method = "generic", reverse = false))]
+pub fn shortest_distance<'py>(
+    py: Python<'py>,
+    fst: &PyFst,
+    method: &str,
+    reverse: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    match (method, reverse) {
+        ("generic" | "acyclic" | "auto" | "parallel", false) | ("acyclic", true) => {}
+        (_, true) => {
+            return Err(PyValueError::new_err(
+                "reverse=True is supported with method=\"acyclic\"",
+            ));
+        }
+        (other, _) => {
+            return Err(PyValueError::new_err(format!(
+                "unknown shortest-distance method {other:?}"
+            )));
+        }
+    }
+    with_machine!(&fst.machine, f => distances_with(py, f, method, reverse))
 }
 
 /// Returns the machine with arcs and states whose best path weight exceeds the best
@@ -472,4 +538,364 @@ pub fn py_isomorphic(py: Python<'_>, a: &PyFst, b: &PyFst) -> PyResult<bool> {
 /// The documentation root of the Rust algorithms, for the Python docs.
 pub fn docs_root() -> &'static str {
     DOCS
+}
+
+/// Returns a deterministic machine equivalent to the input.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// parallel : bool, default False
+///     Call ``arcweight::algorithms::parallel::determinize_parallel`` instead of
+///     ``arcweight::algorithms::determinize``.
+///
+/// Notes
+/// -----
+/// Determinization terminates only for machines with the twins property; see the Rust
+/// documentation for the conditions.
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the semiring is not weakly left divisible with a total order (tropical, log and
+///     real are supported).
+/// AlgorithmError
+///     If the library refuses the input.
+#[pyfunction]
+#[pyo3(signature = (fst, *, parallel = false))]
+pub fn determinize(py: Python<'_>, fst: &PyFst, parallel: bool) -> PyResult<PyFst> {
+    let req = "a weakly left divisible semiring with a total order on weights";
+    if parallel {
+        unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::parallel::determinize_parallel(f), [Tropical, Log, Real], "determinize", req),
+        )
+    } else {
+        unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::determinize(f), [Tropical, Log, Real], "determinize", req),
+        )
+    }
+}
+
+/// Returns a minimal deterministic machine equivalent to a deterministic input.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// method : {"default", "hopcroft"}, default "default"
+///     ``"default"`` calls ``arcweight::algorithms::minimize`` (weight pushing, then
+///     partition refinement); ``"hopcroft"`` calls ``minimize_hopcroft``, Hopcroft's
+///     O(n log n) refinement treating weights as part of the labels.
+/// parallel : bool, default False
+///     Call ``arcweight::algorithms::parallel::minimize_parallel`` (method "default" only).
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the semiring is not supported by the chosen method.
+/// ValueError
+///     If ``method`` is unknown or combined with ``parallel``.
+#[pyfunction]
+#[pyo3(signature = (fst, *, method = "default", parallel = false))]
+pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> PyResult<PyFst> {
+    let req = "a weakly left divisible semiring with a total order on weights";
+    match (method, parallel) {
+        ("default", false) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::minimize(f), [Tropical, Log, Real], "minimize", req),
+        ),
+        ("default", true) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::parallel::minimize_parallel(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
+        ),
+        ("hopcroft", false) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::minimize_hopcroft(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
+        ),
+        ("hopcroft", true) => Err(PyValueError::new_err(
+            "method=\"hopcroft\" has no parallel variant",
+        )),
+        (other, _) => Err(PyValueError::new_err(format!(
+            "unknown minimization method {other:?}"
+        ))),
+    }
+}
+
+/// Returns whether the machine has no cycle reachable from its start state.
+///
+/// Calls ``arcweight::algorithms::is_acyclic``.
+#[pyfunction]
+pub fn is_acyclic(py: Python<'_>, fst: &PyFst) -> bool {
+    let m = &fst.machine;
+    py.detach(|| with_machine!(m, f => arcweight::algorithms::is_acyclic(f)))
+}
+
+unary_fn!(
+    push_labels,
+    arcweight::algorithms::push_labels,
+    "push_labels",
+    [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max],
+    "a semiring",
+    "Returns an equivalent machine with output labels pushed toward the start state.\n\nCalls ``arcweight::algorithms::push_labels``."
+);
+
+/// Returns the machine with states renumbered in breadth-first, depth-first or
+/// topological order from the start state.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// order : {"bfs", "dfs", "topological"}, default "bfs"
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``order`` is unknown.
+/// AlgorithmError
+///     For ``"topological"`` on a cyclic machine (as the library reports).
+#[pyfunction]
+#[pyo3(signature = (fst, order = "bfs"))]
+pub fn state_sort(py: Python<'_>, fst: &PyFst, order: &str) -> PyResult<PyFst> {
+    use arcweight::algorithms::StateSortType;
+    let kind = match order {
+        "bfs" | "breadth_first" => StateSortType::BreadthFirst,
+        "dfs" | "depth_first" => StateSortType::DepthFirst,
+        "topological" => StateSortType::Topological,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown state order {other:?}"
+            )));
+        }
+    };
+    unary(py, fst, |m| {
+        map_machine!(m, f => arcweight::algorithms::state_sort(f, kind),
+        [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "state_sort", "a semiring")
+    })
+}
+
+/// Returns a copy in which arcs of a state with equal labels and next state are merged,
+/// their weights summed.
+///
+/// Calls ``arcweight::algorithms::arc_sum``.
+#[pyfunction]
+pub fn arc_sum(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
+    let mut machine = fst.machine.clone();
+    py.detach(|| with_machine!(&mut machine, f => arcweight::algorithms::arc_sum(f)))
+        .map_err(to_py_err)?;
+    Ok(fst.with_machine(py, machine))
+}
+
+/// Returns a copy in which duplicate arcs of a state (equal labels, weight and next state)
+/// are kept once.
+///
+/// Calls ``arcweight::algorithms::arc_unique``.
+///
+/// Raises
+/// ------
+/// SemiringError
+///     For semirings whose weights are not hashable in the library (probability, min, max).
+#[pyfunction]
+pub fn arc_unique(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
+    let mut machine = fst.machine.clone();
+    py.detach(|| -> PyResult<()> {
+        use Machine as M;
+        match &mut machine {
+            M::Tropical(f) => arcweight::algorithms::arc_unique(f),
+            M::Log(f) => arcweight::algorithms::arc_unique(f),
+            M::Real(f) => arcweight::algorithms::arc_unique(f),
+            M::Boolean(f) => arcweight::algorithms::arc_unique(f),
+            M::Integer(f) => arcweight::algorithms::arc_unique(f),
+            other => {
+                return Err(crate::errors::SemiringError::new_err(format!(
+                    "arc_unique is not defined for the {} semiring: it requires hashable weights",
+                    other.kind().name()
+                )));
+            }
+        }
+        .map_err(to_py_err)
+    })?;
+    Ok(fst.with_machine(py, machine))
+}
+
+fn potentials_typed<W: PyWeight>(values: &Bound<'_, PyAny>) -> PyResult<Vec<W>> {
+    values.try_iter()?.map(|v| W::from_py(&v?)).collect()
+}
+
+/// Reweights a machine by potentials: each arc ``q -> r`` with weight ``w`` gets
+/// ``V(q)^-1 ⊗ w ⊗ V(r)`` (``to="initial"``) or ``V(q) ⊗ w ⊗ V(r)^-1`` (``to="final"``),
+/// and final weights are adjusted so that the relation is unchanged.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// potentials : sequence of weights
+///     One potential per state, in the machine's semiring.
+/// to : {"initial", "final"}, default "initial"
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::reweight``; requires a divisible semiring.
+#[pyfunction]
+#[pyo3(signature = (fst, potentials, to = "initial"))]
+pub fn reweight(
+    py: Python<'_>,
+    fst: &PyFst,
+    potentials: &Bound<'_, PyAny>,
+    to: &str,
+) -> PyResult<PyFst> {
+    use Machine as M;
+    use arcweight::algorithms::ReweightType;
+    let kind = match to {
+        "initial" => ReweightType::ToInitial,
+        "final" => ReweightType::ToFinal,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "to must be \"initial\" or \"final\", not {other:?}"
+            )));
+        }
+    };
+    let machine = match &fst.machine {
+        M::Tropical(f) => {
+            let p = potentials_typed(potentials)?;
+            py.detach(|| arcweight::algorithms::reweight(f, &p, kind))
+                .map(M::Tropical)
+        }
+        M::Log(f) => {
+            let p = potentials_typed(potentials)?;
+            py.detach(|| arcweight::algorithms::reweight(f, &p, kind))
+                .map(M::Log)
+        }
+        M::Probability(f) => {
+            let p = potentials_typed(potentials)?;
+            py.detach(|| arcweight::algorithms::reweight(f, &p, kind))
+                .map(M::Probability)
+        }
+        M::Real(f) => {
+            let p = potentials_typed(potentials)?;
+            py.detach(|| arcweight::algorithms::reweight(f, &p, kind))
+                .map(M::Real)
+        }
+        other => {
+            return Err(crate::errors::SemiringError::new_err(format!(
+                "reweight is not defined for the {} semiring: it requires a divisible semiring",
+                other.kind().name()
+            )));
+        }
+    }
+    .map_err(to_py_err)?;
+    Ok(fst.with_machine(py, machine))
+}
+
+/// Returns the condensation: one state per strongly connected component, with the arcs
+/// between components.
+///
+/// Calls ``arcweight::algorithms::condense``.
+#[pyfunction]
+pub fn condense(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
+    unary(py, fst, |m| {
+        map_machine!(m, f => arcweight::algorithms::condense(f),
+        [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "condense", "a semiring")
+    })
+}
+
+/// Returns the class of every state in the coarsest partition of equivalent states.
+///
+/// Returns
+/// -------
+/// numpy.ndarray
+///     ``uint32``, shape ``(num_states,)``.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::partition``.
+#[pyfunction]
+pub fn partition<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'py, PyAny>> {
+    use Machine as M;
+    let m = &fst.machine;
+    let classes = py.detach(|| match m {
+        M::Tropical(f) => Some(arcweight::algorithms::partition(f)),
+        M::Log(f) => Some(arcweight::algorithms::partition(f)),
+        M::Real(f) => Some(arcweight::algorithms::partition(f)),
+        M::Boolean(f) => Some(arcweight::algorithms::partition(f)),
+        M::Integer(f) => Some(arcweight::algorithms::partition(f)),
+        _ => None,
+    });
+    match classes {
+        Some(r) => Ok(PyArray1::from_vec(py, r.map_err(to_py_err)?).into_any()),
+        None => Err(crate::errors::SemiringError::new_err(format!(
+            "partition is not defined for the {} semiring: it requires hashable weights",
+            m.kind().name()
+        ))),
+    }
+}
+
+/// Expands a recursive transition network: arcs labelled with a non-terminal are replaced
+/// by the machine of that non-terminal, starting from ``root``.
+///
+/// Parameters
+/// ----------
+/// root : int
+///     The non-terminal to expand.
+/// rules : dict of int to Fst
+///     The machine of each non-terminal, all over one semiring.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::replace`` on an ``arcweight::algorithms::ReplaceFst``.
+#[pyfunction]
+pub fn replace(
+    py: Python<'_>,
+    root: u32,
+    rules: &Bound<'_, pyo3::types::PyDict>,
+) -> PyResult<PyFst> {
+    use arcweight::algorithms::ReplaceFst;
+    use std::collections::HashMap;
+    macro_rules! collect {
+        ($variant:ident) => {{
+            let mut map = HashMap::new();
+            for (k, v) in rules.iter() {
+                let label: u32 = k.extract()?;
+                let fst = v.cast::<PyFst>()?.borrow();
+                match &fst.machine {
+                    Machine::$variant(f) => {
+                        map.insert(label, f.clone());
+                    }
+                    other => {
+                        return Err(crate::errors::SemiringError::new_err(format!(
+                            "replace needs rules over one semiring, got {} and {}",
+                            Machine::$variant(VectorFst::new()).kind().name(),
+                            other.kind().name()
+                        )));
+                    }
+                }
+            }
+            let rfst = ReplaceFst::new(root, map);
+            Machine::$variant(
+                py.detach(|| arcweight::algorithms::replace(&rfst))
+                    .map_err(to_py_err)?,
+            )
+        }};
+    }
+    let Some((_, first)) = rules.iter().next() else {
+        return Err(PyValueError::new_err("replace needs at least one rule"));
+    };
+    let kind = first.cast::<PyFst>()?.borrow().machine.kind();
+    use crate::weights::SemiringKind as K;
+    let machine = match kind {
+        K::Tropical => collect!(Tropical),
+        K::Log => collect!(Log),
+        K::Probability => collect!(Probability),
+        K::Real => collect!(Real),
+        K::Boolean => collect!(Boolean),
+        K::Integer => collect!(Integer),
+        K::Min => collect!(Min),
+        K::Max => collect!(Max),
+    };
+    Ok(PyFst::wrap(machine, None, None))
 }

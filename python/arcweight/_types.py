@@ -32,6 +32,29 @@ class Arc(NamedTuple):
     weight: Weight
     nextstate: int
 
+    @classmethod
+    def epsilon(cls, weight: Weight, nextstate: int) -> Arc:
+        """Returns an arc with epsilon (0) on both tapes.
+
+        Examples
+        --------
+        >>> Arc.epsilon(0.5, 3)
+        Arc(ilabel=0, olabel=0, weight=0.5, nextstate=3)
+        """
+        return cls(0, 0, weight, nextstate)
+
+    def is_epsilon(self) -> bool:
+        """Returns whether both labels are epsilon."""
+        return self.ilabel == 0 and self.olabel == 0
+
+    def is_epsilon_input(self) -> bool:
+        """Returns whether the input label is epsilon."""
+        return self.ilabel == 0
+
+    def is_epsilon_output(self) -> bool:
+        """Returns whether the output label is epsilon."""
+        return self.olabel == 0
+
 
 class Semiring(enum.StrEnum):
     """The semirings a machine can be built over, and their value conventions.

@@ -24,12 +24,19 @@ use pyo3::prelude::*;
 
 pub mod algorithms;
 pub mod arrays;
+pub mod const_fst;
+pub mod drawing;
+pub mod encode;
 pub mod errors;
+pub mod failure;
 pub mod fst;
 pub mod io;
 pub mod lazy;
 pub mod machine;
+pub mod paths;
+pub mod properties;
 pub mod symbols;
+pub mod weight_classes;
 pub mod weights;
 
 /// Registers the classes and functions of the extension module.
@@ -48,6 +55,23 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<symbols::PySymbolTable>()?;
     m.add_class::<arrays::PyMachineArrays>()?;
     m.add_class::<lazy::PyLazyComposition>()?;
+    m.add_class::<const_fst::PyConstFst>()?;
+    m.add_class::<failure::PyFailureFst>()?;
+    m.add_class::<properties::PyFstProperties>()?;
+    m.add_class::<paths::PyFstPath>()?;
+    m.add_class::<drawing::PyDrawingConfig>()?;
+    m.add_class::<encode::PyEncodeTable>()?;
+    m.add_class::<io::PyFarReader>()?;
+    m.add_class::<io::PyFarWriter>()?;
+    m.add_class::<weight_classes::PyTropicalWeight>()?;
+    m.add_class::<weight_classes::PyLogWeight>()?;
+    m.add_class::<weight_classes::PyProbabilityWeight>()?;
+    m.add_class::<weight_classes::PyRealWeight>()?;
+    m.add_class::<weight_classes::PyBooleanWeight>()?;
+    m.add_class::<weight_classes::PyIntegerWeight>()?;
+    m.add_class::<weight_classes::PyMinWeight>()?;
+    m.add_class::<weight_classes::PyMaxWeight>()?;
+    m.add_class::<weight_classes::PyStringWeight>()?;
     for f in [
         wrap_pyfunction!(algorithms::compose, m)?,
         wrap_pyfunction!(algorithms::union, m)?,
@@ -80,6 +104,25 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(io::write_rkyv, m)?,
         wrap_pyfunction!(io::read_far, m)?,
         wrap_pyfunction!(io::write_far, m)?,
+        wrap_pyfunction!(io::serialize_rkyv, m)?,
+        wrap_pyfunction!(io::deserialize_rkyv, m)?,
+        wrap_pyfunction!(io::open_far, m)?,
+        wrap_pyfunction!(io::create_far, m)?,
+        wrap_pyfunction!(algorithms::is_acyclic, m)?,
+        wrap_pyfunction!(algorithms::push_labels, m)?,
+        wrap_pyfunction!(algorithms::state_sort, m)?,
+        wrap_pyfunction!(algorithms::arc_sum, m)?,
+        wrap_pyfunction!(algorithms::arc_unique, m)?,
+        wrap_pyfunction!(algorithms::reweight, m)?,
+        wrap_pyfunction!(algorithms::condense, m)?,
+        wrap_pyfunction!(algorithms::partition, m)?,
+        wrap_pyfunction!(algorithms::replace, m)?,
+        wrap_pyfunction!(paths::decode_linear_fst, m)?,
+        wrap_pyfunction!(paths::decode_linear_fst_input, m)?,
+        wrap_pyfunction!(paths::decode_linear_fst_output, m)?,
+        wrap_pyfunction!(drawing::draw_fst, m)?,
+        wrap_pyfunction!(encode::encode, m)?,
+        wrap_pyfunction!(encode::decode, m)?,
     ] {
         m.add_function(f)?;
     }

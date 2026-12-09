@@ -124,3 +124,77 @@ macro_rules! map_machine2 {
         }
     };
 }
+
+/// Defines an enum with one variant per selectable semiring, each holding `$wrap<W>`, and
+/// a `kind` method. Used for the semiring-generic Python classes other than `Fst`.
+#[macro_export]
+macro_rules! tagged_enum {
+    ($(#[$meta:meta])* $name:ident, $wrap:ident) => {
+        $(#[$meta])*
+        #[derive(Debug)]
+        #[allow(missing_docs)]
+        pub enum $name {
+            Tropical($wrap<arcweight::semiring::TropicalWeight>),
+            Log($wrap<arcweight::semiring::LogWeight>),
+            Probability($wrap<arcweight::semiring::ProbabilityWeight>),
+            Real($wrap<arcweight::semiring::RealWeight>),
+            Boolean($wrap<arcweight::semiring::BooleanWeight>),
+            Integer($wrap<arcweight::semiring::IntegerWeight>),
+            Min($wrap<arcweight::semiring::MinWeight>),
+            Max($wrap<arcweight::semiring::MaxWeight>),
+        }
+
+        impl $name {
+            /// Returns the semiring of the value.
+            #[allow(dead_code)]
+            pub fn kind(&self) -> $crate::weights::SemiringKind {
+                use $crate::weights::SemiringKind as K;
+                match self {
+                    $name::Tropical(_) => K::Tropical,
+                    $name::Log(_) => K::Log,
+                    $name::Probability(_) => K::Probability,
+                    $name::Real(_) => K::Real,
+                    $name::Boolean(_) => K::Boolean,
+                    $name::Integer(_) => K::Integer,
+                    $name::Min(_) => K::Min,
+                    $name::Max(_) => K::Max,
+                }
+            }
+        }
+    };
+}
+
+/// Runs `$body` with `$f` bound to the inner value of any variant of a [`tagged_enum!`].
+#[macro_export]
+macro_rules! with_tagged {
+    ($e:expr, $name:ident, $f:ident => $body:expr) => {
+        match $e {
+            $name::Tropical($f) => $body,
+            $name::Log($f) => $body,
+            $name::Probability($f) => $body,
+            $name::Real($f) => $body,
+            $name::Boolean($f) => $body,
+            $name::Integer($f) => $body,
+            $name::Min($f) => $body,
+            $name::Max($f) => $body,
+        }
+    };
+}
+
+/// Maps every variant of one tagged enum to the same variant of another:
+/// `convert_tagged!(value, From, To, f => expr)`.
+#[macro_export]
+macro_rules! convert_tagged {
+    ($e:expr, $from:ident, $to:ident, $f:ident => $body:expr) => {
+        match $e {
+            $from::Tropical($f) => $to::Tropical($body),
+            $from::Log($f) => $to::Log($body),
+            $from::Probability($f) => $to::Probability($body),
+            $from::Real($f) => $to::Real($body),
+            $from::Boolean($f) => $to::Boolean($body),
+            $from::Integer($f) => $to::Integer($body),
+            $from::Min($f) => $to::Min($body),
+            $from::Max($f) => $to::Max($body),
+        }
+    };
+}

@@ -296,3 +296,150 @@ pub fn write_far(py: Python<'_>, path: PathBuf, machines: &Bound<'_, PyDict>) ->
         writer.finish().map_err(to_py_err)
     })
 }
+
+/// Returns the rkyv archive of a tropical or log machine as ``bytes``.
+#[pyfunction]
+pub fn serialize_rkyv<'py>(
+    py: Python<'py>,
+    fst: &PyFst,
+) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+    let machine = &fst.machine;
+    let bytes = py.detach(|| match machine {
+        Machine::Tropical(f) => aio::rkyv_format::serialize_tropical_fst(f).map_err(to_py_err),
+        Machine::Log(f) => aio::rkyv_format::serialize_log_fst(f).map_err(to_py_err),
+        other => Err(unsupported("serialize_rkyv", other.kind())),
+    })?;
+    Ok(pyo3::types::PyBytes::new(py, &bytes))
+}
+
+/// Builds a machine from the rkyv archive ``data`` written by :func:`serialize_rkyv`.
+///
+/// Parameters
+/// ----------
+/// data : bytes
+/// semiring : {"tropical", "log"}, default "tropical"
+#[pyfunction]
+#[pyo3(signature = (data, semiring = None))]
+pub fn deserialize_rkyv(
+    py: Python<'_>,
+    data: &[u8],
+    semiring: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyFst> {
+    let kind = kind_or_tropical(semiring)?;
+    let machine = py.detach(|| -> PyResult<Machine> {
+        match kind {
+            SemiringKind::Tropical => {
+                aio::rkyv_format::deserialize_tropical_fst(data).map(Machine::Tropical)
+            }
+            SemiringKind::Log => aio::rkyv_format::deserialize_log_fst(data).map(Machine::Log),
+            other => return Err(unsupported("deserialize_rkyv", other)),
+        }
+        .map_err(to_py_err)
+    })?;
+    Ok(PyFst::wrap(machine, None, None))
+}
+
+type FileFarReader = aio::FarReader<BufReader<File>>;
+type FileFarWriter = aio::FarWriter<BufWriter<File>>;
+
+/// A reader of a FAR archive that reads entries by key on demand (tropical machines).
+///
+/// Obtained from :func:`open_far`. Use :func:`read_far` to read every entry at once.
+#[pyclass(module = "arcweight", name = "FarReader")]
+pub struct PyFarReader {
+    inner: FileFarReader,
+}
+
+impl std::fmt::Debug for PyFarReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FarReader")
+    }
+}
+
+#[pymethods]
+impl PyFarReader {
+    /// Returns the keys of the archive in sorted order.
+    fn list(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.inner.list().into_iter().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// Reads the machine stored under ``key``, or returns ``None`` if there is none.
+    fn read(&mut self, py: Python<'_>, key: &str) -> PyResult<Option<PyFst>> {
+        let inner = &mut self.inner;
+        let fst = py.detach(|| inner.read(key)).map_err(to_py_err)?;
+        Ok(fst.map(|f| PyFst::wrap(Machine::Tropical(f), None, None)))
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.list().len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("FarReader({} entries)", self.inner.list().len())
+    }
+}
+
+/// A writer of a FAR archive (tropical machines). Obtained from :func:`create_far`;
+/// entries are added with :meth:`add` and the archive is written by :meth:`finish`.
+#[pyclass(module = "arcweight", name = "FarWriter")]
+pub struct PyFarWriter {
+    inner: Option<FileFarWriter>,
+}
+
+impl std::fmt::Debug for PyFarWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FarWriter")
+    }
+}
+
+#[pymethods]
+impl PyFarWriter {
+    /// Adds a tropical machine under ``key``.
+    ///
+    /// Raises
+    /// ------
+    /// SemiringError
+    ///     If the machine is not tropical.
+    /// ValueError
+    ///     If the archive was already finished.
+    fn add(&mut self, key: &str, fst: &PyFst) -> PyResult<()> {
+        expect_kind(fst, SemiringKind::Tropical, "FarWriter.add")?;
+        let Machine::Tropical(f) = &fst.machine else {
+            unreachable!()
+        };
+        let writer = self
+            .inner
+            .as_mut()
+            .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("the archive is finished"))?;
+        writer.add(key, f).map_err(to_py_err)
+    }
+
+    /// Writes the archive. Further calls to :meth:`add` raise ``ValueError``.
+    fn finish(&mut self, py: Python<'_>) -> PyResult<()> {
+        let writer = self
+            .inner
+            .take()
+            .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("the archive is finished"))?;
+        py.detach(|| writer.finish()).map_err(to_py_err)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("FarWriter(finished={})", self.inner.is_none())
+    }
+}
+
+/// Opens a FAR archive for reading by key.
+#[pyfunction]
+pub fn open_far(py: Python<'_>, path: PathBuf) -> PyResult<PyFarReader> {
+    let inner = py.detach(|| aio::open_far(&path)).map_err(to_py_err)?;
+    Ok(PyFarReader { inner })
+}
+
+/// Creates a FAR archive for writing.
+#[pyfunction]
+pub fn create_far(py: Python<'_>, path: PathBuf) -> PyResult<PyFarWriter> {
+    let inner = py.detach(|| aio::create_far(&path)).map_err(to_py_err)?;
+    Ok(PyFarWriter { inner: Some(inner) })
+}

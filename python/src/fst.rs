@@ -129,9 +129,10 @@ fn add_arc_typed<W: PyWeight>(
     Ok(())
 }
 
-fn final_weight_typed<'py, W: PyWeight>(
+/// Returns the final weight of `state` as a Python scalar (zero when not final).
+pub fn final_weight_typed<'py, W: PyWeight, F: Fst<W>>(
     py: Python<'py>,
-    f: &VectorFst<W>,
+    f: &F,
     state: u32,
 ) -> PyResult<Bound<'py, PyAny>> {
     match f.final_weight(state) {
@@ -140,9 +141,10 @@ fn final_weight_typed<'py, W: PyWeight>(
     }
 }
 
-fn arcs_typed<'py, W: PyWeight>(
+/// Returns the arcs of `state` as `arcweight.Arc` named tuples.
+pub fn arcs_typed<'py, W: PyWeight, F: Fst<W>>(
     py: Python<'py>,
-    f: &VectorFst<W>,
+    f: &F,
     state: u32,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
     let arc_type = py.import("arcweight._types")?.getattr("Arc")?;
@@ -364,6 +366,70 @@ impl PyFst {
     fn num_arcs_of(&self, state: u32) -> PyResult<usize> {
         self.check_state(state)?;
         Ok(with_machine!(&self.machine, f => f.num_arcs(state)))
+    }
+
+    /// Deletes every arc leaving a state.
+    fn delete_arcs(&mut self, state: u32) -> PyResult<()> {
+        self.check_state(state)?;
+        with_machine!(&mut self.machine, f => f.delete_arcs(state));
+        Ok(())
+    }
+
+    /// Deletes the arc at position ``index`` among the arcs leaving ``state``.
+    ///
+    /// Raises
+    /// ------
+    /// StateError
+    ///     If the state does not exist.
+    /// IndexError
+    ///     If the state has no arc at that position.
+    fn delete_arc(&mut self, state: u32, index: usize) -> PyResult<()> {
+        self.check_state(state)?;
+        let n = with_machine!(&self.machine, f => f.num_arcs(state));
+        if index >= n {
+            return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+                "state {state} has {n} arcs, no arc {index}"
+            )));
+        }
+        with_machine!(&mut self.machine, f => f.delete_arc(state, index));
+        Ok(())
+    }
+
+    /// Reserves capacity for ``n`` more states.
+    fn reserve_states(&mut self, n: usize) {
+        with_machine!(&mut self.machine, f => f.reserve_states(n));
+    }
+
+    /// Reserves capacity for ``n`` more arcs leaving ``state``.
+    fn reserve_arcs(&mut self, state: u32, n: usize) -> PyResult<()> {
+        self.check_state(state)?;
+        with_machine!(&mut self.machine, f => f.reserve_arcs(state, n));
+        Ok(())
+    }
+
+    /// Returns whether the machine has no states.
+    fn is_empty(&self) -> bool {
+        self.num_states() == 0
+    }
+
+    /// Computes the machine's structural properties (see :class:`FstProperties`).
+    fn properties(&self, py: Python<'_>) -> crate::properties::PyFstProperties {
+        let m = &self.machine;
+        py.detach(|| with_machine!(m, f => crate::properties::PyFstProperties::of(f)))
+    }
+
+    /// Returns an immutable copy (see :class:`ConstFst`).
+    fn to_const(&self, py: Python<'_>) -> PyResult<crate::const_fst::PyConstFst> {
+        crate::const_fst::PyConstFst::from_fst(py, self)
+    }
+
+    /// Returns up to ``max_paths`` accepting paths (see :class:`FstPath`).
+    ///
+    /// Paths are enumerated by the Rust ``arcweight::utils::PathsIterator``; on a cyclic
+    /// machine the enumeration is infinite, so ``max_paths`` bounds it.
+    #[pyo3(signature = (max_paths = 1000))]
+    fn paths(&self, py: Python<'_>, max_paths: usize) -> Vec<crate::paths::PyFstPath> {
+        crate::paths::paths(py, self, max_paths)
     }
 
     /// Returns a copy of the machine that shares its symbol tables.

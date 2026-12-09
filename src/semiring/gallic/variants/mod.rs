@@ -8,9 +8,11 @@
 //! - [`MinGallic`]: Minimum weight selection
 //! - [`RestrictGallic`]: Functional transducer enforcement
 //!
-//! The default variant of [`GallicWeight`](super::GallicWeight) is not one of
-//! these: it is [`SetGallic`](super::SetGallic), whose values are sets of
-//! pairs. [`UnionGallic`] is the deprecated 0.3.0 name of [`LeftGallic`].
+//! [`LeftGallic`] is the default variant of
+//! [`GallicWeight`](super::GallicWeight). The set variant,
+//! [`SetGallic`](super::SetGallic), whose values are sets of pairs, is
+//! defined with the weight. [`UnionGallic`] is the deprecated 0.3.0 name of
+//! [`LeftGallic`].
 //!
 //! # References
 //!

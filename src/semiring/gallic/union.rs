@@ -8,8 +8,8 @@ use core::fmt;
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
-/// Selects the union form of [`GallicWeight`], the default: a finite set of
-/// (string, weight) pairs, at most one per string (OpenFst's `GALLIC`).
+/// Selects the union form of [`GallicWeight`]: a finite set of (string,
+/// weight) pairs, at most one per string (OpenFst's `GALLIC`).
 ///
 /// Sum is the union of the sets, with the weights of pairs that have the
 /// same string added in `W`; product is the set of pairwise products
@@ -42,15 +42,15 @@ use num_traits::{One, Zero};
 ///
 /// ```
 /// use arcweight::prelude::*;
-/// use arcweight::semiring::gallic::GallicWeight;
+/// use arcweight::semiring::gallic::UnionGallicWeight;
 ///
-/// let a = GallicWeight::<TropicalWeight>::singleton(vec![1], TropicalWeight::new(1.0));
-/// let b = GallicWeight::<TropicalWeight>::singleton(vec![2], TropicalWeight::new(2.0));
-/// let c = GallicWeight::<TropicalWeight>::singleton(vec![1], TropicalWeight::new(0.5));
+/// let a = UnionGallicWeight::<TropicalWeight>::singleton(vec![1], TropicalWeight::new(1.0));
+/// let b = UnionGallicWeight::<TropicalWeight>::singleton(vec![2], TropicalWeight::new(2.0));
+/// let c = UnionGallicWeight::<TropicalWeight>::singleton(vec![1], TropicalWeight::new(0.5));
 /// let s = a.plus(&b).plus(&c);
 /// // two strings; the weights of string [1] are added (tropical: the minimum)
 /// assert_eq!(s.pairs(), &[(vec![1], TropicalWeight::new(0.5)), (vec![2], TropicalWeight::new(2.0))]);
-/// let p = s.times(&GallicWeight::singleton(vec![3], TropicalWeight::new(1.0)));
+/// let p = s.times(&UnionGallicWeight::singleton(vec![3], TropicalWeight::new(1.0)));
 /// assert_eq!(p.pairs()[0], (vec![1, 3], TropicalWeight::new(1.5)));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,11 +72,11 @@ impl<W: Semiring> GallicWeight<W, SetGallic> {
     ///
     /// ```
     /// use arcweight::prelude::*;
-    /// use arcweight::semiring::gallic::GallicWeight;
+    /// use arcweight::semiring::gallic::UnionGallicWeight;
     ///
-    /// let w = GallicWeight::<TropicalWeight>::singleton(vec![1, 2], TropicalWeight::new(2.0));
+    /// let w = UnionGallicWeight::<TropicalWeight>::singleton(vec![1, 2], TropicalWeight::new(2.0));
     /// assert_eq!(w.num_pairs(), 1);
-    /// assert!(Semiring::is_zero(&GallicWeight::singleton(vec![1], TropicalWeight::zero())));
+    /// assert!(Semiring::is_zero(&UnionGallicWeight::singleton(vec![1], TropicalWeight::zero())));
     /// ```
     pub fn singleton(labels: Vec<Label>, weight: W) -> Self {
         Self::from_pairs(vec![(labels, weight)])
@@ -88,10 +88,10 @@ impl<W: Semiring> GallicWeight<W, SetGallic> {
     /// # Examples
     ///
     /// ```
-    /// use arcweight::semiring::gallic::GallicWeight;
+    /// use arcweight::semiring::gallic::UnionGallicWeight;
     /// use arcweight::semiring::IntegerWeight;
     ///
-    /// let w = GallicWeight::<IntegerWeight>::from_pairs(vec![
+    /// let w = UnionGallicWeight::<IntegerWeight>::from_pairs(vec![
     ///     (vec![2, 1], IntegerWeight::new(1)),
     ///     (vec![3], IntegerWeight::new(2)),
     ///     (vec![2, 1], IntegerWeight::new(4)),

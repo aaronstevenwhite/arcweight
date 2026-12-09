@@ -1092,14 +1092,16 @@ fn reads_aligned_files_written_by_openfst() {
 /// sources) read back as the values they were: one-pair weights summing by
 /// longest common prefix, under the accurate name `LeftGallic` and under the
 /// deprecated 0.3.0 name `UnionGallic`, and write back to the same bytes.
-/// Reading them as the new default (sets) is refused, not misread.
+/// The default variant is `LeftGallic`, as in 0.3.0 and OpenFst, so they
+/// read back as the default too. Reading them as sets (`SetGallic`) is
+/// refused, not misread.
 #[cfg(feature = "serde")]
 #[test]
 #[allow(deprecated)]
 fn reads_gallic_files_written_by_0_3_0() {
     use arcweight::io::{read_binary, write_binary};
     use arcweight::semiring::gallic::{
-        GallicWeight, LeftGallic, MinGallic, RestrictGallic, RightGallic, UnionGallic,
+        GallicWeight, LeftGallic, MinGallic, RestrictGallic, RightGallic, SetGallic, UnionGallic,
     };
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/gallic");
     type L = GallicWeight<TropicalWeight, LeftGallic>;
@@ -1148,20 +1150,28 @@ fn reads_gallic_files_written_by_0_3_0() {
             read_binary(&mut bytes.as_slice()).unwrap();
         let _: VectorFst<GallicWeight<TropicalWeight, RestrictGallic>> =
             read_binary(&mut bytes.as_slice()).unwrap();
-        // the new default is a set: the one-pair layout is refused
-        let r: Result<VectorFst<GallicWeight<TropicalWeight>>> = read_binary(&mut bytes.as_slice());
+        // the default is the left variant: the same values, the same bytes
+        let d: VectorFst<GallicWeight<TropicalWeight>> =
+            read_binary(&mut bytes.as_slice()).unwrap();
+        check(&d);
+        let mut out = Vec::new();
+        write_binary(&d, &mut out).unwrap();
+        assert_eq!(out, bytes, "{name}: the default written back differently");
+        // a set is not one pair: the one-pair layout is refused as sets
+        let r: Result<VectorFst<GallicWeight<TropicalWeight, SetGallic>>> =
+            read_binary(&mut bytes.as_slice());
         assert!(r.is_err(), "{name}: a one-pair file read as sets");
     }
-    // lifting the 0.3.0 values into the new default
+    // lifting the 0.3.0 values into sets
     let bytes = std::fs::read(dir.join("gallic_default_0_3_0.bin")).unwrap();
     let f: VectorFst<L> = read_binary(&mut bytes.as_slice()).unwrap();
     let w = f.arcs(0).next().unwrap().weight.clone().into_union();
     assert_eq!(w.pairs(), &[(vec![7, 8], t(0.5))]);
     // sets round trip, and are refused as one-pair weights
-    let mut g = VectorFst::<GallicWeight<TropicalWeight>>::new();
+    let mut g = VectorFst::<GallicWeight<TropicalWeight, SetGallic>>::new();
     let (s0, s1) = (g.add_state(), g.add_state());
     g.set_start(s0);
-    let w = GallicWeight::<TropicalWeight>::from_pairs(vec![
+    let w = GallicWeight::<TropicalWeight, SetGallic>::from_pairs(vec![
         (vec![1], t(1.0)),
         (vec![2, 3], t(2.0)),
         (vec![], t(0.5)),
@@ -1170,7 +1180,8 @@ fn reads_gallic_files_written_by_0_3_0() {
     g.set_final(s1, w.clone());
     let mut out = Vec::new();
     write_binary(&g, &mut out).unwrap();
-    let back: VectorFst<GallicWeight<TropicalWeight>> = read_binary(&mut out.as_slice()).unwrap();
+    let back: VectorFst<GallicWeight<TropicalWeight, SetGallic>> =
+        read_binary(&mut out.as_slice()).unwrap();
     assert_eq!(back.arcs(s0).next().unwrap().weight, w);
     assert_eq!(back.final_weight(s1), Some(&w));
     let r: Result<VectorFst<L>> = read_binary(&mut out.as_slice());

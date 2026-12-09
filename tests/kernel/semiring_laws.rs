@@ -149,7 +149,8 @@ mod gallic {
         W: Semiring + 'static,
         W::Value: Send + Sync,
     {
-        prop::collection::vec((string(), w), 0..4).prop_map(GallicWeight::<W>::from_pairs)
+        prop::collection::vec((string(), w), 0..4)
+            .prop_map(GallicWeight::<W, SetGallic>::from_pairs)
     }
 
     /// The laws every variant has: sum associative and commutative with
@@ -343,7 +344,7 @@ mod gallic {
             prop_assert_eq!(ta.plus(&ta), ta.clone());
             // the definition: a map from strings to weights, summed per string
             // and multiplied over all pairs of strings, zero weights absent
-            let map = |x: &GallicWeight<IntegerWeight>| -> BTreeMap<Vec<Label>, i64> {
+            let map = |x: &GallicWeight<IntegerWeight, SetGallic>| -> BTreeMap<Vec<Label>, i64> {
                 x.pairs().iter().map(|(l, w)| (l.clone(), *w.value())).collect()
             };
             let mut sum = map(&a);
@@ -369,7 +370,10 @@ mod gallic {
             prop_assert_eq!(a.reverse().reverse(), a.clone());
             // a one-pair value lifted into a set is the singleton
             let one = GallicWeight::<IntegerWeight, LeftGallic>::new(vec![1, 2], IntegerWeight::new(3));
-            prop_assert_eq!(one.into_union(), GallicWeight::<IntegerWeight>::singleton(vec![1, 2], IntegerWeight::new(3)));
+            prop_assert_eq!(
+                one.into_union(),
+                GallicWeight::<IntegerWeight, SetGallic>::singleton(vec![1, 2], IntegerWeight::new(3))
+            );
         }
     }
 
@@ -387,10 +391,19 @@ mod gallic {
         assert!(p.left_semiring && p.right_semiring && !p.commutative && p.idempotent && p.path);
         let p = GallicWeight::<T, MinGallic>::properties();
         assert!(p.left_semiring && p.right_semiring && !p.commutative && p.idempotent && p.path);
-        let p = GallicWeight::<T>::properties();
+        let p = GallicWeight::<T, SetGallic>::properties();
         assert!(p.left_semiring && p.right_semiring && !p.commutative && p.idempotent && !p.path);
-        let p = GallicWeight::<I>::properties();
+        let p = GallicWeight::<I, SetGallic>::properties();
         assert!(!p.idempotent);
+        // the default variant is left, so it has left's properties
+        assert_eq!(
+            GallicWeight::<T>::properties(),
+            GallicWeight::<T, LeftGallic>::properties()
+        );
+        assert_eq!(
+            GallicWeight::<I>::properties(),
+            GallicWeight::<I, LeftGallic>::properties()
+        );
     }
 
     #[test]
@@ -405,9 +418,40 @@ mod gallic {
         let a = StandardGallicWeight::<T>::from_labels(&[1, 2], T::new(1.0));
         let b: GallicWeight<T, LeftGallic> = GallicWeight::from_labels(&[1, 3], T::new(2.0));
         assert_eq!(a.plus(&b).labels(), &[1]);
-        // the default is the union now
-        let a = GallicWeight::<T>::singleton(vec![1, 2], T::new(1.0));
-        let b = GallicWeight::<T>::singleton(vec![1, 3], T::new(2.0));
+        let a = StandardGallicWeight::<T>::from_labels(&[1, 2], T::new(1.0));
+        let b = GallicWeight::<T>::from_labels(&[1, 3], T::new(2.0));
+        assert_eq!(a.plus(&b).labels(), &[1]);
+        // the union is the set variant
+        let a = GallicWeight::<T, SetGallic>::singleton(vec![1, 2], T::new(1.0));
+        let b = GallicWeight::<T, SetGallic>::singleton(vec![1, 3], T::new(2.0));
         assert_eq!(a.plus(&b).num_pairs(), 2);
+    }
+
+    /// The default variant is `LeftGallic`, as OpenFst's `GallicWeight`
+    /// template defaults to `GALLIC_LEFT` (`string-weight.h`): the default
+    /// type, `StandardGallicWeight` and `LeftGallicWeight` are one type, and
+    /// the default's sum is the longest common prefix with the weights added:
+    /// `([1, 2], 1) ⊕ ([1, 3], 2) = ([1], min(1, 2)) = ([1], 1)` (tropical).
+    #[test]
+    fn the_default_variant_is_left() {
+        use arcweight::semiring::TropicalWeight as T;
+        use arcweight::semiring::gallic::{LeftGallicWeight, StandardGallicWeight};
+        use std::any::TypeId;
+        assert_eq!(
+            TypeId::of::<GallicWeight<T>>(),
+            TypeId::of::<GallicWeight<T, LeftGallic>>()
+        );
+        assert_eq!(
+            TypeId::of::<StandardGallicWeight<T>>(),
+            TypeId::of::<LeftGallicWeight<T>>()
+        );
+        assert_ne!(
+            TypeId::of::<GallicWeight<T>>(),
+            TypeId::of::<GallicWeight<T, SetGallic>>()
+        );
+        let s = GallicWeight::<T>::from_labels(&[1, 2], T::new(1.0))
+            .plus(&GallicWeight::from_labels(&[1, 3], T::new(2.0)));
+        assert_eq!(s.labels(), &[1]);
+        assert_eq!(s.weight(), &T::new(1.0));
     }
 }

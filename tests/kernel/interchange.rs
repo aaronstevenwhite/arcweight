@@ -156,3 +156,59 @@ fn zero_and_one_encode_as_documented() {
     assert_eq!(MaxWeight::zero().to_f64(), f64::NEG_INFINITY);
     assert_eq!(MaxWeight::one().to_f64(), f64::INFINITY);
 }
+
+#[test]
+fn symbol_tables_travel_with_machines() {
+    use arcweight::interchange::{from_arrays_with_symbols, to_arrays_with_symbols};
+    use arcweight::multitape::MultiTapeFst;
+    use arcweight::utils::TapeSymbols;
+    use std::sync::Arc as Shared;
+
+    let mut isyms = SymbolTable::new();
+    let cat = isyms.add_symbol("cat");
+    let mut osyms = SymbolTable::new();
+    let katze = osyms.add_symbol("Katze");
+    let mut f = VectorFst::<LogWeight>::new();
+    let s0 = f.add_state();
+    let s1 = f.add_state();
+    f.set_start(s0);
+    f.set_final(s1, LogWeight::one());
+    f.add_arc(s0, Arc::new(cat, katze, LogWeight::new(0.5), s1));
+    f.set_tape_symbols(0, Some(Shared::new(isyms.clone())))
+        .unwrap();
+    f.set_tape_symbols(1, Some(Shared::new(osyms.clone())))
+        .unwrap();
+    assert!(f.set_tape_symbols(2, None).is_err());
+
+    let a = to_arrays_with_symbols(&f);
+    assert_eq!(a.symbols[0].as_ref().unwrap().find(cat), Some("cat"));
+    let back: VectorFst<LogWeight> = from_arrays_with_symbols(&a).unwrap();
+    assert_eq!(back.tape_symbols(1).unwrap().find(katze), Some("Katze"));
+    assert_eq!(to_arrays_with_symbols(&back), a);
+
+    // Three tapes with multi-character symbols, through arrays and back.
+    let mut m = MultiTapeFst::<TropicalWeight>::new(3);
+    let p = m.add_state();
+    let q = m.add_state();
+    m.set_start(p);
+    m.set_final(q, TropicalWeight::new(1.5));
+    let mut t2 = SymbolTable::new();
+    let ph = t2.add_symbol("[+plural]");
+    m.add_arc(p, &[cat, 0, ph], TropicalWeight::new(0.25), q)
+        .unwrap();
+    m.set_tape_symbols(0, Some(Shared::new(isyms))).unwrap();
+    m.set_tape_symbols(2, Some(Shared::new(t2))).unwrap();
+    let a = m.to_arrays();
+    assert_eq!(a.num_tapes, 3);
+    assert_eq!(a.tape_labels(2), &[ph as i64]);
+    let back = MultiTapeFst::<TropicalWeight>::from_arrays(&a).unwrap();
+    assert_eq!(back, m);
+    assert_eq!(back.tape_symbols(2).unwrap().find(ph), Some("[+plural]"));
+    // Selecting tapes carries their tables.
+    let sel = m.select_tapes(&[2, 0]).unwrap();
+    assert!(sel.tape_symbols(0).is_some() && sel.tape_symbols(1).is_some());
+    // A label missing from its tape's table is refused.
+    let mut bad = a.clone();
+    bad.arc_labels[2] = 99;
+    assert!(MultiTapeFst::<TropicalWeight>::from_arrays(&bad).is_err());
+}

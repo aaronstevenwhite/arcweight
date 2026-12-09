@@ -27,6 +27,17 @@ use core::fmt::{Debug, Display};
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
+/// The result of [`Semiring::closure`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Closure<W> {
+    /// The series converges to this weight.
+    Converges(W),
+    /// The series does not converge.
+    Diverges,
+    /// The semiring does not say.
+    Unknown,
+}
+
 /// Core semiring trait defining algebraic operations for weights.
 ///
 /// A **semiring** is an algebraic structure $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ that
@@ -291,6 +302,18 @@ pub trait Semiring:
     /// Approximate equality for floating-point weights
     fn approx_eq(&self, other: &Self, _epsilon: f64) -> bool {
         self == other
+    }
+
+    /// Returns the closure (Kleene star) of the weight,
+    /// $`a^* = \bigoplus_{n \ge 0} a^n`$, when it is known to exist.
+    ///
+    /// The default is [`Closure::Unknown`]. Implementations return
+    /// [`Closure::Converges`] with the star when the series converges in the
+    /// semiring (exactly, or in the limit for real-valued semirings) and
+    /// [`Closure::Diverges`] when it does not. Shortest distance uses it to
+    /// close cycles exactly and to refuse divergent ones.
+    fn closure(&self) -> Closure<Self> {
+        Closure::Unknown
     }
 }
 

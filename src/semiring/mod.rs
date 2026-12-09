@@ -174,6 +174,7 @@
 //! - Goodman, J. (1999). Semiring parsing. *Computational Linguistics*, 25(4), 573–605.
 
 mod boolean;
+pub mod expectation;
 pub mod gallic;
 mod integer;
 mod log;
@@ -181,17 +182,20 @@ mod minmax;
 mod probability;
 mod product;
 mod real;
+pub mod reverse;
 mod string;
 mod traits;
 mod tropical;
 
 pub use boolean::BooleanWeight;
+pub use expectation::{ExpectationWeight, SecondOrderExpectationWeight};
 pub use integer::IntegerWeight;
 pub use log::LogWeight;
 pub use minmax::{MaxWeight, MinWeight};
 pub use probability::ProbabilityWeight;
 pub use product::ProductWeight;
 pub use real::RealWeight;
+pub use reverse::{Reversible, RightStringWeight};
 pub use string::StringWeight;
 pub use traits::*;
 pub use tropical::TropicalWeight;

@@ -629,6 +629,14 @@ where
         *self = Self::new(self.w1.clone(), self.w2.clone());
     }
 
+    fn closure(&self) -> Closure<Self> {
+        match (self.w1.closure(), self.w2.closure()) {
+            (Closure::Converges(a), Closure::Converges(b)) => Closure::Converges(Self::new(a, b)),
+            (Closure::Diverges, _) | (_, Closure::Diverges) => Closure::Diverges,
+            _ => Closure::Unknown,
+        }
+    }
+
     fn properties() -> SemiringProperties {
         let p1 = W1::properties();
         let p2 = W2::properties();

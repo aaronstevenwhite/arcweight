@@ -348,6 +348,15 @@ impl Semiring for ProbabilityWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        let p = *self.value();
+        if (0.0..1.0).contains(&p) {
+            Closure::Converges(Self::new(1.0 / (1.0 - p)))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,

@@ -485,3 +485,96 @@ pub fn restrict<W: OSemiring>(r: &Relation<W>, max_in: usize, max_out: usize) ->
         .map(|(k, w)| (k.clone(), w.clone()))
         .collect()
 }
+
+/// Forward distances of a machine over the real numbers, in exact rational
+/// arithmetic: the solution `x` of `x = e_start + x M`, where `M[p][q]` is
+/// the sum of the weights of the arcs from `p` to `q`, by Gauss–Jordan
+/// elimination on `x (I - M) = e_start`. This is the closed form of the
+/// geometric series of path weights, valid when that series converges.
+/// Returns `None` when `I - M` is singular.
+pub fn real_distances(m: &OMachine<Rational>) -> Option<Vec<Rational>> {
+    let s = m.start?;
+    let mut e = vec![Rational::zero(); m.num_states];
+    e[s] = Rational::one();
+    solve_real(m, &e, true)
+}
+
+/// Reverse distances over the reals, exactly: the solution of
+/// `b = rho + M b`.
+pub fn real_reverse_distances(m: &OMachine<Rational>) -> Option<Vec<Rational>> {
+    let rho: Vec<Rational> = m
+        .finals
+        .iter()
+        .map(|f| f.unwrap_or_else(Rational::zero))
+        .collect();
+    solve_real(m, &rho, false)
+}
+
+/// Solves `x = e + x M` (forward) or `x = e + M x` (reverse) by
+/// Gauss–Jordan elimination in rationals.
+fn solve_real(m: &OMachine<Rational>, e: &[Rational], forward: bool) -> Option<Vec<Rational>> {
+    let n = m.num_states;
+    // Solve A^T y = e with A = I - M, so y = x.
+    let mut a = vec![vec![Rational::zero(); n + 1]; n];
+    for i in 0..n {
+        a[i][i] = Rational::one();
+    }
+    for arc in &m.arcs {
+        // Forward: (I - M)^T x = e, row = target. Reverse: (I - M) x = e.
+        let neg = Rational::new(-arc.weight.num, arc.weight.den);
+        let (r, c) = if forward {
+            (arc.dst, arc.src)
+        } else {
+            (arc.src, arc.dst)
+        };
+        a[r][c] = a[r][c].plus(&neg);
+    }
+    for i in 0..n {
+        a[i][n] = e[i];
+    }
+    for col in 0..n {
+        let piv = (col..n).find(|&r| a[r][col].num != 0)?;
+        a.swap(col, piv);
+        let p = a[col][col];
+        let inv = Rational::new(p.den, p.num);
+        for k in 0..=n {
+            a[col][k] = a[col][k].times(&inv);
+        }
+        for r in 0..n {
+            if r != col && a[r][col].num != 0 {
+                let f = a[r][col];
+                for k in 0..=n {
+                    let t = a[col][k].times(&f);
+                    a[r][k] = a[r][k].plus(&Rational::new(-t.num, t.den));
+                }
+            }
+        }
+    }
+    Some((0..n).map(|i| a[i][n]).collect())
+}
+
+/// Forward min-plus distances by Bellman–Ford (n rounds of relaxing every
+/// arc); `None` when a negative cycle is reachable.
+pub fn bellman_ford(m: &OMachine<MinPlus>) -> Option<Vec<MinPlus>> {
+    let n = m.num_states;
+    let mut d = vec![MinPlus::zero(); n];
+    let s = m.start?;
+    d[s] = MinPlus::one();
+    for round in 0..=n {
+        let mut changed = false;
+        for a in &m.arcs {
+            let c = d[a.src].times(&a.weight);
+            if c.0 < d[a.dst].0 {
+                d[a.dst] = c;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Some(d);
+        }
+        if round == n {
+            return None;
+        }
+    }
+    Some(d)
+}

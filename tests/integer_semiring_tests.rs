@@ -370,3 +370,27 @@ fn test_integer_zero_and_one() {
     assert_eq!(arcs[0].weight, IntegerWeight::one());
     assert_eq!(arcs[1].weight, IntegerWeight::zero());
 }
+
+#[test]
+fn integer_weight_overflow_policy() {
+    // Saturating operators, checked alternatives, and no path property
+    // (integer addition is not selective: 1 + 1 = 2 is neither operand).
+    let big = IntegerWeight::new(i64::MAX);
+    assert_eq!(big + IntegerWeight::new(1), big);
+    assert_eq!(big * IntegerWeight::new(2), big);
+    assert_eq!(
+        IntegerWeight::new(i64::MIN) + IntegerWeight::new(-1),
+        IntegerWeight::new(i64::MIN)
+    );
+    assert!(big.checked_plus(&IntegerWeight::new(1)).is_err());
+    assert!(big.checked_times(&IntegerWeight::new(2)).is_err());
+    assert_eq!(
+        IntegerWeight::new(2)
+            .checked_times(&IntegerWeight::new(3))
+            .unwrap(),
+        IntegerWeight::new(6)
+    );
+    assert!(!IntegerWeight::properties().path);
+    let one = IntegerWeight::new(1);
+    assert!(one.plus(&one) != one);
+}

@@ -314,6 +314,37 @@ impl SymbolTable {
     }
 }
 
+/// A machine that carries one optional symbol table per tape.
+///
+/// Tape 0 is the input tape and tape 1 the output tape of a two-tape
+/// machine; a multi-tape machine numbers its tapes from 0. Tables are
+/// shared (`Arc`), so machines derived from one another can carry the same
+/// table without copying it.
+///
+/// # Laws
+///
+/// `tape_symbols(t)` returns what the last `set_tape_symbols(t, ..)` set,
+/// and `set_tape_symbols` refuses a tape `t >= num_tapes()`.
+pub trait TapeSymbols {
+    /// Returns the number of tapes.
+    fn num_tapes(&self) -> usize;
+
+    /// Returns the symbol table of tape `tape`, if any.
+    fn tape_symbols(&self, tape: usize) -> Option<&std::sync::Arc<SymbolTable>>;
+
+    /// Sets or clears the symbol table of tape `tape`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// when `tape` is out of range.
+    fn set_tape_symbols(
+        &mut self,
+        tape: usize,
+        table: Option<std::sync::Arc<SymbolTable>>,
+    ) -> crate::Result<()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

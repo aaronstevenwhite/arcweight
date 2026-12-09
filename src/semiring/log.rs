@@ -336,6 +336,16 @@ impl Semiring for LogWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        // a* = 1 / (1 - p) with p = exp(-v); converges iff p < 1, that is v > 0.
+        let v = *self.value();
+        if v > 0.0 {
+            Closure::Converges(Self::new((-(-v).exp_m1()).ln()))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,

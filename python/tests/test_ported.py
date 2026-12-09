@@ -39,7 +39,6 @@ def test_empty_and_startless_machines():
     assert aw.connect(_startless()).num_states == 0
 
 
-@pytest.mark.xfail(strict=True, reason="KW-28: shortest_distance refuses a machine without a start state")
 def test_shortest_distance_without_a_start_state():
     # without a start state no state is reachable: every distance is the zero (+inf)
     assert aw.shortest_distance(_startless()).tolist() == [math.inf, math.inf]

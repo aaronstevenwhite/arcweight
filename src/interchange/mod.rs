@@ -510,3 +510,36 @@ pub fn from_arrays<W: ArrayWeight, M: MutableFst<W> + Default>(
     }
     Ok(out)
 }
+
+/// Returns a two-tape machine as arrays together with its symbol tables.
+///
+/// This is [`to_arrays`] with `symbols` filled from
+/// [`TapeSymbols`](crate::utils::TapeSymbols).
+pub fn to_arrays_with_symbols<W, F>(fst: &F) -> MachineArrays
+where
+    W: ArrayWeight,
+    F: ExpandedFst<W> + crate::utils::TapeSymbols,
+{
+    let mut a = to_arrays(fst);
+    a.symbols = (0..2)
+        .map(|t| fst.tape_symbols(t).map(|s| (**s).clone()))
+        .collect();
+    a
+}
+
+/// Builds a two-tape machine from arrays and attaches their symbol tables.
+///
+/// # Errors
+///
+/// As for [`from_arrays`].
+pub fn from_arrays_with_symbols<W, M>(arrays: &MachineArrays) -> Result<M>
+where
+    W: ArrayWeight,
+    M: MutableFst<W> + Default + crate::utils::TapeSymbols,
+{
+    let mut m: M = from_arrays(arrays)?;
+    for (t, table) in arrays.symbols.iter().enumerate() {
+        m.set_tape_symbols(t, table.clone().map(std::sync::Arc::new))?;
+    }
+    Ok(m)
+}

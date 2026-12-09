@@ -39,11 +39,11 @@
 //! # }
 //! ```
 
+use crate::Result;
 use crate::algorithms::compose::{ArcRef, Provenance, WeightSource};
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, NO_STATE_ID, StateId};
-use crate::semiring::Semiring;
-use crate::{Error, Result};
+use crate::semiring::{Reversible, Semiring};
 
 /// A machine under construction together with its provenance.
 struct Draft<W: Semiring> {
@@ -538,18 +538,27 @@ where
 
 /// Returns the reversal of a machine with its provenance.
 ///
+/// The result is weighted in the reverse semiring `W::Reverse` (see
+/// [`Reversible`]): every weight `w` becomes `w.reverse()`, so a path
+/// read backwards has weight $`w_n^R \otimes \cdots \otimes w_1^R = (w_1
+/// \otimes \cdots \otimes w_n)^R`$. For a commutative semiring the reverse
+/// is the semiring itself and the map is the identity.
+///
 /// The result has a new start state 0, and state `q` of the machine becomes
 /// state `q + 1`. Each arc from `p` to `q` becomes an arc from `q + 1` to
-/// `p + 1` with the same labels and weight; state 0 gets an epsilon arc to
-/// `q + 1` for every final state `q`, weighted by the final weight at `q`;
-/// and the old start state is final with weight one. Arcs of a state appear
-/// in the order of the machine's states and arcs that produce them.
+/// `p + 1` with the same labels and the reversed weight; state 0 gets an
+/// epsilon arc to `q + 1` for every final state `q`, weighted by the
+/// reversed final weight at `q`; and the old start state is final with
+/// weight one. Arcs of a state appear in the order of the machine's states
+/// and arcs that produce them. This is OpenFst's `Reverse`.
+///
+/// The provenance's weight law holds after mapping each listed leaf weight
+/// through [`Reversible::reverse`] and multiplying in the reverse
+/// semiring.
 ///
 /// # Semiring requirements
 ///
-/// Commutative: in a non-commutative semiring the reversed path weight is
-/// the product in reverse order, which needs the reverse semiring (as
-/// OpenFst's `ReverseWeight`); this crate refuses instead.
+/// [`Reversible`].
 ///
 /// # Complexity
 ///
@@ -557,21 +566,14 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`Error::SemiringRequirement`] when the semiring is not
-/// commutative.
+/// None at present.
 pub fn reverse_with_provenance<W, F, M>(fst: &F) -> Result<(M, Provenance)>
 where
-    W: Semiring,
+    W: Reversible,
     F: Fst<W>,
-    M: MutableFst<W> + Default,
+    M: MutableFst<W::Reverse> + Default,
 {
-    if !W::properties().commutative {
-        return Err(Error::SemiringRequirement {
-            algorithm: "reversal",
-            requirement: "commutative",
-        });
-    }
-    let mut d = Draft::new(1);
+    let mut d = Draft::<W::Reverse>::new(1);
     let start = d.add_state(None);
     d.start = Some(start);
     for q in fst.states() {
@@ -581,7 +583,7 @@ where
         if let Some(w) = fst.final_weight(q) {
             d.add_arc(
                 start,
-                Arc::epsilon(w.clone(), q + 1),
+                Arc::epsilon(w.reverse(), q + 1),
                 vec![(0, WeightSource::Final(q))],
             );
         }
@@ -590,13 +592,13 @@ where
         for (pos, arc) in fst.arcs(p).enumerate() {
             d.add_arc(
                 arc.nextstate + 1,
-                Arc::new(arc.ilabel, arc.olabel, arc.weight, p + 1),
+                Arc::new(arc.ilabel, arc.olabel, arc.weight.reverse(), p + 1),
                 arc_source(0, p, pos),
             );
         }
     }
     if let Some(s) = fst.start() {
-        d.set_final(s + 1, W::one(), Vec::new());
+        d.set_final(s + 1, <W::Reverse as num_traits::One>::one(), Vec::new());
     }
     Ok(d.finish())
 }
@@ -605,13 +607,12 @@ where
 ///
 /// # Errors
 ///
-/// Returns [`Error::SemiringRequirement`] when the semiring is not
-/// commutative.
+/// None at present.
 pub fn reverse<W, F, M>(fst: &F) -> Result<M>
 where
-    W: Semiring,
+    W: Reversible,
     F: Fst<W>,
-    M: MutableFst<W> + Default,
+    M: MutableFst<W::Reverse> + Default,
 {
     Ok(reverse_with_provenance(fst)?.0)
 }

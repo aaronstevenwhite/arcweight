@@ -16,6 +16,7 @@ use arcweight::algorithms::structure::{
     epsilon_components, topological_order, topsort_with_provenance,
 };
 use arcweight::prelude::*;
+use arcweight::semiring::{Reversible, RightStringWeight};
 use proptest::prelude::*;
 
 type TestResult = std::result::Result<(), String>;
@@ -32,7 +33,7 @@ fn same<W: Bridge>(what: &str, e: &Relation<W::O>, a: &Relation<W::O>) -> TestRe
     diff_relations(e, a).map_or(Ok(()), |d| Err(format!("{what}: {d}")))
 }
 
-fn check_rational<W: Bridge>(s1: &Spec, s2: &Spec) -> TestResult {
+fn check_rational<W: Bridge + Reversible<Reverse = W>>(s1: &Spec, s2: &Spec) -> TestResult {
     let f1 = machines::build::<W>(s1);
     let f2 = machines::build::<W>(s2);
     let r1 = machines::spec_relation::<W>(s1);
@@ -172,7 +173,7 @@ audit! {
     rational_ops_boolean: BooleanWeight;
 }
 
-fn check_provenance_laws<W: Bridge>(s1: &Spec, s2: &Spec) -> TestResult {
+fn check_provenance_laws<W: Bridge + Reversible<Reverse = W>>(s1: &Spec, s2: &Spec) -> TestResult {
     let f1 = machines::build::<W>(s1);
     let f2 = machines::build::<W>(s2);
     let e = |x: Error| x.to_string();
@@ -318,9 +319,75 @@ fn closure_plus_of_one_arc_accepts_it() {
     assert!(r.contains_key(&(vec![1], vec![])), "{r:?}");
 }
 
-#[test]
-fn reverse_refuses_non_commutative_semiring() {
-    let f = VectorFst::<StringWeight>::new();
-    let r: Result<VectorFst<StringWeight>> = reverse(&f);
-    assert!(matches!(r, Err(Error::SemiringRequirement { .. })));
+/// Path weights of a string-weighted machine, by enumeration: each
+/// accepting path's labels and the concatenation of its weights' strings.
+fn string_paths<W: Semiring>(
+    f: &VectorFst<W>,
+    bytes: impl Fn(&W) -> Option<Vec<u8>>,
+) -> Vec<(Vec<u32>, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(f.start().unwrap(), Vec::new(), Some(Vec::new()), 0)];
+    while let Some((q, labels, w, depth)) = stack.pop() {
+        assert!(depth <= f.num_states() + 1);
+        let cat = |a: &Option<Vec<u8>>, b: Option<Vec<u8>>| match (a, b) {
+            (Some(x), Some(y)) => Some([x.clone(), y].concat()),
+            _ => None,
+        };
+        if let Some(fw) = f.final_weight(q) {
+            out.push((labels.clone(), cat(&w, bytes(fw))));
+        }
+        for a in f.arcs(q) {
+            let mut l = labels.clone();
+            if a.ilabel != 0 {
+                l.push(a.ilabel);
+            }
+            stack.push((a.nextstate, l, cat(&w, bytes(&a.weight)), depth + 1));
+        }
+    }
+    out.sort();
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    /// Reversal over the left string semiring: every path of the reverse
+    /// reads the original labels backwards with the reversed string of the
+    /// original path weight (in the right string semiring).
+    #[test]
+    fn reverse_string_weights(s in acyclic_spec(GenParams::default())) {
+        let mut f = VectorFst::<StringWeight>::new();
+        for _ in 0..s.num_states { f.add_state(); }
+        f.set_start(0);
+        let w = |c: u8| StringWeight::from_bytes(vec![b'a' + c; c as usize - 1]);
+        for (q, c) in s.finals.iter().enumerate() {
+            if let Some(c) = c { f.set_final(q as StateId, w(*c)); }
+        }
+        for &(p, i, o, c, q) in &s.arcs {
+            f.add_arc(p as StateId, Arc::new(i, o, StringWeight::from_bytes(vec![b'a' + i as u8 + c]), q as StateId));
+        }
+        let r: VectorFst<RightStringWeight> = reverse(&f).unwrap();
+        let fwd = string_paths(&f, |x| Some(x.as_bytes().to_vec()));
+        let mut expected: Vec<_> = fwd
+            .into_iter()
+            .map(|(mut l, b)| { l.reverse(); (l, b.map(|mut v| { v.reverse(); v })) })
+            .collect();
+        expected.sort();
+        let got = string_paths(&r, |x| x.as_bytes().map(<[u8]>::to_vec));
+        prop_assert_eq!(got, expected);
+    }
+
+    /// The laws of `Reversible` for the string semirings.
+    #[test]
+    fn reversible_laws_for_strings(
+        a in prop::collection::vec(0u8..4, 0..5),
+        b in prop::collection::vec(0u8..4, 0..5),
+    ) {
+        let (a, b) = (StringWeight::from_bytes(a), StringWeight::from_bytes(b));
+        prop_assert_eq!(a.plus(&b).reverse(), a.reverse().plus(&b.reverse()));
+        prop_assert_eq!(a.times(&b).reverse(), b.reverse().times(&a.reverse()));
+        prop_assert_eq!(a.reverse().reverse(), a.clone());
+        prop_assert_eq!(StringWeight::one().reverse(), RightStringWeight::one());
+        prop_assert!(Semiring::is_zero(&StringWeight::zero().reverse()));
+    }
 }

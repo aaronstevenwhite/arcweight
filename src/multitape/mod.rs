@@ -101,6 +101,7 @@ pub struct MultiTapeFst<W: Semiring> {
     start: Option<StateId>,
     finals: Vec<Option<W>>,
     arcs: Vec<Vec<MultiTapeArc<W>>>,
+    symbols: Vec<Option<std::sync::Arc<crate::utils::SymbolTable>>>,
 }
 
 impl<W: Semiring> MultiTapeFst<W> {
@@ -111,6 +112,7 @@ impl<W: Semiring> MultiTapeFst<W> {
             start: None,
             finals: Vec::new(),
             arcs: Vec::new(),
+            symbols: vec![None; num_tapes],
         }
     }
 
@@ -299,6 +301,7 @@ impl<W: Semiring> MultiTapeFst<W> {
         }
         Ok(MultiTapeFst {
             num_tapes: tapes.len(),
+            symbols: tapes.iter().map(|&t| self.symbols[t].clone()).collect(),
             start: self.start,
             finals: self.finals.clone(),
             arcs: self
@@ -668,4 +671,115 @@ pub fn join_on<W: Semiring>(
     let drop: Vec<usize> = pairs[1..].iter().map(|&(_, r)| right_pos(r)).collect();
     let keep: Vec<usize> = (0..m.num_tapes).filter(|t| !drop.contains(t)).collect();
     m.select_tapes(&keep)
+}
+
+impl<W: Semiring> crate::utils::TapeSymbols for MultiTapeFst<W> {
+    fn num_tapes(&self) -> usize {
+        self.num_tapes
+    }
+
+    fn tape_symbols(&self, tape: usize) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols.get(tape).and_then(Option::as_ref)
+    }
+
+    fn set_tape_symbols(
+        &mut self,
+        tape: usize,
+        table: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Result<()> {
+        let n = self.num_tapes;
+        let slot = self.symbols.get_mut(tape).ok_or_else(|| {
+            Error::InvalidOperation(format!("a {n}-tape machine has no tape {tape}"))
+        })?;
+        *slot = table;
+        Ok(())
+    }
+}
+
+impl<W: crate::interchange::ArrayWeight> MultiTapeFst<W> {
+    /// Returns the machine as arrays in the interchange schema, with its
+    /// symbol tables.
+    pub fn to_arrays(&self) -> crate::interchange::MachineArrays {
+        use crate::interchange::{MachineArrays, SCHEMA_VERSION};
+        let s = self.num_states();
+        let a = self.num_arcs_total();
+        let t = self.num_tapes;
+        let mut out = MachineArrays {
+            schema_version: SCHEMA_VERSION,
+            encoding: W::ENCODING,
+            num_tapes: t,
+            start: self.start.map_or(-1, |q| q as i64),
+            final_weights: Vec::with_capacity(s),
+            arc_offsets: Vec::with_capacity(s + 1),
+            arc_targets: Vec::with_capacity(a),
+            arc_labels: vec![0; t * a],
+            arc_weights: Vec::with_capacity(a),
+            symbols: self.symbols.iter().map(|x| x.as_deref().cloned()).collect(),
+        };
+        let zero = W::zero().to_f64();
+        out.arc_offsets.push(0);
+        let mut i = 0;
+        for q in 0..s {
+            out.final_weights
+                .push(self.finals[q].as_ref().map_or(zero, |w| w.to_f64()));
+            for arc in &self.arcs[q] {
+                out.arc_targets.push(arc.nextstate as i64);
+                for (k, &l) in arc.labels.iter().enumerate() {
+                    out.arc_labels[k * a + i] = l as i64;
+                }
+                out.arc_weights.push(arc.weight.to_f64());
+                i += 1;
+            }
+            out.arc_offsets.push(i as i64);
+        }
+        out
+    }
+
+    /// Builds a multi-tape machine from arrays, with their symbol tables.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when the arrays fail
+    /// [`MachineArrays::validate`](crate::interchange::MachineArrays::validate),
+    /// use an encoding other than `W::ENCODING`, or hold a weight value
+    /// [`ArrayWeight::from_f64`](crate::interchange::ArrayWeight::from_f64) refuses.
+    pub fn from_arrays(arrays: &crate::interchange::MachineArrays) -> Result<Self> {
+        arrays.validate()?;
+        if arrays.encoding != W::ENCODING {
+            return Err(Error::InvalidOperation(format!(
+                "arrays hold {:?} weights; the target semiring stores {:?}",
+                arrays.encoding,
+                W::ENCODING
+            )));
+        }
+        let t = arrays.num_tapes;
+        let a = arrays.num_arcs();
+        let mut m = MultiTapeFst::new(t);
+        for _ in 0..arrays.num_states() {
+            m.add_state();
+        }
+        if arrays.start >= 0 {
+            m.start = Some(arrays.start as StateId);
+        }
+        let mut labels: Labels = SmallVec::from_elem(0, t);
+        for q in 0..arrays.num_states() {
+            m.set_final(q as StateId, W::from_f64(arrays.final_weights[q])?);
+            for i in arrays.arc_offsets[q] as usize..arrays.arc_offsets[q + 1] as usize {
+                for (k, l) in labels.iter_mut().enumerate() {
+                    *l = arrays.arc_labels[k * a + i] as Label;
+                }
+                m.arcs[q].push(MultiTapeArc {
+                    labels: labels.clone(),
+                    weight: W::from_f64(arrays.arc_weights[i])?,
+                    nextstate: arrays.arc_targets[i] as StateId,
+                });
+            }
+        }
+        m.symbols = arrays
+            .symbols
+            .iter()
+            .map(|x| x.clone().map(std::sync::Arc::new))
+            .collect();
+        Ok(m)
+    }
 }

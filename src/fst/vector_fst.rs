@@ -286,6 +286,7 @@ pub struct VectorFst<W: Semiring> {
     states: Vec<VectorState<W>>,
     start: Option<StateId>,
     properties: FstProperties,
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring> VectorFst<W> {
@@ -305,6 +306,7 @@ impl<W: Semiring> VectorFst<W> {
             states: Vec::new(),
             start: None,
             properties: FstProperties::default(),
+            symbols: [None, None],
         }
     }
 
@@ -332,6 +334,7 @@ impl<W: Semiring> VectorFst<W> {
             states: Vec::with_capacity(states),
             start: None,
             properties: FstProperties::default(),
+            symbols: [None, None],
         }
     }
 
@@ -513,6 +516,28 @@ impl<W: Semiring> MutableFst<W> for VectorFst<W> {
         self.states.clear();
         self.start = None;
         self.properties = FstProperties::default();
+    }
+}
+
+impl<W: Semiring> crate::utils::TapeSymbols for VectorFst<W> {
+    fn num_tapes(&self) -> usize {
+        2
+    }
+
+    fn tape_symbols(&self, tape: usize) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols.get(tape).and_then(Option::as_ref)
+    }
+
+    fn set_tape_symbols(
+        &mut self,
+        tape: usize,
+        table: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> crate::Result<()> {
+        let slot = self.symbols.get_mut(tape).ok_or_else(|| {
+            crate::Error::InvalidOperation(format!("a two-tape machine has no tape {tape}"))
+        })?;
+        *slot = table;
+        Ok(())
     }
 }
 

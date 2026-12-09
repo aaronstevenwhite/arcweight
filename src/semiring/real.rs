@@ -507,6 +507,15 @@ impl Semiring for RealWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        let a = *self.value();
+        if a.abs() < 1.0 {
+            Closure::Converges(Self::new(1.0 / (1.0 - a)))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,

@@ -28,6 +28,12 @@ lists every renamed or replaced Rust and Python item.
   `topsort_with_provenance`, `connect_with_provenance` (with `StateMap`), `components`,
   `epsilon_components`, `topological_order`.
 - Python: `MultiTapeFst`, `join`, `auto_intersect`, `join_on`, `invert`.
+- Python: structural plans (`compile_plan`, `Recipe`, `Plan`), work budgets (`max_work=`
+  on compositions, `WorkBudgetExceededError`), composition statistics
+  (`compose_with_provenance_stats`, `ComposeStats`).
+- Python: `read_openfst`/`write_openfst` handle log machines (`log` and `log64` arcs) and
+  carry symbol tables; files are OpenFst's own format, checked against files OpenFst
+  wrote.
 - Python: shortest distances with the component-wise algorithm's options (`closure`,
   `queue`, `delta`, `max_relaxations`, `exact_threshold`, `reverse`),
   `shortest_distance_f64`, and `total_weight`, `arc_posteriors`, `entropy`,

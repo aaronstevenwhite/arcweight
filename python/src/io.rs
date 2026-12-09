@@ -125,7 +125,11 @@ pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
     })
 }
 
-/// Reads an OpenFst binary file (``vector`` machine type, ``standard``/tropical arcs).
+/// Reads an OpenFst binary file (``vector`` machine type) with its symbol tables.
+///
+/// ``standard`` arcs give a tropical machine, ``log`` and ``log64`` arcs a log machine.
+/// The files are OpenFst's own format: files written by OpenFst read here, and files
+/// written by :func:`write_openfst` read in OpenFst.
 ///
 /// Raises
 /// ------
@@ -133,28 +137,69 @@ pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
 ///     If the file is not a supported OpenFst binary.
 #[pyfunction]
 pub fn read_openfst(py: Python<'_>, path: PathBuf) -> PyResult<PyFst> {
-    let fst: VectorFst<TropicalWeight> = py.detach(|| -> PyResult<_> {
-        let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
-        aio::read_openfst(&mut r).map_err(to_py_err)
-    })?;
-    Ok(PyFst::wrap(Machine::Tropical(fst), None, None))
+    use arcweight::utils::SymbolTable;
+    type Read<W> = (VectorFst<W>, Option<SymbolTable>, Option<SymbolTable>);
+    let bytes = py.detach(|| std::fs::read(&path).map_err(io_err))?;
+    let (machine, isyms, osyms) = py
+        .detach(
+            || -> arcweight::Result<(Machine, Option<SymbolTable>, Option<SymbolTable>)> {
+                match aio::read_openfst_with_symbols::<TropicalWeight, _, _>(&mut &bytes[..]) {
+                    Ok((f, i, o)) => Ok((Machine::Tropical(f), i, o)),
+                    Err(first) => {
+                        let log: arcweight::Result<Read<LogWeight>> =
+                            aio::read_openfst_with_symbols(&mut &bytes[..]);
+                        match log {
+                            Ok((f, i, o)) => Ok((Machine::Log(f), i, o)),
+                            Err(_) => Err(first),
+                        }
+                    }
+                }
+            },
+        )
+        .map_err(to_py_err)?;
+    let wrap = |t: Option<SymbolTable>| -> PyResult<Option<Py<PySymbolTable>>> {
+        t.map(|inner| Py::new(py, PySymbolTable { inner }))
+            .transpose()
+    };
+    Ok(PyFst::wrap(machine, wrap(isyms)?, wrap(osyms)?))
 }
 
-/// Writes a tropical machine as an OpenFst binary file.
+/// Writes a tropical (``standard`` arcs) or log (``log64`` arcs) machine, with its symbol
+/// tables, as an OpenFst binary file.
 ///
 /// Raises
 /// ------
 /// SemiringError
-///     If the machine is not tropical.
+///     If the machine is neither tropical nor log.
 #[pyfunction]
 pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
-    expect_kind(fst, SemiringKind::Tropical, "write_openfst")?;
-    let Machine::Tropical(f) = &fst.machine else {
-        unreachable!()
-    };
+    let isyms = fst
+        .input_symbols
+        .as_ref()
+        .map(|t| t.borrow(py).inner.clone());
+    let osyms = fst
+        .output_symbols
+        .as_ref()
+        .map(|t| t.borrow(py).inner.clone());
+    let machine = &fst.machine;
+    if !matches!(machine, Machine::Tropical(_) | Machine::Log(_)) {
+        return Err(SemiringError::new_err(format!(
+            "write_openfst is not defined for the {} semiring: OpenFst files hold tropical or log arcs",
+            machine.kind().name()
+        )));
+    }
     py.detach(|| -> PyResult<()> {
         let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
-        aio::write_openfst(f, &mut w).map_err(to_py_err)?;
+        match machine {
+            Machine::Tropical(f) => {
+                aio::write_openfst_with_symbols(f, isyms.as_ref(), osyms.as_ref(), &mut w)
+            }
+            Machine::Log(f) => {
+                aio::write_openfst_with_symbols(f, isyms.as_ref(), osyms.as_ref(), &mut w)
+            }
+            _ => unreachable!("checked above"),
+        }
+        .map_err(to_py_err)?;
         w.flush().map_err(io_err)
     })
 }

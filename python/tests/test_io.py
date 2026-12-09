@@ -39,16 +39,18 @@ def test_text_reading_is_refused_where_the_library_has_no_parser(tmp_path, semir
 
 
 @settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(machines("tropical", acyclic=False))
+@given(st.sampled_from(["tropical", "log"]).flatmap(lambda s: machines(s, acyclic=False)))
 def test_openfst_round_trip_is_exact(tmp_path, fst):
     path = tmp_path / "m.fst"
     aw.write_openfst(fst, path)
     assert aw.read_openfst(path) == fst
 
 
-def test_openfst_refuses_other_semirings(tmp_path):
+@pytest.mark.parametrize("semiring", ["probability", "real", "boolean", "integer", "min", "max"])
+def test_openfst_refuses_other_semirings(tmp_path, semiring):
+    # OpenFst files hold tropical ("standard") or log arcs
     with pytest.raises(aw.SemiringError):
-        aw.write_openfst(aw.Fst("log"), tmp_path / "m.fst")
+        aw.write_openfst(aw.Fst(semiring), tmp_path / "m.fst")
 
 
 @settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])

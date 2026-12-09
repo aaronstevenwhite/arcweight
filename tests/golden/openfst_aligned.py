@@ -16,21 +16,80 @@ aligned in the position of the archive. Run with the pynini virtual
 environment:
 
     python tests/golden/openfst_aligned.py tests/golden/openfst
+
+The flag is set in the OpenFst library the process loaded with pywrapfst,
+found among the process's loaded images, so the script works with every
+pynini build: the PyPI wheels for Linux (`pynini.libs/libfst-<hash>.so.N`)
+and conda-forge on Linux and macOS (`<prefix>/lib/libfst.so.N`,
+`<prefix>/lib/libfst.N.dylib`).
 """
 
 import ctypes
-import glob
+import ctypes.util
 import os
+import re
 import subprocess
 import sys
 
 import pywrapfst
 
+# the core OpenFst library: libfst-<hash>.so.N (auditwheel), libfst.so.N,
+# libfst.N.dylib or libfst.dylib, and not libfstfar, libfstscript and the rest
+LIBFST = re.compile(r"^libfst(-[0-9a-f]+)?(\.\d+)*\.(so|dylib)(\.\d+)*$")
+
+
+def loaded_images():
+    """Returns the paths of the shared libraries loaded in this process.
+
+    Returns
+    -------
+    list of str
+        One path per loaded image, read from ``/proc/self/maps`` on Linux and
+        from dyld's image list on macOS.
+
+    Raises
+    ------
+    RuntimeError
+        On a platform that is neither Linux nor macOS.
+    """
+    if sys.platform.startswith("linux"):
+        with open("/proc/self/maps", encoding="utf-8") as maps:
+            return sorted({line.split()[-1] for line in maps if "/" in line})
+
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(ctypes.util.find_library("c"))
+        libc._dyld_image_count.restype = ctypes.c_uint32
+        libc._dyld_get_image_name.restype = ctypes.c_char_p
+        libc._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+        return [libc._dyld_get_image_name(i).decode() for i in range(libc._dyld_image_count())]
+
+    raise RuntimeError(f"no way to list the loaded libraries on {sys.platform}")
+
+
+def openfst_library():
+    """Returns the OpenFst library that pywrapfst loaded.
+
+    Returns
+    -------
+    ctypes.CDLL
+        A handle on the loaded image (opening a loaded path returns it).
+
+    Raises
+    ------
+    RuntimeError
+        If no loaded image is the core OpenFst library or none exports the flag.
+    """
+    candidates = [p for p in loaded_images() if LIBFST.match(os.path.basename(p))]
+    for path in candidates:
+        lib = ctypes.CDLL(path)
+        if hasattr(lib, "FST_FLAGS_fst_align"):
+            return lib
+
+    raise RuntimeError(f"no loaded OpenFst library exports FST_FLAGS_fst_align (candidates: {candidates})")
+
 
 def set_align(on):
-    libdir = os.path.join(os.path.dirname(pywrapfst.__file__), "..", "pynini.libs")
-    lib = ctypes.CDLL(glob.glob(os.path.join(libdir, "libfst-*.so*"))[0])
-    ctypes.c_bool.in_dll(lib, "FST_FLAGS_fst_align").value = on
+    ctypes.c_bool.in_dll(openfst_library(), "FST_FLAGS_fst_align").value = on
 
 
 def one(src, out, name):

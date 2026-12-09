@@ -30,6 +30,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Changelog draft of `just release-prepare`
+changelog-draft.md
+
 # Coverage and benchmark output
 lcov.info
 /target/criterion/

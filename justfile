@@ -118,10 +118,11 @@ test-markers:
 workflows:
     actionlint
 
-# Prepare a release: changelog draft from history, version bump, commit, tag (see PUBLISHING.md).
+# Prepare a release: a changelog draft from history in changelog-draft.md, to be merged by
+# hand into the [Unreleased] section of CHANGELOG.md (see PUBLISHING.md).
 release-prepare version:
-    git cliff --unreleased --tag v{{ version }} --prepend CHANGELOG.md
-    @echo "Edit CHANGELOG.md, commit it, then run: cargo release {{ version }} --execute"
+    git cliff --unreleased --tag v{{ version }} --output changelog-draft.md
+    @echo "Merge changelog-draft.md into CHANGELOG.md as the [{{ version }}] section, delete the draft, commit, then run: cargo release {{ version }} --execute"
 
 # Regenerate the migration guide from the capability maps (the Rust map is kept by the
 # kernel work; pass its path).

@@ -46,12 +46,15 @@ through OpenID Connect (trusted publishing).
 
 Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
 
-1. On an up-to-date `main` with CI green, draft the changelog section:
-   `git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md`
-   (or `just release-prepare X.Y.Z`).
-2. Edit the draft in `CHANGELOG.md` into the Keep a Changelog groups (Added, Changed,
-   Deprecated, Removed, Fixed, Security), describing what the released library does and
-   marking breaking changes. Commit: "Updates the changelog for X.Y.Z."
+1. On an up-to-date `main` with CI green, draft the changelog section from the history:
+   `git cliff --unreleased --tag vX.Y.Z --output changelog-draft.md`
+   (or `just release-prepare X.Y.Z`). The draft lists every commit since the last tag,
+   grouped by its leading verb; it is not written into `CHANGELOG.md`, whose
+   `## [Unreleased]` section is kept by hand.
+2. Check the `[Unreleased]` section of `CHANGELOG.md` against the draft (every user-visible
+   change present, breaking changes marked with their migration), rename it to
+   `## [X.Y.Z] - date` under a new empty `## [Unreleased]`, delete the draft, and commit:
+   "Updates the changelog for X.Y.Z."
 3. `cargo release X.Y.Z` (dry run) then `cargo release X.Y.Z --execute`. This bumps the
    workspace version (the only place a version is written; the Python package and its
    `__version__` derive from it), commits "Releases X.Y.Z.", and creates the tag

@@ -591,3 +591,83 @@ pub fn lazy_materialize<W: Semiring>(
     )?;
     lazy.materialize::<VectorFst<W>>()
 }
+
+/// Composes two machines, stopping after ``max_states`` composed states: the result is the
+/// part of the composition explored so far (truncated, not refused), with a flag that says
+/// whether it is complete. The 0.3.0 ``compose_bounded`` for streaming use.
+///
+/// Parameters
+/// ----------
+/// a, b : Fst
+///     Machines over one semiring.
+/// max_states : int
+///     The largest number of composed states to create.
+/// max_work : int, optional
+///     A work budget (:class:`WorkBudgetExceededError` when exceeded; this one refuses).
+///
+/// Returns
+/// -------
+/// tuple of (Fst, bool, ComposeStats)
+///     The (possibly truncated) composition, whether it is complete, and what was expanded.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::compose_bounded_with``.
+///
+/// Examples
+/// --------
+/// >>> import arcweight as aw
+/// >>> t = aw.Fst("log"); _ = t.add_states(2); t.start = 0
+/// >>> t.add_arc(0, 1, 1, 0.0, 1); t.set_final(1, 0.0)
+/// >>> c, complete, _ = aw.compose_bounded(t, t, 1)
+/// >>> c.num_states, complete
+/// (1, False)
+#[pyfunction]
+#[pyo3(signature = (a, b, max_states, *, max_work = None))]
+pub fn compose_bounded(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+    max_states: usize,
+    max_work: Option<usize>,
+) -> PyResult<(PyFst, bool, PyComposeStats)> {
+    use arcweight::algorithms::compose_bounded_with;
+    check_compatible(
+        "compose_bounded",
+        a.output_symbols.as_ref(),
+        b.input_symbols.as_ref(),
+        py,
+    )?;
+    macro_rules! arm {
+        ($variant:ident, $x:expr, $y:expr) => {{
+            let (m, complete, stats): (VectorFst<_>, bool, ComposeStats) = py
+                .detach(|| compose_bounded_with($x, $y, max_states, max_work))
+                .map_err(to_py_err)?;
+            (Machine::$variant(m), complete, stats)
+        }};
+    }
+    use Machine as M;
+    let (machine, complete, stats) = match (&a.machine, &b.machine) {
+        (M::Tropical(x), M::Tropical(y)) => arm!(Tropical, x, y),
+        (M::Log(x), M::Log(y)) => arm!(Log, x, y),
+        (M::Probability(x), M::Probability(y)) => arm!(Probability, x, y),
+        (M::Real(x), M::Real(y)) => arm!(Real, x, y),
+        (M::Boolean(x), M::Boolean(y)) => arm!(Boolean, x, y),
+        (M::Integer(x), M::Integer(y)) => arm!(Integer, x, y),
+        (M::Min(x), M::Min(y)) => arm!(Min, x, y),
+        (M::Max(x), M::Max(y)) => arm!(Max, x, y),
+        (x, y) => {
+            return Err(SemiringError::new_err(format!(
+                "compose_bounded needs operands over one semiring, got {} and {}",
+                x.kind().name(),
+                y.kind().name()
+            )));
+        }
+    };
+    let out = PyFst::wrap(
+        machine,
+        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, complete, stats.into()))
+}

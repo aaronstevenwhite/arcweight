@@ -31,6 +31,15 @@ lists every renamed or replaced Rust and Python item.
 - Python: structural plans (`compile_plan`, `Recipe`, `Plan`), work budgets (`max_work=`
   on compositions, `WorkBudgetExceededError`), composition statistics
   (`compose_with_provenance_stats`, `ComposeStats`).
+- Python: plan evaluation: `Plan.evaluator()` returns a `PlanEvaluator` (kept on the Rust
+  side, reusable) whose `evaluate(weights)` gives the total, its logarithm, a residual, the
+  gradient of the log total with respect to every leaf weight and expected counts, in the
+  log or real semiring; `evaluate_many` (one plan, many weight vectors) and
+  `evaluate_batch` (many plans) run in parallel with the GIL released once;
+  `compile_plan_batch`; `DivergenceError` for a divergent or non-converging closure.
+- Python: `most_probable_path` (the route for real, probability and log weights, where
+  `shortest_path` is undefined); `replace(..., max_depth=)` bounds recursive grammars;
+  `compose_bounded(a, b, max_states)` truncates and returns `(Fst, complete, ComposeStats)`.
 - Python: `read_openfst`/`write_openfst` handle log machines (`log` and `log64` arcs) and
   carry symbol tables; files are OpenFst's own format, checked against files OpenFst
   wrote.
@@ -52,6 +61,13 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Breaking**, Python: `compose_bounded` returns `(Fst, complete, ComposeStats)` instead
+  of the machine alone. `shortest_path` with `n > 1` returns exactly the paths found, as a
+  tree, and `unique=True` means distinct strings; it refuses the real semiring (use
+  `most_probable_path`). `most_probable_path` refuses a weight without probability mass
+  with `InvalidMachineError`. `read_binary` refuses a weight record with unread bytes.
+  `MachineArrays` import reads the NumPy buffers in place (no copy) when the machine is
+  built, so writes made to them after `from_numpy` are seen then.
 - **Breaking**, Python: the minimum Python version is 3.11 (3.8, 3.9 and 3.10 have reached
   their end of life). The package is built with PyO3 0.30 and maturin 1.16.
 - **Breaking**, Python: `VectorFst` is `Fst`; `set_start(s)` is `fst.start = s`;

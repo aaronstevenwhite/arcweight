@@ -17,6 +17,11 @@ marked in `CHANGELOG.md`.
 - `fn state_pair`: redundant with `ArcSource::leaf_states` on `LazyCompose`.
 - `struct LazyComposeArcIterator`: redundant with `ArcSource::arcs` (returns a borrowed slice).
 
+### `src/io/binary_format.rs`
+
+- `fn write_binary`: same name; weights in bincode's legacy layout through the in-crate `io::legacy_bincode` (KW-2, dependency removed), bytes identical to 0.3.0; `io::legacy_bincode::tests::*`.
+- `fn read_binary`: same name; reads 0.3.0 files (golden file test `reads_a_native_file_written_by_0_3_0`); refuses trailing bytes in a weight record.
+
 ### `src/io/far.rs`
 
 - `fn list`: same name; sorted listing (KW-14); `tests/kernel/formats.rs::kw14_*`.
@@ -80,6 +85,10 @@ marked in `CHANGELOG.md`.
 ### `src/algorithms/minimize.rs`
 
 - `fn minimize`: same name; epsilon removal before each determinization (KW-11); `defects::kw11_*`, `minimize_and_determinize_preserve_the_relation`.
+
+### `src/algorithms/minimize_hopcroft.rs`
+
+- `fn minimize_hopcroft`: same name; letters are (ilabel, olabel, weight) triples (D19), block numbering fixed (KW-34); `defects::minimize_parallel_equals_partition_refinement`, `defects::kw34_*`.
 
 ### `src/algorithms/parallel.rs`
 
@@ -253,7 +262,7 @@ marked in `CHANGELOG.md`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.
 - `function concat`: `concat(a, b)`; `concat_with_provenance`.
 - `function reverse`: `reverse(fst)`; `reverse_with_provenance`.
-- `function shortest_path`: `shortest_path(fst, n, unique=)` for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights.
+- `function shortest_path`: `shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights.
 - `function shortest_path_single`: `shortest_path(fst, method="single")`.
 - `function closure`: `closure(fst)`; `closure_with_provenance`.
 - `function closure_plus`: `closure(fst, plus=True)`.
@@ -287,7 +296,7 @@ marked in `CHANGELOG.md`.
 - `function decode_linear_fst_input`: `decode_linear_fst_input(fst)`.
 - `function decode_linear_fst_output`: `decode_linear_fst_output(fst)`.
 - `function compose_with_lookahead`: `compose(a, b, method="lookahead")`.
-- `function compose_bounded`: `compose(a, b, max_states=n)`.
+- `function compose_bounded`: `compose_bounded(a, b, max_states)` truncates as 0.3.0 did and now also returns whether the result is complete and the expansion statistics (`(Fst, bool, ComposeStats)`); `compose(a, b, max_states=n)` is the refusing form.
 - `function arc_sort`: `arc_sort(fst, by)`.
 - `function arc_sum`: `arc_sum(fst)`.
 - `function arc_unique`: `arc_unique(fst)`.

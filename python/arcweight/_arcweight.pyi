@@ -643,6 +643,9 @@ def compose_with_provenance(
     max_states: int | None = None,
     max_work: int | None = None,
 ) -> tuple[Fst, ProvenanceArrays]: ...
+def compose_bounded(
+    a: Fst, b: Fst, max_states: int, *, max_work: int | None = None
+) -> tuple[Fst, bool, ComposeStats]: ...
 def compose_with_provenance_stats(
     a: Fst, b: Fst, *, max_states: int | None = None, max_work: int | None = None
 ) -> tuple[Fst, ProvenanceArrays, ComposeStats]: ...

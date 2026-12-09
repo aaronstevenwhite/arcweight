@@ -124,4 +124,3 @@ pub fn plan_evaluation(c: &mut Criterion) {
     });
     group.finish();
 }
-

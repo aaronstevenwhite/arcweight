@@ -148,6 +148,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(encode::decode, m)?,
         wrap_pyfunction!(structure::compose_with_provenance, m)?,
         wrap_pyfunction!(structure::compose_with_provenance_stats, m)?,
+        wrap_pyfunction!(structure::compose_bounded, m)?,
         wrap_pyfunction!(plan::compile_plan, m)?,
         wrap_pyfunction!(plan::compile_plan_batch, m)?,
         wrap_pyfunction!(plan::evaluate_batch, m)?,

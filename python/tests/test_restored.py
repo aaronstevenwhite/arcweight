@@ -594,3 +594,19 @@ def test_replace_with_a_depth_expands_a_recursive_grammar(depth):
     # nesting depth d keeps the strings 1^n 2 with n <= d
     expected = {((1,) * n + (2,), (1,) * n + (2,)): 0.0 for n in range(depth + 1)}
     assert relation(aw.replace(100, _recursive_grammar(), max_depth=depth), 30) == expected
+
+
+def test_compose_bounded_truncates():
+    # t: 0 -1:1-> 1 (final); t o t has two states: a budget of one truncates, ten does not
+    t = aw.Fst("log")
+    t.add_states(2)
+    t.start = 0
+    t.add_arc(0, 1, 1, 0.0, 1)
+    t.set_final(1, 0.0)
+    c, complete, stats = aw.compose_bounded(t, t, 1)
+    assert (c.num_states, complete) == (1, False)
+    c, complete, stats = aw.compose_bounded(t, t, 10)
+    assert (c.num_states, complete) == (2, True)
+    assert (stats.visited_states, stats.examined_arcs) == (2, 1)
+    with pytest.raises(aw.WorkBudgetExceededError):
+        aw.compose_bounded(t, t, 10, max_work=0)

@@ -12,7 +12,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function union`: `union(a, b)`; with provenance `union_with_provenance`. Test: `python/tests/test_algorithms.py::test_union_is_the_sum_of_relations`
 - [x] `function concat`: `concat(a, b)`; `concat_with_provenance`. Test: `python/tests/test_algorithms.py::test_concat_is_the_product_of_relations`
 - [x] `function reverse`: `reverse(fst)`; `reverse_with_provenance`. Test: `python/tests/test_algorithms.py::test_reverse_reverses_both_strings`
-- [x] `function shortest_path`: `shortest_path(fst, n, unique=)` for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights. Test: `python/tests/test_algorithms.py::test_shortest_path_has_the_best_weight`
+- [x] `function shortest_path`: `shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights. Test: `python/tests/test_algorithms.py::test_shortest_path_has_the_best_weight`
 - [x] `function shortest_path_single`: `shortest_path(fst, method="single")`. Test: `python/tests/test_restored.py::test_single_shortest_path_has_the_best_weight`
 - [x] `function closure`: `closure(fst)`; `closure_with_provenance`. Test: `python/tests/test_algorithms.py::test_closure_contains_the_empty_string_and_the_machine`
 - [x] `function closure_plus`: `closure(fst, plus=True)`. Test: `python/tests/test_algorithms.py::test_closure_plus_keeps_the_empty_string`
@@ -46,7 +46,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function decode_linear_fst_input`: `decode_linear_fst_input(fst)`. Test: `python/tests/test_restored.py::test_decode_linear_fst`
 - [x] `function decode_linear_fst_output`: `decode_linear_fst_output(fst)`. Test: `python/tests/test_restored.py::test_decode_linear_fst`
 - [x] `function compose_with_lookahead`: `compose(a, b, method="lookahead")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
-- [x] `function compose_bounded`: `compose(a, b, max_states=n)`. Test: `python/tests/test_restored.py::test_bounded_compose_refuses_past_the_budget`
+- [x] `function compose_bounded`: `compose_bounded(a, b, max_states)` truncates as 0.3.0 did and now also returns whether the result is complete and the expansion statistics (`(Fst, bool, ComposeStats)`); `compose(a, b, max_states=n)` is the refusing form. Test: `python/tests/test_restored.py::test_compose_bounded_truncates`, `test_bounded_compose_refuses_past_the_budget`
 - [x] `function arc_sort`: `arc_sort(fst, by)`. Test: `python/tests/test_algorithms.py::test_arc_sort_sorts_and_preserves_the_relation`
 - [x] `function arc_sum`: `arc_sum(fst)`. Test: `python/tests/test_restored.py::test_arc_sum_merges_parallel_arcs_and_preserves_the_relation`
 - [x] `function arc_unique`: `arc_unique(fst)`. Test: `python/tests/test_restored.py::test_arc_unique_removes_exact_duplicates_only`

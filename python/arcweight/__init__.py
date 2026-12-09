@@ -1,43 +1,126 @@
+"""Weighted finite-state machines: construction, composition, optimization and search.
+
+The package wraps the Rust crate ``arcweight``. A machine (:class:`Fst`) has states,
+arcs labelled with an input and an output label, and weights in a semiring chosen at
+construction (:class:`Semiring`). Algorithms are functions that take machines and return
+new machines; the GIL is released while they run. Machines convert to and from NumPy
+arrays (:class:`MachineArrays`).
+
+Examples
+--------
+>>> import arcweight as aw
+>>> fst = aw.Fst("tropical")
+>>> s, t = fst.add_states(2)
+>>> fst.start = s
+>>> fst.add_arc(s, 1, 1, 2.0, t)
+>>> fst.add_arc(s, 2, 2, 3.0, t)
+>>> fst.set_final(t)
+>>> aw.shortest_distance(fst).tolist()
+[0.0, 2.0]
 """
-ArcWeight: A high-performance Python library for weighted finite-state transducers.
 
-This package provides Python bindings to the ArcWeight Rust library,
-enabling efficient construction, manipulation, and optimization of
-weighted finite-state transducers (WFSTs).
-"""
+from __future__ import annotations
 
-from . import _arcweight
-from ._arcweight import *
+from . import errors
+from ._arcweight import (
+    ARRAY_SCHEMA,
+    Fst,
+    LazyComposition,
+    MachineArrays,
+    SymbolTable,
+    __version__,
+    arc_sort,
+    closure,
+    compose,
+    concat,
+    connect,
+    determinize,
+    difference,
+    intersect,
+    isomorphic,
+    minimize,
+    project,
+    prune,
+    push_weights,
+    randgen,
+    read_binary,
+    read_far,
+    read_openfst,
+    read_rkyv,
+    read_text,
+    remove_epsilons,
+    reverse,
+    shortest_distance,
+    shortest_path,
+    synchronize,
+    topsort,
+    union,
+    write_binary,
+    write_far,
+    write_openfst,
+    write_rkyv,
+    write_text,
+)
+from .errors import (
+    AlgorithmError,
+    ArcWeightError,
+    BudgetExceededError,
+    FormatError,
+    InvalidMachineError,
+    SemiringError,
+    StateError,
+    SymbolTableError,
+)
+from .types import Arc, Semiring, Weight
 
-# Create aliases for cleaner API (remove Py prefix)
-VectorFst = PyVectorFst
-ConstFst = PyConstFst
-FailureFst = PyFailureFst
-Arc = PyArc
-SymbolTable = PySymbolTable
-FstPath = PyFstPath
-TropicalWeight = PyTropicalWeight
-BooleanWeight = PyBooleanWeight
-LogWeight = PyLogWeight
-ProbabilityWeight = PyProbabilityWeight
-RealWeight = PyRealWeight
-IntegerWeight = PyIntegerWeight
-StringWeight = PyStringWeight
-MinWeight = PyMinWeight
-MaxWeight = PyMaxWeight
-FstProperties = PyFstProperties
-DrawingConfig = PyDrawingConfig
-FarReader = PyFarReader
-FarWriter = PyFarWriter
-
-# Create aliases for functions (remove _py suffix)
-draw_fst_default = draw_fst_default_py
-draw_fst = draw_fst_py
-create_far = create_far_py
-open_far = open_far_py
-read_text = read_text_py
-write_text = write_text_py
-read_openfst = read_openfst_py
-write_openfst = write_openfst_py
-
-__version__ = _arcweight.__version__
+__all__ = [
+    "ARRAY_SCHEMA",
+    "AlgorithmError",
+    "Arc",
+    "ArcWeightError",
+    "BudgetExceededError",
+    "FormatError",
+    "Fst",
+    "InvalidMachineError",
+    "LazyComposition",
+    "MachineArrays",
+    "Semiring",
+    "SemiringError",
+    "StateError",
+    "SymbolTable",
+    "SymbolTableError",
+    "Weight",
+    "__version__",
+    "arc_sort",
+    "closure",
+    "compose",
+    "concat",
+    "connect",
+    "determinize",
+    "difference",
+    "errors",
+    "intersect",
+    "isomorphic",
+    "minimize",
+    "project",
+    "prune",
+    "push_weights",
+    "randgen",
+    "read_binary",
+    "read_far",
+    "read_openfst",
+    "read_rkyv",
+    "read_text",
+    "remove_epsilons",
+    "reverse",
+    "shortest_distance",
+    "shortest_path",
+    "synchronize",
+    "topsort",
+    "union",
+    "write_binary",
+    "write_far",
+    "write_openfst",
+    "write_rkyv",
+    "write_text",
+]

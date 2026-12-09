@@ -1,630 +1,294 @@
-//! I/O bindings for FST file operations.
+//! File readers and writers of the Python module.
 //!
-//! This module provides Python bindings for reading and writing FSTs in various formats:
+//! Every format the library reads and writes is exposed. The GIL is released while a file
+//! is read or written. A format that is only defined for some semirings refuses the others
+//! with `SemiringError`.
 //!
-//! - **Text format**: Human-readable FST representation
-//! - **OpenFST binary format**: Compatible with OpenFST library
-//! - **FAR (FST Archive)**: Container for multiple FSTs
-//! - **rkyv format**: Zero-copy serialization (requires `zero-copy` feature)
-//!
-//! # Supported Formats
-//!
-//! | Format | Read | Write | Description |
-//! |--------|------|-------|-------------|
-//! | Text | `read_text` | `write_text` | Human-readable, one arc per line |
-//! | OpenFST | `read_openfst` | `write_openfst` | Binary format compatible with OpenFST |
-//! | FAR | `FarReader` | `FarWriter` | Archive containing multiple named FSTs |
-//! | rkyv | `read_rkyv` | `write_rkyv` | Zero-copy binary format (fast) |
-//!
-//! # Python Usage
-//!
-//! ```python
-//! import arcweight
-//!
-//! # Text format
-//! fst = arcweight.read_text("input.txt")
-//! arcweight.write_text(fst, "output.txt")
-//!
-//! # OpenFST binary format
-//! fst = arcweight.read_openfst("model.fst")
-//! arcweight.write_openfst(fst, "model.fst")
-//!
-//! # FAR archives
-//! reader = arcweight.open_far("models.far")
-//! for name in reader.list():
-//!     fst = reader.read(name)
-//!
-//! writer = arcweight.create_far("output.far")
-//! writer.add("model1", fst1)
-//! writer.add("model2", fst2)
-//! writer.finish()
-//! ```
-//!
-//! # Error Handling
-//!
-//! All I/O functions raise `RuntimeError` on failure with descriptive messages.
-//! Common errors include:
-//!
-//! - File not found
-//! - Permission denied
-//! - Invalid file format
-//! - Corrupted data
+//! | format | Python functions | semirings |
+//! |---|---|---|
+//! | AT&T/OpenFst text | `read_text`, `write_text` | read: tropical, probability, real, boolean, integer; write: all |
+//! | OpenFst binary (`vector`, `tropical` arcs) | `read_openfst`, `write_openfst` | tropical |
+//! | ArcWeight binary (serde) | `read_binary`, `write_binary` | all |
+//! | rkyv archive | `read_rkyv`, `write_rkyv` | tropical, log |
+//! | FAR archive | `read_far`, `write_far` | tropical |
 
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Write};
+use std::path::PathBuf;
+
+use arcweight::io as aio;
+use arcweight::prelude::*;
 use pyo3::prelude::*;
-use arcweight::io::{FarReader, FarWriter, open_far, create_far};
-use crate::fst::PyVectorFst;
-use crate::error::to_py_err;
-use std::path::Path;
+use pyo3::types::PyDict;
 
-/// Registers all I/O types and functions with the Python module.
-///
-/// # Arguments
-///
-/// * `m` - The Python module to register with
-///
-/// # Errors
-///
-/// Returns a `PyResult` error if registration fails.
-pub fn register_io_types(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyFarReader>()?;
-    m.add_class::<PyFarWriter>()?;
-    m.add_function(wrap_pyfunction!(open_far_py, m)?)?;
-    m.add_function(wrap_pyfunction!(create_far_py, m)?)?;
-    m.add_function(wrap_pyfunction!(read_text_py, m)?)?;
-    m.add_function(wrap_pyfunction!(write_text_py, m)?)?;
-    m.add_function(wrap_pyfunction!(read_openfst_py, m)?)?;
-    m.add_function(wrap_pyfunction!(write_openfst_py, m)?)?;
-    // Zero-copy rkyv serialization (when feature enabled)
-    #[cfg(feature = "zero-copy")]
-    {
-        m.add_function(wrap_pyfunction!(read_rkyv_py, m)?)?;
-        m.add_function(wrap_pyfunction!(write_rkyv_py, m)?)?;
-        m.add_function(wrap_pyfunction!(serialize_rkyv_py, m)?)?;
-        m.add_function(wrap_pyfunction!(deserialize_rkyv_py, m)?)?;
-    }
-    Ok(())
+use crate::errors::{SemiringError, to_py_err};
+use crate::fst::{PyFst, expect_kind};
+use crate::machine::Machine;
+use crate::symbols::PySymbolTable;
+use crate::weights::{SemiringKind, semiring_arg};
+use crate::with_machine;
+
+fn kind_or_tropical(semiring: Option<&Bound<'_, PyAny>>) -> PyResult<SemiringKind> {
+    semiring.map_or(Ok(SemiringKind::Tropical), semiring_arg)
 }
 
-/// Reader for FST Archive (FAR) files.
-///
-/// FAR files contain multiple named FSTs in a single archive. This class
-/// provides read access to the archive contents.
-///
-/// # Python Example
-///
-/// ```python
-/// import arcweight
-///
-/// # Open a FAR file
-/// reader = arcweight.open_far("models.far")
-///
-/// # List all FST names in the archive
-/// names = reader.list()
-/// print(f"Archive contains: {names}")
-///
-/// # Read a specific FST
-/// fst = reader.read("language_model")
-/// if fst is not None:
-///     print(f"Loaded FST with {fst.num_states()} states")
-/// ```
-///
-/// # Note
-///
-/// The reader maintains a file handle. Create a new reader if you need to
-/// re-read FSTs after modifications to the file.
-#[pyclass]
-pub struct PyFarReader {
-    inner: FarReader<std::io::BufReader<std::fs::File>>,
+fn unsupported(op: &str, kind: SemiringKind) -> PyErr {
+    SemiringError::new_err(format!(
+        "{op} does not support the {} semiring",
+        kind.name()
+    ))
 }
 
-#[pymethods]
-impl PyFarReader {
-    /// Lists all FST names in the archive.
-    ///
-    /// # Returns
-    ///
-    /// A list of FST names (strings) in the archive.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// reader = arcweight.open_far("models.far")
-    /// for name in reader.list():
-    ///     print(f"Found: {name}")
-    /// ```
-    fn list(&self) -> Vec<String> {
-        self.inner.list().into_iter().cloned().collect()
-    }
-
-    /// Reads an FST from the archive by name.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - The name of the FST to read
-    ///
-    /// # Returns
-    ///
-    /// The FST if found, `None` if no FST with that name exists.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if reading fails (e.g., corrupted data).
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// reader = arcweight.open_far("models.far")
-    /// fst = reader.read("my_model")
-    /// if fst is None:
-    ///     print("FST not found in archive")
-    /// ```
-    fn read(&mut self, name: &str) -> PyResult<Option<PyVectorFst>> {
-        self.inner.read(name)
-            .map(|opt| opt.map(|fst| PyVectorFst { inner: fst }))
-            .map_err(to_py_err)
-    }
-
-    /// Returns a string representation of the reader.
-    fn __repr__(&self) -> String {
-        "FarReader".to_string()
-    }
+fn io_err(e: std::io::Error) -> PyErr {
+    PyErr::from(e)
 }
 
-/// Writer for FST Archive (FAR) files.
+/// Reads a machine in the AT&T text format.
 ///
-/// FAR files contain multiple named FSTs in a single archive. This class
-/// provides write access to create new archives.
+/// Each line is ``src dst ilabel olabel [weight]`` for an arc or ``state [weight]`` for a
+/// final state; the first arc's source is the start state. With symbol tables, labels
+/// are symbols and are mapped through the tables.
 ///
-/// # Important
+/// Parameters
+/// ----------
+/// path : str or os.PathLike
+/// semiring : Semiring or str, default "tropical"
+/// input_symbols, output_symbols : SymbolTable, optional
+///     Tables for symbolic labels; attached to the result.
 ///
-/// You must call `finish()` after adding all FSTs to properly close the
-/// archive. The archive will be incomplete if `finish()` is not called.
-///
-/// # Python Example
-///
-/// ```python
-/// import arcweight
-///
-/// # Create a new FAR file
-/// writer = arcweight.create_far("output.far")
-///
-/// # Add FSTs to the archive
-/// writer.add("model1", fst1)
-/// writer.add("model2", fst2)
-///
-/// # Finalize the archive (required!)
-/// writer.finish()
-/// ```
-///
-/// # Note
-///
-/// After calling `finish()`, the writer cannot be used to add more FSTs.
-/// Attempting to do so will raise `RuntimeError`.
-#[pyclass]
-pub struct PyFarWriter {
-    inner: std::sync::RwLock<Option<FarWriter<std::io::BufWriter<std::fs::File>>>>,
+/// Raises
+/// ------
+/// SemiringError
+///     For log, min and max: the library has no text parser for their weights (KW-8).
+/// FormatError
+///     If a line cannot be parsed.
+/// OSError
+///     If the file cannot be read.
+#[pyfunction]
+#[pyo3(signature = (path, semiring = None, *, input_symbols = None, output_symbols = None))]
+pub fn read_text(
+    py: Python<'_>,
+    path: PathBuf,
+    semiring: Option<&Bound<'_, PyAny>>,
+    input_symbols: Option<Py<PySymbolTable>>,
+    output_symbols: Option<Py<PySymbolTable>>,
+) -> PyResult<PyFst> {
+    let kind = kind_or_tropical(semiring)?;
+    let isyms = input_symbols.as_ref().map(|t| t.borrow(py).inner.clone());
+    let osyms = output_symbols.as_ref().map(|t| t.borrow(py).inner.clone());
+    let machine = py.detach(|| -> PyResult<Machine> {
+        let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
+        let (i, o) = (isyms.as_ref(), osyms.as_ref());
+        Ok(match kind {
+            SemiringKind::Tropical => {
+                Machine::Tropical(aio::read_text(&mut r, i, o).map_err(to_py_err)?)
+            }
+            SemiringKind::Probability => {
+                Machine::Probability(aio::read_text(&mut r, i, o).map_err(to_py_err)?)
+            }
+            SemiringKind::Real => Machine::Real(aio::read_text(&mut r, i, o).map_err(to_py_err)?),
+            SemiringKind::Boolean => {
+                Machine::Boolean(aio::read_text(&mut r, i, o).map_err(to_py_err)?)
+            }
+            SemiringKind::Integer => {
+                Machine::Integer(aio::read_text(&mut r, i, o).map_err(to_py_err)?)
+            }
+            other => return Err(unsupported("read_text", other)),
+        })
+    })?;
+    Ok(PyFst::wrap(machine, input_symbols, output_symbols))
 }
 
-#[pymethods]
-impl PyFarWriter {
-    /// Adds an FST to the archive with the given name.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - The name to associate with the FST
-    /// * `fst` - The FST to add
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if:
-    /// - Writing fails (e.g., disk full)
-    /// - `finish()` has already been called
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// writer = arcweight.create_far("output.far")
-    /// writer.add("lexicon", lexicon_fst)
-    /// writer.add("grammar", grammar_fst)
-    /// writer.finish()
-    /// ```
-    fn add(&self, name: &str, fst: &PyVectorFst) -> PyResult<()> {
-        let mut inner_opt = self.inner.write().unwrap();
-        if let Some(ref mut writer) = *inner_opt {
-            writer.add(name, &fst.inner)
-                .map_err(to_py_err)
-        } else {
-            Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("Writer already finished"))
+/// Writes a machine in the AT&T text format, using the machine's symbol tables for labels
+/// when they are set.
+///
+/// Raises
+/// ------
+/// OSError
+///     If the file cannot be written.
+#[pyfunction]
+pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
+    let isyms = fst
+        .input_symbols
+        .as_ref()
+        .map(|t| t.borrow(py).inner.clone());
+    let osyms = fst
+        .output_symbols
+        .as_ref()
+        .map(|t| t.borrow(py).inner.clone());
+    let machine = &fst.machine;
+    py.detach(|| -> PyResult<()> {
+        let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
+        with_machine!(machine, f => aio::write_text(f, &mut w, isyms.as_ref(), osyms.as_ref()))
+            .map_err(to_py_err)?;
+        w.flush().map_err(io_err)
+    })
+}
+
+/// Reads an OpenFst binary file (``vector`` machine type, ``standard``/tropical arcs).
+///
+/// Raises
+/// ------
+/// FormatError
+///     If the file is not a supported OpenFst binary.
+#[pyfunction]
+pub fn read_openfst(py: Python<'_>, path: PathBuf) -> PyResult<PyFst> {
+    let fst: VectorFst<TropicalWeight> = py.detach(|| -> PyResult<_> {
+        let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
+        aio::read_openfst(&mut r).map_err(to_py_err)
+    })?;
+    Ok(PyFst::wrap(Machine::Tropical(fst), None, None))
+}
+
+/// Writes a tropical machine as an OpenFst binary file.
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the machine is not tropical.
+#[pyfunction]
+pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
+    expect_kind(fst, SemiringKind::Tropical, "write_openfst")?;
+    let Machine::Tropical(f) = &fst.machine else {
+        unreachable!()
+    };
+    py.detach(|| -> PyResult<()> {
+        let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
+        aio::write_openfst(f, &mut w).map_err(to_py_err)?;
+        w.flush().map_err(io_err)
+    })
+}
+
+/// Reads a machine in ArcWeight's serde binary format.
+///
+/// The file does not record the semiring; ``semiring`` must name the one it was written
+/// with.
+#[pyfunction]
+#[pyo3(signature = (path, semiring = None))]
+pub fn read_binary(
+    py: Python<'_>,
+    path: PathBuf,
+    semiring: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyFst> {
+    let kind = kind_or_tropical(semiring)?;
+    let machine = py.detach(|| -> PyResult<Machine> {
+        let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
+        let m = match kind {
+            SemiringKind::Tropical => aio::read_binary(&mut r).map(Machine::Tropical),
+            SemiringKind::Log => aio::read_binary(&mut r).map(Machine::Log),
+            SemiringKind::Probability => aio::read_binary(&mut r).map(Machine::Probability),
+            SemiringKind::Real => aio::read_binary(&mut r).map(Machine::Real),
+            SemiringKind::Boolean => aio::read_binary(&mut r).map(Machine::Boolean),
+            SemiringKind::Integer => aio::read_binary(&mut r).map(Machine::Integer),
+            SemiringKind::Min => aio::read_binary(&mut r).map(Machine::Min),
+            SemiringKind::Max => aio::read_binary(&mut r).map(Machine::Max),
+        };
+        m.map_err(to_py_err)
+    })?;
+    Ok(PyFst::wrap(machine, None, None))
+}
+
+/// Writes a machine in ArcWeight's serde binary format.
+#[pyfunction]
+pub fn write_binary(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
+    let machine = &fst.machine;
+    py.detach(|| -> PyResult<()> {
+        let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
+        with_machine!(machine, f => aio::write_binary(f, &mut w)).map_err(to_py_err)?;
+        w.flush().map_err(io_err)
+    })
+}
+
+/// Reads an rkyv archive written by :func:`write_rkyv`.
+///
+/// Parameters
+/// ----------
+/// path : str or os.PathLike
+/// semiring : {"tropical", "log"}, default "tropical"
+#[pyfunction]
+#[pyo3(signature = (path, semiring = None))]
+pub fn read_rkyv(
+    py: Python<'_>,
+    path: PathBuf,
+    semiring: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyFst> {
+    let kind = kind_or_tropical(semiring)?;
+    let machine = py.detach(|| -> PyResult<Machine> {
+        match kind {
+            SemiringKind::Tropical => {
+                aio::rkyv_format::read_tropical_rkyv(&path).map(Machine::Tropical)
+            }
+            SemiringKind::Log => aio::rkyv_format::read_log_rkyv(&path).map(Machine::Log),
+            other => return Err(unsupported("read_rkyv", other)),
         }
-    }
+        .map_err(to_py_err)
+    })?;
+    Ok(PyFst::wrap(machine, None, None))
+}
 
-    /// Finalizes and closes the archive.
-    ///
-    /// This must be called after adding all FSTs to ensure the archive is
-    /// properly written and closed. After calling this method, no more FSTs
-    /// can be added.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if:
-    /// - Finalizing fails (e.g., disk full)
-    /// - `finish()` has already been called
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// writer = arcweight.create_far("output.far")
-    /// writer.add("model", fst)
-    /// writer.finish()  # Required!
-    /// ```
-    fn finish(&self) -> PyResult<()> {
-        let mut inner_opt = self.inner.write().unwrap();
-        if let Some(writer) = inner_opt.take() {
-            writer.finish().map_err(to_py_err)
-        } else {
-            Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>("Writer already finished"))
+/// Writes a tropical or log machine as an rkyv archive.
+#[pyfunction]
+pub fn write_rkyv(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
+    let machine = &fst.machine;
+    py.detach(|| match machine {
+        Machine::Tropical(f) => aio::rkyv_format::write_tropical_rkyv(f, &path).map_err(to_py_err),
+        Machine::Log(f) => aio::rkyv_format::write_log_rkyv(f, &path).map_err(to_py_err),
+        other => Err(unsupported("write_rkyv", other.kind())),
+    })
+}
+
+/// Reads every machine of a FAR archive into a ``dict`` from key to tropical machine.
+#[pyfunction]
+pub fn read_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDict>> {
+    let entries = py.detach(|| -> PyResult<Vec<(String, VectorFst<TropicalWeight>)>> {
+        let mut reader = aio::open_far(&path).map_err(to_py_err)?;
+        let keys: Vec<String> = reader.list().into_iter().cloned().collect();
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            let fst = reader.read(&key).map_err(to_py_err)?.ok_or_else(|| {
+                crate::errors::FormatError::new_err(format!(
+                    "FAR entry {key:?} is listed but missing"
+                ))
+            })?;
+            out.push((key, fst));
         }
+        Ok(out)
+    })?;
+    let dict = PyDict::new(py);
+    for (key, fst) in entries {
+        dict.set_item(key, PyFst::wrap(Machine::Tropical(fst), None, None))?;
     }
+    Ok(dict)
+}
 
-    /// Returns a string representation of the writer.
-    fn __repr__(&self) -> String {
-        "FarWriter".to_string()
+/// Writes tropical machines to a FAR archive, in the iteration order of ``machines``.
+///
+/// Parameters
+/// ----------
+/// path : str or os.PathLike
+/// machines : Mapping[str, Fst]
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If a machine is not tropical.
+#[pyfunction]
+pub fn write_far(py: Python<'_>, path: PathBuf, machines: &Bound<'_, PyDict>) -> PyResult<()> {
+    let mut entries = Vec::with_capacity(machines.len());
+    for (key, value) in machines.iter() {
+        let key: String = key.extract()?;
+        let fst = value.cast::<PyFst>()?.borrow();
+        expect_kind(&fst, SemiringKind::Tropical, "write_far")?;
+        let Machine::Tropical(f) = &fst.machine else {
+            unreachable!()
+        };
+        entries.push((key, f.clone()));
     }
-}
-
-/// Opens a FAR (FST Archive) file for reading.
-///
-/// # Arguments
-///
-/// * `path` - Path to the FAR file
-///
-/// # Returns
-///
-/// A `FarReader` for accessing FSTs in the archive.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File does not exist
-/// - File cannot be opened (permissions)
-/// - File is not a valid FAR archive
-///
-/// # Python Example
-///
-/// ```python
-/// reader = arcweight.open_far("models.far")
-/// fst = reader.read("my_model")
-/// ```
-#[pyfunction]
-fn open_far_py(path: &str) -> PyResult<PyFarReader> {
-    open_far(Path::new(path))
-        .map(|reader| PyFarReader { inner: reader })
-        .map_err(to_py_err)
-}
-
-/// Creates a new FAR (FST Archive) file for writing.
-///
-/// # Arguments
-///
-/// * `path` - Path for the new FAR file
-///
-/// # Returns
-///
-/// A `FarWriter` for adding FSTs to the archive.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File cannot be created (permissions, invalid path)
-/// - Directory does not exist
-///
-/// # Python Example
-///
-/// ```python
-/// writer = arcweight.create_far("output.far")
-/// writer.add("model", fst)
-/// writer.finish()
-/// ```
-#[pyfunction]
-fn create_far_py(path: &str) -> PyResult<PyFarWriter> {
-    create_far(Path::new(path))
-        .map(|writer| PyFarWriter { inner: std::sync::RwLock::new(Some(writer)) })
-        .map_err(to_py_err)
-}
-
-/// Reads an FST from text format.
-///
-/// Text format has one arc per line with tab-separated fields:
-/// ```text
-/// source_state  dest_state  input_label  output_label  weight
-/// ```
-///
-/// Final states are specified as:
-/// ```text
-/// state  final_weight
-/// ```
-///
-/// # Arguments
-///
-/// * `path` - Path to the text file
-///
-/// # Returns
-///
-/// The loaded FST.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File does not exist
-/// - File has invalid format
-/// - Parse error on any line
-///
-/// # Python Example
-///
-/// ```python
-/// # Load FST from text file
-/// fst = arcweight.read_text("model.txt")
-///
-/// # Example text file format:
-/// # 0  1  a  x  0.5
-/// # 1  2  b  y  0.3
-/// # 2  0.0
-/// ```
-#[pyfunction]
-fn read_text_py(path: &str) -> PyResult<PyVectorFst> {
-    use arcweight::io::read_text;
-    use arcweight::prelude::*;
-    use std::fs::File;
-    use std::io::BufReader;
-
-    let file = File::open(path).map_err(|e| to_py_err(arcweight::Error::Io(e)))?;
-    let mut reader = BufReader::new(file);
-    read_text::<TropicalWeight, VectorFst<TropicalWeight>, _>(&mut reader, None, None)
-        .map(|fst| PyVectorFst { inner: fst })
-        .map_err(to_py_err)
-}
-
-/// Writes an FST to text format.
-///
-/// See `read_text` for the text format specification.
-///
-/// # Arguments
-///
-/// * `fst` - The FST to write
-/// * `path` - Path to the output file
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File cannot be created (permissions)
-/// - Write operation fails
-///
-/// # Python Example
-///
-/// ```python
-/// arcweight.write_text(fst, "output.txt")
-/// ```
-#[pyfunction]
-fn write_text_py(fst: &PyVectorFst, path: &str) -> PyResult<()> {
-    use arcweight::io::write_text;
-    use std::fs::File;
-    use std::io::BufWriter;
-
-    let file = File::create(path).map_err(|e| to_py_err(arcweight::Error::Io(e)))?;
-    let mut writer = BufWriter::new(file);
-    write_text(&fst.inner, &mut writer, None, None)
-        .map_err(to_py_err)
-}
-
-/// Reads an FST from OpenFST binary format.
-///
-/// This format is compatible with files created by the OpenFST library.
-///
-/// # Arguments
-///
-/// * `path` - Path to the OpenFST binary file (typically `.fst` extension)
-///
-/// # Returns
-///
-/// The loaded FST.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File does not exist
-/// - File is not a valid OpenFST file
-/// - Incompatible arc type or semiring
-///
-/// # Python Example
-///
-/// ```python
-/// # Load FST created by OpenFST
-/// fst = arcweight.read_openfst("lexicon.fst")
-/// ```
-#[pyfunction]
-fn read_openfst_py(path: &str) -> PyResult<PyVectorFst> {
-    use arcweight::io::read_openfst;
-    use arcweight::prelude::*;
-    use std::fs::File;
-
-    let mut file = File::open(path).map_err(|e| to_py_err(arcweight::Error::Io(e)))?;
-    read_openfst::<VectorFst<TropicalWeight>, _>(&mut file)
-        .map(|fst| PyVectorFst { inner: fst })
-        .map_err(to_py_err)
-}
-
-/// Writes an FST to OpenFST binary format.
-///
-/// The output file can be read by the OpenFST library.
-///
-/// # Arguments
-///
-/// * `fst` - The FST to write
-/// * `path` - Path to the output file
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File cannot be created (permissions)
-/// - Write operation fails
-///
-/// # Python Example
-///
-/// ```python
-/// arcweight.write_openfst(fst, "output.fst")
-/// ```
-#[pyfunction]
-fn write_openfst_py(fst: &PyVectorFst, path: &str) -> PyResult<()> {
-    use arcweight::io::write_openfst;
-    use std::fs::File;
-
-    let mut file = File::create(path).map_err(|e| to_py_err(arcweight::Error::Io(e)))?;
-    write_openfst(&fst.inner, &mut file)
-        .map_err(to_py_err)
-}
-
-// Zero-copy rkyv serialization functions
-
-/// Reads an FST from rkyv binary format.
-///
-/// rkyv is a zero-copy deserialization format that provides very fast loading
-/// times, especially for large FSTs.
-///
-/// Requires the `zero-copy` feature to be enabled.
-///
-/// # Arguments
-///
-/// * `path` - Path to the rkyv file
-///
-/// # Returns
-///
-/// The loaded FST.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File does not exist
-/// - File is not a valid rkyv archive
-/// - Data is corrupted
-///
-/// # Python Example
-///
-/// ```python
-/// # Fast loading of large FSTs
-/// fst = arcweight.read_rkyv("large_model.rkyv")
-/// ```
-#[cfg(feature = "zero-copy")]
-#[pyfunction]
-fn read_rkyv_py(path: &str) -> PyResult<PyVectorFst> {
-    use arcweight::io::rkyv_format::read_tropical_rkyv;
-    read_tropical_rkyv(Path::new(path))
-        .map(|fst| PyVectorFst { inner: fst })
-        .map_err(to_py_err)
-}
-
-/// Writes an FST to rkyv binary format.
-///
-/// rkyv is a zero-copy serialization format that provides very fast loading
-/// times when reading.
-///
-/// Requires the `zero-copy` feature to be enabled.
-///
-/// # Arguments
-///
-/// * `fst` - The FST to write
-/// * `path` - Path to the output file
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - File cannot be created (permissions)
-/// - Serialization fails
-///
-/// # Python Example
-///
-/// ```python
-/// # Save for fast loading later
-/// arcweight.write_rkyv(fst, "model.rkyv")
-/// ```
-#[cfg(feature = "zero-copy")]
-#[pyfunction]
-fn write_rkyv_py(fst: &PyVectorFst, path: &str) -> PyResult<()> {
-    use arcweight::io::rkyv_format::write_tropical_rkyv;
-    write_tropical_rkyv(&fst.inner, Path::new(path))
-        .map_err(to_py_err)
-}
-
-/// Serializes an FST to rkyv bytes in memory.
-///
-/// Useful for transmitting FSTs over networks or storing in databases
-/// without going through the filesystem.
-///
-/// Requires the `zero-copy` feature to be enabled.
-///
-/// # Arguments
-///
-/// * `fst` - The FST to serialize
-///
-/// # Returns
-///
-/// Serialized bytes as a Python bytes object.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if serialization fails.
-///
-/// # Python Example
-///
-/// ```python
-/// # Serialize to bytes
-/// data = arcweight.serialize_rkyv(fst)
-///
-/// # Store in database, send over network, etc.
-/// db.store("my_model", data)
-///
-/// # Later: deserialize
-/// data = db.load("my_model")
-/// fst = arcweight.deserialize_rkyv(data)
-/// ```
-#[cfg(feature = "zero-copy")]
-#[pyfunction]
-fn serialize_rkyv_py(fst: &PyVectorFst) -> PyResult<Vec<u8>> {
-    use arcweight::io::rkyv_format::serialize_tropical_fst;
-    serialize_tropical_fst(&fst.inner)
-        .map_err(to_py_err)
-}
-
-/// Deserializes an FST from rkyv bytes.
-///
-/// Reverses the serialization performed by `serialize_rkyv`.
-///
-/// Requires the `zero-copy` feature to be enabled.
-///
-/// # Arguments
-///
-/// * `bytes` - The serialized rkyv data
-///
-/// # Returns
-///
-/// The deserialized FST.
-///
-/// # Errors
-///
-/// Returns `RuntimeError` if:
-/// - Data is not valid rkyv format
-/// - Data is corrupted
-///
-/// # Python Example
-///
-/// ```python
-/// # Deserialize from bytes
-/// fst = arcweight.deserialize_rkyv(data)
-/// ```
-#[cfg(feature = "zero-copy")]
-#[pyfunction]
-fn deserialize_rkyv_py(bytes: Vec<u8>) -> PyResult<PyVectorFst> {
-    use arcweight::io::rkyv_format::deserialize_tropical_fst;
-    deserialize_tropical_fst(&bytes)
-        .map(|fst| PyVectorFst { inner: fst })
-        .map_err(to_py_err)
+    py.detach(|| -> PyResult<()> {
+        let mut writer = aio::create_far(&path).map_err(to_py_err)?;
+        for (key, f) in &entries {
+            writer.add(key, f).map_err(to_py_err)?;
+        }
+        writer.finish().map_err(to_py_err)
+    })
 }

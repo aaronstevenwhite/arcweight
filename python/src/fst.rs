@@ -1,1006 +1,470 @@
-//! FST type bindings for Python.
-//!
-//! This module provides Python wrappers for the core FST data structures:
-//!
-//! - [`PyVectorFst`]: A mutable FST implementation backed by vectors
-//! - [`PyConstFst`]: An immutable, memory-efficient FST implementation
-//! - [`PyFailureFst`]: An FST with failure transitions for pattern matching
-//! - [`PyFstProperties`]: Computed properties of an FST
-//!
-//! # Python Usage
-//!
-//! ```python
-//! import arcweight
-//!
-//! # Create a VectorFst
-//! fst = arcweight.VectorFst()
-//! s0 = fst.add_state()
-//! s1 = fst.add_state()
-//! fst.set_start(s0)
-//! fst.set_final(s1, 0.0)
-//! fst.add_arc(s0, 1, 2, 0.5, s1)
-//!
-//! # Convert to ConstFst for efficient storage
-//! const_fst = fst.to_const()
-//!
-//! # Check properties
-//! props = fst.properties()
-//! if props.has_property("acyclic"):
-//!     print("FST is acyclic")
-//! ```
-//!
-//! # FST Types Comparison
-//!
-//! | Feature | VectorFst | ConstFst | FailureFst |
-//! |---------|-----------|----------|------------|
-//! | Mutable | Yes | No | Partially |
-//! | Memory efficient | No | Yes | No |
-//! | Failure transitions | No | No | Yes |
+//! The Python `Fst` class: a mutable weighted machine over a selectable semiring.
 
-use pyo3::prelude::*;
 use arcweight::prelude::*;
-use arcweight::fst::FailureFst;
+use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 
-/// Registers all FST types with the Python module.
+use crate::errors::{SemiringError, StateError};
+use crate::machine::Machine;
+use crate::symbols::PySymbolTable;
+use crate::weights::{PyWeight, SemiringKind, semiring_arg};
+use crate::with_machine;
+
+/// A mutable weighted finite-state machine with two tapes over one semiring.
 ///
-/// # Arguments
+/// A machine has states numbered ``0, 1, ...`` in creation order, an optional start
+/// state, a final weight per state (the semiring's zero when the state is not final),
+/// and arcs. An arc leaves a state, reads an input label, writes an output label, carries
+/// a weight, and enters a next state. Label 0 is epsilon on either tape. When every arc
+/// has equal input and output labels the machine is an acceptor.
 ///
-/// * `m` - The Python module to register types with
+/// The semiring is fixed at construction. Weights are Python scalars whose meaning is the
+/// semiring's value convention (see :class:`arcweight.Semiring`). Each tape may carry a
+/// :class:`SymbolTable`; algorithms pass the tables to their results.
 ///
-/// # Errors
+/// The machine is the Rust ``arcweight::fst::VectorFst``: per-state arc vectors, with
+/// amortized constant-time state and arc insertion.
 ///
-/// Returns a `PyResult` error if registration fails.
-pub fn register_fst_types(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyVectorFst>()?;
-    m.add_class::<PyConstFst>()?;
-    m.add_class::<PyFailureFst>()?;
-    m.add_class::<PyFstProperties>()?;
+/// Parameters
+/// ----------
+/// semiring : Semiring or str, default "tropical"
+///     The semiring of the machine's weights.
+/// input_symbols, output_symbols : SymbolTable, optional
+///     Symbol tables of the input and output tapes.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the semiring name is unknown.
+///
+/// Examples
+/// --------
+/// A two-state acceptor of the single string ``1 2`` with path weight 1.5:
+///
+/// >>> from arcweight import Fst
+/// >>> fst = Fst("tropical")
+/// >>> s0, s1, s2 = fst.add_state(), fst.add_state(), fst.add_state()
+/// >>> fst.start = s0
+/// >>> fst.add_arc(s0, 1, 1, 0.5, s1)
+/// >>> fst.add_arc(s1, 2, 2, 1.0, s2)
+/// >>> fst.set_final(s2)
+/// >>> fst.num_states, fst.num_arcs, fst.final_weight(s2)
+/// (3, 2, 0.0)
+#[pyclass(module = "arcweight", name = "Fst")]
+#[derive(Debug)]
+pub struct PyFst {
+    pub(crate) machine: Machine,
+    pub(crate) input_symbols: Option<Py<PySymbolTable>>,
+    pub(crate) output_symbols: Option<Py<PySymbolTable>>,
+}
+
+impl PyFst {
+    /// Wraps a machine with the given symbol tables.
+    pub fn wrap(
+        machine: Machine,
+        input_symbols: Option<Py<PySymbolTable>>,
+        output_symbols: Option<Py<PySymbolTable>>,
+    ) -> Self {
+        PyFst {
+            machine,
+            input_symbols,
+            output_symbols,
+        }
+    }
+
+    /// Returns `StateError` unless `state` names an existing state.
+    pub fn check_state(&self, state: u32) -> PyResult<()> {
+        let n = with_machine!(&self.machine, f => f.num_states());
+        if (state as usize) < n {
+            Ok(())
+        } else {
+            Err(StateError::new_err(format!(
+                "state {state} does not exist (the machine has {n} states)"
+            )))
+        }
+    }
+
+    fn clone_symbols(
+        &self,
+        py: Python<'_>,
+    ) -> (Option<Py<PySymbolTable>>, Option<Py<PySymbolTable>>) {
+        (
+            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+        )
+    }
+
+    /// Returns a machine that shares this machine's symbol tables.
+    pub fn with_machine(&self, py: Python<'_>, machine: Machine) -> Self {
+        let (i, o) = self.clone_symbols(py);
+        PyFst::wrap(machine, i, o)
+    }
+}
+
+fn set_final_typed<W: PyWeight>(
+    f: &mut VectorFst<W>,
+    state: u32,
+    weight: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let w = match weight {
+        Some(w) => W::from_py(w)?,
+        None => W::one(),
+    };
+    f.set_final(state, w);
     Ok(())
 }
 
-/// A mutable Finite State Transducer backed by vectors.
-///
-/// `VectorFst` is the primary FST type for building and manipulating transducers.
-/// It provides O(1) state addition and efficient arc iteration, making it suitable
-/// for constructing FSTs incrementally.
-///
-/// All weights use the tropical semiring (min, +) where:
-/// - Addition selects the minimum weight
-/// - Multiplication adds weights
-/// - Zero is positive infinity
-/// - One is 0.0
-///
-/// # Python Example
-///
-/// ```python
-/// import arcweight
-///
-/// # Create an FST that accepts "ab" and outputs "xy"
-/// fst = arcweight.VectorFst()
-/// s0 = fst.add_state()
-/// s1 = fst.add_state()
-/// s2 = fst.add_state()
-///
-/// fst.set_start(s0)
-/// fst.set_final(s2, 0.0)  # Final weight of 0.0
-///
-/// # Add arcs: (ilabel, olabel, weight, nextstate)
-/// fst.add_arc(s0, 1, 3, 0.5, s1)  # a:x / 0.5
-/// fst.add_arc(s1, 2, 4, 0.3, s2)  # b:y / 0.3
-///
-/// print(f"States: {fst.num_states()}")  # States: 3
-/// print(f"Arcs: {fst.num_arcs_total()}")  # Arcs: 2
-/// ```
-#[pyclass]
-pub struct PyVectorFst {
-    pub(crate) inner: VectorFst<TropicalWeight>,
+fn add_arc_typed<W: PyWeight>(
+    f: &mut VectorFst<W>,
+    state: u32,
+    ilabel: u32,
+    olabel: u32,
+    weight: &Bound<'_, PyAny>,
+    nextstate: u32,
+) -> PyResult<()> {
+    f.add_arc(
+        state,
+        Arc::new(ilabel, olabel, W::from_py(weight)?, nextstate),
+    );
+    Ok(())
+}
+
+fn final_weight_typed<'py, W: PyWeight>(
+    py: Python<'py>,
+    f: &VectorFst<W>,
+    state: u32,
+) -> PyResult<Bound<'py, PyAny>> {
+    match f.final_weight(state) {
+        Some(w) => w.to_py(py),
+        None => W::zero().to_py(py),
+    }
+}
+
+fn arcs_typed<'py, W: PyWeight>(
+    py: Python<'py>,
+    f: &VectorFst<W>,
+    state: u32,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let arc_type = py.import("arcweight.types")?.getattr("Arc")?;
+    f.arcs(state)
+        .map(|a| {
+            let args = PyTuple::new(
+                py,
+                [
+                    a.ilabel.into_pyobject(py)?.into_any(),
+                    a.olabel.into_pyobject(py)?.into_any(),
+                    a.weight.to_py(py)?,
+                    a.nextstate.into_pyobject(py)?.into_any(),
+                ],
+            )?;
+            arc_type.call1(args)
+        })
+        .collect()
 }
 
 #[pymethods]
-impl PyVectorFst {
-    /// Creates a new empty VectorFst.
-    ///
-    /// The FST has no states, no start state, and no arcs.
-    ///
-    /// # Returns
-    ///
-    /// A new empty `VectorFst`.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// fst = arcweight.VectorFst()
-    /// assert fst.num_states() == 0
-    /// assert fst.is_empty()
-    /// ```
+impl PyFst {
     #[new]
-    fn new() -> Self {
-        PyVectorFst {
-            inner: VectorFst::new(),
-        }
+    #[pyo3(signature = (semiring = None, *, input_symbols = None, output_symbols = None))]
+    fn new(
+        semiring: Option<&Bound<'_, PyAny>>,
+        input_symbols: Option<Py<PySymbolTable>>,
+        output_symbols: Option<Py<PySymbolTable>>,
+    ) -> PyResult<Self> {
+        let kind = match semiring {
+            Some(s) => semiring_arg(s)?,
+            None => SemiringKind::Tropical,
+        };
+        Ok(PyFst::wrap(
+            Machine::new(kind),
+            input_symbols,
+            output_symbols,
+        ))
     }
 
-    /// Adds a new state to the FST.
-    ///
-    /// # Returns
-    ///
-    /// The state ID of the newly added state (0-indexed).
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// fst = arcweight.VectorFst()
-    /// s0 = fst.add_state()  # Returns 0
-    /// s1 = fst.add_state()  # Returns 1
-    /// ```
-    fn add_state(&mut self) -> u32 {
-        self.inner.add_state()
+    /// The semiring of the machine's weights, as its name.
+    #[getter]
+    fn semiring(&self) -> &'static str {
+        self.machine.kind().name()
     }
 
-    /// Returns the number of states in the FST.
-    ///
-    /// # Returns
-    ///
-    /// The total number of states.
+    /// The number of states.
+    #[getter]
     fn num_states(&self) -> usize {
-        self.inner.num_states()
+        with_machine!(&self.machine, f => f.num_states())
     }
 
-    /// Sets the start state of the FST.
+    /// The number of arcs, summed over all states.
+    #[getter]
+    fn num_arcs(&self) -> usize {
+        with_machine!(&self.machine, f => f.num_arcs_total())
+    }
+
+    /// The start state, or ``None`` when the machine has none.
     ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID to set as the start state
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if the state does not exist.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// fst = arcweight.VectorFst()
-    /// s0 = fst.add_state()
-    /// fst.set_start(s0)
-    /// assert fst.start() == 0
-    /// ```
+    /// Assigning a state that does not exist raises :class:`StateError`.
+    #[getter]
+    fn get_start(&self) -> Option<u32> {
+        with_machine!(&self.machine, f => f.start())
+    }
+
+    #[setter]
     fn set_start(&mut self, state: u32) -> PyResult<()> {
-        self.inner.set_start(state);
+        self.check_state(state)?;
+        with_machine!(&mut self.machine, f => f.set_start(state));
         Ok(())
     }
 
-    /// Returns the start state of the FST.
-    ///
-    /// # Returns
-    ///
-    /// The start state ID, or `None` if no start state is set.
-    fn start(&self) -> Option<u32> {
-        self.inner.start()
+    /// The symbol table of the input tape, or ``None``.
+    #[getter]
+    fn get_input_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
+        self.input_symbols.as_ref().map(|t| t.clone_ref(py))
     }
 
-    /// Sets a state as final with the given weight.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID to make final
-    /// * `weight` - The final weight (tropical semiring)
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if the state does not exist.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// fst = arcweight.VectorFst()
-    /// s0 = fst.add_state()
-    /// fst.set_final(s0, 1.5)  # Final weight of 1.5
-    /// assert fst.is_final(s0)
-    /// assert fst.final_weight(s0) == 1.5
-    /// ```
-    fn set_final(&mut self, state: u32, weight: f32) -> PyResult<()> {
-        self.inner.set_final(state, TropicalWeight::new(weight));
-        Ok(())
+    #[setter]
+    fn set_input_symbols(&mut self, table: Option<Py<PySymbolTable>>) {
+        self.input_symbols = table;
     }
 
-    /// Checks if a state is a final state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID to check
-    ///
-    /// # Returns
-    ///
-    /// `True` if the state is final, `False` otherwise.
-    fn is_final(&self, state: u32) -> bool {
-        self.inner.is_final(state)
+    /// The symbol table of the output tape, or ``None``.
+    #[getter]
+    fn get_output_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
+        self.output_symbols.as_ref().map(|t| t.clone_ref(py))
     }
 
-    /// Adds an arc from a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `from_state` - The source state ID
-    /// * `ilabel` - The input label (0 = epsilon)
-    /// * `olabel` - The output label (0 = epsilon)
-    /// * `weight` - The arc weight (tropical semiring)
-    /// * `to_state` - The destination state ID
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if the source state does not exist.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// fst = arcweight.VectorFst()
-    /// s0 = fst.add_state()
-    /// s1 = fst.add_state()
-    /// # Add arc: input=1, output=2, weight=0.5, nextstate=1
-    /// fst.add_arc(s0, 1, 2, 0.5, s1)
-    /// ```
-    fn add_arc(&mut self, from_state: u32, ilabel: u32, olabel: u32, weight: f32, to_state: u32) -> PyResult<()> {
-        let arc = Arc::new(ilabel, olabel, TropicalWeight::new(weight), to_state);
-        self.inner.add_arc(from_state, arc);
-        Ok(())
+    #[setter]
+    fn set_output_symbols(&mut self, table: Option<Py<PySymbolTable>>) {
+        self.output_symbols = table;
     }
 
-    /// Returns the number of arcs leaving a state.
+    /// Adds a state and returns its number.
     ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    ///
-    /// # Returns
-    ///
-    /// The number of outgoing arcs from the state.
-    fn num_arcs(&self, state: u32) -> usize {
-        self.inner.num_arcs(state)
+    /// Returns
+    /// -------
+    /// int
+    ///     The new state's number, equal to the previous ``num_states``.
+    fn add_state(&mut self) -> u32 {
+        with_machine!(&mut self.machine, f => f.add_state())
     }
 
-    /// Composes this FST with another FST.
-    ///
-    /// Composition matches the output labels of the first FST with the input
-    /// labels of the second FST. This is equivalent to function composition
-    /// for the relations represented by the FSTs.
-    ///
-    /// # Arguments
-    ///
-    /// * `other` - The FST to compose with
-    ///
-    /// # Returns
-    ///
-    /// A new FST representing the composition.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if composition fails (e.g., incompatible FSTs).
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// # Compose two FSTs
-    /// result = fst1.compose(fst2)
-    /// # Or use the function form
-    /// result = arcweight.compose(fst1, fst2)
-    /// ```
-    fn compose(&self, other: &PyVectorFst) -> PyResult<PyVectorFst> {
-        use arcweight::prelude::compose_default;
-        use crate::error::to_py_err;
-        compose_default(&self.inner, &other.inner)
-            .map(|result| PyVectorFst { inner: result })
-            .map_err(to_py_err)
-    }
-
-    /// Minimizes the FST.
-    ///
-    /// Produces an equivalent FST with the minimum number of states.
-    /// The input FST must be deterministic.
-    ///
-    /// # Returns
-    ///
-    /// A new minimized FST.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if minimization fails.
-    fn minimize(&self) -> PyResult<PyVectorFst> {
-        use arcweight::prelude::minimize as minimize_fst;
-        use crate::error::to_py_err;
-        minimize_fst(&self.inner)
-            .map(|result| PyVectorFst { inner: result })
-            .map_err(to_py_err)
-    }
-
-    /// Determinizes the FST.
-    ///
-    /// Produces an equivalent deterministic FST where each state has at most
-    /// one outgoing arc for each input label.
-    ///
-    /// # Returns
-    ///
-    /// A new deterministic FST.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if determinization fails (e.g., non-functional FST).
-    fn determinize(&self) -> PyResult<PyVectorFst> {
-        use arcweight::prelude::determinize as determinize_fst;
-        use crate::error::to_py_err;
-        determinize_fst(&self.inner)
-            .map(|result| PyVectorFst { inner: result })
-            .map_err(to_py_err)
-    }
-
-    /// Iterates over all paths in the FST.
-    ///
-    /// Returns all accepting paths from the start state to final states.
-    /// For large or cyclic FSTs, this may return many paths or not terminate.
-    ///
-    /// # Returns
-    ///
-    /// A list of `FstPath` objects representing all paths.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// for path in fst.paths_iter():
-    ///     print(f"Input: {path.input_labels()}")
-    ///     print(f"Output: {path.output_labels()}")
-    ///     print(f"Weight: {path.weight()}")
-    /// ```
-    fn paths_iter(&self) -> PyResult<Vec<crate::utils::PyFstPath>> {
-        use crate::utils::PyFstPath;
-        use arcweight::utils::PathIterExt;
-
-        let paths: Vec<_> = self.inner.paths_iter()
-            .map(|path| PyFstPath {
-                inner: path,
-            })
-            .collect();
-        Ok(paths)
-    }
-
-    /// Returns all arcs leaving a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    ///
-    /// # Returns
-    ///
-    /// A list of `Arc` objects.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// for arc in fst.arcs(0):
-    ///     print(f"{arc.ilabel()}:{arc.olabel()} / {arc.weight()}")
-    /// ```
-    fn arcs(&self, state: u32) -> PyResult<Vec<crate::arc::PyArc>> {
-        use crate::arc::PyArc;
-        let arcs: Vec<_> = self.inner.arcs(state)
-            .map(|arc| PyArc {
-                inner: arc,
-            })
-            .collect();
-        Ok(arcs)
-    }
-
-    /// Returns the final weight of a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    ///
-    /// # Returns
-    ///
-    /// The final weight if the state is final, `None` otherwise.
-    fn final_weight(&self, state: u32) -> Option<f32> {
-        use arcweight::semiring::Semiring;
-        self.inner.final_weight(state)
-            .map(|w| *w.value())
-    }
-
-    /// Returns the total number of arcs in the FST.
-    ///
-    /// # Returns
-    ///
-    /// The sum of arcs across all states.
-    fn num_arcs_total(&self) -> usize {
-        self.inner.num_arcs_total()
-    }
-
-    /// Checks if the FST is empty (has no states).
-    ///
-    /// # Returns
-    ///
-    /// `True` if the FST has no states.
-    fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    /// Computes and returns the properties of this FST.
-    ///
-    /// Properties include: acceptor, no_epsilons, input_deterministic,
-    /// acyclic, connected, and more.
-    ///
-    /// # Returns
-    ///
-    /// An `FstProperties` object for querying FST properties.
-    ///
-    /// # Python Example
-    ///
-    /// ```python
-    /// props = fst.properties()
-    /// if props.has_property("acyclic"):
-    ///     distances = arcweight.shortest_distance_acyclic(fst)
-    /// ```
-    fn properties(&self) -> PyResult<PyFstProperties> {
-        use arcweight::prelude::compute_properties;
-        let props = compute_properties(&self.inner);
-        Ok(PyFstProperties { inner: props })
-    }
-
-    /// Converts this VectorFst to a ConstFst.
-    ///
-    /// ConstFst is immutable but more memory-efficient for storage and
-    /// certain read-only operations.
-    ///
-    /// # Returns
-    ///
-    /// A new `ConstFst` with the same structure.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if conversion fails.
-    fn to_const(&self) -> PyResult<PyConstFst> {
-        use crate::error::to_py_err;
-        ConstFst::from_fst(&self.inner)
-            .map(|const_fst| PyConstFst { inner: const_fst })
-            .map_err(to_py_err)
-    }
-
-    /// Creates a deep copy of this FST.
-    ///
-    /// # Returns
-    ///
-    /// A new `VectorFst` with the same states and arcs.
-    fn copy(&self) -> PyVectorFst {
-        PyVectorFst { inner: self.inner.clone() }
-    }
-
-    /// Returns an iterator over all state IDs.
-    ///
-    /// # Returns
-    ///
-    /// A list of state IDs.
-    fn states(&self) -> Vec<u32> {
-        self.inner.states().collect()
-    }
-
-    /// Deletes all arcs from a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    fn delete_arcs(&mut self, state: u32) {
-        self.inner.delete_arcs(state);
-    }
-
-    /// Deletes a specific arc from a state by index.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    /// * `arc_idx` - The index of the arc to delete
-    fn delete_arc(&mut self, state: u32, arc_idx: usize) {
-        self.inner.delete_arc(state, arc_idx);
-    }
-
-    /// Pre-allocates memory for the given number of states.
-    ///
-    /// # Arguments
-    ///
-    /// * `n` - The number of states to reserve space for
-    fn reserve_states(&mut self, n: usize) {
-        self.inner.reserve_states(n);
-    }
-
-    /// Pre-allocates memory for arcs in a specific state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    /// * `n` - The number of arcs to reserve space for
-    fn reserve_arcs(&mut self, state: u32, n: usize) {
-        self.inner.reserve_arcs(state, n);
-    }
-
-    /// Returns a string representation of the FST.
-    fn __repr__(&self) -> String {
-        format!("VectorFst(states={}, arcs={})",
-                self.inner.num_states(),
-                self.inner.num_arcs_total())
-    }
-}
-
-
-/// An immutable, memory-efficient Finite State Transducer.
-///
-/// `ConstFst` stores the FST in a compact, contiguous memory layout optimized
-/// for read-only access. It is created from a `VectorFst` and cannot be modified.
-///
-/// Use `ConstFst` when:
-/// - The FST structure will not change after construction
-/// - Memory efficiency is important
-/// - Fast iteration over arcs is required
-///
-/// # Python Example
-///
-/// ```python
-/// import arcweight
-///
-/// # Create from VectorFst
-/// vfst = arcweight.VectorFst()
-/// # ... build the FST ...
-/// const_fst = arcweight.ConstFst(vfst)
-///
-/// # Or use the conversion method
-/// const_fst = vfst.to_const()
-///
-/// # Convert back if needed
-/// mutable_fst = const_fst.to_vector()
-/// ```
-#[pyclass]
-pub struct PyConstFst {
-    inner: ConstFst<TropicalWeight>,
-}
-
-#[pymethods]
-impl PyConstFst {
-    /// Creates a ConstFst from a VectorFst.
-    ///
-    /// # Arguments
-    ///
-    /// * `fst` - The VectorFst to convert
-    ///
-    /// # Returns
-    ///
-    /// A new immutable `ConstFst`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `RuntimeError` if conversion fails.
-    #[new]
-    fn new(fst: &PyVectorFst) -> PyResult<Self> {
-        use crate::error::to_py_err;
-        ConstFst::from_fst(&fst.inner)
-            .map(|const_fst| PyConstFst { inner: const_fst })
-            .map_err(to_py_err)
-    }
-
-    /// Returns the number of states in the FST.
-    fn num_states(&self) -> usize {
-        self.inner.num_states()
-    }
-
-    /// Returns the start state of the FST.
-    ///
-    /// # Returns
-    ///
-    /// The start state ID, or `None` if no start state is set.
-    fn start(&self) -> Option<u32> {
-        self.inner.start()
-    }
-
-    /// Checks if a state is a final state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID to check
-    ///
-    /// # Returns
-    ///
-    /// `True` if the state is final, `False` otherwise.
-    fn is_final(&self, state: u32) -> bool {
-        self.inner.is_final(state)
-    }
-
-    /// Returns the final weight of a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    ///
-    /// # Returns
-    ///
-    /// The final weight if the state is final, `None` otherwise.
-    fn final_weight(&self, state: u32) -> Option<f32> {
-        use arcweight::semiring::Semiring;
-        self.inner.final_weight(state)
-            .map(|w| *w.value())
-    }
-
-    /// Returns the number of arcs leaving a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    fn num_arcs(&self, state: u32) -> usize {
-        self.inner.num_arcs(state)
-    }
-
-    /// Returns all arcs leaving a state.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID
-    ///
-    /// # Returns
-    ///
-    /// A list of `Arc` objects.
-    fn arcs(&self, state: u32) -> PyResult<Vec<crate::arc::PyArc>> {
-        use crate::arc::PyArc;
-        let arcs: Vec<_> = self.inner.arcs(state)
-            .map(|arc| PyArc {
-                inner: arc,
-            })
-            .collect();
-        Ok(arcs)
-    }
-
-    /// Returns the total number of arcs in the FST.
-    fn num_arcs_total(&self) -> usize {
-        self.inner.num_arcs_total()
-    }
-
-    /// Checks if the FST is empty (has no states).
-    fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    /// Computes and returns the properties of this FST.
-    ///
-    /// # Returns
-    ///
-    /// An `FstProperties` object for querying FST properties.
-    fn properties(&self) -> PyResult<PyFstProperties> {
-        use arcweight::prelude::compute_properties;
-        let props = compute_properties(&self.inner);
-        Ok(PyFstProperties { inner: props })
-    }
-
-    /// Converts this ConstFst back to a mutable VectorFst.
-    ///
-    /// # Returns
-    ///
-    /// A new `VectorFst` with the same structure.
-    fn to_vector(&self) -> PyVectorFst {
-        // Build VectorFst from ConstFst by copying all states and arcs
-        let mut result = VectorFst::<TropicalWeight>::new();
-
-        // Add all states
-        for _ in 0..self.inner.num_states() {
-            result.add_state();
-        }
-
-        // Set start state
-        if let Some(start) = self.inner.start() {
-            result.set_start(start);
-        }
-
-        // Copy arcs and final weights
-        for state in self.inner.states() {
-            if let Some(weight) = self.inner.final_weight(state) {
-                result.set_final(state, weight.clone());
+    /// Adds ``n`` states and returns the range of their numbers.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from arcweight import Fst
+    /// >>> Fst().add_states(3)
+    /// range(0, 3)
+    fn add_states<'py>(&mut self, py: Python<'py>, n: u32) -> PyResult<Bound<'py, PyAny>> {
+        let first = with_machine!(&mut self.machine, f => {
+            let first = f.num_states() as u32;
+            f.reserve_states(n as usize);
+            for _ in 0..n {
+                f.add_state();
             }
-            for arc in self.inner.arcs(state) {
-                result.add_arc(state, arc.clone());
-            }
-        }
-
-        PyVectorFst { inner: result }
+            first
+        });
+        py.import("builtins")?
+            .getattr("range")?
+            .call1((first, first + n))
     }
 
-    /// Returns an iterator over all state IDs.
-    ///
-    /// # Returns
-    ///
-    /// A list of state IDs.
-    fn states(&self) -> Vec<u32> {
-        self.inner.states().collect()
+    /// Returns the range of state numbers, ``range(num_states)``.
+    fn states<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("builtins")?
+            .getattr("range")?
+            .call1((self.num_states(),))
     }
 
-    /// Returns a string representation of the FST.
-    fn __repr__(&self) -> String {
-        format!("ConstFst(states={})", self.inner.num_states())
-    }
-}
-
-/// Computed properties of a Finite State Transducer.
-///
-/// `FstProperties` provides information about structural properties of an FST,
-/// such as whether it is deterministic, acyclic, connected, etc. These properties
-/// are computed lazily and can be used to select appropriate algorithms.
-///
-/// # Available Properties
-///
-/// - `acceptor`: FST is an acceptor (input labels equal output labels)
-/// - `no_epsilons`: FST has no epsilon transitions
-/// - `epsilons`: FST has epsilon transitions
-/// - `input_deterministic`: Each state has at most one arc per input label
-/// - `output_deterministic`: Each state has at most one arc per output label
-/// - `functional`: FST defines a function (single output per input)
-/// - `accessible`: All states are reachable from the start state
-/// - `coaccessible`: All states can reach a final state
-/// - `connected`: FST is both accessible and coaccessible
-/// - `acyclic`: FST contains no cycles
-/// - `cyclic`: FST contains at least one cycle
-/// - `top_sorted`: States are in topological order
-/// - `input_sorted`: Arcs are sorted by input label
-/// - `output_sorted`: Arcs are sorted by output label
-/// - `weighted`: FST has non-trivial weights
-/// - `unweighted`: All weights are the semiring one
-/// - `string`: FST encodes exactly one string
-///
-/// # Python Example
-///
-/// ```python
-/// props = fst.properties()
-///
-/// if props.has_property("acyclic"):
-///     # Use more efficient acyclic algorithm
-///     dist = arcweight.shortest_distance_acyclic(fst)
-/// else:
-///     dist = arcweight.shortest_distance(fst)
-///
-/// # Check if property value is known
-/// if props.is_known("input_deterministic"):
-///     if props.has_property("input_deterministic"):
-///         print("FST is deterministic")
-/// ```
-#[pyclass]
-pub struct PyFstProperties {
-    pub(crate) inner: arcweight::properties::FstProperties,
-}
-
-#[pymethods]
-impl PyFstProperties {
-    /// Checks if the FST has a specific property.
+    /// Makes a state final with the given final weight.
     ///
-    /// # Arguments
+    /// Parameters
+    /// ----------
+    /// state : int
+    ///     An existing state.
+    /// weight : float, bool or int, optional
+    ///     The final weight; the semiring's one when omitted.
     ///
-    /// * `property_name` - The name of the property to check
-    ///
-    /// # Returns
-    ///
-    /// `True` if the FST has the property, `False` if it does not have the
-    /// property or if the property is unknown.
-    ///
-    /// # Valid Property Names
-    ///
-    /// `acceptor`, `no_epsilons`, `epsilons`, `input_deterministic`,
-    /// `output_deterministic`, `functional`, `accessible`, `coaccessible`,
-    /// `connected`, `acyclic`, `cyclic`, `top_sorted`, `input_sorted`,
-    /// `output_sorted`, `weighted`, `unweighted`, `string`
-    fn has_property(&self, property_name: &str) -> bool {
-        use arcweight::properties::PropertyFlags;
-        let flag = match property_name {
-            "acceptor" => PropertyFlags::ACCEPTOR,
-            "no_epsilons" => PropertyFlags::NO_EPSILONS,
-            "epsilons" => PropertyFlags::EPSILONS,
-            "input_deterministic" => PropertyFlags::INPUT_DETERMINISTIC,
-            "output_deterministic" => PropertyFlags::OUTPUT_DETERMINISTIC,
-            "functional" => PropertyFlags::FUNCTIONAL,
-            "accessible" => PropertyFlags::ACCESSIBLE,
-            "coaccessible" => PropertyFlags::COACCESSIBLE,
-            "connected" => PropertyFlags::CONNECTED,
-            "acyclic" => PropertyFlags::ACYCLIC,
-            "cyclic" => PropertyFlags::CYCLIC,
-            "top_sorted" => PropertyFlags::TOP_SORTED,
-            "input_sorted" => PropertyFlags::INPUT_SORTED,
-            "output_sorted" => PropertyFlags::OUTPUT_SORTED,
-            "weighted" => PropertyFlags::WEIGHTED,
-            "unweighted" => PropertyFlags::UNWEIGHTED,
-            "string" => PropertyFlags::STRING,
-            _ => return false,
-        };
-        self.inner.has_property(flag)
+    /// Raises
+    /// ------
+    /// StateError
+    ///     If the state does not exist.
+    /// ValueError
+    ///     If the weight is not in the semiring's set (NaN, or a negative probability).
+    #[pyo3(signature = (state, weight = None))]
+    fn set_final(&mut self, state: u32, weight: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        self.check_state(state)?;
+        with_machine!(&mut self.machine, f => set_final_typed(f, state, weight))
     }
 
-    /// Checks if a property value is known (has been computed).
-    ///
-    /// # Arguments
-    ///
-    /// * `property_name` - The name of the property to check
-    ///
-    /// # Returns
-    ///
-    /// `True` if the property has been computed, `False` otherwise.
-    fn is_known(&self, property_name: &str) -> bool {
-        use arcweight::properties::PropertyFlags;
-        let flag = match property_name {
-            "acceptor" => PropertyFlags::ACCEPTOR,
-            "no_epsilons" => PropertyFlags::NO_EPSILONS,
-            "epsilons" => PropertyFlags::EPSILONS,
-            "input_deterministic" => PropertyFlags::INPUT_DETERMINISTIC,
-            "output_deterministic" => PropertyFlags::OUTPUT_DETERMINISTIC,
-            "functional" => PropertyFlags::FUNCTIONAL,
-            "accessible" => PropertyFlags::ACCESSIBLE,
-            "coaccessible" => PropertyFlags::COACCESSIBLE,
-            "connected" => PropertyFlags::CONNECTED,
-            "acyclic" => PropertyFlags::ACYCLIC,
-            "cyclic" => PropertyFlags::CYCLIC,
-            "top_sorted" => PropertyFlags::TOP_SORTED,
-            "input_sorted" => PropertyFlags::INPUT_SORTED,
-            "output_sorted" => PropertyFlags::OUTPUT_SORTED,
-            "weighted" => PropertyFlags::WEIGHTED,
-            "unweighted" => PropertyFlags::UNWEIGHTED,
-            "string" => PropertyFlags::STRING,
-            _ => return false,
-        };
-        self.inner.is_known(flag)
+    /// Makes a state non-final (its final weight becomes the semiring's zero).
+    fn remove_final(&mut self, state: u32) -> PyResult<()> {
+        self.check_state(state)?;
+        with_machine!(&mut self.machine, f => f.remove_final(state));
+        Ok(())
     }
 
-    /// Returns a string representation of the properties.
-    fn __repr__(&self) -> String {
-        let mut props = Vec::new();
-        if self.has_property("acceptor") { props.push("acceptor"); }
-        if self.has_property("no_epsilons") { props.push("no_epsilons"); }
-        if self.has_property("input_deterministic") { props.push("input_deterministic"); }
-        if self.has_property("acyclic") { props.push("acyclic"); }
-        if self.has_property("connected") { props.push("connected"); }
-        format!("FstProperties({})", props.join(", "))
-    }
-}
-
-/// An FST with failure transitions for efficient pattern matching.
-///
-/// `FailureFst` extends a regular FST with failure transitions that are followed
-/// when no matching arc is found. This is useful for implementing Aho-Corasick
-/// style pattern matching and other algorithms that require backtracking.
-///
-/// When traversing the FST, if no arc matches the current input label, the
-/// failure transition is followed to find an alternative state to continue from.
-///
-/// # Python Example
-///
-/// ```python
-/// import arcweight
-///
-/// # Create base FST
-/// base_fst = arcweight.VectorFst()
-/// s0 = base_fst.add_state()
-/// s1 = base_fst.add_state()
-/// s2 = base_fst.add_state()
-/// base_fst.set_start(s0)
-/// base_fst.set_final(s2, 0.0)
-///
-/// # Wrap in FailureFst
-/// fail_fst = arcweight.FailureFst(base_fst)
-///
-/// # Set failure transition from s1 to s0
-/// fail_fst.set_failure(s1, s0)
-///
-/// # Query failure state
-/// assert fail_fst.failure_state(s1) == 0
-/// assert fail_fst.failure_state(s0) is None
-/// ```
-#[pyclass]
-pub struct PyFailureFst {
-    inner: FailureFst<VectorFst<TropicalWeight>, TropicalWeight>,
-}
-
-#[pymethods]
-impl PyFailureFst {
-    /// Creates a FailureFst wrapping a VectorFst.
-    ///
-    /// The underlying FST is cloned, so modifications to the original
-    /// VectorFst will not affect this FailureFst.
-    ///
-    /// # Arguments
-    ///
-    /// * `fst` - The base VectorFst to wrap
-    ///
-    /// # Returns
-    ///
-    /// A new `FailureFst` with no failure transitions set.
-    #[new]
-    fn new(fst: &PyVectorFst) -> Self {
-        PyFailureFst {
-            inner: FailureFst::new(fst.inner.clone()),
-        }
+    /// Returns the final weight of a state; the semiring's zero if the state is not final.
+    fn final_weight<'py>(&self, py: Python<'py>, state: u32) -> PyResult<Bound<'py, PyAny>> {
+        self.check_state(state)?;
+        with_machine!(&self.machine, f => final_weight_typed(py, f, state))
     }
 
-    /// Sets a failure transition from one state to another.
-    ///
-    /// When traversing the FST from `state` and no arc matches the current
-    /// input, the traversal continues from `failure_state`.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The source state
-    /// * `failure_state` - The state to transition to on failure
-    fn set_failure(&mut self, state: u32, failure_state: u32) {
-        self.inner.set_failure(state, failure_state);
+    /// Returns whether a state is final.
+    fn is_final(&self, state: u32) -> PyResult<bool> {
+        self.check_state(state)?;
+        Ok(with_machine!(&self.machine, f => f.is_final(state)))
     }
 
-    /// Returns the failure state for a given state.
+    /// Adds an arc.
     ///
-    /// # Arguments
+    /// Parameters
+    /// ----------
+    /// state : int
+    ///     The state the arc leaves.
+    /// ilabel, olabel : int
+    ///     Input and output labels; 0 is epsilon.
+    /// weight : float, bool or int
+    ///     The arc weight.
+    /// nextstate : int
+    ///     The state the arc enters.
     ///
-    /// * `state` - The state to query
-    ///
-    /// # Returns
-    ///
-    /// The failure state ID, or `None` if no failure transition is set.
-    fn failure_state(&self, state: u32) -> Option<u32> {
-        self.inner.failure_state(state)
+    /// Raises
+    /// ------
+    /// StateError
+    ///     If ``state`` or ``nextstate`` does not exist.
+    /// ValueError
+    ///     If the weight is not in the semiring's set.
+    /// OverflowError
+    ///     If a label is negative or does not fit in 32 bits.
+    fn add_arc(
+        &mut self,
+        state: u32,
+        ilabel: u32,
+        olabel: u32,
+        weight: &Bound<'_, PyAny>,
+        nextstate: u32,
+    ) -> PyResult<()> {
+        self.check_state(state)?;
+        self.check_state(nextstate)?;
+        with_machine!(&mut self.machine, f => add_arc_typed(f, state, ilabel, olabel, weight, nextstate))
     }
 
-    /// Returns the number of states in the FST.
-    fn num_states(&self) -> usize {
-        self.inner.num_states()
-    }
-
-    /// Returns the start state of the FST.
-    fn start(&self) -> Option<u32> {
-        self.inner.start()
-    }
-
-    /// Checks if a state is a final state.
-    fn is_final(&self, state: u32) -> bool {
-        self.inner.is_final(state)
+    /// Returns the arcs leaving a state, in stored order.
+    ///
+    /// Returns
+    /// -------
+    /// list of Arc
+    ///     ``Arc(ilabel, olabel, weight, nextstate)`` named tuples.
+    fn arcs<'py>(&self, py: Python<'py>, state: u32) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        self.check_state(state)?;
+        with_machine!(&self.machine, f => arcs_typed(py, f, state))
     }
 
     /// Returns the number of arcs leaving a state.
-    fn num_arcs(&self, state: u32) -> usize {
-        self.inner.num_arcs(state)
+    fn num_arcs_of(&self, state: u32) -> PyResult<usize> {
+        self.check_state(state)?;
+        Ok(with_machine!(&self.machine, f => f.num_arcs(state)))
     }
 
-    /// Returns all arcs leaving a state.
+    /// Returns a copy of the machine that shares its symbol tables.
+    fn copy(&self, py: Python<'_>) -> Self {
+        self.with_machine(py, self.machine.clone())
+    }
+
+    fn __copy__(&self, py: Python<'_>) -> Self {
+        self.copy(py)
+    }
+
+    /// Exports the machine as NumPy arrays (see :class:`MachineArrays`).
     ///
-    /// This returns only regular arcs, not failure transitions.
-    fn arcs(&self, state: u32) -> PyResult<Vec<crate::arc::PyArc>> {
-        use crate::arc::PyArc;
-        let arcs: Vec<_> = self.inner.arcs(state)
-            .map(|arc| {
-                // Clone the arc to create PyArc
-                PyArc {
-                    inner: arc.clone(),
-                }
-            })
-            .collect();
-        Ok(arcs)
+    /// The arrays are filled in one pass over the machine and handed to NumPy without a
+    /// further copy; they do not alias the machine.
+    fn to_arrays(&self, py: Python<'_>) -> PyResult<crate::arrays::PyMachineArrays> {
+        crate::arrays::export(py, self)
     }
 
-    /// Returns the final weight of a state.
-    fn final_weight(&self, state: u32) -> Option<f32> {
-        use arcweight::semiring::Semiring;
-        self.inner.final_weight(state)
-            .map(|w| *w.value())
+    /// Builds a machine from NumPy arrays (see :class:`MachineArrays`).
+    ///
+    /// Parameters
+    /// ----------
+    /// arrays : MachineArrays
+    ///     The arrays; :meth:`MachineArrays.from_numpy` validates and wraps raw arrays.
+    /// input_symbols, output_symbols : SymbolTable, optional
+    ///     Symbol tables for the new machine.
+    #[staticmethod]
+    #[pyo3(signature = (arrays, *, input_symbols = None, output_symbols = None))]
+    fn from_arrays(
+        py: Python<'_>,
+        arrays: &crate::arrays::PyMachineArrays,
+        input_symbols: Option<Py<PySymbolTable>>,
+        output_symbols: Option<Py<PySymbolTable>>,
+    ) -> PyResult<Self> {
+        let machine = crate::arrays::import(py, arrays)?;
+        Ok(PyFst::wrap(machine, input_symbols, output_symbols))
     }
 
-    /// Returns the total number of arcs in the FST.
-    fn num_arcs_total(&self) -> usize {
-        self.inner.num_arcs_total()
+    /// Structural equality: same semiring, states, start state, final weights, and arcs in
+    /// the same order with equal labels, weights and next states. Symbol tables are not
+    /// compared. This is not equivalence of the weighted relations.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.cast::<PyFst>() else {
+            return Ok(false);
+        };
+        let other = other.borrow();
+        Ok(structurally_equal(&self.machine, &other.machine))
     }
 
-    /// Checks if the FST is empty (has no states).
-    fn is_empty(&self) -> bool {
-        self.inner.is_empty()
-    }
-
-    /// Computes and returns the properties of this FST.
-    fn properties(&self) -> PyResult<PyFstProperties> {
-        use arcweight::prelude::compute_properties;
-        let props = compute_properties(&self.inner);
-        Ok(PyFstProperties { inner: props })
-    }
-
-    /// Returns a string representation of the FST.
     fn __repr__(&self) -> String {
-        format!("FailureFst(states={})", self.inner.num_states())
+        format!(
+            "Fst(semiring={:?}, num_states={}, num_arcs={}, start={:?})",
+            self.semiring(),
+            self.num_states(),
+            self.num_arcs(),
+            self.get_start()
+        )
+    }
+}
+
+fn same_typed<W: Semiring + PartialEq>(a: &VectorFst<W>, b: &VectorFst<W>) -> bool {
+    if a.num_states() != b.num_states() || a.start() != b.start() {
+        return false;
+    }
+    a.states().all(|s| {
+        a.final_weight(s) == b.final_weight(s)
+            && a.num_arcs(s) == b.num_arcs(s)
+            && a.arcs(s).zip(b.arcs(s)).all(|(x, y)| {
+                x.ilabel == y.ilabel
+                    && x.olabel == y.olabel
+                    && x.weight == y.weight
+                    && x.nextstate == y.nextstate
+            })
+    })
+}
+
+fn structurally_equal(a: &Machine, b: &Machine) -> bool {
+    use Machine::*;
+    match (a, b) {
+        (Tropical(x), Tropical(y)) => same_typed(x, y),
+        (Log(x), Log(y)) => same_typed(x, y),
+        (Probability(x), Probability(y)) => same_typed(x, y),
+        (Real(x), Real(y)) => same_typed(x, y),
+        (Boolean(x), Boolean(y)) => same_typed(x, y),
+        (Integer(x), Integer(y)) => same_typed(x, y),
+        (Min(x), Min(y)) => same_typed(x, y),
+        (Max(x), Max(y)) => same_typed(x, y),
+        _ => false,
+    }
+}
+
+/// Returns the machine of an `Fst` argument after checking it has semiring `kind`.
+pub fn expect_kind(fst: &PyFst, kind: SemiringKind, op: &str) -> PyResult<()> {
+    if fst.machine.kind() == kind {
+        Ok(())
+    } else {
+        Err(SemiringError::new_err(format!(
+            "{op} requires a {} machine, got {}",
+            kind.name(),
+            fst.machine.kind().name()
+        )))
     }
 }

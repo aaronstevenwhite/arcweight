@@ -148,29 +148,35 @@ def test_concurrent_mutation_of_one_machine_is_refused_or_serialized():
 
 def test_one_table_changed_and_attached_from_many_threads():
     # copy-on-write under concurrency: half the threads add symbols to one table while
-    # the others attach it to new machines; each machine holds the table as it was at
-    # one moment (labels are dense and assigned in order, so every snapshot is a prefix
-    # of the final table), and later additions never change a machine's table
+    # the others attach it to new machines. Each machine keeps the table as it was at one
+    # moment of its attachment: read once every thread is done, its table is a prefix of
+    # the final table (labels are dense and assigned in order) no shorter than the table
+    # just before the attachment and no longer than just after it, so the additions made
+    # after the attachment, which take the table far past that length, never reach it.
+    # (The object a machine returns while the attached table is unchanged is that table
+    # itself, which other threads may change after the read; the machine's table is
+    # checked after the threads stop for that reason.)
     table = aw.SymbolTable()
     lock = threading.Lock()
-    snapshots = []
+    attached = []
 
     def work(k, r):
         if k % 2 == 0:
             assert table.add(f"s{k}-{r}") >= 1
         else:
+            before = len(table)
             g = aw.Fst(input_symbols=table)
-            held = g.input_symbols.symbols()
-            for _ in range(3):
-                assert g.input_symbols.symbols() == held
+            after = len(table)
             with lock:
-                snapshots.append(held)
+                attached.append((g, before, after))
 
     _run(work)
     final = table.symbols()
     assert len(final) == 1 + (THREADS // 2) * ROUNDS and len(set(final)) == len(final)
-    assert len(snapshots) == (THREADS // 2) * ROUNDS
-    assert all(final[: len(s)] == s for s in snapshots)
+    assert len(attached) == (THREADS // 2) * ROUNDS
+    for g, before, after in attached:
+        held = g.input_symbols.symbols()
+        assert before <= len(held) <= after and held == final[: len(held)]
 
 
 def test_a_machines_table_read_from_many_threads_is_one_object():

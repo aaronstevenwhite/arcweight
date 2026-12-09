@@ -27,7 +27,9 @@ use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
 /// table after attaching it changes the table, not the machine's table; attach it again
 /// to give the machine the change. Algorithms pass the machine's tables to their results.
 /// Reading a machine's table returns the attached object while that object is unchanged
-/// (``fst.input_symbols is table``), and an equal new object once it has changed.
+/// (``fst.input_symbols is table``), and an equal new object once it has changed. The
+/// object read back is then the attached table itself: a later change to it shows through
+/// that object and not through the machine, whose table a new read returns.
 ///
 /// Parameters
 /// ----------

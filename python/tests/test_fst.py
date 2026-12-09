@@ -107,3 +107,20 @@ def test_exception_hierarchy():
     assert issubclass(aw.BudgetExceededError, aw.AlgorithmError)
     assert issubclass(aw.AlgorithmError, RuntimeError)
     assert issubclass(aw.FormatError, ValueError)
+
+
+def test_fst_editing():
+    fst = aw.Fst("integer")
+    fst.add_states(2)
+    fst.reserve_states(10)
+    fst.reserve_arcs(0, 4)
+    for label in (1, 2, 3):
+        fst.add_arc(0, label, label, label, 1)
+    # deleting arc 1 keeps the others in order
+    fst.delete_arc(0, 1)
+    assert [a.ilabel for a in fst.arcs(0)] == [1, 3]
+    with pytest.raises(IndexError):
+        fst.delete_arc(0, 5)
+    fst.delete_arcs(0)
+    assert fst.arcs(0) == [] and fst.num_states == 2
+    assert not fst.is_empty() and aw.Fst().is_empty()

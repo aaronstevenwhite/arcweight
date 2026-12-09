@@ -1,29 +1,42 @@
+# Dependabot: one grouped pull request per ecosystem per week, not one per crate.
+# Security updates are not grouped, so each advisory gets its own pull request.
 version: 2
 updates:
-  # Enable version updates for Cargo dependencies
-  - package-ecosystem: "cargo"
-    directory: "/"
+  - package-ecosystem: cargo
+    directory: /
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "aaronstevenwhite"
-    commit-message:
-      prefix: "deps"
-      include: "scope"
-
-  # Enable version updates for GitHub Actions
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly" 
-      day: "monday"
-      time: "09:00"
+      interval: weekly
+      day: monday
     open-pull-requests-limit: 5
-    reviewers:
-      - "aaronstevenwhite"
     commit-message:
-      prefix: "ci"
-      include: "scope"
+      prefix: deps
+    groups:
+      # PyO3 and rust-numpy are released together and must move together.
+      pyo3:
+        patterns: ["pyo3*", "numpy"]
+      # Patch and minor updates of every other crate together. Each breaking update
+      # gets its own pull request, because it may need source changes.
+      cargo-compatible:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /python
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: deps
+    groups:
+      python:
+        patterns: ["*"]

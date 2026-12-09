@@ -13,7 +13,10 @@ Fails when
   example file in ``examples/``, and, with ``--docs``, a Rust name among the items and
   members of the built documentation (``cargo doc --all-features --no-deps``), except the
   items ``ci/capability-unnameable.txt`` lists (``pub`` in a private module in 0.3.0 and
-  0.4.0, so never part of the documented API).
+  0.4.0, so never part of the documented API);
+- with ``--docs``, a row that says its item is crate private (``pub`` in a private module
+  in 0.3.0, ``pub(crate)`` or ``pub(super)`` now) names an item that the built
+  documentation does contain.
 """
 
 from __future__ import annotations
@@ -115,6 +118,10 @@ def main(argv: list[str]) -> int:
         if row["section"].startswith("Examples"):
             ok = (ROOT / form.strip("`")).exists()
         elif doc_names is None:
+            continue
+        elif row["note"].lower().startswith("crate private"):
+            if form in doc_names:
+                problems.append(f"rust: {row['section']} {row['item']}: said to be crate private, but {form!r} is documented")
             continue
         else:
             ok = form in doc_names or (row["section"], row["item"]) in unnameable

@@ -125,6 +125,8 @@ impl PyEncodeTable {
     }
 }
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// Encodes every arc's ``(ilabel, olabel, weight)`` as one label.
 ///
 /// The result is a tropical acceptor whose arc labels are the codes and whose arc weights

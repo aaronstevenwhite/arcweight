@@ -82,6 +82,8 @@ pub fn kind_of(e: WeightEncoding) -> PyResult<SemiringKind> {
     })
 }
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// A machine as flat NumPy arrays, in the interchange schema of the core crate
 /// (``arcweight::interchange``, schema version 1).
 ///

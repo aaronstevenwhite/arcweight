@@ -1,0 +1,13 @@
+# Tests that fail under Miri's Stacked Borrows model at a known finding outside this
+# crate, and pass under Tree Borrows. ci/miri.py runs each alone and requires it to fail
+# there; a test that passes or fails elsewhere fails the run. test<TAB>location
+#
+# rkyv 0.8.18 validates `ArchivedOption` (derived `CheckBytes` of a `repr(u8)` enum) through
+# a reference whose tag Stacked Borrows does not grant the access; reached from the
+# `Option` fields of the archived machines.
+io::rkyv_format::tests::test_zero_copy_access	rkyv-0.8.18/src/option.rs:15:42
+io::rkyv_format::tests::test_tropical_rkyv_roundtrip	rkyv-0.8.18/src/option.rs:15:42
+io::rkyv_format::tests::test_single_state_fst	rkyv-0.8.18/src/option.rs:15:42
+io::rkyv_format::tests::test_log_weight_roundtrip	rkyv-0.8.18/src/option.rs:15:42
+io::rkyv_format::tests::zero_copy_access_needs_the_archive_alignment	rkyv-0.8.18/src/option.rs:15:42
+io::rkyv_format::tests::deserializes_wherever_the_bytes_lie	rkyv-0.8.18/src/option.rs:15:42

@@ -251,6 +251,10 @@ jobs:
         run: cargo hack doc -p arcweight --each-feature --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Documentation of the Python extension's Rust code
+        run: cargo doc -p arcweight-python --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
       - name: README matches the crate documentation
         # cargo-rdme resolves intralinks with the nightly it was built against.
         run: |
@@ -342,13 +346,10 @@ jobs:
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - run: cargo +nightly miri setup
-      # The unit tests of every module that contains `unsafe`.
-      - run: >-
-          cargo +nightly miri nextest run -p arcweight --lib --all-features --locked
-          -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|io::rkyv_format)::/)'
-        env:
-          MIRIFLAGS: -Zmiri-strict-provenance
-          RUSTFLAGS: ""
+      # The unit tests of every module that contains `unsafe`, under Tree Borrows and under
+      # Stacked Borrows; the Stacked Borrows findings outside the crate that are allowed are
+      # pinned by test name in ci/miri-stacked-borrows-known.txt and must still occur.
+      - run: python3 ci/miri.py
 
   coverage:
     name: Coverage

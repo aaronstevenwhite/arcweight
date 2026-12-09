@@ -152,6 +152,8 @@ pub fn py_expectation(py: Python<'_>, fst: &PyFst, values: &Bound<'_, PyAny>) ->
         .map_err(to_py_err)
 }
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// Returns the variance of an additive path value (second-order expectation semiring of
 /// Li and Eisner 2009); see :func:`expectation`.
 ///

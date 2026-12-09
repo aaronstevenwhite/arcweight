@@ -370,6 +370,8 @@ pub fn shortest_path(
     })
 }
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// Returns the ``n`` most probable paths of a machine whose weights are probabilities or
 /// costs of one: each weight's sampling mass (its probability; ``exp(-w)`` for tropical and
 /// log weights) is turned into the cost ``-log(mass)`` and the ``n`` cheapest paths are
@@ -478,6 +480,8 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
     Ok(PyArray1::from_vec(py, out).into_any())
 }
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// Returns the shortest distance (path sum) from the start state to every state, or with
 /// ``reverse=True`` from every state to the final states.
 ///

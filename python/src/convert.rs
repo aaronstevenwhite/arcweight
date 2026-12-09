@@ -10,6 +10,8 @@ use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::weights::{SemiringKind, semiring_arg};
 
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
 /// Returns ``fst`` over the semiring ``semiring``, every weight converted to the weight of
 /// the same value under each semiring's convention
 /// (``arcweight::algorithms::convert_semiring``).

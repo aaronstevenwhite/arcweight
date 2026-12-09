@@ -3,8 +3,8 @@
 //! Each semiring is named by a lower-case string (`"tropical"`, `"log"`, ...). A weight
 //! crosses the boundary as a Python scalar (`float`, `bool` or `int`) and as one element of
 //! a NumPy array whose dtype is fixed per semiring ([`PyWeight::Elem`]). The value
-//! conventions (what number a weight stores) are those of the Rust types and are listed in
-//! [`SemiringKind::describe`].
+//! conventions (what number a weight stores) are those of the Rust types and are listed on
+//! the variants of [`SemiringKind`] (for Python, on `arcweight.Semiring`).
 
 use arcweight::semiring::{
     BooleanWeight, IntegerWeight, LogWeight, MaxWeight, MinWeight, ProbabilityWeight, RealWeight,

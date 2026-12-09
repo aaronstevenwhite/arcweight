@@ -1236,3 +1236,22 @@ fn string_semiring_is_only_left_distributive() {
     assert_ne!(a.plus(&b).times(&c), a.times(&c).plus(&b.times(&c)));
     assert!(StringWeight::properties().left_semiring && !StringWeight::properties().right_semiring);
 }
+
+#[test]
+fn d16_gallic_value_does_not_panic() {
+    use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    let w = GallicWeight::<TropicalWeight, LeftGallic>::new(vec![1, 2], TropicalWeight::new(0.5));
+    assert_eq!(
+        w.value(),
+        &(vec![1, 2], TropicalWeight::new(0.5).value().clone())
+    );
+    let v = GallicWeight::<TropicalWeight, LeftGallic>::new(vec![1], TropicalWeight::new(1.0));
+    assert_eq!(w.times(&v).value().0, vec![1, 2, 1]);
+    // in-place operations refresh the cached value
+    let mut x = w.clone();
+    let _ = x.value();
+    x.times_assign(&v);
+    assert_eq!(x.value().0, vec![1, 2, 1]);
+    x.plus_assign(&v);
+    assert_eq!(x.value().0, vec![1]);
+}

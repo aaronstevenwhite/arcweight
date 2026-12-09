@@ -181,6 +181,11 @@ pub struct GallicWeight<W: Semiring, V: GallicVariant = UnionGallic> {
     /// This enables compile-time dispatch with zero runtime cost
     #[cfg_attr(feature = "serde", serde(skip))]
     _variant: PhantomData<V>,
+
+    /// The `(labels, weight value)` pair that [`Semiring::value`] returns,
+    /// built on first use.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) cached_value: std::sync::OnceLock<(Vec<Label>, W::Value)>,
 }
 
 // === Constructors ===
@@ -204,6 +209,7 @@ impl<W: Semiring, V: GallicVariant> GallicWeight<W, V> {
             labels,
             weight,
             _variant: PhantomData,
+            cached_value: std::sync::OnceLock::new(),
         }
     }
 

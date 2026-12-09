@@ -375,7 +375,9 @@ fn wrap_plan<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
 ///     One entry per tape of the result: a word the tape must read, or ``None``.
 /// max_states, max_work : int, optional
 ///     State and work budgets, applied to every expansion and to the total over the
-///     recipe (:class:`BudgetExceededError`, :class:`WorkBudgetExceededError`).
+///     recipe (:class:`BudgetExceededError`, :class:`WorkBudgetExceededError`). ``None``
+///     means the library's defaults (``plan::DEFAULT_MAX_STATES``, ``DEFAULT_MAX_WORK``),
+///     not unlimited; pass a large integer to raise them.
 /// max_delay : int, default 64
 ///     The delay bound of auto-intersections added for intersections of operands with
 ///     more than one tape.

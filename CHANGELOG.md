@@ -31,6 +31,9 @@ lists every renamed or replaced Rust and Python item.
 - Python: structural plans (`compile_plan`, `Recipe`, `Plan`), work budgets (`max_work=`
   on compositions, `WorkBudgetExceededError`), composition statistics
   (`compose_with_provenance_stats`, `ComposeStats`).
+- Python: `ObservedEvaluator`: evaluation of a recipe with every tape observed, without
+  building the plan, one shared expansion per batch, equal to `compile_plan` followed by
+  `Plan.evaluator()`.
 - Python: plan evaluation: `Plan.evaluator()` returns a `PlanEvaluator` (kept on the Rust
   side, reusable) whose `evaluate(weights)` gives the total, its logarithm, a residual, the
   gradient of the log total with respect to every leaf weight and expected counts, in the
@@ -61,6 +64,12 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Breaking**, Python: plan budgets (`compile_plan`, `compile_plan_batch`,
+  `ObservedEvaluator`) of `None` are the library's defaults, not unlimited. Single-best
+  `shortest_path` is correct on cyclic machines with negative weights and refuses an
+  improving cycle on an accepting path (`InvalidMachineError`); parallel determinization
+  keeps output labels; property flags are corrected and `FUNCTIONAL` may be unknown;
+  `replace` expands right-linear recursive grammars without `max_depth`.
 - **Breaking**, Python: `compose_bounded` returns `(Fst, complete, ComposeStats)` instead
   of the machine alone. `shortest_path` with `n > 1` returns exactly the paths found, as a
   tree, and `unique=True` means distinct strings; it refuses the real semiring (use

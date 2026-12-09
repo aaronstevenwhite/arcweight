@@ -476,3 +476,26 @@ def test_operands_must_share_a_semiring():
 def test_determinize_refuses_unsupported_semirings(semiring):
     with pytest.raises(aw.SemiringError, match=semiring):
         aw.determinize(aw.Fst(semiring))
+
+
+def test_single_shortest_path_with_negative_weights_on_a_cycle():
+    # 0 -1/2-> 1 (final 0), 1 -2/-1-> 0: the cycle weighs 1 (not improving), so the best
+    # path is the single arc, weight 2
+    fst = aw.Fst("tropical")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 2.0, 1)
+    fst.add_arc(1, 2, 2, -1.0, 0)
+    fst.set_final(1, 0.0)
+    assert relation(aw.shortest_path(fst)) == {((1,), (1,)): 2.0}
+
+
+def test_single_shortest_path_refuses_an_improving_cycle():
+    # a loop of weight -1 on an accepting path: no shortest path exists
+    fst = aw.Fst("tropical")
+    fst.add_state()
+    fst.start = 0
+    fst.add_arc(0, 1, 1, -1.0, 0)
+    fst.set_final(0, 0.0)
+    with pytest.raises(aw.InvalidMachineError):
+        aw.shortest_path(fst)

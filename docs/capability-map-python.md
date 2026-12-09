@@ -51,7 +51,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function arc_sum`: `arc_sum(fst)`. Test: `python/tests/test_restored.py::test_arc_sum_merges_parallel_arcs_and_preserves_the_relation`
 - [x] `function arc_unique`: `arc_unique(fst)`. Test: `python/tests/test_restored.py::test_arc_unique_removes_exact_duplicates_only`
 - [x] `function isomorphic`: `isomorphic(a, b)`. Test: `python/tests/test_algorithms.py::test_isomorphic_up_to_state_renumbering`
-- [x] `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`). Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal`, `test_replace_with_a_depth_expands_a_recursive_grammar`
+- [x] `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal`, `test_replace_with_a_depth_expands_a_recursive_grammar`
 - [x] `function compose_parallel`: `compose(a, b, method="parallel")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
 - [x] `function determinize_parallel`: `determinize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_parallel_determinize_preserves_the_relation`
 - [x] `function minimize_parallel`: `minimize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_minimize_variants_preserve_the_relation`

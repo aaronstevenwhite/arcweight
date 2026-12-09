@@ -17,6 +17,14 @@ marked in `CHANGELOG.md`.
 - `fn state_pair`: redundant with `ArcSource::leaf_states` on `LazyCompose`.
 - `struct LazyComposeArcIterator`: redundant with `ArcSource::arcs` (returns a borrowed slice).
 
+### `src/fst/vector_fst.rs`
+
+- `fn compute_properties`: same name; ACYCLIC (whole graph), INITIAL_ACYCLIC (reachable part), TOP_SORTED (arcs to higher states), ACCESSIBLE (complete search), FUNCTIONAL (set only when the sufficient test holds, else unknown) corrected, iterative search (D21); `defects::d21_*`.
+
+### `src/properties/traits.rs`
+
+- `fn compute_properties`: same name; ACYCLIC (whole graph), INITIAL_ACYCLIC (reachable part), TOP_SORTED (arcs to higher states), ACCESSIBLE (complete search), FUNCTIONAL (set only when the sufficient test holds, else unknown) corrected, iterative search (D21); `defects::d21_*`.
+
 ### `src/io/binary_format.rs`
 
 - `fn write_binary`: same name; weights in bincode's legacy layout through the in-crate `io::legacy_bincode` (KW-2, dependency removed), bytes identical to 0.3.0; `io::legacy_bincode::tests::*`.
@@ -88,7 +96,7 @@ marked in `CHANGELOG.md`.
 
 ### `src/algorithms/minimize_hopcroft.rs`
 
-- `fn minimize_hopcroft`: same name; letters are (ilabel, olabel, weight) triples (D19), block numbering fixed (KW-34); `defects::minimize_parallel_equals_partition_refinement`, `defects::kw34_*`.
+- `fn minimize_hopcroft`: same name; letters are (ilabel, olabel, weight) triples (D19), block numbering fixed (KW-34), refinable-partition Hopcroft O(m log n) (KW-36); `defects::minimize_parallel_equals_partition_refinement`, `defects::kw34_*`.
 
 ### `src/algorithms/parallel.rs`
 
@@ -98,6 +106,8 @@ marked in `CHANGELOG.md`.
 - `fn shortest_distance_parallel`: same name; rewritten (KW-19): layers of the condensation in parallel, exact in every semiring; `tests/kernel/defects.rs::parallel_distances` (equals `shortest_distance` on random cyclic machines, log/probability/tropical/integer).
 - `fn delta_stepping_shortest_distance`: same name; rewritten (D15) as Meyer-Sanders with growable buckets, refuses non-idempotent semirings and negative weights; `defects::parallel_distances`.
 - `fn delta_stepping_shortest_distance`: same name (non-parallel fallback to `shortest_distance`).
+- `fn determinize_parallel`: same name; shares the subset step with `determinize` (label pairs, output labels kept, D22), breadth-first levels expanded in parallel, deterministic numbering; `parallel::determinize_parallel_*`.
+- `fn determinize_parallel`: same name; shares the subset step with `determinize` (label pairs, output labels kept, D22), breadth-first levels expanded in parallel, deterministic numbering; `parallel::determinize_parallel_*`.
 - `fn minimize_parallel`: same name; parallel partition refinement, bounds `Semiring + Hash + Eq + Send + Sync` in both forms; `defects::minimize_parallel_equals_partition_refinement`.
 
 ### `src/algorithms/project.rs`
@@ -120,7 +130,7 @@ marked in `CHANGELOG.md`.
 ### `src/algorithms/replace.rs`
 
 - `enum ReturnArcType`: same name, now re-exported at `algorithms::ReturnArcType` (was unreachable); `replace` tests.
-- `fn replace`: same name; nested final states no longer final, non-terminal removed from both tapes (KW-21), recursive grammars refused up front with the cycle named (`ReplaceFst::cyclic_dependencies`), and expanded to a nesting depth by `replace_bounded`; `defects::kw21_*`, `defects::replace_bounded_is_substitution_to_the_depth`.
+- `fn replace`: same name; nested final states no longer final, non-terminal removed from both tapes (KW-21), right-linear (tail-call) recursion expanded, other recursion refused naming the cycle and the non-tail call, and expanded to a nesting depth by `replace_bounded`; `defects::replace_right_linear_recursion`, `defects::kw21_*`, `defects::replace_bounded_is_substitution_to_the_depth`.
 
 ### `src/algorithms/reverse.rs`
 
@@ -301,7 +311,7 @@ marked in `CHANGELOG.md`.
 - `function arc_sum`: `arc_sum(fst)`.
 - `function arc_unique`: `arc_unique(fst)`.
 - `function isomorphic`: `isomorphic(a, b)`.
-- `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`).
+- `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it).
 - `function compose_parallel`: `compose(a, b, method="parallel")`.
 - `function determinize_parallel`: `determinize(fst, parallel=True)`.
 - `function minimize_parallel`: `minimize(fst, parallel=True)`.

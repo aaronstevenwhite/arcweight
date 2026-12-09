@@ -46,7 +46,7 @@
 //! Each arc contains:
 //! - Input label (4 bytes, i32)
 //! - Output label (4 bytes, i32)
-//! - Weight (4 bytes for `standard` and `log`, 8 for `log64`)
+//! - Weight (4 bytes for `standard` and `log`, 8 for `tropical64` and `log64`)
 //! - Next state (4 bytes, i32)
 //!
 //! ## Header
@@ -55,7 +55,8 @@
 //! - **FST type:** a length-prefixed string, `vector` (written and read)
 //!   or `const` (read)
 //! - **Arc type:** a length-prefixed string, `standard` ([`TropicalWeight`],
-//!   32-bit), `log` (32-bit) or `log64` (64-bit, [`LogWeight`])
+//!   32-bit), `tropical64` (64-bit, [`Tropical64Weight`]), `log` (32-bit) or
+//!   `log64` (64-bit, [`LogWeight`])
 //! - **Version:** 2; flags for input and output symbol tables; the
 //!   properties written are `kExpanded | kMutable`
 //!
@@ -75,7 +76,7 @@
 //! | Const machines | Read |
 //! | Aligned files (`--fst_align`) | Read (vector and const machines, alone and in FAR archives) |
 //! | Compact machines | Refused with an error naming the cause |
-//! | Tropical (`standard`), log (`log`, `log64`) | Read; written as `standard` and `log64` |
+//! | Tropical (`standard`, `tropical64`), log (`log`, `log64`) | Read; written as `standard`, `tropical64` and `log64` |
 //! | Symbol tables | Read and written ([`read_openfst_with_symbols`], [`write_openfst_with_symbols`]) |
 //!
 //! Every case is checked against files OpenFst wrote and read
@@ -173,7 +174,7 @@
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
-use crate::semiring::{LogWeight, Semiring, TropicalWeight};
+use crate::semiring::{LogWeight, Semiring, Tropical64Weight, TropicalWeight};
 use crate::utils::SymbolTable;
 use crate::{Error, Result};
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
@@ -193,8 +194,11 @@ const VECTOR_PROPERTIES: u64 = 0x3;
 /// OpenFst gives its arcs.
 ///
 /// [`TropicalWeight`] is written as `standard` (32-bit), and reads
-/// `standard`; [`LogWeight`] is written as `log64` (64-bit, lossless), and
-/// reads `log` (32-bit) and `log64`.
+/// `standard`; [`Tropical64Weight`] is written as `tropical64` (OpenFst's
+/// `TropicalWeightTpl<double>`), and reads `standard` (widened, exactly) and
+/// `tropical64`; [`LogWeight`] is written as `log64` (64-bit, lossless), and
+/// reads `log` (32-bit) and `log64`. A 32-bit type does not read a 64-bit
+/// file, whose values it would round.
 pub trait OpenFstWeight: Semiring {
     /// The arc type written to files.
     const ARC_TYPE: &'static str;
@@ -222,6 +226,33 @@ impl OpenFstWeight for TropicalWeight {
                 .map(TropicalWeight::new)
                 .map_err(Error::from)
         })
+    }
+}
+
+impl OpenFstWeight for Tropical64Weight {
+    const ARC_TYPE: &'static str = "tropical64";
+
+    fn write_value<Wr: Write>(&self, writer: &mut Wr) -> Result<()> {
+        writer.write_f64::<LittleEndian>(*self.value())?;
+        Ok(())
+    }
+
+    fn read_value<R: Read>(arc_type: &str, reader: &mut R) -> Option<Result<Self>> {
+        match arc_type {
+            "standard" => Some(
+                reader
+                    .read_f32::<LittleEndian>()
+                    .map(|v| Tropical64Weight::new(f64::from(v)))
+                    .map_err(Error::from),
+            ),
+            "tropical64" => Some(
+                reader
+                    .read_f64::<LittleEndian>()
+                    .map(Tropical64Weight::new)
+                    .map_err(Error::from),
+            ),
+            _ => None,
+        }
     }
 }
 

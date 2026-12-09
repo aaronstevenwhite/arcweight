@@ -239,9 +239,10 @@ pub use text_format::{read_text, write_text};
 #[cfg(feature = "zero-copy")]
 pub use rkyv_format::{
     RkyvArcF32, RkyvArcF64, RkyvFstF32, RkyvFstF64, RkyvStateF32, RkyvStateF64,
-    access_archived_log_fst, access_archived_tropical_fst, deserialize_log_fst,
-    deserialize_tropical_fst, read_log_rkyv, read_tropical_rkyv, serialize_log_fst,
-    serialize_tropical_fst, write_log_rkyv, write_tropical_rkyv,
+    access_archived_log_fst, access_archived_tropical_fst, access_archived_tropical64_fst,
+    deserialize_log_fst, deserialize_tropical_fst, deserialize_tropical64_fst, read_log_rkyv,
+    read_tropical_rkyv, read_tropical64_rkyv, serialize_log_fst, serialize_tropical_fst,
+    serialize_tropical64_fst, write_log_rkyv, write_tropical_rkyv, write_tropical64_rkyv,
 };
 
 #[cfg(feature = "zero-copy")]

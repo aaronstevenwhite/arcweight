@@ -163,6 +163,19 @@ impl Bridge for TropicalWeight {
     }
 }
 
+impl Bridge for Tropical64Weight {
+    type O = MinPlus;
+    fn from_code(code: u8) -> Self {
+        Tropical64Weight::new(code as _)
+    }
+    fn oracle_code(code: u8) -> MinPlus {
+        MinPlus(code as f64)
+    }
+    fn to_oracle(&self) -> MinPlus {
+        MinPlus(*self.value())
+    }
+}
+
 impl Bridge for BooleanWeight {
     type O = Bool;
     fn from_code(_code: u8) -> Self {

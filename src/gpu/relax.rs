@@ -573,7 +573,7 @@ impl GpuContext {
             encoder.clear_buffer(&changed, 0, None);
             for i in 0..k {
                 // sweep done + i reads a and writes b when even
-                let bind = if (done + i) % 2 == 0 {
+                let bind = if (done + i).is_multiple_of(2) {
                     &a_to_b
                 } else {
                     &b_to_a
@@ -591,7 +591,7 @@ impl GpuContext {
             let counts = self.map_read(&staging)?;
             done += k;
             if counts[..k].contains(&0) {
-                let last = if (done - 1) % 2 == 0 { b } else { a };
+                let last = if (done - 1).is_multiple_of(2) { b } else { a };
                 return Ok(GpuWeightBuffer {
                     buffer: last,
                     len: n,

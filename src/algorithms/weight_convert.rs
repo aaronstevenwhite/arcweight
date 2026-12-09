@@ -97,8 +97,8 @@ use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::{
-    BooleanWeight, IntegerWeight, LogWeight, ProbabilityWeight, RealWeight, Semiring,
-    TropicalWeight,
+    BooleanWeight, IntegerWeight, LogWeight, Max64Weight, MaxWeight, Min64Weight, MinWeight,
+    ProbabilityWeight, RealWeight, Semiring, Tropical64Weight, TropicalWeight,
 };
 use num_traits::{One, Zero};
 
@@ -318,8 +318,8 @@ where
 /// A conversion of weights into the semiring `T` that maps each weight to
 /// the weight of the same value under `T`'s convention.
 ///
-/// [`LogWeight`] and [`TropicalWeight`] hold costs `c` (the mass is
-/// $`e^{-c}`$); [`ProbabilityWeight`], [`RealWeight`] and [`IntegerWeight`]
+/// [`LogWeight`], [`TropicalWeight`] and [`Tropical64Weight`] hold costs `c`
+/// (the mass is $`e^{-c}`$); [`ProbabilityWeight`], [`RealWeight`] and [`IntegerWeight`]
 /// hold the mass; [`BooleanWeight`] holds whether the weight is non-zero.
 /// The provided conversions are:
 ///
@@ -332,10 +332,14 @@ where
 /// | real | log | yes, where defined | a negative, infinite or NaN value |
 /// | integer | real, probability, log | yes, where defined | a magnitude above $`2^{53}`$; a negative value into probability or log |
 /// | real, probability | integer | yes, where defined | a value that is not an integer of magnitude at most $`2^{53}`$ |
-/// | tropical | log | products only (the tropical semiring is the Viterbi approximation of the log semiring) | nothing |
+/// | tropical, tropical64 | log | products only (the tropical semiring is the Viterbi approximation of the log semiring) | nothing |
 /// | log | tropical | products only, rounded to the nearest `f32` | nothing |
-/// | Boolean | integer, real, probability, log, tropical | products only (zero to zero, one to one) | nothing |
-/// | integer, real, probability, log, tropical | Boolean | products and supports where no sum cancels (zero to zero, every other weight to one) | nothing |
+/// | log | tropical64 | products only (exact: both hold `f64` costs) | nothing |
+/// | tropical | tropical64 | each weight exactly; a path cost becomes the exact sum of its costs, where `f32` rounded it | nothing |
+/// | tropical64 | tropical | sums exactly (rounding is monotone), products up to rounding each cost to the nearest `f32` | nothing |
+/// | min, max | min64, max64, and back | yes (exact one way; back, rounding to the nearest `f32` is monotone, so it commutes with min and max) | nothing |
+/// | Boolean | integer, real, probability, log, tropical, tropical64 | products only (zero to zero, one to one) | nothing |
+/// | integer, real, probability, log, tropical, tropical64 | Boolean | products and supports where no sum cancels (zero to zero, every other weight to one) | nothing |
 ///
 /// "Preserves path sums" means the conversion is a semiring homomorphism on
 /// the weights it accepts, so the path sum of every pair in the converted
@@ -461,6 +465,14 @@ convert!(RealWeight => IntegerWeight, |w| Ok(IntegerWeight::new(integral("real",
 convert!(ProbabilityWeight => IntegerWeight, |w| Ok(IntegerWeight::new(integral("probability", *w.value())?)));
 convert!(TropicalWeight => LogWeight, |w| Ok(LogWeight::new(f64::from(*w.value()))));
 convert!(LogWeight => TropicalWeight, |w| Ok(TropicalWeight::new(*w.value() as f32)));
+convert!(Tropical64Weight => LogWeight, |w| Ok(LogWeight::new(*w.value())));
+convert!(LogWeight => Tropical64Weight, |w| Ok(Tropical64Weight::new(*w.value())));
+convert!(TropicalWeight => Tropical64Weight, |w| Ok(Tropical64Weight::new(f64::from(*w.value()))));
+convert!(Tropical64Weight => TropicalWeight, |w| Ok(TropicalWeight::new(*w.value() as f32)));
+convert!(MinWeight => Min64Weight, |w| Ok(Min64Weight::new(f64::from(*w.value()))));
+convert!(Min64Weight => MinWeight, |w| Ok(MinWeight::new(*w.value() as f32)));
+convert!(MaxWeight => Max64Weight, |w| Ok(Max64Weight::new(f64::from(*w.value()))));
+convert!(Max64Weight => MaxWeight, |w| Ok(MaxWeight::new(*w.value() as f32)));
 
 macro_rules! from_boolean {
     ($($to:ty),*) => {$(
@@ -482,7 +494,8 @@ from_boolean!(
     RealWeight,
     ProbabilityWeight,
     LogWeight,
-    TropicalWeight
+    TropicalWeight,
+    Tropical64Weight
 );
 
 #[cfg(test)]

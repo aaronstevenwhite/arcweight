@@ -38,6 +38,7 @@ proptest! {
     fn arrays_round_trip_every_semiring(s in cyclic_spec(GenParams::default())) {
         round_trip::<LogWeight>(&s).map_err(TestCaseError::fail)?;
         round_trip::<TropicalWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<Tropical64Weight>(&s).map_err(TestCaseError::fail)?;
         round_trip::<ProbabilityWeight>(&s).map_err(TestCaseError::fail)?;
         round_trip::<RealWeight>(&s).map_err(TestCaseError::fail)?;
         round_trip::<BooleanWeight>(&s).map_err(TestCaseError::fail)?;
@@ -292,6 +293,15 @@ proptest! {
         let tl: VectorFst<LogWeight> = convert_semiring(&trop).unwrap();
         let lt: VectorFst<TropicalWeight> = convert_semiring(&tl).unwrap();
         prop_assert!(same_machine(&trop, &lt));
+        // tropical -> tropical64 -> tropical is the identity, and so is
+        // tropical64 -> log -> tropical64 (both hold f64 costs)
+        let wide: VectorFst<Tropical64Weight> = convert_semiring(&trop).unwrap();
+        prop_assert!(same_machine(&machines::build::<Tropical64Weight>(&spec), &wide));
+        let narrow: VectorFst<TropicalWeight> = convert_semiring(&wide).unwrap();
+        prop_assert!(same_machine(&trop, &narrow));
+        let wl: VectorFst<LogWeight> = convert_semiring(&wide).unwrap();
+        let lw: VectorFst<Tropical64Weight> = convert_semiring(&wl).unwrap();
+        prop_assert!(same_machine(&wide, &lw));
         // into Boolean: the support (no sum cancels in these semirings)
         let b: VectorFst<BooleanWeight> = convert_semiring(&prob).unwrap();
         let mb = machines::to_oracle::<BooleanWeight, _>(&b);
@@ -370,4 +380,65 @@ fn semiring_conversions_refuse_what_the_target_cannot_hold() {
     let r: VectorFst<IntegerWeight> =
         convert_semiring(&one(RealWeight::new(3.0), RealWeight::new(-4.0))).unwrap();
     assert_eq!(*r.final_weight(1).unwrap().value(), -4);
+}
+
+/// The 64-bit tropical, min and max weights take every value of their
+/// encoding unchanged, where the 32-bit types refuse a value `f32` cannot
+/// hold; both widths refuse NaN, and the tropical ones refuse `-inf` (a
+/// divergent cost, not a value of the semiring's domain).
+#[test]
+fn the_64_bit_weights_take_values_f32_cannot_hold() {
+    let fine = 1e3 + 1e-9;
+    assert_eq!(*Tropical64Weight::from_f64(fine).unwrap().value(), fine);
+    assert_eq!(*Min64Weight::from_f64(fine).unwrap().value(), fine);
+    assert_eq!(*Max64Weight::from_f64(fine).unwrap().value(), fine);
+    assert!(TropicalWeight::from_f64(fine).is_err());
+    assert!(MinWeight::from_f64(fine).is_err());
+    assert!(MaxWeight::from_f64(fine).is_err());
+    assert!(Tropical64Weight::from_f64(f64::NAN).is_err());
+    assert!(Min64Weight::from_f64(f64::NAN).is_err());
+    assert!(Max64Weight::from_f64(f64::NAN).is_err());
+    assert!(Tropical64Weight::from_f64(f64::NEG_INFINITY).is_err());
+    assert!(TropicalWeight::from_f64(f64::NEG_INFINITY).is_err());
+    for v in [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        -0.0,
+        f64::MIN_POSITIVE / 2.0,
+        f64::MAX,
+    ] {
+        assert_eq!(
+            Min64Weight::from_f64(v).unwrap().to_f64().to_bits(),
+            v.to_bits()
+        );
+        assert_eq!(
+            Max64Weight::from_f64(v).unwrap().to_f64().to_bits(),
+            v.to_bits()
+        );
+    }
+    assert_eq!(Tropical64Weight::ENCODING, TropicalWeight::ENCODING);
+    assert_eq!(Min64Weight::ENCODING, MinWeight::ENCODING);
+    assert_eq!(Max64Weight::ENCODING, MaxWeight::ENCODING);
+    assert_eq!(Tropical64Weight::zero().to_f64(), f64::INFINITY);
+    assert_eq!(Tropical64Weight::one().to_f64(), 0.0);
+    assert_eq!(Min64Weight::one().to_f64(), f64::NEG_INFINITY);
+    assert_eq!(Max64Weight::zero().to_f64(), f64::NEG_INFINITY);
+    // a machine with such a cost travels through the arrays unchanged, and
+    // the 32-bit importer refuses those arrays rather than round them
+    let mut f = VectorFst::<Tropical64Weight>::new();
+    let (s, t) = (f.add_state(), f.add_state());
+    f.set_start(s);
+    f.set_final(t, Tropical64Weight::new(fine));
+    f.add_arc(s, Arc::new(1, 2, Tropical64Weight::new(-fine), t));
+    let arrays = to_arrays(&f);
+    let back: VectorFst<Tropical64Weight> = from_arrays(&arrays).unwrap();
+    assert!(same_machine(&f, &back));
+    assert!(from_arrays::<TropicalWeight, VectorFst<TropicalWeight>>(&arrays).is_err());
+    let mut m = VectorFst::<Min64Weight>::new();
+    let q = m.add_state();
+    m.set_start(q);
+    m.set_final(q, Min64Weight::new(fine));
+    let back: VectorFst<Min64Weight> = from_arrays(&to_arrays(&m)).unwrap();
+    assert!(same_machine(&m, &back));
+    assert!(from_arrays::<MinWeight, VectorFst<MinWeight>>(&to_arrays(&m)).is_err());
 }

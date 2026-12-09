@@ -50,14 +50,7 @@
 //! | `serde` | yes | serde for weights and the native binary format |
 //! | `fast-alloc` | no | the mimalloc global allocator |
 //! | `zero-copy` | no | the `rkyv` format and memory-mapped loading |
-#![cfg_attr(
-    feature = "gpu",
-    doc = " | `gpu` | no | wgpu compute kernels in [`gpu`] |"
-)]
-#![cfg_attr(
-    not(feature = "gpu"),
-    doc = " | `gpu` | no | wgpu compute kernels in the `gpu` module |"
-)]
+//! | `gpu` | no | wgpu compute kernels in the `gpu` module |
 //!
 //! ## Example
 //!

@@ -49,6 +49,11 @@
 //! |-------------|-----------|-------------|------------------|
 //! | TropicalWeight (f32) | Yes | Yes | Yes |
 //! | LogWeight (f64) | Yes | Yes | Yes |
+//! | Tropical64Weight (f64) | Yes | Yes | Yes |
+//!
+//! `LogWeight` and `Tropical64Weight` archives share the layout
+//! [`RkyvFstF64`]: both hold `f64` costs, and the archive does not record
+//! the semiring, so a reader takes the semiring the caller names.
 //!
 //! # Examples
 //!
@@ -160,7 +165,7 @@
 
 use crate::Error;
 use crate::Result;
-use crate::semiring::{LogWeight, Semiring, TropicalWeight};
+use crate::semiring::{LogWeight, Semiring, Tropical64Weight, TropicalWeight};
 
 use rkyv::{Archive, Deserialize, Serialize, rancor};
 
@@ -384,7 +389,7 @@ fn with_archive_alignment<T>(
     alignment: usize,
     read: impl FnOnce(&[u8]) -> Result<T>,
 ) -> Result<T> {
-    if bytes.as_ptr().addr() % alignment == 0 {
+    if bytes.as_ptr().addr().is_multiple_of(alignment) {
         read(bytes)
     } else {
         let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
@@ -470,7 +475,7 @@ pub fn serialize_log_fst<F>(fst: &F) -> Result<Vec<u8>>
 where
     F: crate::fst::Fst<LogWeight>,
 {
-    let rkyv_fst = to_rkyv_fst_log(fst);
+    let rkyv_fst = to_rkyv_fst_f64(fst);
 
     let bytes = rkyv::to_bytes::<rancor::Error>(&rkyv_fst)
         .map_err(|e| Error::Serialization(format!("rkyv serialization failed: {}", e)))?;
@@ -498,7 +503,7 @@ where
 /// are not valid rkyv data.
 pub fn deserialize_log_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<LogWeight>> {
     with_archive_alignment(bytes, ARCHIVE_ALIGNMENT_F64, |bytes| {
-        from_archived_fst_log(access_archived_log_fst(bytes)?)
+        from_archived_fst_f64(access_archived_log_fst(bytes)?)
     })
 }
 
@@ -553,10 +558,12 @@ where
     }
 }
 
-/// Convert a LogWeight FST to RkyvFstF64 representation
-fn to_rkyv_fst_log<F>(fst: &F) -> RkyvFstF64
+/// Converts a machine with `f64` costs (log or tropical64) to
+/// [`RkyvFstF64`].
+fn to_rkyv_fst_f64<W, F>(fst: &F) -> RkyvFstF64
 where
-    F: crate::fst::Fst<LogWeight>,
+    W: Semiring<Value = f64>,
+    F: crate::fst::Fst<W>,
 {
     let mut states = Vec::with_capacity(fst.num_states());
 
@@ -627,10 +634,13 @@ fn from_archived_fst_tropical(
     Ok(fst)
 }
 
-/// Convert an archived FST to LogWeight VectorFst
-fn from_archived_fst_log(
+/// Converts an archived machine with `f64` costs to a [`VectorFst`] of
+/// the semiring `W` (log or tropical64).
+///
+/// [`VectorFst`]: crate::fst::VectorFst
+fn from_archived_fst_f64<W: Semiring<Value = f64>>(
     archived: &ArchivedRkyvFstF64,
-) -> Result<crate::fst::VectorFst<LogWeight>> {
+) -> Result<crate::fst::VectorFst<W>> {
     use crate::arc::Arc;
     use crate::fst::MutableFst;
     use rkyv::option::ArchivedOption;
@@ -651,7 +661,7 @@ fn from_archived_fst_log(
 
         if let ArchivedOption::Some(weight_val) = &archived_state.final_weight {
             let val: f64 = (*weight_val).into();
-            fst.set_final(state_id, LogWeight::new(val));
+            fst.set_final(state_id, W::new(val));
         }
 
         for archived_arc in archived_state.arcs.iter() {
@@ -662,7 +672,7 @@ fn from_archived_fst_log(
 
             fst.add_arc(
                 state_id,
-                Arc::new(ilabel, olabel, LogWeight::new(weight), nextstate),
+                Arc::new(ilabel, olabel, W::new(weight), nextstate),
             );
         }
     }
@@ -795,6 +805,98 @@ where
 pub fn read_log_rkyv(path: &std::path::Path) -> Result<crate::fst::VectorFst<LogWeight>> {
     let bytes = std::fs::read(path)?;
     deserialize_log_fst(&bytes)
+}
+
+/// Serializes a [`Tropical64Weight`] FST to bytes using rkyv, in the
+/// layout [`RkyvFstF64`] that [`LogWeight`] archives share.
+///
+/// # Errors
+///
+/// Returns [`Error::Serialization`] if rkyv serialization fails.
+///
+/// # Examples
+///
+/// ```
+/// # #[cfg(feature = "zero-copy")]
+/// # fn main() -> arcweight::Result<()> {
+/// use arcweight::io::{deserialize_tropical64_fst, serialize_tropical64_fst};
+/// use arcweight::prelude::*;
+///
+/// let mut fst = VectorFst::<Tropical64Weight>::new();
+/// let s = fst.add_state();
+/// fst.set_start(s);
+/// fst.set_final(s, Tropical64Weight::new(1e3 + 1e-9));
+/// let back = deserialize_tropical64_fst(&serialize_tropical64_fst(&fst)?)?;
+/// assert_eq!(back.final_weight(s), Some(&Tropical64Weight::new(1e3 + 1e-9)));
+/// # Ok(())
+/// # }
+/// # #[cfg(not(feature = "zero-copy"))]
+/// # fn main() {}
+/// ```
+pub fn serialize_tropical64_fst<F>(fst: &F) -> Result<Vec<u8>>
+where
+    F: crate::fst::Fst<Tropical64Weight>,
+{
+    let rkyv_fst = to_rkyv_fst_f64(fst);
+    let bytes = rkyv::to_bytes::<rancor::Error>(&rkyv_fst)
+        .map_err(|e| Error::Serialization(format!("rkyv serialization failed: {}", e)))?;
+    Ok(bytes.to_vec())
+}
+
+/// Deserializes a [`Tropical64Weight`] FST from rkyv bytes, which may lie
+/// at any address, as for [`deserialize_tropical_fst`].
+///
+/// # Errors
+///
+/// Returns [`Error::Serialization`] if the bytes are not valid rkyv data.
+pub fn deserialize_tropical64_fst(bytes: &[u8]) -> Result<crate::fst::VectorFst<Tropical64Weight>> {
+    with_archive_alignment(bytes, ARCHIVE_ALIGNMENT_F64, |bytes| {
+        from_archived_fst_f64(access_archived_tropical64_fst(bytes)?)
+    })
+}
+
+/// Accesses archived [`Tropical64Weight`] FST data without
+/// deserialization: the archive is an [`ArchivedRkyvFstF64`] whose weights
+/// are the costs.
+///
+/// # Errors
+///
+/// Returns [`Error::Serialization`] if validation fails: the bytes are not
+/// valid rkyv data, or they do not start at an address aligned for
+/// [`ArchivedRkyvFstF64`] (8 bytes); see [`access_archived_tropical_fst`]
+/// for how to align them.
+pub fn access_archived_tropical64_fst(bytes: &[u8]) -> Result<&ArchivedRkyvFstF64> {
+    access_archived_log_fst(bytes)
+}
+
+/// Writes a [`Tropical64Weight`] FST to a file in rkyv format.
+///
+/// # Errors
+///
+/// Returns an error if file creation or writing fails.
+pub fn write_tropical64_rkyv<F>(fst: &F, path: &std::path::Path) -> Result<()>
+where
+    F: crate::fst::Fst<Tropical64Weight>,
+{
+    use std::io::Write;
+    let bytes = serialize_tropical64_fst(fst)?;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(&bytes)?;
+    Ok(())
+}
+
+/// Reads a [`Tropical64Weight`] FST from a file in rkyv format. A memory
+/// map of the file is [`MmapLogFst`] (the archives share their layout); its
+/// [`archived`](MmapLogFst::archived) weights are the costs.
+///
+/// # Errors
+///
+/// Returns an error if file reading or deserialization fails.
+pub fn read_tropical64_rkyv(
+    path: &std::path::Path,
+) -> Result<crate::fst::VectorFst<Tropical64Weight>> {
+    let bytes = std::fs::read(path)?;
+    deserialize_tropical64_fst(&bytes)
 }
 
 // Memory-mapped FST support
@@ -988,7 +1090,7 @@ mod mmap_support {
 
         /// Converts to a full [`VectorFst`](crate::fst::VectorFst), materializing the archived data.
         pub fn to_vector_fst(&self) -> Result<crate::fst::VectorFst<LogWeight>> {
-            from_archived_fst_log(self.archived())
+            from_archived_fst_f64(self.archived())
         }
     }
 

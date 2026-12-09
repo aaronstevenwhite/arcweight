@@ -1131,3 +1131,46 @@ proptest! {
         }
     }
 }
+
+/// A divergent cycle that no counted path enters gives distance zero on the
+/// GPU as on the CPU: states 0 (start), 1, 2 with arcs 1 -> 2 and 2 -> 1 of
+/// tropical weight -1, no path from 0; forward distances one, zero, zero,
+/// and every reverse distance zero (no final state). Once the start reaches
+/// the cycle both backends refuse.
+#[test]
+fn an_unreachable_divergent_cycle_gives_zero_on_the_gpu() {
+    let Some(ctx) = context() else { return };
+    let mut t = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        t.add_state();
+    }
+    t.set_start(0);
+    t.add_arc(1, Arc::new(1, 1, TropicalWeight::new(-1.0), 2));
+    t.add_arc(2, Arc::new(1, 1, TropicalWeight::new(-1.0), 1));
+    let zero = TropicalWeight::zero();
+    for direction in [Direction::Forward, Direction::Reverse] {
+        let o = ShortestDistanceOptions {
+            direction,
+            ..ShortestDistanceOptions::default()
+        };
+        let expected = match direction {
+            Direction::Forward => vec![TropicalWeight::one(), zero, zero],
+            Direction::Reverse => vec![zero; 3],
+        };
+        assert_eq!(
+            ctx.shortest_distance(&t, &o).unwrap(),
+            expected,
+            "{direction:?}"
+        );
+        assert_eq!(
+            shortest_distance_with(&t, &o).unwrap(),
+            expected,
+            "{direction:?}"
+        );
+    }
+    t.add_arc(0, Arc::new(1, 1, TropicalWeight::new(0.0), 1));
+    let o = ShortestDistanceOptions::default();
+    assert!(shortest_distance_with(&t, &o).is_err());
+    let g = ctx.shortest_distance(&t, &o);
+    assert!(g.is_err(), "{g:?}");
+}

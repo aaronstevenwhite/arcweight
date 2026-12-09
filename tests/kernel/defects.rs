@@ -2103,3 +2103,71 @@ fn kw40_exposed_items_are_nameable() {
     .unwrap();
     assert!(validate_grammar(&g.rules).is_ok());
 }
+
+/// D32: `Display` wrote the tropical and log cost `-inf` (the star of a
+/// negative cost, a divergent closure) as `∞`, the semiring zero, so a text
+/// round trip of a weight, or of a machine through the text format, turned
+/// a divergent weight into the absence of a path. `-inf` is written `-∞`.
+#[test]
+fn d32_negative_infinite_costs_survive_text() {
+    fn round_trip<W>(w: W)
+    where
+        W: Semiring + std::fmt::Display + std::str::FromStr,
+        <W as std::str::FromStr>::Err: std::error::Error + Send + Sync + 'static,
+    {
+        let text = w.to_string();
+        assert_eq!(text, "-∞", "{w:?}");
+        assert_eq!(text.parse::<W>().unwrap(), w);
+        let mut f = VectorFst::<W>::new();
+        let s = f.add_state();
+        f.set_start(s);
+        f.set_final(s, w.clone());
+        f.add_arc(s, Arc::new(1, 1, w.clone(), s));
+        let mut bytes = Vec::new();
+        arcweight::io::write_text(&f, &mut bytes, None, None).unwrap();
+        let g: VectorFst<W> =
+            arcweight::io::read_text::<W, _, _>(&mut bytes.as_slice(), None, None).unwrap();
+        assert_eq!(g.final_weight(s), Some(&w));
+        assert_eq!(g.arcs(s).next().unwrap().weight, w);
+    }
+    round_trip(TropicalWeight::new(-1.0).star());
+    round_trip(Tropical64Weight::new(-1.0).star());
+    round_trip(LogWeight::new(f64::NEG_INFINITY));
+    // the positive infinity, the zero, keeps its spelling
+    assert_eq!(TropicalWeight::zero().to_string(), "∞");
+    assert_eq!(LogWeight::zero().to_string(), "∞");
+}
+
+/// D33 and D34: `SimdOps`. D33: without x86_64 SIMD (on arm64, for
+/// instance), `simd_max` of an empty slice was `-inf`, not the zero the
+/// trait documents (and x86_64 returns), for the tropical and log weights.
+/// D34: on x86_64 the tropical `simd_times` added the lanes without the
+/// zero's annihilation, so `+inf` times `-inf` was NaN where the semiring
+/// gives `+inf`. Lengths 1 to 40 put the pair in every lane of every level.
+#[test]
+fn d33_d34_simd_reductions_and_products_follow_the_semiring() {
+    use arcweight::optimization::SimdOps;
+    assert_eq!(TropicalWeight::simd_max(&[]), TropicalWeight::zero());
+    assert_eq!(LogWeight::simd_max(&[]), LogWeight::zero());
+    for n in 1..=40 {
+        for k in 0..n {
+            let mut l = vec![TropicalWeight::new(1.0); n];
+            let mut r = vec![TropicalWeight::new(2.0); n];
+            l[k] = TropicalWeight::zero();
+            r[k] = TropicalWeight::new(f32::NEG_INFINITY);
+            let mut out = vec![TropicalWeight::one(); n];
+            TropicalWeight::simd_times(&l, &r, &mut out);
+            for (j, w) in out.iter().enumerate() {
+                let want = if j == k {
+                    TropicalWeight::zero()
+                } else {
+                    TropicalWeight::new(3.0)
+                };
+                assert_eq!(*w, want, "n {n}, lane {j}");
+            }
+            // the same with the operands swapped
+            TropicalWeight::simd_times(&r, &l, &mut out);
+            assert_eq!(out[k], TropicalWeight::zero(), "n {n}, lane {k}, swapped");
+        }
+    }
+}

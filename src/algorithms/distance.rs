@@ -278,11 +278,14 @@ pub fn shortest_distance<W: Semiring, F: Fst<W>>(fst: &F) -> Result<Vec<W>> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Precondition`] when a cyclic component diverges (a
-/// pivot whose closure diverges, such as a probability cycle of weight at
-/// least one or a negative tropical cycle), when [`DistanceMethod::Exact`]
-/// meets a pivot whose closure is unknown, or when the iterative method
-/// exceeds `max_relaxations` relaxations in a component.
+/// Returns [`Error::Precondition`] when a cyclic component on a counted
+/// path (forward: reachable from the start state; reverse: reaching a final
+/// state) diverges (a pivot whose closure diverges, such as a probability
+/// cycle of weight at least one or a negative tropical cycle), when
+/// [`DistanceMethod::Exact`] meets a pivot whose closure is unknown in such
+/// a component, or when the iterative method exceeds `max_relaxations`
+/// relaxations in a component. A component that no counted path enters
+/// has distance zero at every state, whatever its cycles weigh.
 ///
 /// # References
 ///
@@ -390,6 +393,10 @@ fn distances<W: Semiring, F: Fst<W>>(
             for &q in comp {
                 dist[q] = acc[q].clone();
             }
+        } else if comp.iter().all(|&q| Semiring::is_zero(&acc[q])) {
+            // No counted path enters the component (forward: from the start
+            // state; reverse: to a final state), so every distance in it is
+            // zero whatever its cycles weigh; `dist` already holds zero.
         } else {
             let closed = close_component(
                 comp,

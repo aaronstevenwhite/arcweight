@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc eaf1d49a9279d4ce7c59e933bf46ccc319b833dcda53f0f4d63d0e3dc55899af # shrinks to s = Spec { num_states: 3, start: 0, finals: [Some(1), None, None], arcs: [(1, 0, 0, 3, 1), (0, 0, 0, 3, 0), (0, 0, 0, 3, 0), (1, 0, 0, 3, 0), (1, 0, 0, 1, 2), (2, 0, 0, 1, 0), (0, 0, 0, 3, 1)] }
 cc 082128125c1b0d2d2300e192b8d4e1fb60cb39ee31b8a0430a8206a792666f23 # shrinks to s = Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0)] }, shift = 2
+cc ca9d5cc6148a4b001daa84c7b8aad9758a8a452d8be6893e40f8db0182918a6c # shrinks to s = Spec { num_states: 2, start: 0, finals: [Some(1), Some(2)], arcs: [(1, 0, 0, 1, 0), (0, 0, 0, 2, 1)] }

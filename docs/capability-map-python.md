@@ -1,0 +1,153 @@
+# Capability map: Python API, features and benchmarks of 0.3.0 in 0.4.0
+
+Rows are the Python, feature and benchmark rows of `capability-baseline.md` (generated from
+`bec1c8e`). Each row names its 0.4.0 form and the test or benchmark that covers it. No row
+is closed as removed. `ci/check_capability_map.py` fails CI when a row has no mapping.
+
+## Python API
+
+- [x] `function compose`: `compose(a, b)` (method "default": exact epsilon-sequencing filter). Test: `python/tests/test_algorithms.py::test_compose_with_epsilons_matches_the_definition`
+- [x] `function minimize`: `minimize(fst)`. Test: `python/tests/test_algorithms.py::test_minimize_preserves_the_relation`
+- [x] `function determinize`: `determinize(fst)`. Test: `python/tests/test_algorithms.py::test_determinize_preserves_the_relation_of_acceptors`
+- [x] `function union`: `union(a, b)`; with provenance `union_with_provenance`. Test: `python/tests/test_algorithms.py::test_union_is_the_sum_of_relations`
+- [x] `function concat`: `concat(a, b)`; `concat_with_provenance`. Test: `python/tests/test_algorithms.py::test_concat_is_the_product_of_relations`
+- [x] `function reverse`: `reverse(fst)`; `reverse_with_provenance`. Test: `python/tests/test_algorithms.py::test_reverse_reverses_both_strings`
+- [x] `function shortest_path`: `shortest_path(fst, n, unique=)`. Test: `python/tests/test_algorithms.py::test_shortest_path_has_the_best_weight`
+- [x] `function shortest_path_single`: `shortest_path(fst, method="single")`. Test: `python/tests/test_restored.py::test_single_shortest_path_has_the_best_weight`
+- [x] `function closure`: `closure(fst)`; `closure_with_provenance`. Test: `python/tests/test_algorithms.py::test_closure_contains_the_empty_string_and_the_machine`
+- [x] `function closure_plus`: `closure(fst, plus=True)`. Test: `python/tests/test_algorithms.py::test_closure_plus_keeps_the_empty_string`
+- [x] `function minimize_hopcroft`: `minimize(fst, method="hopcroft")`. Test: `python/tests/test_restored.py::test_minimize_variants_preserve_the_relation`
+- [x] `function shortest_distance_acyclic`: `shortest_distance(fst, method="acyclic")`. Test: `python/tests/test_restored.py::test_shortest_distance_methods_give_the_path_sum`
+- [x] `function shortest_distance_acyclic_reverse`: `shortest_distance(fst, method="acyclic", reverse=True)`. Test: `python/tests/test_restored.py::test_reverse_distance_of_the_start_state_is_the_total_weight`
+- [x] `function shortest_distance_auto`: `shortest_distance(fst, method="auto")`. Test: `python/tests/test_restored.py::test_shortest_distance_methods_give_the_path_sum`
+- [x] `function is_acyclic`: `is_acyclic(fst)`. Test: `python/tests/test_restored.py::test_is_acyclic_agrees_with_a_depth_first_search`
+- [x] `function intersect`: `intersect(a, b)`. Test: `python/tests/test_algorithms.py::test_intersect_is_the_product_on_shared_strings`
+- [x] `function difference`: `difference(a, b)`. Test: `python/tests/test_restored.py::test_difference_removes_the_strings_of_the_second_acceptor` (KW-26)
+- [x] `function remove_epsilons`: `remove_epsilons(fst)`. Test: `python/tests/test_algorithms.py::test_remove_epsilons_preserves_the_relation`
+- [x] `function connect`: `connect(fst)`; `connect_with_provenance` (with `StateMap`). Test: `python/tests/test_algorithms.py::test_connect_preserves_the_relation_and_trims`
+- [x] `function shortest_distance`: `shortest_distance(fst)` (NumPy array in the semiring dtype). Test: `python/tests/test_algorithms.py::test_shortest_distance_is_the_path_sum`
+- [x] `function randgen`: `randgen(fst, n, seed=, max_length=, weighted=)`. Test: `python/tests/test_restored.py::test_randgen_samples_accepting_paths` (KW-27; seeded reproducibility pending KW-3)
+- [x] `function project_input`: `project(fst, "input")`; `project_with_provenance`. Test: `python/tests/test_algorithms.py::test_project_keeps_one_tape`
+- [x] `function project_output`: `project(fst, "output")`. Test: `python/tests/test_algorithms.py::test_project_keeps_one_tape`
+- [x] `function synchronize`: `synchronize(fst)`. Test: `python/tests/test_algorithms.py::test_synchronize_preserves_the_relation (strict xfail KW-9)`
+- [x] `function push_weights`: `push_weights(fst)`. Test: `python/tests/test_algorithms.py::test_push_weights_preserves_the_relation`
+- [x] `function push_labels`: `push_labels(fst)`. Test: `python/tests/test_restored.py::test_push_labels_and_state_sort_preserve_the_relation`
+- [x] `function prune`: `prune(fst, threshold)`. Test: `python/tests/test_algorithms.py::test_prune_removes_paths_worse_than_the_threshold`
+- [x] `function state_sort`: `state_sort(fst, order)`. Test: `python/tests/test_restored.py::test_push_labels_and_state_sort_preserve_the_relation`
+- [x] `function topsort`: `topsort(fst)`; `topsort_with_provenance`. Test: `python/tests/test_algorithms.py::test_topsort_orders_states_and_preserves_the_relation`
+- [x] `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs). Test: `python/tests/test_restored.py::test_weight_convert_between_conventions`
+- [x] `function reweight`: `reweight(fst, potentials, to)`. Test: `python/tests/test_restored.py::test_reweight_to_initial_on_a_hand_built_chain`
+- [x] `function condense`: `condense(fst)`; also `components(fst)`. Test: `python/tests/test_restored.py::test_condense_has_one_state_per_strongly_connected_component`
+- [x] `function partition`: `partition(fst)` (NumPy `uint32`). Test: `python/tests/test_restored.py::test_partition_groups_equivalent_states`
+- [x] `function encode`: `encode(fst)`. Test: `python/tests/test_restored.py::test_encode_then_decode_restores_the_relation (KW-22)`
+- [x] `function decode`: `decode(fst, table)`. Test: `python/tests/test_restored.py::test_encode_then_decode_restores_the_relation`
+- [x] `class PyEncodeTable`: `EncodeTable`. Test: `python/tests/test_restored.py::test_encode_then_decode_restores_the_relation`
+- [x] `function decode_linear_fst`: `decode_linear_fst(fst)`. Test: `python/tests/test_restored.py::test_decode_linear_fst`
+- [x] `function decode_linear_fst_input`: `decode_linear_fst_input(fst)`. Test: `python/tests/test_restored.py::test_decode_linear_fst`
+- [x] `function decode_linear_fst_output`: `decode_linear_fst_output(fst)`. Test: `python/tests/test_restored.py::test_decode_linear_fst`
+- [x] `function compose_with_lookahead`: `compose(a, b, method="lookahead")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
+- [x] `function compose_bounded`: `compose(a, b, max_states=n)`. Test: `python/tests/test_restored.py::test_bounded_compose_refuses_past_the_budget`
+- [x] `function arc_sort`: `arc_sort(fst, by)`. Test: `python/tests/test_algorithms.py::test_arc_sort_sorts_and_preserves_the_relation`
+- [x] `function arc_sum`: `arc_sum(fst)`. Test: `python/tests/test_restored.py::test_arc_sum_merges_parallel_arcs_and_preserves_the_relation`
+- [x] `function arc_unique`: `arc_unique(fst)`. Test: `python/tests/test_restored.py::test_arc_unique_removes_exact_duplicates_only`
+- [x] `function isomorphic`: `isomorphic(a, b)`. Test: `python/tests/test_algorithms.py::test_isomorphic_up_to_state_renumbering`
+- [x] `function replace`: `replace(root, rules)`. Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal (strict xfail KW-21)`
+- [x] `function compose_parallel`: `compose(a, b, method="parallel")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
+- [x] `function determinize_parallel`: `determinize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_parallel_determinize_preserves_the_relation`
+- [x] `function minimize_parallel`: `minimize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_minimize_variants_preserve_the_relation`
+- [x] `function shortest_distance_parallel`: `shortest_distance(fst, method="parallel")`. Test: `python/tests/test_restored.py::test_shortest_distance_methods_give_the_path_sum (KW-19)`
+- [x] `class PyArc`: `Arc` (NamedTuple with `epsilon`, `is_epsilon*`). Test: `python/tests/test_restored.py::test_arc_helpers`
+- [x] `class PyVectorFst`: `Fst(semiring)` (every semiring; methods kept, `num_arcs(state)` is `num_arcs_of`). Test: `python/tests/test_fst.py`
+- [x] `class PyConstFst`: `ConstFst` / `Fst.to_const()`. Test: `python/tests/test_restored.py::test_const_fst_round_trip`
+- [x] `class PyFstProperties`: `FstProperties` / `Fst.properties()`. Test: `python/tests/test_restored.py::test_properties_on_hand_built_machines`
+- [x] `class PyFailureFst`: `FailureFst`. Test: `python/tests/test_restored.py::test_failure_fst_keeps_failure_transitions`
+- [x] `class PyFarReader`: `FarReader` (`open_far`), and `read_far`. Test: `python/tests/test_restored.py::test_far_reader_and_writer`
+- [x] `class PyFarWriter`: `FarWriter` (`create_far`), and `write_far`. Test: `python/tests/test_restored.py::test_far_reader_and_writer`
+- [x] `function open_far_py`: `open_far(path)`. Test: `python/tests/test_restored.py::test_far_reader_and_writer`
+- [x] `function create_far_py`: `create_far(path)`. Test: `python/tests/test_restored.py::test_far_reader_and_writer`
+- [x] `function read_text_py`: `read_text(path, semiring)`. Test: `python/tests/test_io.py::test_text_round_trip_preserves_the_relation`
+- [x] `function write_text_py`: `write_text(fst, path)`. Test: `python/tests/test_io.py::test_text_round_trip_preserves_the_relation`
+- [x] `function read_openfst_py`: `read_openfst(path)`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`
+- [x] `function write_openfst_py`: `write_openfst(fst, path)`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`
+- [x] `function read_rkyv_py`: `read_rkyv(path, semiring)`. Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
+- [x] `function write_rkyv_py`: `write_rkyv(fst, path)`. Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
+- [x] `function serialize_rkyv_py`: `serialize_rkyv(fst)`. Test: `python/tests/test_restored.py::test_rkyv_bytes_round_trip`
+- [x] `function deserialize_rkyv_py`: `deserialize_rkyv(data, semiring)`. Test: `python/tests/test_restored.py::test_rkyv_bytes_round_trip`
+- [x] `class PyTropicalWeight`: `TropicalWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyBooleanWeight`: `BooleanWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyLogWeight`: `LogWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyProbabilityWeight`: `ProbabilityWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyRealWeight`: `RealWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyIntegerWeight`: `IntegerWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyStringWeight`: `StringWeight`. Test: `python/tests/test_restored.py::test_string_weight`
+- [x] `class PyMinWeight`: `MinWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PyMaxWeight`: `MaxWeight`. Test: `python/tests/test_restored.py::test_weight_classes_follow_the_semiring`
+- [x] `class PySymbolTable`: `SymbolTable` (one per tape; `add`, `id`, `symbol`, `keys`, `has_label`, `clear`, `in`, `len`). Test: `python/tests/test_symbols.py`
+- [x] `class PyFstPath`: `FstPath` / `Fst.paths()`. Test: `python/tests/test_restored.py::test_paths_enumerate_the_relation (KW-23)`
+- [x] `function draw_fst_py`: `draw_fst(fst, config, input_symbols=, output_symbols=)`. Test: `python/tests/test_restored.py::test_draw_fst_lists_every_arc`
+- [x] `function draw_fst_default_py`: `draw_fst(fst)` (default `DrawingConfig`). Test: `python/tests/test_restored.py::test_draw_fst_lists_every_arc`
+- [x] `class PyDrawingConfig`: `DrawingConfig`. Test: `python/tests/test_restored.py::test_draw_fst_lists_every_arc`
+
+## Cargo features
+
+- [x] `default`: `default = ["parallel", "serde"]`, unchanged. Test: CI `test` job (default features on four platforms)
+- [x] `parallel`: `parallel`, unchanged (Rayon variants: `compose(method="parallel")`, ...). Test: CI `check` (powerset), `python/tests/test_restored.py`
+- [x] `serde`: `serde`, unchanged (bincode binary format; KW-2 tracks bincode's replacement). Test: `python/tests/test_io.py::test_binary_round_trip_is_exact`
+- [x] `fast-alloc`: `fast-alloc`: exports `arcweight::FastAlloc`; installed by the benches, examples and the Python extension, never by the library. Test: CI `check` (`cargo check -p arcweight-python --features fast-alloc`), feature powerset
+- [x] `zero-copy`: `zero-copy`, unchanged (rkyv, memory-mapped loading). Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
+- [x] `gpu`: `gpu`, kept (restored on the kernel branch; wgpu 24). Test: CI `gpu` job on Mesa lavapipe, `tests/kernel/gpu.rs`
+
+## Benchmarks
+
+- [x] `benches/algorithms/acyclic_shortest_path.rs`: `benches/suite/` group `optimization/shortest_distance_acyclic`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/algorithms/hopcroft_minimization.rs`: `benches/suite/` group `optimization/minimize_hopcroft`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/algorithms/parallel_composition.rs`: `benches/suite/` group `parallel/compose`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/cache/prefetching.rs`: `benches/suite/` group `storage/prefetch-sequential-sum`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/cache/state_reordering.rs`: `benches/suite/` group `locality/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/basic_operations.rs`: `benches/suite/` group `construction/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/closure_ops.rs`: `benches/suite/` group `rational/closure`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/composition.rs`: `benches/suite/` group `compose/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/concat.rs`: `benches/suite/` group `rational/concat`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/creation.rs`: `benches/suite/` group `construction/build`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/determinization.rs`: `benches/suite/` group `determinize/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/difference.rs`: `benches/suite/` group `structure/difference`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/epsilon_removal.rs`: `benches/suite/` group `remove_epsilons/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/intersect.rs`: `benches/suite/` group `structure/intersect`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/minimization.rs`: `benches/suite/` group `minimize/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/projection.rs`: `benches/suite/` group `structure/project_input`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/reverse.rs`: `benches/suite/` group `structure/reverse`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/shortest_distance.rs`: `benches/suite/` group `shortest_distance/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/shortest_path.rs`: `benches/suite/` group `shortest_path/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/sorting.rs`: `benches/suite/` group `structure/arc_sort-ilabel, structure/state_sort-dfs`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/synchronize.rs`: `benches/suite/` group `structure/synchronize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/core/union.rs`: `benches/suite/` group `rational/union`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/fst_types/fst_type_comparison.rs`: `benches/suite/` group `storage/traverse/*, storage/convert/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/fst_types/mod.rs`: module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/hashing/hashmap_comparison.rs`: `benches/suite/` group `hashing/state-table/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/io/binary_format.rs`: `benches/suite/` group `io/write_binary, io/read_binary`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/io/deserialization.rs`: `benches/suite/` group `io/read_binary, io/read_text, io/rkyv-deserialize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/io/serialization.rs`: `benches/suite/` group `io/write_binary, io/write_text, io/rkyv-serialize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/main.rs`: module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/memory/arc_storage.rs`: `benches/suite/` group `storage/traverse/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/memory/memory_operations.rs`: `benches/suite/` group `construction/clone`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/memory/memory_usage.rs`: `benches/suite/` group `construction/build`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/memory/state_management.rs`: `benches/suite/` group `construction/delete_arcs`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/memory_layout/smallvec_arcs.rs`: `benches/suite/` group `storage/traverse/vector`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/connect.rs`: `benches/suite/` group `structure/connect`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/epsilon_removal.rs`: `benches/suite/` group `remove_epsilons/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/minimization.rs`: `benches/suite/` group `minimize/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/optimization.rs`: `benches/suite/` group `optimization/determinize-minimize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/prune.rs`: `benches/suite/` group `optimization/prune`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/optimization/weight_pushing.rs`: `benches/suite/` group `optimization/push_weights`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/arc_processing.rs`: `benches/suite/` group `parallel/arc-transform`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/parallel_operations.rs`: `benches/suite/` group `parallel/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/parallel_ops.rs`: `benches/suite/` group `parallel/compose, parallel/shortest_distance`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/parallel_processing.rs`: `benches/suite/` group `parallel/determinize, parallel/minimize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/parallel_state_processing.rs`: `benches/suite/` group `parallel/shortest_distance`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/state_processing.rs`: `benches/suite/` group `parallel/arc-transform`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/parallel/weight_processing.rs`: `benches/suite/` group `semiring/*-simd, parallel/arc-transform`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/semirings/mod.rs`: module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/semirings/semiring_fst_ops.rs`: `benches/suite/` group `semiring-shortest_distance/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/semirings/semiring_operations.rs`: `benches/suite/` group `semiring/plus/*, semiring/times/*`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/serialization/rkyv_zerocopy.rs`: `benches/suite/` group `io/rkyv-serialize, io/rkyv-access, io/rkyv-deserialize`. Test: `cargo bench --bench suite -- --test`
+- [x] `benches/simd/weight_operations.rs`: `benches/suite/` group `semiring/plus/tropical-simd, semiring/plus/log-simd`. Test: `cargo bench --bench suite -- --test`

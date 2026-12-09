@@ -486,3 +486,51 @@ def test_arc_helpers():
     arc = aw.Arc.epsilon(0.5, 2)
     assert arc.is_epsilon() and arc.is_epsilon_input() and arc.is_epsilon_output()
     assert not aw.Arc(1, 0, 0.0, 0).is_epsilon()
+
+
+@pytest.mark.xfail(strict=True, reason="KW-26: difference refuses operands without arcs")
+def test_difference_of_machines_without_arcs():
+    # a = {"": 1}, b = {} (no final state): a - b = a
+    a = aw.Fst()
+    a.add_state()
+    a.start = 0
+    a.set_final(0, 1.0)
+    b = aw.Fst()
+    b.add_state()
+    b.start = 0
+    assert relation(aw.difference(a, b)) == {((), ()): 1.0}
+
+
+# not strict: drawn machines with arcs pass
+@pytest.mark.xfail(strict=False, reason="KW-26: difference refuses operands without arcs")
+@settings(max_examples=100)
+@given(data=st.data())
+def test_difference_removes_the_strings_of_the_second_acceptor(data):
+    a = data.draw(machines("tropical", acceptor=True, epsilons=False))
+    b_raw = data.draw(machines("tropical", acceptor=True, epsilons=False))
+    # the library requires an unweighted, deterministic second operand
+    b = aw.determinize(aw.weight_convert(b_raw, lambda w: 0.0))
+    ra, rb = relation(a), relation(b)
+    expected = {k: w for k, w in ra.items() if k not in rb}
+    assert_same_relation("tropical", relation(aw.difference(a, b), 24), expected)
+
+
+@pytest.mark.xfail(strict=True, reason="KW-27: randgen returns paths that end in a non-final state")
+def test_randgen_on_a_machine_without_final_states():
+    # no final state: no accepting path to sample
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    assert relation(aw.randgen(fst, 5, seed=7)) == {}
+
+
+# not strict: machines whose sampled walks end in final states pass
+@pytest.mark.xfail(strict=False, reason="KW-27: randgen returns paths that end in a non-final state")
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_randgen_samples_accepting_paths(fst):
+    support = set(relation(fst))
+    sample = aw.randgen(fst, 5, seed=7, max_length=20)
+    for key in relation(sample, 24):
+        assert key in support

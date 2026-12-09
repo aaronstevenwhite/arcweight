@@ -178,6 +178,8 @@ jobs:
       - run: cargo nextest run -p arcweight --features gpu --locked --profile ci -E 'test(/gpu/)'
         env:
           WGPU_BACKEND: vulkan
+          # fail instead of skipping when no adapter is found
+          ARCWEIGHT_REQUIRE_GPU: "1"
 
   docs:
     name: Documentation
@@ -217,7 +219,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   test-hygiene:
-    name: Ignored and skipped tests
+    name: Test markers and capability map
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -226,6 +228,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 ci/check_test_markers.py
+      # Every 0.3.0 Python, feature and benchmark capability maps to its 0.4.0 form.
+      - run: python3 ci/check_capability_map.py
 
   msrv:
     name: MSRV

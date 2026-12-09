@@ -25,6 +25,14 @@ In CI the suite runs in two ways (`.github/workflows/bench.yml`):
 
 ### Local wall-clock numbers
 
+The development machine is shared with other builds, so each table states the load
+average it was measured at. A table measured at a load average of 1.5 or more on its 2
+cores is a set of upper bounds, comparable only within the table; no suite table has been
+measured on a quiet machine (load average under 1.5) yet. CodSpeed's instruction counts in
+CI do not depend on load and are the gating figures.
+
+#### Loaded machine: groups at `089621c` (load average 5 to 6)
+
 Measured 2026-12-09 at `089621c` on the 2-core machine above with
 
 ```sh
@@ -78,7 +86,27 @@ about 2.5, the same groups give:
 | `optimization/push_weights/lexicon-2000` | 0.67 ms | 0.65 ms | 0.70 ms |
 | `parallel/determinize/lexicon/2000` | 6.42 ms | 6.03 ms | 6.80 ms |
 
-so determinize then minimize now costs 6.7 ms instead of 2.2 s.
+so determinize then minimize now costs 6.7 ms instead of 2.2 s (loaded machine, load
+average about 2.5; the two tables are both upper bounds).
+
+#### Loaded machine: plan evaluation from Python (load average 2.2 to 2.7)
+
+Measured 2026-12-09 from CPython 3.14.6 on a `maturin build --release` wheel, on the
+edit-transducer plan of `plan_evaluation/evaluate/n` (one input of 961 weights); minimum
+and median of 7 runs, weights passed as one flat vector or as one `(arcs, finals)` pair per
+input machine (`evaluate_inputs`):
+
+| Call | Flat (min / median) | Per input machine (min / median) |
+|---|---:|---:|
+| `PlanEvaluator.evaluate`, n = 50 | 0.338 / 0.479 ms | 0.342 / 0.422 ms |
+| `PlanEvaluator.evaluate`, n = 100 | 1.354 / 1.833 ms | 1.351 / 1.942 ms |
+| `ObservedEvaluator.evaluate`, n = 50 | 0.262 / 0.264 ms | 0.263 / 0.328 ms |
+| `ObservedEvaluator.evaluate`, n = 100 | 1.020 / 1.069 ms | 1.012 / 1.505 ms |
+| `ObservedEvaluator`, 256 pairs, n = 50 | 135.8 / 140.5 ms | 137.6 / 140.7 ms |
+| `PlanEvaluator`, 256 weight rows, n = 50 | 128.2 / 135.3 ms | 131.7 / 137.8 ms |
+
+The two layouts cost the same within noise: the per-input form gathers into the flat
+layout and scatters back, O(parameters) copies.
 
 ## Comparison with rustfst and OpenFst
 
@@ -96,8 +124,15 @@ All three compositions return the untrimmed machine (rustfst with `connect: fals
 OpenFst with `connect=False`). The OpenFst column includes the cost of one call from
 Python, which matters only for the sub-millisecond rows.
 
+Each table states the load average it was measured at; as for the suite, a table measured
+at a load average of 1.5 or more is comparable only within its rows. No comparison has
+been measured on a quiet machine (load average under 1.5) yet.
+
+#### Load average not recorded: 2026-12-08
+
 Measured 2026-12-08 on a 2-core Intel Xeon virtual machine at 2.30 GHz, Linux x86_64,
-Rust 1.100.1 (release profile without LTO), CPython 3.13:
+Rust 1.100.1 (release profile without LTO), CPython 3.13 (the load average was not
+recorded; other builds shared the machine that day):
 
 | Task | Result (states, arcs) | ArcWeight | rustfst | OpenFst |
 |---|---|---:|---:|---:|
@@ -106,6 +141,8 @@ Rust 1.100.1 (release profile without LTO), CPython 3.13:
 | `compose/random-20pct-eps/300` | (49 875, 77 683) | 10.7 ms | 52.3 ms | 61.0 ms |
 | `determinize/lexicon/2000` | (4 224, 5 701) | 2.1 ms | 8.1 ms | 4.5 ms |
 | `shortest_distance/random/5000` (cyclic, tropical) | 5 000 distances | 16.9 ms | 2.3 ms | 14.0 ms |
+
+#### Loaded machine: 2026-12-09 (load average about 4)
 
 Measured again 2026-12-09 at kernel `5b6ff36` (after the shortest-distance change for
 idempotent semirings), same machine and commands, but with another build running (load
@@ -121,7 +158,7 @@ two runs; the first agreed within 30%:
 | `determinize/lexicon/2000` | (4 224, 5 701) | 5.8 ms | 16.0 ms | 6.5 ms |
 | `shortest_distance/random/5000` (cyclic, tropical) | 5 000 distances | 6.6 ms | 6.4 ms | 15.0 ms |
 
-What the rows show:
+#### What the rows show
 
 - The two `random-no-eps` compositions accept no string (the random machines share few
   label sequences), so they measure the fixed cost of a composition, not its search.

@@ -154,9 +154,10 @@ mod vector_fst;
 
 pub use cache_fst::CacheFst;
 pub use compact_fst::{
-    AdaptiveConfig, BitPackCompactor, CompactFst, Compactor, ContextCompactor, DefaultCompactor,
-    DeltaCompactor, HuffmanCompactor, LZ4Compactor, QuantizationMode, QuantizedCompactor,
-    RunLengthCompactor, StreamingConfig, VarIntCompactor,
+    AdaptiveConfig, BitPackCompactor, CacheStats as CompactCacheStats, CompactArcIterator,
+    CompactFst, Compactor, ContextCompactor, DefaultCompactor, DeltaCompactor, HuffmanCompactor,
+    LZ4Compactor, QuantizationMode, QuantizedArc, QuantizedCompactor, RunLengthCompactor,
+    RunLengthElement, StreamingConfig, VarIntCompactor, WeightConverter,
 };
 pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
 pub use const_fst::ConstFst;

@@ -145,7 +145,7 @@ fn arcs_typed<'py, W: PyWeight>(
     f: &VectorFst<W>,
     state: u32,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let arc_type = py.import("arcweight.types")?.getattr("Arc")?;
+    let arc_type = py.import("arcweight._types")?.getattr("Arc")?;
     f.arcs(state)
         .map(|a| {
             let args = PyTuple::new(

@@ -352,12 +352,12 @@ jobs:
       - name: Tests, docstring examples, documentation examples
         shell: bash
         working-directory: python
-        run: python -m pytest
+        run: python -P -m pytest  # -P: import the installed wheel, not ./arcweight
       - name: Type stubs match the extension
         if: matrix.python == '3.14'
         shell: bash
         working-directory: python
-        run: python -m mypy.stubtest arcweight --allowlist stubtest-allowlist.txt
+        run: python -P -m mypy.stubtest arcweight --allowlist stubtest-allowlist.txt
 
   ci-ok:
     # The single required status check for branch protection.

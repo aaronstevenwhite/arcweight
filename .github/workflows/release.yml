@@ -117,7 +117,7 @@ jobs:
             "$bin/python" ci/smoke_test_wheel.py "${{ needs.verify.outputs.version }}"
           done
           "$bin/python" -m pip install --quiet --group python/pyproject.toml:test
-          cd python && "../$bin/python" -m pytest
+          cd python && "../$bin/python" -P -m pytest
       - name: Smoke-test the musllinux wheel in Alpine (CPython 3.14)
         if: matrix.platform.test == 'alpine'
         run: |

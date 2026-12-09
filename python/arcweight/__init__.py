@@ -71,7 +71,7 @@ from .errors import (
     StateError,
     SymbolTableError,
 )
-from .types import Arc, Semiring, Weight
+from ._types import Arc, Semiring, Weight
 
 __all__ = [
     "ARRAY_SCHEMA",

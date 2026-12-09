@@ -11,7 +11,7 @@ import importlib
 
 import pytest
 
-MODULES = ["arcweight", "arcweight._arcweight", "arcweight.errors", "arcweight.types"]
+MODULES = ["arcweight", "arcweight._arcweight", "arcweight.errors", "arcweight._types"]
 
 
 @pytest.mark.parametrize("name", MODULES)
@@ -31,5 +31,5 @@ def test_docstring_examples(name: str) -> None:
         runner.run(test)
     result = runner.summarize(verbose=False)
     assert result.failed == 0, f"{result.failed} of {result.attempted} examples failed"
-    if name in ("arcweight", "arcweight._arcweight", "arcweight.types"):
+    if name in ("arcweight", "arcweight._arcweight", "arcweight._types"):
         assert examples > 0, f"no examples found in {name}"

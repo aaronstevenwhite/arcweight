@@ -10,12 +10,15 @@ by the job that enables the feature.
 With no features, the default features of the package are the enabled set.
 """
 
+import io
 import json
 import sys
 
 
 def main() -> None:
     # one name per line, `\n` on every platform, for a shell loop to split
+    if not isinstance(sys.stdout, io.TextIOWrapper):
+        raise SystemExit("standard output is not a text stream")
     sys.stdout.reconfigure(newline="\n")
     metadata = json.load(sys.stdin)
     (package,) = [p for p in metadata["packages"] if p["name"] == "arcweight"]

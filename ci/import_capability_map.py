@@ -19,6 +19,7 @@ Each TSV row is: section, item, status, form, note.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import re
 import sys
 from pathlib import Path
@@ -74,7 +75,10 @@ def clean(text: str) -> str:
 
 
 def name_of(item: str) -> str:
-    inner = re.match(r"`([^`]+)`", item).group(1)
+    m = re.match(r"`([^`]+)`", item)
+    if m is None:
+        raise SystemExit(f"a capability item is not a code span: {item!r}")
+    inner = m.group(1)
     inner = re.sub(rf"^{KINDS}\s+", "", inner)
     return inner
 
@@ -108,9 +112,9 @@ def classify(item: str, text: str) -> tuple[str, str]:
     return "changed", first_name(text) or name
 
 
-def rows(path: Path, kind: str):
-    section = None
-    top = None
+def rows(path: Path, kind: str) -> Iterator[tuple[str, str, str, str, str]]:
+    section: str | None = None
+    top: str | None = None
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("## "):
             top = line[3:].strip()
@@ -122,6 +126,8 @@ def rows(path: Path, kind: str):
         m = ROW.match(line)
         if not m:
             continue
+        if top is None or section is None:
+            raise SystemExit(f"a capability row before the first `## ` heading: {line!r}")
         if kind == "rust" and not (top.startswith("Rust public items") or top.startswith("Examples")):
             continue
         if kind == "python" and not any(top.startswith(t) for t in ("Python API", "Cargo features", "Benchmarks")):

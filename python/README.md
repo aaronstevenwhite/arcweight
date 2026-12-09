@@ -119,6 +119,41 @@ True
 
 ```
 
+## Provenance and the path distribution
+
+A composition can report, for every output arc, the leaf arcs whose weights it multiplies.
+Row `a * n + l` of the CSR arrays lists the factors leaf `l` contributes to output arc `a`
+(kind 0 is a leaf arc, by its global index in `arc_offsets` order):
+
+```python
+>>> a = aw.Fst("probability"); _ = a.add_states(2); a.start = 0
+>>> a.add_arc(0, 1, 2, 0.5, 1); a.set_final(1, 1.0)
+>>> b = aw.Fst("probability"); _ = b.add_states(2); b.start = 0
+>>> b.add_arc(0, 2, 3, 0.4, 1); b.set_final(1, 1.0)
+>>> c, prov = aw.compose_with_provenance(a, b)
+>>> prov.arc_source_offsets.tolist(), prov.arc_source_indices.tolist()
+([0, 1, 2], [0, 0])
+>>> c.arcs(c.start)[0].weight
+0.2
+
+```
+
+Over the probability semiring, the path distribution of a machine has a total weight, arc
+posteriors (one per arc, in `arc_offsets` order), an entropy in nats, and the expectation
+and variance of a quantity that adds one value per arc:
+
+```python
+>>> import numpy as np
+>>> p = aw.Fst("probability"); _ = p.add_states(2); p.start = 0
+>>> p.add_arc(0, 1, 1, 0.25, 1); p.add_arc(0, 2, 2, 0.75, 1); p.set_final(1, 1.0)
+>>> aw.total_weight(p), aw.arc_posteriors(p).tolist()
+(1.0, [0.25, 0.75])
+>>> values = np.array([1.0, 3.0])
+>>> aw.expectation(p, values), aw.variance(p, values)
+(2.5, 0.75)
+
+```
+
 ## Algorithms and files
 
 | task | functions |
@@ -126,7 +161,11 @@ True
 | rational operations | `union`, `concat`, `closure`, `compose`, `intersect`, `difference` |
 | optimization | `determinize`, `minimize`, `remove_epsilons`, `push_weights`, `connect`, `prune` |
 | structure | `reverse`, `project`, `arc_sort`, `topsort`, `synchronize`, `isomorphic` |
-| search | `shortest_distance`, `shortest_path`, `randgen` |
+| search | `shortest_distance` (generic, acyclic, auto, parallel; forward or reverse), `shortest_distance_f64`, `shortest_path`, `randgen` |
+| provenance | `compose_with_provenance`, `compose_chain`, `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`, `project_with_provenance`, `invert_with_provenance`, `connect_with_provenance` (with `StateMap`) |
+| graph structure | `components`, `epsilon_components`, `topological_order` |
+| path distribution | `total_weight`, `arc_posteriors`, `entropy`, `expectation`, `variance` |
+| multi-tape machines | `MultiTapeFst`, `join`, `join_on`, `auto_intersect` |
 | lazy evaluation | `LazyComposition` |
 | files | `read_text`/`write_text`, `read_openfst`/`write_openfst`, `read_binary`/`write_binary`, `read_rkyv`/`write_rkyv`, `read_far`/`write_far` |
 

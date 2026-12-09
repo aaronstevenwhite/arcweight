@@ -61,7 +61,11 @@
 //!
 //! A `const` file holds, after the header and symbol tables, one record per
 //! state (final weight, first arc, arc count, input- and output-epsilon
-//! counts) and then every arc record, laid out as OpenFst's C++ structs.
+//! counts) and then every arc record, laid out as OpenFst's C++ structs. An
+//! aligned `const` file (written by OpenFst with `--fst_align`: version 1,
+//! or the aligned flag set) pads before each of those two sections to a
+//! multiple of 16 bytes, counted in the stream the machine was written to
+//! (the archive, for an entry of a FAR archive).
 //!
 //! # Coverage
 //!
@@ -69,7 +73,8 @@
 //! |---------|--------|
 //! | Vector machines | Read and written |
 //! | Const machines | Read |
-//! | Aligned files (`--fst_align`), compact machines | Refused with an error naming the cause |
+//! | Aligned files (`--fst_align`) | Read (vector and const machines, alone and in FAR archives) |
+//! | Compact machines | Refused with an error naming the cause |
 //! | Tropical (`standard`), log (`log`, `log64`) | Read; written as `standard` and `log64` |
 //! | Symbol tables | Read and written ([`read_openfst_with_symbols`], [`write_openfst_with_symbols`]) |
 //!
@@ -400,9 +405,10 @@ where
 /// Returns [`Error::Serialization`] for a wrong magic number, an fst type
 /// other than `vector` and `const` (OpenFst's compact types are converted
 /// with `fstconvert --fst_type=vector`), an arc type that `W` cannot read,
-/// an aligned file (written with `--fst_align`), a state or arc count that
-/// is negative, or a start state, arc range or arc target out of range;
-/// [`Error::Io`] when reading fails.
+/// a `const` version other than 1 and 2, a state or arc count that is
+/// negative, or a start state, arc range or arc target out of range;
+/// [`Error::Io`] when reading fails (a truncated file). Aligned files
+/// (written with `--fst_align`) are read.
 pub fn read_openfst<W, M, Reader>(reader: &mut Reader) -> Result<M>
 where
     W: OpenFstWeight,
@@ -427,6 +433,56 @@ where
     M: MutableFst<W> + Default,
     Reader: Read,
 {
+    read_openfst_at(reader, 0)
+}
+
+/// OpenFst's alignment of the sections of an aligned `const` file
+/// (`MappedFile::kArchAlignment`), counted from the start of the stream the
+/// file is part of.
+const ARCH_ALIGNMENT: u64 = 16;
+
+/// A reader that counts the bytes read, so that the padding of aligned
+/// files can be skipped: OpenFst pads to a multiple of [`ARCH_ALIGNMENT`]
+/// in the position of the whole stream (a FAR archive, for an entry).
+struct Counting<'a, R> {
+    inner: &'a mut R,
+    pos: u64,
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R: Read> Counting<'_, R> {
+    /// Skips the padding up to the next multiple of [`ARCH_ALIGNMENT`].
+    fn align(&mut self) -> Result<()> {
+        let pad = (ARCH_ALIGNMENT - self.pos % ARCH_ALIGNMENT) % ARCH_ALIGNMENT;
+        let mut skip = [0u8; ARCH_ALIGNMENT as usize];
+        self.read_exact(&mut skip[..pad as usize])?;
+        Ok(())
+    }
+}
+
+/// [`read_openfst_with_symbols`] for a machine whose first byte is at
+/// position `offset` of the stream it was written to (zero for a file of
+/// its own; the entry's position for an entry of a FAR archive).
+fn read_openfst_at<W, M, Reader>(
+    reader: &mut Reader,
+    offset: u64,
+) -> Result<(M, Option<SymbolTable>, Option<SymbolTable>)>
+where
+    W: OpenFstWeight,
+    M: MutableFst<W> + Default,
+    Reader: Read,
+{
+    let reader = &mut Counting {
+        inner: reader,
+        pos: offset,
+    };
     let bad = |m: String| Err(Error::Serialization(m));
     if reader.read_i32::<LittleEndian>()? != OPENFST_MAGIC {
         return bad("invalid OpenFst magic number".into());
@@ -448,9 +504,14 @@ where
     }
     let version = reader.read_i32::<LittleEndian>()?;
     let flags = reader.read_i32::<LittleEndian>()?;
-    // a const file of version 1 is aligned whatever its flags say
-    if flags & IS_ALIGNED != 0 || (fst_type == "const" && version == 1) {
-        return bad("aligned files are not supported; write them without --fst_align".into());
+    // a const file is aligned when its version is 1 (OpenFst
+    // `kAlignedFileVersion`) or its aligned flag is set (OpenFst reads such a
+    // file aligned whatever its version); a vector file with the aligned flag
+    // has no padding (OpenFst's vector writer sets the flag and writes the
+    // same bytes)
+    let aligned = fst_type == "const" && (version == 1 || flags & IS_ALIGNED != 0);
+    if fst_type == "const" && version != 1 && version != 2 {
+        return bad(format!("const file version {version} is not supported"));
     }
     let _properties = reader.read_u64::<LittleEndian>()?;
     let start = reader.read_i64::<LittleEndian>()?;
@@ -472,7 +533,7 @@ where
     } else {
         None
     };
-    let read_w = |r: &mut Reader| -> Result<W> {
+    let read_w = |r: &mut Counting<'_, Reader>| -> Result<W> {
         W::read_value(&arc_type, r).unwrap_or_else(|| {
             Err(Error::Serialization(format!(
                 "arc type {arc_type:?} cannot be read into this weight type (it reads {:?})",
@@ -489,7 +550,7 @@ where
         fst.set_start(start as StateId);
     }
     if fst_type == "const" {
-        read_const_body(reader, &mut fst, n, num_arcs, &arc_type, read_w)?;
+        read_const_body(reader, &mut fst, n, num_arcs, &arc_type, aligned, read_w)?;
         return Ok((fst, isyms, osyms));
     }
     for state in 0..n {
@@ -526,13 +587,16 @@ where
 /// counts as `u32`), then `num_arcs` arc records (input label, output
 /// label, weight, target), laid out as OpenFst's C++ structs: with a 64-bit
 /// weight the weight is 8-aligned and the arc record padded to 24 bytes.
+/// In an aligned file each of the two sections starts at a multiple of
+/// [`ARCH_ALIGNMENT`] in the stream.
 fn read_const_body<W, M, R>(
-    reader: &mut R,
+    reader: &mut Counting<'_, R>,
     fst: &mut M,
     n: usize,
     num_arcs: i64,
     arc_type: &str,
-    read_w: impl Fn(&mut R) -> Result<W>,
+    aligned: bool,
+    read_w: impl Fn(&mut Counting<'_, R>) -> Result<W>,
 ) -> Result<()>
 where
     W: OpenFstWeight,
@@ -543,6 +607,9 @@ where
     let wide = arc_type.ends_with("64");
     if num_arcs < 0 {
         return bad(format!("negative arc count {num_arcs}"));
+    }
+    if aligned {
+        reader.align()?;
     }
     let mut ranges = Vec::with_capacity(n);
     for state in 0..n {
@@ -558,6 +625,9 @@ where
             fst.set_final(state as StateId, fw);
         }
         ranges.push((pos, narcs));
+    }
+    if aligned {
+        reader.align()?;
     }
     let mut arcs = Vec::with_capacity(num_arcs as usize);
     for k in 0..num_arcs {
@@ -719,7 +789,8 @@ where
             if key.is_empty() {
                 return Ok(out);
             }
-            let m: M = read_openfst(&mut r)?;
+            let at = (bytes.len() - r.len()) as u64;
+            let (m, _, _): (M, _, _) = read_openfst_at(&mut r, at)?;
             out.push((key, m));
         },
         STTABLE_MAGIC => {
@@ -749,7 +820,8 @@ where
                 {
                     return bad(format!("sttable keys out of order at {key:?}"));
                 }
-                let m: M = read_openfst(&mut e)?;
+                let at = (end - e.len()) as u64;
+                let (m, _, _): (M, _, _) = read_openfst_at(&mut e, at)?;
                 out.push((key, m));
             }
             Ok(out)

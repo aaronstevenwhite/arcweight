@@ -573,23 +573,6 @@ fn reads_const_files_written_by_openfst() {
             t => panic!("unexpected arc type {t}"),
         }
         seen += 1;
-        // the same file with the aligned flag set is refused
-        let mut aligned = bytes.clone();
-        let flags_at = 4 + 4 + 5 + 4 + l.arc_type.len() + 4;
-        aligned[flags_at] |= 0x4;
-        let r = if l.arc_type == "standard" {
-            arcweight::io::read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(
-                &mut &aligned[..],
-            )
-            .map(|_| ())
-        } else {
-            arcweight::io::read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &aligned[..])
-                .map(|_| ())
-        };
-        assert!(
-            matches!(r, Err(Error::Serialization(m)) if m.contains("aligned")),
-            "{name}"
-        );
     }
     assert_eq!(seen, 37);
 }
@@ -1028,4 +1011,67 @@ fn d27_compact_machines_compose_like_vector_machines() {
     let _ = ca.arcs_slice(s);
     assert_eq!(ca.cache_stats().cache_size, 2);
     assert!(ca.arcs_slice(99).is_empty());
+}
+
+/// Aligned files written by OpenFst (`tests/golden/openfst_aligned.py`, the
+/// library's `--fst_align` flag set): `const` files of version 1 with each
+/// section padded to a multiple of 16 bytes of the stream, vector files
+/// with the aligned flag, and FAR archives of aligned `const` entries,
+/// padded in the position of the archive. Each reads as the machine of its
+/// listing (FAR entries: equal to the machine of the plain vector file).
+#[test]
+fn reads_aligned_files_written_by_openfst() {
+    use arcweight::io::{read_openfst, read_openfst_far};
+    let dir = golden_dir();
+    let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+    let mut seen = 0;
+    for name in index.lines() {
+        let l = parse(&std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap());
+        for prefix in ["aligned_", "alignedvec_"] {
+            let path = dir.join(format!("{}.fst", name.replace("case_", prefix)));
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue; // pywrapfst cannot convert a machine without a start state
+            };
+            match l.arc_type.as_str() {
+                "standard" => check_case::<TropicalWeight>(&bytes, &l, |w| *w.value() as f64),
+                "log" | "log64" => check_case::<LogWeight>(&bytes, &l, |w| *w.value()),
+                t => panic!("unexpected arc type {t}"),
+            }
+            seen += 1;
+            // a truncated aligned file is refused
+            let r = if l.arc_type == "standard" {
+                read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(
+                    &mut &bytes[..bytes.len() - 1],
+                )
+                .map(|_| ())
+            } else {
+                read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &bytes[..bytes.len() - 1])
+                    .map(|_| ())
+            };
+            assert!(r.is_err(), "{path:?}");
+        }
+    }
+    assert_eq!(seen, 74);
+    fn archives<W: OpenFstWeight>(arc_type: &str) -> usize {
+        let dir = golden_dir();
+        let mut n = 0;
+        for tag in ["sttable", "stlist"] {
+            let bytes =
+                std::fs::read(dir.join(format!("far_{arc_type}_{tag}_aligned.far"))).unwrap();
+            let got: Vec<(String, VectorFst<W>)> = read_openfst_far(&bytes).unwrap();
+            assert!(!got.is_empty());
+            for (key, m) in &got {
+                let want: VectorFst<W> =
+                    read_openfst(&mut &std::fs::read(dir.join(format!("{key}.fst"))).unwrap()[..])
+                        .unwrap();
+                identical(m, &want).unwrap_or_else(|e| panic!("{arc_type} {tag} {key}: {e}"));
+                n += 1;
+            }
+        }
+        n
+    }
+    let n = archives::<TropicalWeight>("standard")
+        + archives::<LogWeight>("log")
+        + archives::<LogWeight>("log64");
+    assert_eq!(n, 74);
 }

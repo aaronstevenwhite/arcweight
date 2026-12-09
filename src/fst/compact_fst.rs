@@ -2250,11 +2250,11 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         // Update arc count for this state
         self.states[state_idx].num_arcs += 1;
 
-        // Update arc_start indices for all states that come after the insertion point
-        for i in 0..self.states.len() {
-            if self.states[i].arcs_start as usize > insert_pos {
-                self.states[i].arcs_start += 1;
-            }
+        // the ranges follow the state order, so every later state's range
+        // starts at or after the insertion point, including empty ranges
+        // that start exactly there.
+        for later in &mut self.states[state_idx + 1..] {
+            later.arcs_start += 1;
         }
 
         // Trigger recompression if data array is getting fragmented

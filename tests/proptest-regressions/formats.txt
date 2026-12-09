@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 66b3fc70c441a2b6a89ca39403375cb3891cab052de7058138849f3b5dab8868 # shrinks to spec = Spec { num_states: 2, start: 0, finals: [None, None], arcs: [(0, 0, 0, 1, 0), (1, 0, 0, 1, 1)] }

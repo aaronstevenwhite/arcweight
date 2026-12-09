@@ -184,3 +184,232 @@ fn kw14_far_round_trip_keeps_machines_without_start_states_and_lists_sorted() {
     assert_eq!(r.read("mid").unwrap().unwrap().start(), Some(0));
     assert!(r.read("missing").unwrap().is_none());
 }
+
+// ------------------------------------------------ round trips (item 4)
+
+use crate::machines::{Bridge, GenParams, cyclic_spec};
+use proptest::prelude::*;
+
+/// Whether two machines are identical: start, final weights, and every
+/// state's arcs in order.
+fn identical<W: Semiring, A: Fst<W>, B: Fst<W>>(a: &A, b: &B) -> std::result::Result<(), String> {
+    if a.num_states() != b.num_states() || a.start() != b.start() {
+        return Err(format!(
+            "states {} / {}, start {:?} / {:?}",
+            a.num_states(),
+            b.num_states(),
+            a.start(),
+            b.start()
+        ));
+    }
+    for q in 0..a.num_states() as StateId {
+        if a.final_weight(q) != b.final_weight(q) {
+            return Err(format!(
+                "final weight of {q}: {:?} / {:?}",
+                a.final_weight(q),
+                b.final_weight(q)
+            ));
+        }
+        let x: Vec<_> = a.arcs(q).collect();
+        let y: Vec<_> = b.arcs(q).collect();
+        if x != y {
+            return Err(format!("arcs of {q}: {x:?} / {y:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn copy_into<W: Semiring, F: Fst<W>, M: MutableFst<W>>(f: &F, mut out: M) -> M {
+    for _ in 0..f.num_states() {
+        out.add_state();
+    }
+    if let Some(s) = f.start() {
+        out.set_start(s);
+    }
+    for q in 0..f.num_states() as StateId {
+        if let Some(w) = f.final_weight(q) {
+            out.set_final(q, w.clone());
+        }
+        for a in f.arcs(q) {
+            out.add_arc(q, a);
+        }
+    }
+    out
+}
+
+fn text_round_trip<W>(f: &VectorFst<W>) -> std::result::Result<(), String>
+where
+    W: Semiring + std::str::FromStr,
+    W::Err: std::error::Error + Send + Sync + 'static,
+{
+    let mut buf = Vec::new();
+    arcweight::io::write_text(f, &mut buf, None, None).map_err(|e| e.to_string())?;
+    let back: VectorFst<W> =
+        arcweight::io::read_text(&mut buf.as_slice(), None, None).map_err(|e| e.to_string())?;
+    identical(f, &back).map_err(|e| format!("text: {e}\n{}", String::from_utf8_lossy(&buf)))
+}
+
+#[cfg(feature = "serde")]
+fn binary_round_trip<W>(f: &VectorFst<W>) -> std::result::Result<(), String>
+where
+    W: Semiring + serde::Serialize + serde::de::DeserializeOwned,
+{
+    let mut buf = Vec::new();
+    arcweight::io::write_binary(f, &mut buf).map_err(|e| e.to_string())?;
+    let back: VectorFst<W> =
+        arcweight::io::read_binary(&mut buf.as_slice()).map_err(|e| e.to_string())?;
+    identical(f, &back).map_err(|e| format!("binary: {e}"))
+}
+
+fn formats_params() -> GenParams {
+    GenParams {
+        max_states: 6,
+        max_arcs: 12,
+        max_label: 300,
+        epsilon_percent: 20,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn text_and_native_binary_round_trips(spec in cyclic_spec(formats_params())) {
+        fn both<W>(spec: &crate::machines::Spec) -> std::result::Result<(), String>
+        where
+            W: Bridge + std::str::FromStr + serde::Serialize + serde::de::DeserializeOwned,
+            W::Err: std::error::Error + Send + Sync + 'static,
+        {
+            let f = crate::machines::build::<W>(spec);
+            text_round_trip(&f)?;
+            #[cfg(feature = "serde")]
+            binary_round_trip(&f)?;
+            Ok(())
+        }
+        both::<TropicalWeight>(&spec).map_err(TestCaseError::fail)?;
+        both::<LogWeight>(&spec).map_err(TestCaseError::fail)?;
+        both::<ProbabilityWeight>(&spec).map_err(TestCaseError::fail)?;
+        both::<RealWeight>(&spec).map_err(TestCaseError::fail)?;
+        both::<IntegerWeight>(&spec).map_err(TestCaseError::fail)?;
+        both::<BooleanWeight>(&spec).map_err(TestCaseError::fail)?;
+    }
+
+    #[test]
+    fn lossless_compactors_round_trip(spec in cyclic_spec(formats_params())) {
+        use arcweight::fst::{
+            BitPackCompactor, CompactFst, ContextCompactor, DefaultCompactor, DeltaCompactor,
+            HuffmanCompactor, LZ4Compactor, VarIntCompactor,
+        };
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        let check = |name: &str, r: std::result::Result<(), String>| {
+            r.map_err(|e| TestCaseError::fail(format!("{name}: {e}")))
+        };
+        check("default", identical(&f, &copy_into(&f, CompactFst::with_compactor(DefaultCompactor::default()))))?;
+        check("from_fst", identical(&f, &CompactFst::<_, DefaultCompactor<_>>::from_fst(&f)))?;
+        // labels below 2^9 and states below 2^8 fit the widths
+        check("bitpack", identical(&f, &copy_into(&f, CompactFst::with_compactor(BitPackCompactor::new(9, 9, 8)))))?;
+        check("delta", identical(&f, &copy_into(&f, CompactFst::with_compactor(DeltaCompactor::default()))))?;
+        check("varint", identical(&f, &copy_into(&f, CompactFst::with_compactor(VarIntCompactor::default()))))?;
+        check("huffman", identical(&f, &copy_into(&f, CompactFst::with_compactor(HuffmanCompactor::new()))))?;
+        check("lz4", identical(&f, &copy_into(&f, CompactFst::with_compactor(LZ4Compactor::new(64, 3)))))?;
+        check("context", identical(&f, &copy_into(&f, CompactFst::with_compactor(ContextCompactor::new(4, 0.5)))))?;
+        // a compact machine is read back as a vector machine unchanged
+        let back: VectorFst<TropicalWeight> = copy_into(&CompactFst::<_, DefaultCompactor<_>>::from_fst(&f), VectorFst::new());
+        check("to vector", identical(&f, &back))?;
+    }
+}
+
+#[cfg(feature = "zero-copy")]
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn rkyv_round_trips(spec in cyclic_spec(formats_params())) {
+        use arcweight::io::{
+            access_archived_log_fst, access_archived_tropical_fst, deserialize_log_fst,
+            deserialize_tropical_fst, serialize_log_fst, serialize_tropical_fst,
+        };
+        let t = crate::machines::build::<TropicalWeight>(&spec);
+        let bytes = serialize_tropical_fst(&t).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let back = deserialize_tropical_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&t, &back).map_err(TestCaseError::fail)?;
+        let archived = access_archived_tropical_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(archived.states.len(), t.num_states());
+        let l = crate::machines::build::<LogWeight>(&spec);
+        let bytes = serialize_log_fst(&l).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let back = deserialize_log_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&l, &back).map_err(TestCaseError::fail)?;
+        let archived = access_archived_log_fst(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(archived.states.len(), l.num_states());
+        // files, through the path API
+        let dir = std::env::temp_dir().join(format!("arcweight-rkyv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.rkyv");
+        arcweight::io::write_tropical_rkyv(&t, &p).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&t, &arcweight::io::read_tropical_rkyv(&p).unwrap()).map_err(TestCaseError::fail)?;
+        let p = dir.join("l.rkyv");
+        arcweight::io::write_log_rkyv(&l, &p).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&l, &arcweight::io::read_log_rkyv(&p).unwrap()).map_err(TestCaseError::fail)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn quantized_compactor_keeps_weights_within_half_a_step(
+        spec in cyclic_spec(formats_params()),
+        weights in prop::collection::vec(0.5f32..50.0, 12),
+        levels in 3u32..=1024,
+    ) {
+        use arcweight::fst::{CompactFst, QuantizationMode, QuantizedCompactor, RunLengthCompactor};
+        // the run-length compactor stores single arcs: lossless
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        identical(&f, &copy_into(&f, CompactFst::with_compactor(RunLengthCompactor::new(0.1))))
+            .map_err(|e| TestCaseError::fail(format!("run length: {e}")))?;
+        // arc weights drawn from [0.5, 50); final weights are kept exactly
+        let mut g = VectorFst::<TropicalWeight>::new();
+        for _ in 0..f.num_states() {
+            g.add_state();
+        }
+        if let Some(s) = f.start() {
+            g.set_start(s);
+        }
+        let mut k = 0;
+        for q in 0..f.num_states() as StateId {
+            if let Some(w) = f.final_weight(q) {
+                g.set_final(q, *w);
+            }
+            for a in f.arcs(q) {
+                g.add_arc(q, Arc::new(a.ilabel, a.olabel, TropicalWeight::new(weights[k % 12]), a.nextstate));
+                k += 1;
+            }
+        }
+        let (lo, hi) = (0.5f64, 50.0f64);
+        for (mode, log) in [
+            (QuantizationMode::Linear { min: lo, max: hi }, false),
+            (QuantizationMode::Logarithmic { min: lo, max: hi }, true),
+        ] {
+            let c = copy_into(&g, CompactFst::with_compactor(QuantizedCompactor::new(mode, levels)));
+            let steps = f64::from(levels - 2);
+            for q in 0..g.num_states() as StateId {
+                prop_assert_eq!(g.final_weight(q), c.final_weight(q));
+                let x: Vec<_> = g.arcs(q).collect();
+                let y: Vec<_> = c.arcs(q).collect();
+                prop_assert_eq!(x.len(), y.len());
+                for (a, b) in x.iter().zip(&y) {
+                    prop_assert_eq!((a.ilabel, a.olabel, a.nextstate), (b.ilabel, b.olabel, b.nextstate));
+                    let (w, v) = (f64::from(*a.weight.value()), f64::from(*b.weight.value()));
+                    // half a step, plus the f32 rounding of the stored value
+                    if log {
+                        let bound = (hi / lo).ln() / (2.0 * steps) + 1e-6;
+                        prop_assert!((w.ln() - v.ln()).abs() <= bound, "log: {} -> {}", w, v);
+                    } else {
+                        let bound = (hi - lo) / (2.0 * steps) + 1e-5 * w;
+                        prop_assert!((w - v).abs() <= bound, "linear: {} -> {}", w, v);
+                    }
+                }
+            }
+        }
+    }
+}

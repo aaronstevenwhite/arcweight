@@ -73,6 +73,7 @@
 //!   <https://doi.org/10.1145/1810479.1810534>
 
 #[cfg(feature = "parallel")]
+pub use crate::algorithms::compose::compose_parallel;
 use rayon::prelude::*;
 
 #[cfg(feature = "parallel")]

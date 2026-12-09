@@ -535,3 +535,86 @@ fn injected_filter_faults_are_detected() {
         );
     }
 }
+
+fn identical<W: Semiring>(a: &VectorFst<W>, b: &VectorFst<W>) -> bool {
+    a.num_states() == b.num_states()
+        && a.start() == b.start()
+        && a.states().all(|s| {
+            a.final_weight(s) == b.final_weight(s)
+                && a.arcs(s).collect::<Vec<_>>() == b.arcs(s).collect::<Vec<_>>()
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    /// Parallel composition is identical to serial composition (same state
+    /// numbers, same arcs in the same order) for every filter.
+    #[test]
+    fn parallel_equals_serial(
+        c1 in cyclic_reading_spec(params(), CycleTape::Input),
+        c2 in cyclic_reading_spec(params(), CycleTape::Output),
+    ) {
+        use arcweight::algorithms::compose::compose_parallel;
+        let f1 = machines::build::<LogWeight>(&c1);
+        let f2 = machines::build::<LogWeight>(&c2);
+        let o = ComposeOptions::default();
+        macro_rules! eq {
+            ($f:expr) => {{
+                let s: VectorFst<LogWeight> = compose_with(&f1, &f2, $f, &o).unwrap();
+                let p: VectorFst<LogWeight> = compose_parallel(&f1, &f2, $f, &o).unwrap();
+                prop_assert!(identical(&s, &p));
+            }};
+        }
+        eq!(SequenceFilter::default());
+        eq!(AltSequenceFilter::default());
+        eq!(MatchFilter::default());
+        eq!(LookaheadFilter::new(SequenceFilter::default()));
+        eq!(PushWeightsFilter::<LogWeight, _>::new(SequenceFilter::default()));
+    }
+
+    /// Bounded composition is the full composition restricted to its first
+    /// k states, with the arcs among them, and reports completeness.
+    #[test]
+    fn bounded_is_a_prefix_of_the_full_composition(
+        a in acyclic_spec(params()),
+        b in acyclic_spec(params()),
+        k in 0usize..8,
+    ) {
+        use arcweight::algorithms::compose_bounded;
+        let f1 = machines::build::<IntegerWeight>(&a);
+        let f2 = machines::build::<IntegerWeight>(&b);
+        let full: VectorFst<IntegerWeight> = compose(&f1, &f2).unwrap();
+        let (part, complete): (VectorFst<IntegerWeight>, bool) = compose_bounded(&f1, &f2, k).unwrap();
+        let n = part.num_states();
+        prop_assert_eq!(n, full.num_states().min(k));
+        let mut dropped = false;
+        for s in 0..n as u32 {
+            prop_assert_eq!(part.final_weight(s), full.final_weight(s));
+            let kept: Vec<_> = full.arcs(s).filter(|x| (x.nextstate as usize) < n).collect();
+            dropped |= kept.len() != full.num_arcs(s);
+            prop_assert_eq!(part.arcs(s).collect::<Vec<_>>(), kept);
+        }
+        prop_assert_eq!(complete, !dropped && n == full.num_states());
+    }
+}
+
+#[test]
+fn predicate_filter_restricts_moves() {
+    // Composition of {1:1, 2:2} with itself restricted to label 2 is the
+    // single pair (2, 2).
+    let t = Spec::new(2, &[(1, 1)], &[(0, 1, 1, 1, 1), (0, 2, 2, 1, 1)]);
+    let f = machines::build::<IntegerWeight>(&t);
+    let only_two =
+        |mv: &Move<'_, IntegerWeight>| matches!(mv, Move::Match { left, .. } if left.olabel == 2);
+    let c: VectorFst<IntegerWeight> = compose_with(
+        &f,
+        &f,
+        arcweight::algorithms::compose::PredicateFilter::new(SequenceFilter::default(), only_two),
+        &ComposeOptions::default(),
+    )
+    .unwrap();
+    let r = machines::fst_relation::<IntegerWeight, _>(&c);
+    assert_eq!(r.len(), 1);
+    assert!(r.contains_key(&(vec![2], vec![2])));
+}

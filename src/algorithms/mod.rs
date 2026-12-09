@@ -185,7 +185,10 @@ mod weight_convert;
 pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
-pub use compose::{ComposeOptions, compose, compose_with, compose_with_provenance, intersect};
+pub use compose::{
+    ComposeOptions, compose, compose_bounded, compose_parallel, compose_with,
+    compose_with_provenance, intersect,
+};
 pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_output};
 pub use determinize::determinize;
 pub use difference::difference;

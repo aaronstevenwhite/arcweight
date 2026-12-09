@@ -79,17 +79,19 @@ mod engine;
 pub mod filter;
 mod lazy;
 pub mod lookahead;
+mod parallel;
 mod provenance;
 mod source;
 
 pub use chain::{ComposeChain, compose_chain, compose_chain_materialize};
 pub use engine::MatcherKind;
 pub use filter::{
-    AltSequenceFilter, ComposeFilter, MatchFilter, Move, NullFilter, SequenceFilter, StateView,
-    TrivialFilter,
+    AltSequenceFilter, ComposeFilter, MatchFilter, Move, NullFilter, PredicateFilter,
+    SequenceFilter, StateView, TrivialFilter,
 };
 pub use lazy::LazyCompose;
 pub use lookahead::{LookaheadFilter, PushWeightsFilter};
+pub use parallel::compose_parallel;
 pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};
 
@@ -470,4 +472,95 @@ where
     require_acceptor(left, "intersection", "left")?;
     require_acceptor(right, "intersection", "right")?;
     compose(left, right)
+}
+
+/// Returns the composition of `left` with `right` restricted to its first
+/// `max_states` states, and whether it is complete.
+///
+/// States are created in the breadth-first order of [`compose`]. Once
+/// `max_states` states exist, every arc whose target would be a new state
+/// is left out, so the result is the sub-machine of the full composition on
+/// its first `max_states` states with the arcs among them. The flag is
+/// `true` when no arc was left out, in which case the result equals
+/// [`compose`]'s. Use this to explore a composition too large to build; use
+/// [`ComposeOptions::max_states`] to fail instead.
+///
+/// # Semiring requirements
+///
+/// Commutative.
+///
+/// # Complexity
+///
+/// As for [`compose`], for at most `max_states` states.
+///
+/// # Errors
+///
+/// Returns [`Error::SemiringRequirement`] when the semiring is not
+/// commutative.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose_bounded;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut t = VectorFst::<LogWeight>::new();
+/// let s0 = t.add_state();
+/// let s1 = t.add_state();
+/// t.set_start(s0);
+/// t.set_final(s1, LogWeight::one());
+/// t.add_arc(s0, Arc::new(1, 1, LogWeight::one(), s1));
+///
+/// let (c, complete): (VectorFst<LogWeight>, bool) = compose_bounded(&t, &t, 1)?;
+/// assert_eq!((c.num_states(), complete), (1, false));
+/// let (c, complete): (VectorFst<LogWeight>, bool) = compose_bounded(&t, &t, 10)?;
+/// assert_eq!((c.num_states(), complete), (2, true));
+/// # Ok(())
+/// # }
+/// ```
+pub fn compose_bounded<W, F1, F2, M>(left: &F1, right: &F2, max_states: usize) -> Result<(M, bool)>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+{
+    if max_states == 0 {
+        // No room for the start state.
+        engine::require_commutative::<W>("bounded composition")?;
+        let empty = left.start().is_none() || right.start().is_none();
+        return Ok((M::default(), empty));
+    }
+    let mut engine = Engine::new(
+        Leaf(left),
+        Leaf(right),
+        SequenceFilter::default(),
+        MatcherKind::Auto,
+        Some(max_states),
+        "bounded composition",
+    )?;
+    let mut out = M::default();
+    let mut complete = true;
+    let Some(start) = engine.start() else {
+        return Ok((out, true));
+    };
+    let mut s = 0usize;
+    while s < engine.num_states() {
+        let moves = engine.moves(s as u32)?;
+        let (e, dropped) = engine.intern_truncating(moves)?;
+        complete &= !dropped;
+        while out.num_states() < engine.num_states() {
+            out.add_state();
+        }
+        if let Some(w) = e.final_weight {
+            out.set_final(s as u32, w);
+        }
+        for arc in e.arcs {
+            out.add_arc(s as u32, arc);
+        }
+        s += 1;
+    }
+    out.set_start(start);
+    Ok((out, complete))
 }

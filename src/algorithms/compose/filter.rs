@@ -371,3 +371,91 @@ impl<W: Semiring> ComposeFilter<W> for NullFilter {
         matches!(mv, Move::Match { .. }).then_some(())
     }
 }
+
+/// A filter that admits a move only when an inner filter admits it and a
+/// caller-given predicate accepts it.
+///
+/// This is the extension point for restricting composition by a test on
+/// arc pairs (the role of `MatcherLookaheadFilter` in earlier releases):
+/// the predicate sees every [`Move`] the inner filter admits. A predicate
+/// that rejects moves changes the composed relation; that is its purpose.
+/// To write a filter with its own state, implement [`ComposeFilter`]
+/// directly.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose::{compose_with, ComposeOptions, Move, PredicateFilter, SequenceFilter};
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut t = VectorFst::<LogWeight>::new();
+/// let s0 = t.add_state();
+/// let s1 = t.add_state();
+/// t.set_start(s0);
+/// t.set_final(s1, LogWeight::one());
+/// t.add_arc(s0, Arc::new(1, 1, LogWeight::new(0.5), s1));
+/// t.add_arc(s0, Arc::new(2, 2, LogWeight::new(0.5), s1));
+///
+/// // Keep only matches on label 2.
+/// let only_two = |mv: &Move<'_, LogWeight>| matches!(mv, Move::Match { left, .. } if left.olabel == 2);
+/// let c: VectorFst<LogWeight> = compose_with(
+///     &t, &t, PredicateFilter::new(SequenceFilter::default(), only_two), &ComposeOptions::default())?;
+/// assert_eq!(c.num_arcs_total(), 1);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct PredicateFilter<F, P> {
+    inner: F,
+    predicate: P,
+}
+
+impl<F, P> PredicateFilter<F, P> {
+    /// Wraps `inner`, admitting only moves for which `predicate` is true.
+    pub fn new(inner: F, predicate: P) -> Self {
+        PredicateFilter { inner, predicate }
+    }
+}
+
+impl<F: Debug, P> Debug for PredicateFilter<F, P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PredicateFilter")
+            .field("inner", &self.inner)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W, F, P> ComposeFilter<W> for PredicateFilter<F, P>
+where
+    W: Semiring,
+    F: ComposeFilter<W>,
+    P: FnMut(&Move<'_, W>) -> bool,
+{
+    type State = F::State;
+
+    fn prepare<A: ArcSource<W>, B: ArcSource<W>>(&mut self, left: &A, right: &B) -> Result<()> {
+        self.inner.prepare(left, right)
+    }
+
+    fn start(&self) -> F::State {
+        self.inner.start()
+    }
+
+    fn set_state(&mut self, view: &StateView<'_, W>, state: &F::State) {
+        self.inner.set_state(view, state);
+    }
+
+    fn filter_move(&mut self, mv: &Move<'_, W>, weight: &mut W) -> Option<F::State> {
+        let next = self.inner.filter_move(mv, weight)?;
+        (self.predicate)(mv).then_some(next)
+    }
+
+    fn filter_final(&self, weight: &mut W) {
+        self.inner.filter_final(weight)
+    }
+
+    fn reweights(&self) -> bool {
+        self.inner.reweights()
+    }
+}

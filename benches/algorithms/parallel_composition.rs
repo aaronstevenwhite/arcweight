@@ -1,6 +1,7 @@
 //! Parallel vs sequential composition benchmarks
 //! Measures speedup from parallel composition implementation
 
+use arcweight::algorithms::compose::{SequenceFilter, compose_parallel};
 use arcweight::prelude::*;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -51,8 +52,18 @@ pub fn bench_composition_scaling(c: &mut Criterion) {
             })
         });
 
-        // Parallel composition benchmark placeholder
-        // Will compare against sequential after parallel implementation
+        group.bench_with_input(BenchmarkId::new("parallel", states), states, |b, _| {
+            b.iter(|| {
+                let result: VectorFst<TropicalWeight> = compose_parallel(
+                    black_box(&fst1),
+                    black_box(&fst2),
+                    SequenceFilter::default(),
+                    &ComposeOptions::default(),
+                )
+                .unwrap();
+                black_box(result);
+            })
+        });
     }
 
     group.finish();
@@ -113,10 +124,71 @@ pub fn bench_composition_chain(c: &mut Criterion) {
     group.finish();
 }
 
+criterion_group!(parallel_vs_serial, bench_parallel_vs_serial);
 criterion_group!(
     benches,
     bench_composition_scaling,
     bench_composition_arc_density,
     bench_composition_chain
 );
-criterion_main!(benches);
+criterion_main!(parallel_vs_serial, benches);
+
+/// A machine with wide breadth-first frontiers: `states` states, each with
+/// `arcs` arcs to pseudo-random states (fixed-seed linear congruential
+/// generator), labels 1..=20, epsilons on one arc in eight.
+fn create_random_fst(states: usize, arcs: usize, seed: u64) -> VectorFst<TropicalWeight> {
+    let mut x = seed;
+    let mut next = move || {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) as usize
+    };
+    let mut fst = VectorFst::new();
+    for _ in 0..states {
+        fst.add_state();
+    }
+    fst.set_start(0);
+    for s in 0..states {
+        if next() % 4 == 0 {
+            fst.set_final(s as u32, TropicalWeight::one());
+        }
+        for _ in 0..arcs {
+            let l = |v: usize| if v % 8 == 0 { 0 } else { (v % 20 + 1) as u32 };
+            let (i, o) = (l(next()), l(next()));
+            let w = TropicalWeight::new((next() % 10) as f32 * 0.5);
+            fst.add_arc(s as u32, Arc::new(i, o, w, (next() % states) as u32));
+        }
+    }
+    fst
+}
+
+pub fn bench_parallel_vs_serial(c: &mut Criterion) {
+    let mut group = c.benchmark_group("compose_parallel_vs_serial");
+    group
+        .measurement_time(Duration::from_secs(10))
+        .sample_size(10);
+    for states in [100usize, 300] {
+        let a = create_random_fst(states, 8, 1);
+        let b = create_random_fst(states, 8, 2);
+        group.bench_with_input(BenchmarkId::new("serial", states), &states, |bch, _| {
+            bch.iter(|| {
+                let r: VectorFst<TropicalWeight> = compose(black_box(&a), black_box(&b)).unwrap();
+                black_box(r);
+            })
+        });
+        group.bench_with_input(BenchmarkId::new("parallel", states), &states, |bch, _| {
+            bch.iter(|| {
+                let r: VectorFst<TropicalWeight> = compose_parallel(
+                    black_box(&a),
+                    black_box(&b),
+                    SequenceFilter::default(),
+                    &ComposeOptions::default(),
+                )
+                .unwrap();
+                black_box(r);
+            })
+        });
+    }
+    group.finish();
+}

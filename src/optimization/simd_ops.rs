@@ -1099,12 +1099,15 @@ mod tropical_simd {
                 right_array[j] = *right[i + j].value();
             }
 
-            let left_vals = _mm512_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm512_loadu_ps(right_array.as_ptr());
+            // SAFETY: `left_array` is a local array of 16 f32, the width of one load.
+            let left_vals = unsafe { _mm512_loadu_ps(left_array.as_ptr()) };
+            // SAFETY: `right_array` is a local array of 16 f32, the width of one load.
+            let right_vals = unsafe { _mm512_loadu_ps(right_array.as_ptr()) };
             let min_vals = _mm512_min_ps(left_vals, right_vals);
 
             let mut result_array = [0.0f32; 16];
-            _mm512_storeu_ps(result_array.as_mut_ptr(), min_vals);
+            // SAFETY: `result_array` is a local array of 16 f32, the width of one store.
+            unsafe { _mm512_storeu_ps(result_array.as_mut_ptr(), min_vals) };
 
             for j in 0..16 {
                 result[i + j] = TropicalWeight::new(result_array[j]);
@@ -1146,12 +1149,15 @@ mod tropical_simd {
                 right_array[j] = *right[i + j].value();
             }
 
-            let left_vals = _mm512_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm512_loadu_ps(right_array.as_ptr());
+            // SAFETY: `left_array` is a local array of 16 f32, the width of one load.
+            let left_vals = unsafe { _mm512_loadu_ps(left_array.as_ptr()) };
+            // SAFETY: `right_array` is a local array of 16 f32, the width of one load.
+            let right_vals = unsafe { _mm512_loadu_ps(right_array.as_ptr()) };
             let sum_vals = _mm512_add_ps(left_vals, right_vals);
 
             let mut result_array = [0.0f32; 16];
-            _mm512_storeu_ps(result_array.as_mut_ptr(), sum_vals);
+            // SAFETY: `result_array` is a local array of 16 f32, the width of one store.
+            unsafe { _mm512_storeu_ps(result_array.as_mut_ptr(), sum_vals) };
 
             for j in 0..16 {
                 result[i + j] = TropicalWeight::new(result_array[j]);
@@ -1187,12 +1193,14 @@ mod tropical_simd {
             for j in 0..16 {
                 vals_array[j] = *weights[i + j].value();
             }
-            let vals = _mm512_loadu_ps(vals_array.as_ptr());
+            // SAFETY: `vals_array` is a local array of 16 f32, the width of one load.
+            let vals = unsafe { _mm512_loadu_ps(vals_array.as_ptr()) };
             min_vec = _mm512_min_ps(min_vec, vals);
         }
 
         let mut result_array = [0.0f32; 16];
-        _mm512_storeu_ps(result_array.as_mut_ptr(), min_vec);
+        // SAFETY: `result_array` is a local array of 16 f32, the width of one store.
+        unsafe { _mm512_storeu_ps(result_array.as_mut_ptr(), min_vec) };
         let mut min_val = result_array[0];
         for &val in &result_array[1..] {
             min_val = min_val.min(val);
@@ -1225,12 +1233,14 @@ mod tropical_simd {
             for j in 0..16 {
                 vals_array[j] = *weights[i + j].value();
             }
-            let vals = _mm512_loadu_ps(vals_array.as_ptr());
+            // SAFETY: `vals_array` is a local array of 16 f32, the width of one load.
+            let vals = unsafe { _mm512_loadu_ps(vals_array.as_ptr()) };
             max_vec = _mm512_max_ps(max_vec, vals);
         }
 
         let mut result_array = [0.0f32; 16];
-        _mm512_storeu_ps(result_array.as_mut_ptr(), max_vec);
+        // SAFETY: `result_array` is a local array of 16 f32, the width of one store.
+        unsafe { _mm512_storeu_ps(result_array.as_mut_ptr(), max_vec) };
         let mut max_val = result_array[0];
         for &val in &result_array[1..] {
             max_val = max_val.max(val);

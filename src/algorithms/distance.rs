@@ -258,7 +258,7 @@ pub fn shortest_distance_with<W: Semiring, F: Fst<W>>(
         let internal: Vec<usize> = comp
             .iter()
             .flat_map(|&q| out_edges[q].iter().copied())
-            .filter(|&i| local[edges[i].dst] != usize::MAX && comp.contains(&edges[i].dst))
+            .filter(|&i| local[edges[i].dst] != usize::MAX)
             .collect();
         if internal.is_empty() {
             for &q in comp {
@@ -277,7 +277,7 @@ pub fn shortest_distance_with<W: Semiring, F: Fst<W>>(
             }
             for &i in &out_edges[q] {
                 let e = &edges[i];
-                if local[e.dst] == usize::MAX || !comp.contains(&e.dst) {
+                if local[e.dst] == usize::MAX {
                     acc[e.dst] = acc[e.dst].plus(&extend(&dist[q], &e.w));
                 }
             }

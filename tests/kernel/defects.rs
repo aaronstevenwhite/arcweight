@@ -1145,3 +1145,94 @@ fn kw30_expectations_refuse_tropical_machines_even_when_empty() {
         Err(Error::SemiringRequirement { .. })
     ));
 }
+
+// ---------------------------------------------------------------- D12, D13
+
+#[test]
+fn d12_string_zero_is_not_a_string() {
+    let ff = StringWeight::from_bytes(vec![0xFF]);
+    assert!(!Semiring::is_zero(&ff));
+    assert_ne!(ff, StringWeight::zero());
+    // [0xFF] behaves as a string: lcp with "\xFF\x01" is itself, products concatenate
+    let ff1 = StringWeight::from_bytes(vec![0xFF, 1]);
+    assert_eq!(ff.plus(&ff1), ff);
+    assert_eq!(ff.times(&ff).as_bytes(), &[0xFF, 0xFF]);
+    // zero annihilates and is the identity of the sum
+    assert!(Semiring::is_zero(&ff.times(&StringWeight::zero())));
+    assert_eq!(StringWeight::zero().plus(&ff), ff);
+}
+
+fn string_weight() -> impl Strategy<Value = StringWeight> {
+    prop_oneof![
+        1 => Just(StringWeight::zero()),
+        6 => prop::collection::vec(prop_oneof![Just(0xFFu8), 0u8..3], 0..4).prop_map(StringWeight::from_bytes),
+    ]
+}
+
+fn union_gallic()
+-> impl Strategy<Value = arcweight::semiring::gallic::UnionGallicWeight<IntegerWeight>> {
+    prop::collection::vec((prop::collection::vec(1u32..3, 0..3), 0i64..3), 0..4).prop_map(|v| {
+        arcweight::semiring::gallic::UnionGallicWeight::from_pairs(
+            v.into_iter()
+                .map(|(l, w)| (l, IntegerWeight::new(w)))
+                .collect(),
+        )
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn d12_string_semiring_laws(a in string_weight(), b in string_weight(), c in string_weight()) {
+        let z = StringWeight::zero();
+        let o = StringWeight::one();
+        prop_assert_eq!(a.plus(&b).plus(&c), a.plus(&b.plus(&c)));
+        prop_assert_eq!(a.plus(&b), b.plus(&a));
+        prop_assert_eq!(a.plus(&a), a.clone());
+        prop_assert_eq!(a.times(&b).times(&c), a.times(&b.times(&c)));
+        prop_assert_eq!(a.plus(&z), a.clone());
+        prop_assert_eq!(a.times(&o), a.clone());
+        prop_assert_eq!(o.times(&a), a.clone());
+        prop_assert!(Semiring::is_zero(&a.times(&z)) && Semiring::is_zero(&z.times(&a)));
+        // the left string semiring is left distributive: c(a + b) = ca + cb
+        prop_assert_eq!(c.times(&a.plus(&b)), c.times(&a).plus(&c.times(&b)));
+    }
+
+    #[test]
+    fn d13_union_gallic_semiring_laws(a in union_gallic(), b in union_gallic(), c in union_gallic()) {
+        use arcweight::semiring::gallic::UnionGallicWeight as U;
+        let z = U::<IntegerWeight>::zero();
+        let o = U::<IntegerWeight>::one();
+        prop_assert_eq!(a.plus(&b).plus(&c), a.plus(&b.plus(&c)));
+        prop_assert_eq!(a.plus(&b), b.plus(&a));
+        prop_assert_eq!(a.times(&b).times(&c), a.times(&b.times(&c)));
+        prop_assert_eq!(a.times(&b.plus(&c)), a.times(&b).plus(&a.times(&c)));
+        prop_assert_eq!(a.plus(&b).times(&c), a.times(&c).plus(&b.times(&c)));
+        prop_assert_eq!(a.plus(&z), a.clone());
+        prop_assert_eq!(a.times(&o), a.clone());
+        prop_assert_eq!(o.times(&a), a.clone());
+        prop_assert!(Semiring::is_zero(&a.times(&z)));
+        // the definition: the weight of a string in a sum is the sum of its weights
+        let s = a.plus(&b);
+        for (l, w) in s.pairs() {
+            let get = |x: &U<IntegerWeight>| x.pairs().iter().find(|p| &p.0 == l).map_or(0, |p| *p.1.value());
+            prop_assert_eq!(*w.value(), get(&a) + get(&b));
+        }
+        // reversal is an anti-homomorphism and an involution
+        use arcweight::semiring::Reversible;
+        prop_assert_eq!(a.times(&b).reverse(), b.reverse().times(&a.reverse()));
+        prop_assert_eq!(a.reverse().reverse(), a.clone());
+    }
+}
+
+#[test]
+fn string_semiring_is_only_left_distributive() {
+    let (a, b, c) = (
+        StringWeight::from_string("1"),
+        StringWeight::from_string("2"),
+        StringWeight::from_string("1"),
+    );
+    assert_ne!(a.plus(&b).times(&c), a.times(&c).plus(&b.times(&c)));
+    assert!(StringWeight::properties().left_semiring && !StringWeight::properties().right_semiring);
+}

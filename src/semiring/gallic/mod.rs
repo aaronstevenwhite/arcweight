@@ -87,11 +87,16 @@
 //! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = \begin{cases} (s_1, w_1) & \text{if } w_1 \leq w_2 \\ (s_2, w_2) & \text{otherwise} \end{cases}`$
 //!
 //! ## [`UnionGallic`]
-//! General union semantics (default):
+//! The default variant of [`GallicWeight`], a single pair combined by longest
+//! common prefix (the same sum as [`LeftGallic`]):
 //! ```text
 //! (s₁, w₁) ⊕ (s₂, w₂) = (lcp(s₁, s₂), w₁ ⊕ w₂)
 //! ```
 //! Mathematically: $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$
+//!
+//! A single pair cannot hold two different strings, so OpenFst's union Gallic
+//! weight (`GALLIC`, a set of string-weight pairs) is its own type,
+//! [`UnionGallicWeight`], whose sum keeps every string with its own weight.
 //!
 //! # Examples
 //!
@@ -259,11 +264,13 @@
 //! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted finite-state transducers in
 //!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
+mod union;
 pub mod variant;
 pub mod variants;
 mod weight;
 mod weight_semiring;
 
+pub use union::UnionGallicWeight;
 pub use variant::{GallicVariant, longest_common_prefix, longest_common_suffix};
 pub use variants::{LeftGallic, MinGallic, RestrictGallic, RightGallic, UnionGallic};
 pub use weight::GallicWeight;

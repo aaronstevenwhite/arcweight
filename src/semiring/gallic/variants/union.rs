@@ -1,7 +1,10 @@
 //! Union Gallic semiring variant.
 //!
-//! This module provides the Union Gallic variant which implements general union
-//! semantics using longest common prefix for the addition operation.
+//! This module provides the default Gallic variant, which combines two
+//! single (string, weight) pairs by the longest common prefix of the strings
+//! (the sum of [`LeftGallic`](super::LeftGallic)). OpenFst's union Gallic
+//! weight, a set of pairs, is
+//! [`UnionGallicWeight`](crate::semiring::gallic::UnionGallicWeight).
 //!
 //! # Mathematical Definition
 //!
@@ -18,10 +21,11 @@ use crate::semiring::{Semiring, SemiringProperties};
 
 /// Union Gallic semiring variant.
 ///
-/// The Union Gallic variant is the most general form, implementing union semantics
-/// for the addition operation. When label sequences differ, it uses longest common
-/// prefix logic similar to LeftGallic. This provides maximum flexibility for
-/// general-purpose FST operations.
+/// The default variant of [`GallicWeight`](crate::semiring::gallic::GallicWeight):
+/// a sum of two pairs keeps the longest common prefix of their strings and
+/// the sum of their weights, as [`LeftGallic`](super::LeftGallic) does. For
+/// a weight that keeps every string with its own weight (OpenFst's `GALLIC`),
+/// use [`UnionGallicWeight`](crate::semiring::gallic::UnionGallicWeight).
 ///
 /// # Mathematical Definition
 ///

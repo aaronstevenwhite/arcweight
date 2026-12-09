@@ -1436,6 +1436,81 @@ fn context_compactor_predicts_a_regular_step() {
     );
 }
 
+// === every machine type is the machine it was built from ===
+
+use arcweight::algorithms::distance::Direction;
+use arcweight::algorithms::structure::{coaccessible, condense};
+use arcweight::algorithms::{ShortestDistanceOptions, shortest_distance_with};
+
+/// Forward and reverse shortest distances, coaccessibility and
+/// condensation through any type: algorithms that read arcs and final
+/// weights through the `Fst` trait alone.
+fn same_answers<A: Fst<TropicalWeight>>(
+    f: &VectorFst<TropicalWeight>,
+    a: &A,
+) -> std::result::Result<(), String> {
+    identical(f, a)?;
+    let (d, e) = (shortest_distance(f), shortest_distance(a));
+    if d.is_ok() != e.is_ok() || d.as_ref().ok() != e.as_ref().ok() {
+        return Err(format!("shortest distances {d:?} / {e:?}"));
+    }
+    let reverse = ShortestDistanceOptions {
+        direction: Direction::Reverse,
+        ..Default::default()
+    };
+    let (d, e) = (
+        shortest_distance_with(f, &reverse),
+        shortest_distance_with(a, &reverse),
+    );
+    if d.is_ok() != e.is_ok() || d.as_ref().ok() != e.as_ref().ok() {
+        return Err(format!("reverse shortest distances {d:?} / {e:?}"));
+    }
+    if coaccessible(f) != coaccessible(a) {
+        return Err("coaccessible states differ".into());
+    }
+    let x: VectorFst<TropicalWeight> = condense(f).map_err(|e| e.to_string())?;
+    let y: VectorFst<TropicalWeight> = condense(a).map_err(|e| e.to_string())?;
+    identical(&x, &y).map_err(|e| format!("condensed: {e}"))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    /// Every machine type built from a stored machine reads as that machine
+    /// (states, start, final weights, arcs in order) and gives the same
+    /// answers to an algorithm that reads final weights and one that reads
+    /// arcs.
+    #[test]
+    fn every_machine_type_is_the_machine_it_was_built_from(spec in cyclic_spec(formats_params())) {
+        use arcweight::fst::{
+            CacheConfig, CacheFst, CompactFst, ConcurrentFst, ConstFst, CsrFst, DefaultCompactor,
+            EvictingCacheFst, EvictionPolicy, LazyFstImpl, LazyStreamingConfig, StreamingLazyFst,
+        };
+        use crate::machines::{Batches, lazy_state};
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        let fail = |name: &'static str| move |e: String| TestCaseError::fail(format!("{name}: {e}"));
+        same_answers(&f, &ConstFst::from_fst(&f).unwrap()).map_err(fail("const"))?;
+        same_answers(&f, &CompactFst::<_, DefaultCompactor<_>>::from_fst(&f)).map_err(fail("compact"))?;
+        same_answers(&f, &CsrFst::from_fst(&f).unwrap()).map_err(fail("csr"))?;
+        same_answers(&f, &ConcurrentFst::from_fst(&f).unwrap()).map_err(fail("concurrent"))?;
+        same_answers(&f, &arcweight::optimization::optimize_for_performance(&f)).map_err(fail("optimized"))?;
+        same_answers(&f, &CacheFst::new(f.clone())).map_err(fail("cache"))?;
+        // a cache of one state, so states are evicted and computed again
+        let small = CacheConfig { max_cached_states: 1, eviction_policy: EvictionPolicy::LRU, ..CacheConfig::default() };
+        same_answers(&f, &EvictingCacheFst::new(f.clone(), small.clone())).map_err(fail("evicting cache"))?;
+        let g = f.clone();
+        let n = f.num_states();
+        let lazy = LazyFstImpl::new_with_config(move |q: StateId| ((q as usize) < n).then(|| lazy_state(&g, q)), n, small.clone());
+        same_answers(&f, &lazy).map_err(fail("lazy"))?;
+        for q in 0..n as StateId {
+            let expected = f.final_weight(q).cloned();
+            prop_assert_eq!(lazy.final_weight_ref(q).map(|w| *w), expected, "lazy final_weight_ref({})", q);
+            prop_assert_eq!(lazy.final_weight_owned(q), expected, "lazy final_weight_owned({})", q);
+        }
+        same_answers(&f, &StreamingLazyFst::new(Batches(f.clone()), LazyStreamingConfig::default(), small)).map_err(fail("streaming"))?;
+    }
+}
+
 // === packed storage: varint, delta, Huffman and context compactors ===
 
 /// Machines whose labels and targets range from one to five varint bytes

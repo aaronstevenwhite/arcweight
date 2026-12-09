@@ -2,7 +2,7 @@
 //! its operation's rule gives it (OpenFst's conventions), and operations
 //! that identify two tapes refuse incompatible tables.
 
-use crate::machines::{GenParams, acyclic_spec, build, cyclic_spec};
+use crate::machines::{Batches, GenParams, acyclic_spec, build, cyclic_spec, lazy_state};
 use arcweight::algorithms::compose::{
     ComposeOptions, LazyCompose, Leaf, SequenceFilter, compose_bounded, compose_chain_materialize,
     compose_parallel, compose_with,
@@ -10,7 +10,7 @@ use arcweight::algorithms::compose::{
 use arcweight::algorithms::*;
 use arcweight::fst::{
     CacheConfig, CompactFst, ConcurrentFst, ConstFst, CsrFst, DefaultCompactor, EvictingCacheFst,
-    LazyFstImpl, LazyState, LazyStreamingConfig, StateGenerator, StreamingLazyFst,
+    LazyFstImpl, LazyStreamingConfig, StreamingLazyFst,
 };
 use arcweight::multitape::{MultiTapeFst, auto_intersect, join, join_with_options};
 use arcweight::prelude::*;
@@ -57,40 +57,6 @@ fn with_tables(mut f: VectorFst<TropicalWeight>, i: T, o: T) -> VectorFst<Tropic
     f.set_input_symbols(i);
     f.set_output_symbols(o);
     f
-}
-
-/// A state generator that reads a stored machine's states in batches.
-#[derive(Debug)]
-struct Batches(VectorFst<TropicalWeight>);
-
-impl StateGenerator<TropicalWeight> for Batches {
-    fn generate_batch(
-        &self,
-        start: StateId,
-        size: usize,
-    ) -> Vec<(StateId, LazyState<TropicalWeight>)> {
-        (start..(start + size as StateId).min(self.0.num_states() as StateId))
-            .map(|q| {
-                (
-                    q,
-                    LazyState {
-                        arcs: self.0.arcs(q).collect(),
-                        final_weight: self.0.final_weight(q).cloned(),
-                    },
-                )
-            })
-            .collect()
-    }
-
-    fn has_more_states(&self, state: StateId) -> bool {
-        (state as usize) < self.0.num_states()
-    }
-
-    fn estimated_size(&self) -> Option<usize> {
-        Some(self.0.num_states())
-    }
-
-    fn reset(&self) {}
 }
 
 fn compatible(a: &T, b: &T) -> bool {
@@ -172,7 +138,7 @@ proptest! {
         expect!("concurrent, set", c, o, i);
         // the lazy types take theirs from the caller
         let g = f.clone();
-        let lazy = LazyFstImpl::new(move |q: StateId| (q < g.num_states() as StateId).then(|| LazyState { arcs: g.arcs(q).collect(), final_weight: g.final_weight(q).cloned() }), f.num_states());
+        let lazy = LazyFstImpl::new(move |q: StateId| (q < g.num_states() as StateId).then(|| lazy_state(&g, q)), f.num_states());
         expect!("lazy", lazy.with_symbols(i.clone(), o.clone()), i, o);
         let streaming = StreamingLazyFst::new(Batches(f.clone()), LazyStreamingConfig::default(), CacheConfig::default());
         expect!("streaming", streaming.with_symbols(i.clone(), o.clone()), i, o);

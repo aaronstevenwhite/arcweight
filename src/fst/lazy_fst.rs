@@ -50,6 +50,7 @@
 //!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
 //!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
+use super::held::HeldWeights;
 use super::traits::*;
 use crate::Result;
 use crate::arc::{Arc, ArcIterator};
@@ -467,7 +468,6 @@ use std::sync::{Arc as StdArc, RwLock};
 /// # Limitations and Considerations
 ///
 /// ## Current Implementation Limitations
-/// - `final_weight()` method requires redesign to avoid lifetime issues
 /// - Fixed cache size based on estimated state count
 /// - No cache eviction policy for long-running applications
 /// - Computation function must be `Send + Sync`
@@ -528,6 +528,8 @@ pub struct LazyFstImpl<W: Semiring, F> {
     estimated_states: usize,
     /// input and output symbol tables
     symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
 }
 
 impl<W: Semiring, F> std::fmt::Debug for LazyFstImpl<W, F> {
@@ -756,6 +758,7 @@ where
             properties: FstProperties::default(),
             estimated_states,
             symbols: [None, None],
+            held: HeldWeights::new(),
         }
     }
 
@@ -878,14 +881,11 @@ where
     /// }
     /// ```
     pub fn final_weight_ref(&self, state: StateId) -> Option<StdArc<W>> {
-        // Ensure state is computed and cached
-        self.get_or_compute_state(state)?;
-
-        // Return reference to cached final weight wrapped in Arc for thread safety
-        let final_weight_cache = self.final_weight_cache.read().unwrap();
-        final_weight_cache
-            .get(&state)
-            .map(|w| StdArc::new(w.clone()))
+        // from the computed state itself: the eviction that follows its
+        // insertion may already have removed it from the caches
+        self.get_or_compute_state(state)?
+            .final_weight
+            .map(StdArc::new)
     }
 
     /// Get the final weight of a state as an owned value
@@ -1091,24 +1091,14 @@ where
         self.start_state
     }
 
+    /// Returns the final weight of `state`, computing the state if it is not
+    /// cached. The weight is lent from a copy held for as long as the machine
+    /// is borrowed (evicting the state from the cache does not free it), one
+    /// copy per final state read; the computation must give each state the
+    /// same final weight every time.
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        // FIXED: The critical lifetime limitation has been resolved!
-        //
-        // However, we still cannot return a direct reference due to the
-        // RwLock design. The recommended approach is to use final_weight_ref()
-        // which returns an Arc<W> for safe sharing, or final_weight_owned()
-        // for owned access.
-        //
-        // For compatibility with the Fst trait, we compute and cache the state
-        // but return None to indicate the limitation still exists at the trait level.
-        //
-        // WORKAROUND: Use the alternative methods instead:
-        // ```
-        // let weight_ref = lazy_fst.final_weight_ref(state);  // Returns Arc<W>
-        // let weight_owned = lazy_fst.final_weight_owned(state);  // Returns Option<W>
-        // ```
-        self.get_or_compute_state(state);
-        None
+        let weight = self.get_or_compute_state(state)?.final_weight?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
@@ -1241,6 +1231,8 @@ pub struct StreamingLazyFst<W: Semiring, G: StateGenerator<W>> {
     properties: FstProperties,
     /// input and output symbol tables
     symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
 }
 
 impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
@@ -1261,6 +1253,7 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
             start_state: Some(0),
             properties: FstProperties::default(),
             symbols: [None, None],
+            held: HeldWeights::new(),
         }
     }
 
@@ -1440,10 +1433,13 @@ impl<W: Semiring, G: StateGenerator<W>> Fst<W> for StreamingLazyFst<W, G> {
         self.start_state
     }
 
-    fn final_weight(&self, _state: StateId) -> Option<&W> {
-        // Cannot return reference due to streaming nature
-        // Users should use the streaming-specific methods
-        None
+    /// Returns the final weight of `state`, generating the state if it is not
+    /// cached. The weight is lent from a copy held for as long as the machine
+    /// is borrowed, one copy per final state read; the generator must give
+    /// each state the same final weight every time.
+    fn final_weight(&self, state: StateId) -> Option<&W> {
+        let weight = self.get_or_generate_state(state)?.final_weight?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
@@ -1920,8 +1916,6 @@ impl<F: Fst<W>, W: Semiring> Fst<W> for EvictingCacheFst<F, W> {
     }
 
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        // Note: We can't return a reference to cached data due to lifetime constraints
-        // Users should call get_cached_final_weight() for owned access
         self.inner.final_weight(state)
     }
 

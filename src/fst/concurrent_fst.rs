@@ -85,6 +85,7 @@ use crate::arc::{Arc, ArcIterator};
 use crate::fst::{Fst, MutableFst, NO_STATE_ID, StateId};
 use crate::semiring::Semiring;
 
+use super::held::HeldWeights;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -142,6 +143,10 @@ impl Drop for EpochPin<'_> {
 struct ConcurrentState<W: Semiring> {
     /// Final weight (None if not final)
     final_weight: RwLock<Option<W>>,
+    /// Version of the final weight: a number from the machine's counter,
+    /// new at every change, so the machine can lend the weight by
+    /// reference (see `HeldWeights`)
+    final_version: AtomicU64,
     /// Outgoing arcs (protected by RwLock for concurrent access)
     arcs: RwLock<Vec<Arc<W>>>,
     /// Arc count (cached for fast access)
@@ -152,6 +157,7 @@ impl<W: Semiring> ConcurrentState<W> {
     fn new() -> Self {
         Self {
             final_weight: RwLock::new(None),
+            final_version: AtomicU64::new(0),
             arcs: RwLock::new(Vec::new()),
             arc_count: AtomicUsize::new(0),
         }
@@ -160,19 +166,30 @@ impl<W: Semiring> ConcurrentState<W> {
     fn with_capacity(arc_capacity: usize) -> Self {
         Self {
             final_weight: RwLock::new(None),
+            final_version: AtomicU64::new(0),
             arcs: RwLock::new(Vec::with_capacity(arc_capacity)),
             arc_count: AtomicUsize::new(0),
         }
     }
 
-    fn set_final(&self, weight: W) {
+    fn set_final(&self, weight: W, version: u64) {
         let mut final_weight = self.final_weight.write().unwrap();
         *final_weight = Some(weight);
+        self.final_version.store(version, Ordering::Release);
     }
 
     fn delete_final(&self) {
         let mut final_weight = self.final_weight.write().unwrap();
         *final_weight = None;
+    }
+
+    /// Returns the final weight with its version, read together.
+    fn versioned_final_weight(&self) -> (u64, Option<W>) {
+        let final_weight = self.final_weight.read().unwrap();
+        (
+            self.final_version.load(Ordering::Acquire),
+            final_weight.clone(),
+        )
     }
 
     fn is_final(&self) -> bool {
@@ -211,6 +228,7 @@ impl<W: Semiring> Clone for ConcurrentState<W> {
     fn clone(&self) -> Self {
         Self {
             final_weight: RwLock::new(self.final_weight.read().unwrap().clone()),
+            final_version: AtomicU64::new(self.final_version.load(Ordering::Acquire)),
             arcs: RwLock::new(self.arcs.read().unwrap().clone()),
             arc_count: AtomicUsize::new(self.arc_count.load(Ordering::Acquire)),
         }
@@ -263,6 +281,11 @@ pub struct ConcurrentFst<W: Semiring> {
     properties: RwLock<crate::properties::FstProperties>,
     /// input and output symbol tables
     symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
+    /// Source of final-weight versions: each change of a final weight takes
+    /// the next number
+    final_versions: AtomicU64,
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
 }
 
 impl<W: Semiring> ConcurrentFst<W> {
@@ -276,6 +299,8 @@ impl<W: Semiring> ConcurrentFst<W> {
             epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
             symbols: [None, None],
+            final_versions: AtomicU64::new(1),
+            held: HeldWeights::new(),
         }
     }
 
@@ -289,6 +314,8 @@ impl<W: Semiring> ConcurrentFst<W> {
             epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
             symbols: [None, None],
+            final_versions: AtomicU64::new(1),
+            held: HeldWeights::new(),
         }
     }
 
@@ -304,7 +331,7 @@ impl<W: Semiring> ConcurrentFst<W> {
 
             // Set final weight
             if let Some(w) = fst.final_weight(state_id) {
-                state.set_final(w.clone());
+                state.set_final(w.clone(), state_id as u64 + 1);
             }
 
             // Add arcs
@@ -325,6 +352,8 @@ impl<W: Semiring> ConcurrentFst<W> {
             epoch: EpochGuard::new(),
             properties: RwLock::new(fst.properties()),
             symbols: [fst.input_symbols().cloned(), fst.output_symbols().cloned()],
+            final_versions: AtomicU64::new(num_states as u64 + 1),
+            held: HeldWeights::new(),
         })
     }
 
@@ -359,7 +388,7 @@ impl<W: Semiring> ConcurrentFst<W> {
     pub fn set_final(&self, state: StateId, weight: W) {
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
-            s.set_final(weight);
+            s.set_final(weight, self.final_versions.fetch_add(1, Ordering::AcqRel));
         }
     }
 
@@ -527,7 +556,7 @@ impl<W: Semiring> ConcurrentFst<W> {
 
                 let new_state = ConcurrentState::with_capacity(arcs.len());
                 if let Some(w) = state.get_final_weight() {
-                    new_state.set_final(w);
+                    new_state.set_final(w, self.final_versions.fetch_add(1, Ordering::AcqRel));
                 }
                 for arc in arcs {
                     new_state.add_arc(arc);
@@ -570,6 +599,8 @@ impl<W: Semiring> Clone for ConcurrentFst<W> {
             epoch: EpochGuard::new(),
             properties: RwLock::new(*self.properties.read().unwrap()),
             symbols: self.symbols.clone(),
+            final_versions: AtomicU64::new(self.final_versions.load(Ordering::Acquire)),
+            held: HeldWeights::new(),
         }
     }
 }
@@ -645,11 +676,20 @@ impl<W: Semiring> Fst<W> for ConcurrentFst<W> {
         }
     }
 
-    fn final_weight(&self, _state: StateId) -> Option<&W> {
-        // Note: This returns None because we can't return a reference to
-        // lock-protected data. Use get_final_weight() for thread-safe access.
-        // This is a limitation of the Fst trait design.
-        None
+    /// Returns the final weight of `state`, lent from a copy held at a fixed
+    /// address for as long as the machine is borrowed: a final weight set
+    /// later through `&self` is stored beside the earlier one, so a reference
+    /// already lent stays valid, and the copies are freed by
+    /// [`MutableFst::set_final`] and [`MutableFst::clear`], which take
+    /// `&mut self`. [`get_final_weight`](ConcurrentFst::get_final_weight)
+    /// returns an owned copy without holding one.
+    fn final_weight(&self, state: StateId) -> Option<&W> {
+        let (version, weight) = {
+            let states = self.states.read().unwrap();
+            states.get(state as usize)?.versioned_final_weight()
+        };
+        let weight = weight?;
+        Some(self.held.hold(state, version, || weight))
     }
 
     fn num_states(&self) -> usize {
@@ -684,6 +724,7 @@ impl<W: Semiring> MutableFst<W> for ConcurrentFst<W> {
     }
 
     fn set_final(&mut self, state: StateId, weight: W) {
+        self.held.release();
         ConcurrentFst::set_final(self, state, weight)
     }
 
@@ -726,6 +767,7 @@ impl<W: Semiring> MutableFst<W> for ConcurrentFst<W> {
         self.start.store(NO_STATE_ID, Ordering::Release);
         self.num_states.store(0, Ordering::Release);
         self.total_arcs.store(0, Ordering::Release);
+        self.held.release();
     }
 
     fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
@@ -1017,5 +1059,36 @@ mod tests {
         let result2 = cfst.with_state(s1, |state| (state.num_arcs(), state.is_final()));
 
         assert_eq!(result2, Some((0, true)));
+    }
+
+    #[test]
+    fn lends_final_weights_that_outlive_a_change() {
+        let mut cfst = ConcurrentFst::<TropicalWeight>::new();
+        let s0 = cfst.add_state();
+        let s1 = cfst.add_state();
+        cfst.set_start(s0);
+        assert_eq!(Fst::final_weight(&cfst, s1), None);
+        cfst.set_final(s1, TropicalWeight::new(0.5));
+        let before = Fst::final_weight(&cfst, s1).unwrap();
+        assert!(std::ptr::eq(before, Fst::final_weight(&cfst, s1).unwrap()));
+        // a change through &self: the lent weight stays valid, a new read
+        // sees the new weight
+        cfst.set_final(s1, TropicalWeight::new(2.0));
+        assert_eq!(*before, TropicalWeight::new(0.5));
+        assert_eq!(
+            Fst::final_weight(&cfst, s1),
+            Some(&TropicalWeight::new(2.0))
+        );
+        cfst.delete_final(s1);
+        assert_eq!(Fst::final_weight(&cfst, s1), None);
+        // compaction renumbers states; the weights follow them
+        cfst.set_final(s0, TropicalWeight::new(3.0));
+        cfst.compact();
+        assert_eq!(cfst.num_states(), 1);
+        assert_eq!(Fst::final_weight(&cfst, 0), Some(&TropicalWeight::new(3.0)));
+        // a change through &mut self frees the held copies
+        MutableFst::set_final(&mut cfst, 0, TropicalWeight::new(4.0));
+        assert_eq!(cfst.held.len(), 0);
+        assert_eq!(Fst::final_weight(&cfst, 0), Some(&TropicalWeight::new(4.0)));
     }
 }

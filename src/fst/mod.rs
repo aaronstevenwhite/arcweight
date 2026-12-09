@@ -148,6 +148,7 @@ mod const_fst;
 mod conversion;
 mod csr_fst;
 mod failure_fst;
+mod held;
 mod lazy_fst;
 mod traits;
 mod vector_fst;

@@ -217,8 +217,8 @@ pub mod rkyv_format;
 pub use binary_format::{read_binary, write_binary};
 pub use far::{FarReader, FarWriter, create_far, open_far};
 pub use openfst_compat::{
-    OpenFstWeight, read_openfst, read_openfst_with_symbols, write_openfst,
-    write_openfst_with_symbols,
+    OpenFstFarType, OpenFstWeight, read_openfst, read_openfst_far, read_openfst_with_symbols,
+    write_openfst, write_openfst_far, write_openfst_with_symbols,
 };
 pub use text_format::{read_text, write_text};
 

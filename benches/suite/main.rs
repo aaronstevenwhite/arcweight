@@ -192,6 +192,6 @@ criterion_group! {
         coverage::construction, coverage::storage, coverage::locality, coverage::hashing,
         coverage::more_structure, coverage::optimization, coverage::parallel, coverage::semirings,
         coverage::semiring_algorithms, coverage::formats,
-        plan_evaluation::plan_evaluation
+        plan_evaluation::plan_evaluation, plan_evaluation::channel
 }
 criterion_main!(suite);

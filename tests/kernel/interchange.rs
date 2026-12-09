@@ -212,3 +212,162 @@ fn symbol_tables_travel_with_machines() {
     bad.arc_labels[2] = 99;
     assert!(MultiTapeFst::<TropicalWeight>::from_arrays(&bad).is_err());
 }
+
+// ------------------------------------------- semiring conversions (item 4)
+
+/// The relation of `f` as masses, by enumeration of an acyclic machine.
+fn masses<W: Bridge<O = crate::oracle::Real>>(
+    f: &VectorFst<W>,
+) -> Vec<((Vec<u32>, Vec<u32>), f64)> {
+    let m = machines::to_oracle::<W, _>(f);
+    crate::oracle::relation(&m, m.num_states.max(1))
+        .into_iter()
+        .map(|(k, w)| (k, w.0))
+        .filter(|(_, w)| *w != 0.0)
+        .collect()
+}
+
+fn same_masses(
+    what: &str,
+    a: &[((Vec<u32>, Vec<u32>), f64)],
+    b: &[((Vec<u32>, Vec<u32>), f64)],
+) -> std::result::Result<(), TestCaseError> {
+    prop_assert_eq!(a.len(), b.len(), "{}: supports differ", what);
+    for ((ka, wa), (kb, wb)) in a.iter().zip(b) {
+        prop_assert_eq!(ka, kb, "{}", what);
+        prop_assert!(
+            (wa - wb).abs() <= 1e-12 * wa.abs().max(wb.abs()),
+            "{}: {} vs {}",
+            what,
+            wa,
+            wb
+        );
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn semiring_conversions_preserve_path_sums(spec in acyclic_spec(GenParams::default())) {
+        use arcweight::algorithms::convert_semiring;
+        let log = machines::build::<LogWeight>(&spec);
+        let prob = machines::build::<ProbabilityWeight>(&spec);
+        let real = machines::build::<RealWeight>(&spec);
+        let want = masses(&log);
+        let lp: VectorFst<ProbabilityWeight> = convert_semiring(&log).unwrap();
+        same_masses("log -> probability", &want, &masses(&lp))?;
+        let lr: VectorFst<RealWeight> = convert_semiring(&log).unwrap();
+        same_masses("log -> real", &want, &masses(&lr))?;
+        let pl: VectorFst<LogWeight> = convert_semiring(&prob).unwrap();
+        same_masses("probability -> log", &masses(&prob), &masses(&pl))?;
+        let pr: VectorFst<RealWeight> = convert_semiring(&prob).unwrap();
+        same_masses("probability -> real", &masses(&prob), &masses(&pr))?;
+        let rp: VectorFst<ProbabilityWeight> = convert_semiring(&real).unwrap();
+        same_masses("real -> probability", &masses(&real), &masses(&rp))?;
+        let rl: VectorFst<LogWeight> = convert_semiring(&real).unwrap();
+        same_masses("real -> log", &masses(&real), &masses(&rl))?;
+        // log -> probability -> log returns the costs within rounding
+        let back: VectorFst<LogWeight> = convert_semiring(&lp).unwrap();
+        for q in 0..log.num_states() as StateId {
+            for (a, b) in log.arcs(q).zip(back.arcs(q)) {
+                prop_assert!((a.weight.value() - b.weight.value()).abs() <= 1e-12 * a.weight.value().abs().max(1.0));
+            }
+        }
+        // integer -> real is exact on counts
+        let int = machines::build::<IntegerWeight>(&spec);
+        let ir: VectorFst<RealWeight> = convert_semiring(&int).unwrap();
+        let m = machines::to_oracle::<IntegerWeight, _>(&int);
+        let counts: Vec<_> = crate::oracle::relation(&m, m.num_states.max(1))
+            .into_iter()
+            .map(|(k, w)| (k, w.0 as f64))
+            .filter(|(_, w)| *w != 0.0)
+            .collect();
+        same_masses("integer -> real", &counts, &masses(&ir))?;
+        let back: VectorFst<IntegerWeight> = convert_semiring(&ir).unwrap();
+        prop_assert!(same_machine(&int, &back));
+        // tropical <-> log keep every path's cost exactly (products only)
+        let trop = machines::build::<TropicalWeight>(&spec);
+        let tl: VectorFst<LogWeight> = convert_semiring(&trop).unwrap();
+        let lt: VectorFst<TropicalWeight> = convert_semiring(&tl).unwrap();
+        prop_assert!(same_machine(&trop, &lt));
+        // into Boolean: the support (no sum cancels in these semirings)
+        let b: VectorFst<BooleanWeight> = convert_semiring(&prob).unwrap();
+        let mb = machines::to_oracle::<BooleanWeight, _>(&b);
+        let support: Vec<_> = crate::oracle::relation(&mb, mb.num_states.max(1)).into_keys().collect();
+        let want_support: Vec<_> = masses(&prob).into_iter().map(|(k, _)| k).collect();
+        prop_assert_eq!(support, want_support);
+    }
+}
+
+#[test]
+fn semiring_conversions_refuse_what_the_target_cannot_hold() {
+    use arcweight::algorithms::convert_semiring;
+    // one state, final weight `w`, preceded by an arc with an ordinary weight
+    fn one<W: Semiring>(arc: W, w: W) -> VectorFst<W> {
+        let mut f = VectorFst::new();
+        let (s, t) = (f.add_state(), f.add_state());
+        f.set_start(s);
+        f.add_arc(s, Arc::new(1, 1, arc, t));
+        f.set_final(t, w);
+        f
+    }
+    let refused = |r: Result<()>| matches!(r, Err(Error::InvalidOperation(_)));
+    let ok = RealWeight::new(0.5);
+    for v in [-0.5, f64::NAN] {
+        assert!(refused(
+            convert_semiring::<_, ProbabilityWeight, _, VectorFst<_>>(&one(ok, RealWeight::new(v)))
+                .map(|_| ())
+        ));
+    }
+    for v in [-0.5, f64::NAN, f64::INFINITY] {
+        assert!(refused(
+            convert_semiring::<_, LogWeight, _, VectorFst<_>>(&one(ok, RealWeight::new(v)))
+                .map(|_| ())
+        ));
+    }
+    for v in [0.5, 1e300, f64::NAN] {
+        assert!(refused(
+            convert_semiring::<_, IntegerWeight, _, VectorFst<_>>(&one(ok, RealWeight::new(v)))
+                .map(|_| ())
+        ));
+    }
+    // a cost of -inf is an infinite mass
+    let lok = LogWeight::new(1.0);
+    assert!(refused(
+        convert_semiring::<_, ProbabilityWeight, _, VectorFst<_>>(&one(
+            lok,
+            LogWeight::new(f64::NEG_INFINITY)
+        ))
+        .map(|_| ())
+    ));
+    // a cost of +inf is the zero mass: a state with it is not final, before
+    // and after
+    let z: VectorFst<ProbabilityWeight> =
+        convert_semiring(&one(lok, LogWeight::new(f64::INFINITY))).unwrap();
+    assert!(z.final_weight(1).is_none());
+    let a: VectorFst<ProbabilityWeight> =
+        convert_semiring(&one(LogWeight::new(f64::INFINITY), lok)).unwrap();
+    assert_eq!(*a.arcs(0).next().unwrap().weight.value(), 0.0);
+    let iok = IntegerWeight::new(2);
+    assert!(refused(
+        convert_semiring::<_, ProbabilityWeight, _, VectorFst<_>>(&one(
+            iok,
+            IntegerWeight::new(-1)
+        ))
+        .map(|_| ())
+    ));
+    assert!(refused(
+        convert_semiring::<_, RealWeight, _, VectorFst<_>>(&one(iok, IntegerWeight::new(1 << 54)))
+            .map(|_| ())
+    ));
+    assert!(refused(
+        convert_semiring::<_, RealWeight, _, VectorFst<_>>(&one(iok, IntegerWeight::new(i64::MIN)))
+            .map(|_| ())
+    ));
+    // the neighbouring ordinary weights convert
+    let r: VectorFst<IntegerWeight> =
+        convert_semiring(&one(RealWeight::new(3.0), RealWeight::new(-4.0))).unwrap();
+    assert_eq!(*r.final_weight(1).unwrap().value(), -4);
+}

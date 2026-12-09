@@ -155,7 +155,7 @@ pub fn recipe(tapes: usize, depth: u32, leaves: usize) -> BoxedStrategy<Recipe> 
                 1 => (sub(), sub()).prop_map(|(a, b)| Recipe::Union(vec![a, b])),
                 1 => (sub(), sub()).prop_map(|(a, b)| Recipe::Concat(vec![a, b])),
                 1 => (sub(), sub()).prop_map(|(a, b)| Recipe::Intersect(vec![a, b])),
-                1 => (sub(), word).prop_map(|(a, w)| Recipe::Condition { child: Box::new(a), tape: 0, word: w }),
+                1 => (sub(), word).prop_map(|(a, w)| Recipe::Condition { child: Box::new(a), tape: 0, word: w, drop_tape: false }),
             ]
             .boxed()
         }
@@ -187,8 +187,11 @@ pub fn recipe(tapes: usize, depth: u32, leaves: usize) -> BoxedStrategy<Recipe> 
                 1 => sub().prop_map(|a| Recipe::Invert(Box::new(a))),
                 1 => sub().prop_map(|a| Recipe::Trim(Box::new(a))),
                 1 => (sub(), sub()).prop_map(|(a, b)| Recipe::Intersect(vec![a, b])),
-                1 => (sub(), 0usize..2, word).prop_map(|(a, t, w)| Recipe::Condition { child: Box::new(a), tape: t, word: w }),
+                1 => (sub(), 0usize..2, word.clone()).prop_map(|(a, t, w)| Recipe::Condition { child: Box::new(a), tape: t, word: w, drop_tape: false }),
                 1 => sub().prop_map(|a| Recipe::AutoIntersect { child: Box::new(a), tape_a: 0, tape_b: 1, max_delay: 16 }),
+                1 => (recipe(3, depth - 1, leaves), 0usize..3, word.clone()).prop_map(|(a, t, w)| Recipe::Condition {
+                    child: Box::new(a), tape: t, word: w, drop_tape: true,
+                }),
                 1 => (recipe(3, depth - 1, leaves), 0usize..3, 0usize..3).prop_filter("distinct tapes", |(_, a, b)| a != b)
                     .prop_map(|(a, x, y)| Recipe::Project { child: Box::new(a), tapes: vec![x, y] }),
                 1 => (sub(), sub(), 0usize..2, 0usize..2).prop_map(|(a, b, lt, rt)| Recipe::Join {
@@ -245,9 +248,24 @@ fn eval(r: &Recipe, leaves: &[NRel]) -> NRel {
             let n = r.keys().next().map_or(2, Vec::len);
             o_select(&r, &(0..n).rev().collect::<Vec<_>>())
         }
-        Recipe::Condition { child, tape, word } => {
+        Recipe::Condition {
+            child,
+            tape,
+            word,
+            drop_tape,
+        } => {
             let mut r = eval(child, leaves);
             r.retain(|k, _| k[*tape] == *word);
+            if *drop_tape {
+                // every kept tuple reads `word` on the tape: no two collide
+                r = r
+                    .into_iter()
+                    .map(|(mut k, w)| {
+                        k.remove(*tape);
+                        (k, w)
+                    })
+                    .collect();
+            }
             r
         }
         Recipe::Trim(c) => eval(c, leaves),

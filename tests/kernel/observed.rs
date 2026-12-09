@@ -384,16 +384,34 @@ fn requests_are_checked() {
     assert!(oe.evaluate(&[vec![1]], &theta).is_err());
     assert!(oe.evaluate(&[vec![0], vec![1]], &theta).is_err());
     assert!(oe.evaluate(&[vec![1], vec![1]], &theta[..2]).is_err());
-    // the product of states and positions is held to the state budget
-    let tight = PlanOptions {
-        max_states: Some(3),
-        ..PlanOptions::default()
-    };
-    let oe = ObservedEvaluator::new(&inputs, &Recipe::Leaf(0), &tight, opts).unwrap();
-    assert!(matches!(
-        oe.evaluate(&[vec![1, 1], vec![1, 1]], &theta),
-        Err(Error::BudgetExceeded { .. })
-    ));
+    // the dense product of states and cells (9) exceeds a budget of 3, so
+    // the observation is compiled into the recipe; that plan has the 3
+    // reachable states (0,0), (1,1), (2,2), so it fits a budget of 3 and the
+    // result is the plan path's, and a budget of 2 is refused by both.
+    let words = [vec![1, 1], vec![1, 1]];
+    let observation: Vec<Option<Vec<u32>>> = words.iter().cloned().map(Some).collect();
+    for (limit, fits) in [(3, true), (2, false)] {
+        let tight = PlanOptions {
+            max_states: Some(limit),
+            ..PlanOptions::default()
+        };
+        let oe = ObservedEvaluator::new(&inputs, &Recipe::Leaf(0), &tight, opts).unwrap();
+        assert!(oe.shares_expansion());
+        let got = oe.evaluate(&words, &theta);
+        let plan = compile_plan(&inputs, &Recipe::Leaf(0), &observation, &tight);
+        if fits {
+            let want = PlanEvaluator::new(&plan.unwrap(), &inputs, opts)
+                .unwrap()
+                .evaluate(&theta)
+                .unwrap();
+            let got = got.unwrap();
+            assert_eq!(got.totals, want.totals);
+            assert_eq!(got.gradient, want.gradient);
+        } else {
+            assert!(matches!(got, Err(Error::BudgetExceeded { .. })));
+            assert!(matches!(plan, Err(Error::BudgetExceeded { .. })));
+        }
+    }
     // a label the machine never reads gives zero weight, not an error
     let oe = ObservedEvaluator::new(&inputs, &Recipe::Leaf(0), &budget(), opts).unwrap();
     let out = oe.evaluate(&[vec![9], vec![1]], &theta).unwrap();
@@ -421,4 +439,297 @@ fn many_jobs_equal_single_evaluations() {
     for (i, r) in many.into_iter().enumerate() {
         assert_eq!(r.unwrap(), oe.evaluate(&words[i], &thetas[i]).unwrap());
     }
+}
+
+/// Compiles `(r, observation)` with the observation pushed into the recipe
+/// and with the whole recipe expanded first, and requires the same layout,
+/// the same totals, gradients and counts through `PlanEvaluator`, and the
+/// same refusals (the pushed form may fit a budget the reference exceeds,
+/// never the other way round).
+fn pushed_equals_expanding_first<W: Semiring + arcweight::interchange::ArrayWeight>(
+    inputs: &[MultiTapeFst<W>],
+    r: &Recipe,
+    observation: &[Option<Vec<u32>>],
+    options: EvalOptions,
+) -> std::result::Result<(), TestCaseError> {
+    use arcweight::plan::compile_plan_expanding_first;
+    use arcweight::plan::compile_plan_pushed;
+    // compile_plan chooses between the two forms; it must agree with both
+    let auto = compile_plan(inputs, r, observation, &budget());
+    let reference = compile_plan_expanding_first(inputs, r, observation, &budget());
+    let pushed = compile_plan_pushed(inputs, r, observation, &budget());
+    if let (Ok(a), Ok(p)) = (&auto, &reference) {
+        prop_assert_eq!(&a.leaf_inputs, &p.leaf_inputs);
+        prop_assert_eq!(&a.acceptors, &p.acceptors);
+    }
+    let (reference, pushed) = match (reference, pushed) {
+        (Ok(a), Ok(b)) => (a, b),
+        // refusals an observation can avoid: a budget, or the delay bound of
+        // an auto-intersection, which a conditioned operand can keep
+        (
+            Err(
+                Error::BudgetExceeded { .. }
+                | Error::WorkBudgetExceeded { .. }
+                | Error::Precondition { .. },
+            ),
+            _,
+        ) => return Ok(()),
+        (Err(a), Err(b)) => {
+            prop_assert_eq!(
+                std::mem::discriminant(&a),
+                std::mem::discriminant(&b),
+                "{} / {}",
+                a,
+                b
+            );
+            return Ok(());
+        }
+        (a, b) => {
+            return Err(TestCaseError::fail(format!(
+                "reference {:?} but pushed {:?}",
+                a.map(|p| p.machine.num_states()),
+                b.map(|p| p.machine.num_states())
+            )));
+        }
+    };
+    prop_assert_eq!(&reference.leaf_inputs, &pushed.leaf_inputs);
+    prop_assert_eq!(&reference.acceptors, &pushed.acceptors);
+    let arrays: Vec<_> = inputs.iter().map(|m| m.to_arrays()).collect();
+    let theta = flatten_leaf_weights(&arrays.iter().collect::<Vec<_>>());
+    let want = PlanEvaluator::new(&reference, inputs, options)
+        .unwrap()
+        .evaluate(&theta);
+    let got = PlanEvaluator::new(&pushed, inputs, options)
+        .unwrap()
+        .evaluate(&theta);
+    if let (Ok(a), Ok(w)) = (&auto, &want) {
+        let g = PlanEvaluator::new(a, inputs, options)
+            .unwrap()
+            .evaluate(&theta)
+            .unwrap();
+        prop_assert!(close(w.totals.total, g.totals.total, 1e-9), "auto total");
+        for s in 0..theta.len() {
+            prop_assert!(
+                close(w.gradient[s], g.gradient[s], 1e-9),
+                "auto gradient {}",
+                s
+            );
+        }
+    }
+    match (want, got) {
+        (Err(Error::Precondition { .. }), Err(Error::Precondition { .. })) => Ok(()),
+        (Ok(w), Ok(g)) => {
+            let tol = 1e-9;
+            prop_assert!(
+                close(w.totals.total, g.totals.total, tol),
+                "total {} vs {}",
+                w.totals.total,
+                g.totals.total
+            );
+            for s in 0..theta.len() {
+                prop_assert!(close(w.gradient[s], g.gradient[s], tol), "gradient {}", s);
+                prop_assert!(close(w.counts[s], g.counts[s], tol), "count {}", s);
+            }
+            Ok(())
+        }
+        (w, g) => Err(TestCaseError::fail(format!(
+            "reference {:?} but pushed {:?}",
+            w.map(|e| e.totals),
+            g.map(|e| e.totals)
+        ))),
+    }
+}
+
+fn pushed_both_semirings(
+    inputs: &[MultiTapeFst<RealWeight>],
+    r: &Recipe,
+    observation: &[Option<Vec<u32>>],
+) -> std::result::Result<(), TestCaseError> {
+    let real = EvalOptions {
+        semiring: EvalSemiring::Real,
+        ..EvalOptions::default()
+    };
+    pushed_equals_expanding_first(inputs, r, observation, real)?;
+    let log_inputs: Vec<_> = inputs.iter().map(to_log).collect();
+    let log = EvalOptions {
+        semiring: EvalSemiring::Log,
+        ..real
+    };
+    pushed_equals_expanding_first(&log_inputs, r, observation, log)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn observations_pushed_into_recipes_change_nothing(
+        l0 in cyclic_spec(small()),
+        l1 in cyclic_spec(small()),
+        l2 in cyclic_spec(small()),
+        r2 in recipe(2, 2, 3),
+        r1 in recipe(1, 2, 3),
+        r3 in recipe(3, 1, 3),
+        o in prop::collection::vec(prop::option::of(word()), 3),
+    ) {
+        let inputs = [
+            damped(&leaf::<RealWeight>(&l0)),
+            damped(&leaf::<RealWeight>(&l1)),
+            damped(&leaf::<RealWeight>(&l2)),
+        ];
+        pushed_both_semirings(&inputs, &r2, &o[..2])?;
+        pushed_both_semirings(&inputs, &r1, &o[..1])?;
+        pushed_both_semirings(&inputs, &r3, &o)?;
+    }
+}
+
+/// A chain of three compositions observed on both ends: the pushed form
+/// expands only what the words allow, so it creates fewer states than the
+/// reference, and it gives the same plan weights.
+#[test]
+fn a_three_machine_channel_is_expanded_from_its_observation() {
+    // one-state machines over {1, 2, 3}: every substitution, deletion and
+    // insertion; weights 1/16.
+    let channel = || {
+        let mut m = MultiTapeFst::<RealWeight>::new(2);
+        let s = m.add_state();
+        m.set_start(s);
+        m.set_final(s, RealWeight::one());
+        for a in 0..=3u32 {
+            for b in 0..=3u32 {
+                if a + b > 0 {
+                    m.add_arc(s, &[a, b], RealWeight::new(1.0 / 16.0), s)
+                        .unwrap();
+                }
+            }
+        }
+        m
+    };
+    let inputs = [channel(), channel(), channel()];
+    let r = Recipe::Compose(vec![Recipe::Leaf(0), Recipe::Leaf(1), Recipe::Leaf(2)]);
+    let observation = vec![Some(vec![1, 2, 3]), Some(vec![3, 1])];
+    let opts = PlanOptions::default();
+    let pushed = arcweight::plan::compile_plan_pushed(&inputs, &r, &observation, &opts).unwrap();
+    let reference =
+        arcweight::plan::compile_plan_expanding_first(&inputs, &r, &observation, &opts).unwrap();
+    eprintln!("pushed {:?} reference {:?}", pushed.stats, reference.stats);
+    let real = EvalOptions {
+        semiring: EvalSemiring::Real,
+        ..EvalOptions::default()
+    };
+    pushed_equals_expanding_first(&inputs, &r, &observation, real).unwrap();
+}
+
+/// Splits a flat parameter vector into per-input arc and final slices.
+fn split<'a>(
+    layout: &arcweight::plan::ParamLayout,
+    flat: &'a [f64],
+) -> Vec<(&'a [f64], &'a [f64])> {
+    (0..layout.arcs.len())
+        .map(|i| {
+            let next = layout.arcs.get(i + 1).copied().unwrap_or(layout.len);
+            (
+                &flat[layout.arcs[i]..layout.finals[i]],
+                &flat[layout.finals[i]..next],
+            )
+        })
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn weights_per_input_equal_the_flat_vector(
+        l0 in cyclic_spec(small()),
+        l1 in cyclic_spec(small()),
+        r in recipe(2, 2, 2),
+        seed in any::<u64>(),
+        w0 in word(),
+        w1 in word(),
+    ) {
+        use arcweight::plan::{InputGradients, InputWeights};
+        let inputs = [damped(&leaf::<RealWeight>(&l0)), damped(&leaf::<RealWeight>(&l1))];
+        // inputs may occur several times in r: the occurrences share weights
+        let words = path_words(&inputs, &r, seed).unwrap_or(vec![w0, w1]);
+        let observation: Vec<Option<Vec<u32>>> = words.iter().cloned().map(Some).collect();
+        let Ok(plan) = compile_plan(&inputs, &r, &observation, &budget()) else {
+            return Ok(());
+        };
+        let real = EvalOptions { semiring: EvalSemiring::Real, ..EvalOptions::default() };
+        let arrays: Vec<_> = inputs.iter().map(|m| m.to_arrays()).collect();
+        let theta = flatten_leaf_weights(&arrays.iter().collect::<Vec<_>>());
+        let pe = PlanEvaluator::new(&plan, &inputs, real).unwrap();
+        let layout = pe.layout().clone();
+        let parts = split(&layout, &theta);
+        let weights: Vec<InputWeights<'_>> =
+            parts.iter().map(|&(arcs, finals)| InputWeights { arcs, finals }).collect();
+        let n = layout.len;
+        let check = |flat: Result<(arcweight::plan::EvalTotals, Vec<f64>, Vec<f64>)>,
+                     split_out: Result<(arcweight::plan::EvalTotals, Vec<f64>, Vec<f64>)>|
+         -> std::result::Result<(), TestCaseError> {
+            match (flat, split_out) {
+                (Ok(a), Ok(b)) => {
+                    prop_assert_eq!(a.0, b.0);
+                    prop_assert_eq!(a.1, b.1);
+                    prop_assert_eq!(a.2, b.2);
+                }
+                (Err(_), Err(_)) => {}
+                (a, b) => prop_assert!(false, "{:?} vs {:?}", a.map(|x| x.0), b.map(|x| x.0)),
+            }
+            Ok(())
+        };
+        // runs the per-input form and concatenates its outputs back
+        let run_split = |f: &mut dyn FnMut(&mut [InputGradients<'_>], &mut [InputGradients<'_>]) -> Result<arcweight::plan::EvalTotals>| {
+            let mut g = vec![0.0; n];
+            let mut c = vec![0.0; n];
+            let totals = {
+                let mut gs = split_mut(&layout, &mut g);
+                let mut cs = split_mut(&layout, &mut c);
+                f(&mut gs, &mut cs)?
+            };
+            Ok((totals, g, c))
+        };
+        let mut ws = pe.workspace();
+        let flat = {
+            let (mut g, mut c) = (vec![0.0; n], vec![0.0; n]);
+            pe.evaluate_into(&mut ws, &theta, &mut g, Some(&mut c)).map(|t| (t, g, c))
+        };
+        let got = run_split(&mut |g, c| pe.evaluate_inputs_into(&mut ws, &weights, g, Some(c)));
+        check(flat, got)?;
+        let oe = ObservedEvaluator::new(&inputs, &r, &budget(), real).unwrap();
+        let mut ows = oe.workspace();
+        let refs: Vec<&[u32]> = words.iter().map(Vec::as_slice).collect();
+        let flat = {
+            let (mut g, mut c) = (vec![0.0; n], vec![0.0; n]);
+            oe.evaluate_into(&mut ows, &refs, &theta, &mut g, Some(&mut c)).map(|t| (t, g, c))
+        };
+        let got = run_split(&mut |g, c| oe.evaluate_inputs_into(&mut ows, &refs, &weights, g, Some(c)));
+        check(flat, got)?;
+        // a missing input or a short buffer is refused
+        let mut g = vec![0.0; n];
+        let mut gs = split_mut(&layout, &mut g);
+        prop_assert!(pe.evaluate_inputs_into(&mut ws, &weights[..1], &mut gs, None).is_err());
+        prop_assert!(pe.evaluate_inputs_into(&mut ws, &weights, &mut gs[..1], None).is_err());
+        let mut short = weights.clone();
+        if !short[0].finals.is_empty() {
+            short[0].finals = &short[0].finals[1..];
+            prop_assert!(pe.evaluate_inputs_into(&mut ws, &short, &mut gs, None).is_err());
+        }
+    }
+}
+
+fn split_mut<'a>(
+    layout: &arcweight::plan::ParamLayout,
+    flat: &'a mut [f64],
+) -> Vec<arcweight::plan::InputGradients<'a>> {
+    let mut out = Vec::new();
+    let mut rest = flat;
+    for i in 0..layout.arcs.len() {
+        let next = layout.arcs.get(i + 1).copied().unwrap_or(layout.len);
+        let (a, r) = rest.split_at_mut(layout.finals[i] - layout.arcs[i]);
+        let (f, r) = r.split_at_mut(next - layout.finals[i]);
+        out.push(arcweight::plan::InputGradients { arcs: a, finals: f });
+        rest = r;
+    }
+    out
 }

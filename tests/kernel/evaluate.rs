@@ -423,7 +423,23 @@ fn an_empty_plan_has_zero_weight_and_zero_derivatives() {
         &PlanOptions::default(),
     )
     .unwrap();
-    assert_eq!(plan.machine.num_states(), 0);
+    // no accepting path: the plan is its start state alone (requested by
+    // the Quivers engine: a machine has a start state), not final, without
+    // arcs, standing for no leaf state, in one acyclic component.
+    assert_eq!(plan.machine.num_states(), 1);
+    assert_eq!(plan.machine.start(), Some(0));
+    assert!(plan.machine.final_weight(0).is_none());
+    assert!(plan.machine.arcs(0).is_empty());
+    assert!(
+        plan.provenance
+            .leaf_states(0)
+            .iter()
+            .all(|&q| q == arcweight::fst::NO_STATE_ID)
+    );
+    assert_eq!(plan.components, vec![0]);
+    assert_eq!(plan.component_cyclic, vec![false]);
+    let arrays = plan.provenance_arrays(std::slice::from_ref(&m)).unwrap();
+    assert!(arrays.state_leaves.iter().all(|&q| q == -1));
     for (sr, theta, total) in [
         (EvalSemiring::Real, vec![0.5, 1.0], 0.0),
         (EvalSemiring::Log, vec![0.7, 0.0], f64::INFINITY),

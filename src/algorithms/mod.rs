@@ -207,7 +207,9 @@ pub use partition::partition;
 pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
-pub use replace::{ReplaceConfig, ReplaceFst, ReturnArcType, replace, replace_bounded};
+pub use replace::{
+    LazyReplace, ReplaceConfig, ReplaceFst, ReturnArcType, replace, replace_bounded,
+};
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::{
     EpsilonProvenance, remove_epsilons, remove_epsilons_with, remove_epsilons_with_provenance,
@@ -219,4 +221,4 @@ pub use shortest_path::{
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;
-pub use weight_convert::weight_convert;
+pub use weight_convert::{ConvertWeight, convert_semiring, try_weight_convert, weight_convert};

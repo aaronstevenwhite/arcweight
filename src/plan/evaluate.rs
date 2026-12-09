@@ -182,9 +182,113 @@ pub struct PlanEvaluator {
     max_exact: usize,
 }
 
+/// The leaf weights of one input machine, in the interchange order:
+/// [`MachineArrays::arc_weights`](crate::interchange::MachineArrays) (arcs
+/// state-major) and
+/// [`MachineArrays::final_weights`](crate::interchange::MachineArrays) (one
+/// per state, the semiring's zero for a non-final state).
+///
+/// The `*_inputs_into` methods of [`PlanEvaluator`] and
+/// [`ObservedEvaluator`](super::ObservedEvaluator) take one per input
+/// machine, so a caller that holds each machine's weights in its own buffer
+/// passes them without concatenating. Every occurrence of an input in the
+/// recipe reads that input's weights (tied parameters). To give two
+/// occurrences of one machine their own weights, list the machine twice in
+/// the inputs and name each copy once in the recipe; the provenance leaves
+/// are then the inputs.
+#[derive(Debug, Clone, Copy)]
+pub struct InputWeights<'a> {
+    /// The arc weights.
+    pub arcs: &'a [f64],
+    /// The final weights.
+    pub finals: &'a [f64],
+}
+
+/// Output buffers of one input machine, laid out as its
+/// [`InputWeights`].
+#[derive(Debug)]
+pub struct InputGradients<'a> {
+    /// One entry per arc.
+    pub arcs: &'a mut [f64],
+    /// One entry per state.
+    pub finals: &'a mut [f64],
+}
+
+impl ParamLayout {
+    /// The number of arc weights and of final weights of input `i`.
+    fn input_lens(&self, i: usize) -> (usize, usize) {
+        let next = self.arcs.get(i + 1).copied().unwrap_or(self.len);
+        (self.finals[i] - self.arcs[i], next - self.finals[i])
+    }
+
+    /// Copies per-input weights into the flat vector `theta`.
+    pub(super) fn gather(&self, weights: &[InputWeights<'_>], theta: &mut Vec<f64>) -> Result<()> {
+        if weights.len() != self.arcs.len() {
+            return Err(Error::InvalidOperation(format!(
+                "plan evaluation needs weights for {} inputs, got {}",
+                self.arcs.len(),
+                weights.len()
+            )));
+        }
+        theta.clear();
+        for (i, w) in weights.iter().enumerate() {
+            let (na, nf) = self.input_lens(i);
+            if w.arcs.len() != na || w.finals.len() != nf {
+                return Err(Error::InvalidOperation(format!(
+                    "input {i} needs {na} arc weights and {nf} final weights, got {} and {}",
+                    w.arcs.len(),
+                    w.finals.len()
+                )));
+            }
+            theta.extend_from_slice(w.arcs);
+            theta.extend_from_slice(w.finals);
+        }
+        Ok(())
+    }
+
+    /// Checks that per-input output buffers have this layout.
+    pub(super) fn check_outputs(&self, out: &[InputGradients<'_>]) -> Result<()> {
+        if out.len() != self.arcs.len() {
+            return Err(Error::InvalidOperation(format!(
+                "plan evaluation needs output buffers for {} inputs, got {}",
+                self.arcs.len(),
+                out.len()
+            )));
+        }
+        for (i, g) in out.iter().enumerate() {
+            let (na, nf) = self.input_lens(i);
+            if g.arcs.len() != na || g.finals.len() != nf {
+                return Err(Error::InvalidOperation(format!(
+                    "input {i} needs output buffers of {na} arcs and {nf} states"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies the flat vector `flat` into per-input buffers.
+    pub(super) fn scatter(&self, flat: &[f64], out: &mut [InputGradients<'_>]) {
+        for (i, g) in out.iter_mut().enumerate() {
+            let (na, nf) = self.input_lens(i);
+            let a = self.arcs[i];
+            g.arcs.copy_from_slice(&flat[a..a + na]);
+            g.finals.copy_from_slice(&flat[a + na..a + na + nf]);
+        }
+    }
+}
+
+/// The flat buffers the `*_inputs_into` methods gather into.
+#[derive(Debug, Clone, Default)]
+pub(super) struct FlatBuffers {
+    pub(super) theta: Vec<f64>,
+    pub(super) gradient: Vec<f64>,
+    pub(super) counts: Vec<f64>,
+}
+
 /// Reusable buffers for [`PlanEvaluator::evaluate_into`].
 #[derive(Debug, Clone, Default)]
 pub struct EvalWorkspace {
+    flat: FlatBuffers,
     arc_w: Vec<f64>,
     final_w: Vec<f64>,
     alpha: Vec<f64>,
@@ -439,6 +543,83 @@ impl PlanEvaluator {
             gradient,
             counts,
         })
+    }
+
+    /// Evaluates with the leaf weights given per input machine (see
+    /// [`InputWeights`]), writing the gradient, and the counts when
+    /// requested, per input in the same layout. The result equals
+    /// [`Self::evaluate_into`] on the concatenated vector.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`] when the number of inputs or a buffer's
+    /// length differs from the layout; otherwise as
+    /// [`Self::evaluate_into`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::multitape::MultiTapeFst;
+    /// use arcweight::plan::{
+    ///     EvalOptions, EvalSemiring, InputGradients, InputWeights, PlanEvaluator, PlanOptions,
+    ///     Recipe, compile_plan,
+    /// };
+    ///
+    /// # fn main() -> arcweight::Result<()> {
+    /// // one arc 1:1 into a final state.
+    /// let mut m = MultiTapeFst::<RealWeight>::new(2);
+    /// let (s, t) = (m.add_state(), m.add_state());
+    /// m.set_start(s);
+    /// m.set_final(t, RealWeight::one());
+    /// m.add_arc(s, &[1, 1], RealWeight::one(), t)?;
+    /// let inputs = [m];
+    /// let plan = compile_plan(&inputs, &Recipe::Leaf(0), &[], &PlanOptions::default())?;
+    /// let options = EvalOptions { semiring: EvalSemiring::Real, ..EvalOptions::default() };
+    /// let ev = PlanEvaluator::new(&plan, &inputs, options)?;
+    /// let mut ws = ev.workspace();
+    /// // Z = arc * final(t) = 0.5 * 2.0; d ln Z / d arc = 1 / 0.5
+    /// let weights = [InputWeights { arcs: &[0.5], finals: &[0.0, 2.0] }];
+    /// let (mut ga, mut gf) = ([0.0; 1], [0.0; 2]);
+    /// let mut grads = [InputGradients { arcs: &mut ga, finals: &mut gf }];
+    /// let totals = ev.evaluate_inputs_into(&mut ws, &weights, &mut grads, None)?;
+    /// assert_eq!(totals.total, 1.0);
+    /// assert_eq!(ga, [2.0]);
+    /// assert_eq!(gf, [0.0, 0.5]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn evaluate_inputs_into(
+        &self,
+        ws: &mut EvalWorkspace,
+        weights: &[InputWeights<'_>],
+        gradient: &mut [InputGradients<'_>],
+        counts: Option<&mut [InputGradients<'_>]>,
+    ) -> Result<EvalTotals> {
+        let mut flat = std::mem::take(&mut ws.flat);
+        let out = (|| {
+            self.layout.gather(weights, &mut flat.theta)?;
+            self.layout.check_outputs(gradient)?;
+            if let Some(c) = counts.as_deref() {
+                self.layout.check_outputs(c)?;
+            }
+            flat.gradient.resize(self.layout.len, 0.0);
+            flat.counts.resize(self.layout.len, 0.0);
+            let want_counts = counts.is_some();
+            let totals = self.evaluate_into(
+                ws,
+                &flat.theta,
+                &mut flat.gradient,
+                want_counts.then_some(&mut flat.counts[..]),
+            )?;
+            self.layout.scatter(&flat.gradient, gradient);
+            if let Some(c) = counts {
+                self.layout.scatter(&flat.counts, c);
+            }
+            Ok(totals)
+        })();
+        ws.flat = flat;
+        out
     }
 
     /// Evaluates the plan at `theta` into caller-owned buffers: `gradient`

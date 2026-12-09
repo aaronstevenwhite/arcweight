@@ -137,14 +137,18 @@ impl PyRecipe {
         }
     }
 
-    /// The tuples of the operand whose string on ``tape`` is ``word`` (no epsilon).
+    /// The tuples of the operand whose string on ``tape`` is ``word`` (no epsilon); with
+    /// ``drop_tape`` true the result omits that tape (its string is ``word`` in every
+    /// tuple), otherwise it keeps every tape of the operand.
     #[staticmethod]
-    fn condition(child: &PyRecipe, tape: usize, word: Vec<u32>) -> Self {
+    #[pyo3(signature = (child, tape, word, *, drop_tape = false))]
+    fn condition(child: &PyRecipe, tape: usize, word: Vec<u32>, drop_tape: bool) -> Self {
         PyRecipe {
             inner: Recipe::Condition {
                 child: boxed(child),
                 tape,
                 word,
+                drop_tape,
             },
         }
     }

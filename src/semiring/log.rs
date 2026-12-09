@@ -309,7 +309,9 @@ impl Zero for LogWeight {
     }
 
     fn is_zero(&self) -> bool {
-        self.0.is_infinite()
+        // zero is the cost +inf; a cost of -inf is an infinite mass (a
+        // divergent closure), not zero.
+        *self.0 == f64::INFINITY
     }
 }
 

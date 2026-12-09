@@ -173,3 +173,132 @@ fn composition_matches_openfst() {
         "only {acyclic_compared} acyclic results compared"
     );
 }
+
+/// `tests/golden/openfst_replace.txt`: 200 random non-recursive grammars
+/// (root 100, rules 10 and 11) with OpenFst's expansion under epsilon call
+/// arcs and under call arcs labelled with the non-terminal on both tapes.
+const GOLDEN_REPLACE: &str = include_str!("../golden/openfst_replace.txt");
+
+#[derive(Debug, Default)]
+struct ReplaceCase {
+    id: usize,
+    rules: Vec<(u32, Spec)>,
+    results: Vec<(String, OMachine<Real>)>,
+}
+
+fn parse_replace() -> Vec<ReplaceCase> {
+    let mut cases = Vec::new();
+    let mut cur = ReplaceCase::default();
+    for line in GOLDEN_REPLACE.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let n = |i: usize| f[i].parse::<usize>().unwrap();
+        match f[0] {
+            "case" => cur.id = n(1),
+            "rule" => cur.rules.push((n(1) as u32, Spec::new(n(2), &[], &[]))),
+            "final" => cur.rules.last_mut().unwrap().1.finals[n(1)] = Some(n(2) as u8),
+            "arc" => cur.rules.last_mut().unwrap().1.arcs.push((
+                n(1),
+                n(2) as u32,
+                n(3) as u32,
+                n(4) as u8,
+                n(5),
+            )),
+            "result" => {
+                let ns = n(2);
+                let start: i64 = f[3].parse().unwrap();
+                cur.results.push((
+                    f[1].to_string(),
+                    OMachine {
+                        num_states: ns,
+                        start: (start >= 0).then_some(start as usize),
+                        finals: vec![None; ns],
+                        arcs: Vec::new(),
+                    },
+                ));
+            }
+            "rfinal" => {
+                let w: f64 = f[2].parse().unwrap();
+                cur.results.last_mut().unwrap().1.finals[n(1)] = Some(Real((-w).exp()));
+            }
+            "rarc" => {
+                let w: f64 = f[4].parse().unwrap();
+                cur.results.last_mut().unwrap().1.arcs.push(OArc {
+                    src: n(1),
+                    ilabel: n(2) as u32,
+                    olabel: n(3) as u32,
+                    weight: Real((-w).exp()),
+                    dst: n(5),
+                });
+            }
+            "end" => cases.push(std::mem::take(&mut cur)),
+            other => panic!("unknown golden record {other}"),
+        }
+    }
+    cases
+}
+
+fn same_relation(id: usize, what: &str, ours: &OMachine<Real>, theirs: &OMachine<Real>) -> usize {
+    let a = oracle::relation(ours, ours.num_states.max(1));
+    let b = oracle::relation(theirs, theirs.num_states.max(1));
+    assert_eq!(
+        a.keys().collect::<Vec<_>>(),
+        b.keys().collect::<Vec<_>>(),
+        "case {id} ({what}): relation supports differ"
+    );
+    for (k, wa) in &a {
+        assert!(
+            close(wa.0, b[k].0),
+            "case {id} ({what}): {k:?}: {} vs {}",
+            wa.0,
+            b[k].0
+        );
+    }
+    a.len()
+}
+
+#[test]
+fn replace_matches_openfst() {
+    use arcweight::algorithms::{LazyReplace, ReplaceFst, ReturnArcType, replace};
+    let cases = parse_replace();
+    assert_eq!(cases.len(), 200);
+    let mut nonempty = 0;
+    for case in &cases {
+        let rules: std::collections::HashMap<u32, VectorFst<LogWeight>> = case
+            .rules
+            .iter()
+            .map(|(nt, s)| (*nt, machines::build::<LogWeight>(s)))
+            .collect();
+        for (mode, theirs) in &case.results {
+            let mut grammar = ReplaceFst::new(100, rules.clone());
+            grammar.config.return_arc_type = match mode.as_str() {
+                "epsilon" => ReturnArcType::Epsilon,
+                "explicit" => ReturnArcType::Explicit,
+                m => panic!("unknown mode {m}"),
+            };
+            let eager: VectorFst<LogWeight> = replace(&grammar).unwrap();
+            let lazy: VectorFst<LogWeight> = LazyReplace::new(&grammar, 100_000)
+                .unwrap()
+                .materialize()
+                .unwrap();
+            let k = same_relation(
+                case.id,
+                mode,
+                &machines::to_oracle::<LogWeight, _>(&eager),
+                theirs,
+            );
+            same_relation(
+                case.id,
+                &format!("{mode}, on demand"),
+                &machines::to_oracle::<LogWeight, _>(&lazy),
+                theirs,
+            );
+            if k > 0 {
+                nonempty += 1;
+            }
+        }
+    }
+    assert!(
+        nonempty >= 200,
+        "only {nonempty} nonempty relations compared"
+    );
+}

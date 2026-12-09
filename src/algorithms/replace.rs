@@ -25,6 +25,14 @@
 //!   |V| is total states, and |E| is total arcs across all grammar rules
 //! - **Space:** $`O(n \cdot |V|)`$ for the call stack and expanded FST states
 //!
+//! # On-demand expansion
+//!
+//! [`LazyReplace`] (OpenFst's delayed `ReplaceFst`) expands a grammar state
+//! by state as it is read, under a state budget; it reads any grammar,
+//! including recursion that is not right-linear, of which a composition or
+//! a search visits only the part it needs. [`replace`] builds the whole
+//! machine and refuses a grammar whose expansion is infinite.
+//!
 //! # Use Cases
 //!
 //! - **Modular Transducer Construction:** Build complex FSTs from reusable components
@@ -738,6 +746,372 @@ where
     }
 
     Ok(fst)
+}
+
+/// A grammar expanded on demand: OpenFst's delayed `ReplaceFst`.
+///
+/// A state stands for a call stack, a rule, and a state of that rule. Its
+/// arcs are computed when first read and cached: an arc of the rule that
+/// reads a terminal moves within the rule; an arc labelled by a
+/// non-terminal `N` becomes a call arc (epsilon on both tapes with
+/// [`ReturnArcType::Epsilon`], the arc's labels with
+/// [`ReturnArcType::Explicit`]) with the arc's weight to the start of `N`'s
+/// rule, pushing the arc's target as the return address; a final state of
+/// a called rule gets an epsilon arc with its final weight to the return
+/// address; only final states of the root, with an empty stack, are final.
+/// A tail call (the eager [`replace`]'s definition: its target has no arcs
+/// and final weight one) pushes nothing, so a right-linear grammar has
+/// finitely many states, as in [`replace`]. Any other recursion has
+/// infinitely many states, of which a reader visits only the part it
+/// needs: composing with a machine that reads a bounded part
+/// ([`LazyCompose`](crate::algorithms::compose::LazyCompose) takes a
+/// `LazyReplace` as an operand, since it is an
+/// [`ArcSource`](crate::algorithms::compose::ArcSource)) or a search.
+///
+/// The relation is the grammar's context-free substitution, the relation
+/// of [`replace`] wherever that is defined. States are numbered in the
+/// order they are discovered. [`ReplaceConfig::remove_epsilon`] applies
+/// to [`Self::materialize`] only; [`ReplaceConfig::max_depth`] and cycle
+/// detection do not apply (the state budget bounds the expansion).
+///
+/// # Errors
+///
+/// Reading a state fails with [`crate::Error::BudgetExceeded`] when it
+/// would create more than `max_states` states.
+///
+/// # Complexity
+///
+/// Each state read for the first time costs time linear in its rule
+/// state's arcs; memory is linear in the states and arcs read.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{LazyReplace, ReplaceFst};
+/// use arcweight::algorithms::compose::ArcSource;
+/// use std::collections::HashMap;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// // S -> 1 S 2 | eps (not right-linear: replace refuses it)
+/// let mut s = VectorFst::<TropicalWeight>::new();
+/// let (a, b, c, d) = (s.add_state(), s.add_state(), s.add_state(), s.add_state());
+/// s.set_start(a);
+/// s.set_final(a, TropicalWeight::one());
+/// s.set_final(d, TropicalWeight::one());
+/// s.add_arc(a, Arc::new(1, 1, TropicalWeight::one(), b));
+/// s.add_arc(b, Arc::new(100, 100, TropicalWeight::one(), c));
+/// s.add_arc(c, Arc::new(2, 2, TropicalWeight::one(), d));
+/// let grammar = ReplaceFst::new(100, HashMap::from([(100, s)]));
+/// let lazy = LazyReplace::new(&grammar, 1_000)?;
+/// // the start state is final (the empty string) and reads 1
+/// let start = lazy.start()?.unwrap();
+/// assert!(lazy.final_weight(start)?.is_some());
+/// assert_eq!(lazy.arcs(start)?.len(), 1);
+/// // the whole machine is infinite: materializing it exceeds the budget
+/// assert!(lazy.materialize::<VectorFst<TropicalWeight>>().is_err());
+/// # Ok(())
+/// # }
+/// ```
+pub struct LazyReplace<'a, W: Semiring> {
+    grammar: &'a ReplaceFst<W>,
+    /// the rules in a fixed order, and the index of each non-terminal.
+    rules: Vec<&'a VectorFst<W>>,
+    index: HashMap<Label, u32>,
+    root: Option<u32>,
+    max_states: usize,
+    inner: std::sync::Mutex<LazyReplaceInner<W>>,
+}
+
+/// A cached state: its arcs and its final weight.
+type Expansion<W> = (Vec<Arc<W>>, Option<W>);
+
+struct LazyReplaceInner<W: Semiring> {
+    /// per state: (stack frame, rule, rule state).
+    states: Vec<(u32, u32, StateId)>,
+    ids: HashMap<(u32, u32, StateId), StateId>,
+    /// frame 0 is the empty stack; others are (parent, caller rule, return state).
+    frames: Vec<(u32, u32, StateId)>,
+    frame_ids: HashMap<(u32, u32, StateId), u32>,
+    cache: Vec<Option<Expansion<W>>>,
+}
+
+impl<W: Semiring> std::fmt::Debug for LazyReplace<'_, W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyReplace")
+            .field("root", &self.grammar.root)
+            .field("max_states", &self.max_states)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, W: Semiring> LazyReplace<'a, W> {
+    /// Prepares the on-demand expansion of `grammar`, creating at most
+    /// `max_states` states.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::BudgetExceeded`] when `max_states` is zero and the
+    /// grammar has a start state.
+    pub fn new(grammar: &'a ReplaceFst<W>, max_states: usize) -> Result<Self> {
+        let mut labels: Vec<Label> = grammar.rules.keys().copied().collect();
+        labels.sort_unstable();
+        let rules: Vec<&VectorFst<W>> = labels.iter().map(|l| &grammar.rules[l]).collect();
+        let index: HashMap<Label, u32> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, &l)| (l, i as u32))
+            .collect();
+        let root = index.get(&grammar.root).copied();
+        let lazy = LazyReplace {
+            grammar,
+            rules,
+            index,
+            root,
+            max_states,
+            inner: std::sync::Mutex::new(LazyReplaceInner {
+                states: Vec::new(),
+                ids: HashMap::new(),
+                frames: vec![(0, 0, 0)],
+                frame_ids: HashMap::new(),
+                cache: Vec::new(),
+            }),
+        };
+        // the start state is state 0
+        lazy.start_state()?;
+        Ok(lazy)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, LazyReplaceInner<W>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start_state(&self) -> Result<Option<StateId>> {
+        let mut inner = self.lock();
+        match self.root {
+            // a grammar without its root rule: one final state (as replace)
+            None => {
+                if inner.states.is_empty() {
+                    self.intern(&mut inner, (0, u32::MAX, 0))?;
+                }
+                Ok(Some(0))
+            }
+            Some(r) => match self.rules[r as usize].start() {
+                None => Ok(None),
+                Some(s) => self.intern(&mut inner, (0, r, s)).map(Some),
+            },
+        }
+    }
+
+    fn intern(&self, inner: &mut LazyReplaceInner<W>, key: (u32, u32, StateId)) -> Result<StateId> {
+        if let Some(&s) = inner.ids.get(&key) {
+            return Ok(s);
+        }
+        if inner.states.len() >= self.max_states {
+            return Err(crate::Error::BudgetExceeded {
+                algorithm: "replace (on demand)",
+                limit: self.max_states,
+            });
+        }
+        let s = inner.states.len() as StateId;
+        inner.states.push(key);
+        inner.ids.insert(key, s);
+        inner.cache.push(None);
+        Ok(s)
+    }
+
+    fn frame(inner: &mut LazyReplaceInner<W>, key: (u32, u32, StateId)) -> u32 {
+        if let Some(&f) = inner.frame_ids.get(&key) {
+            return f;
+        }
+        let f = inner.frames.len() as u32;
+        inner.frames.push(key);
+        inner.frame_ids.insert(key, f);
+        f
+    }
+
+    /// Computes and caches the arcs and final weight of `state`.
+    fn expansion(&self, state: StateId) -> Result<Expansion<W>> {
+        let mut inner = self.lock();
+        let Some(&(frame, r, q)) = inner.states.get(state as usize) else {
+            return Err(crate::Error::InvalidOperation(format!(
+                "state {state} has not been reached"
+            )));
+        };
+        if let Some(e) = &inner.cache[state as usize] {
+            return Ok(e.clone());
+        }
+        if r == u32::MAX {
+            let e = (Vec::new(), Some(W::one()));
+            inner.cache[state as usize] = Some(e.clone());
+            return Ok(e);
+        }
+        let rule = self.rules[r as usize];
+        let mut arcs = Vec::with_capacity(rule.num_arcs(q) + 1);
+        for arc in rule.arcs(q) {
+            match self.index.get(&arc.ilabel) {
+                None => {
+                    let t = self.intern(&mut inner, (frame, r, arc.nextstate))?;
+                    arcs.push(Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), t));
+                }
+                Some(&callee) => {
+                    let Some(cs) = self.rules[callee as usize].start() else {
+                        continue; // an empty rule: no path
+                    };
+                    let f = if is_tail_call(rule, &arc) {
+                        frame
+                    } else {
+                        Self::frame(&mut inner, (frame, r, arc.nextstate))
+                    };
+                    let t = self.intern(&mut inner, (f, callee, cs))?;
+                    let (il, ol) = match self.grammar.config.return_arc_type {
+                        ReturnArcType::Epsilon => (0, 0),
+                        ReturnArcType::Explicit => (arc.ilabel, arc.olabel),
+                    };
+                    arcs.push(Arc::new(il, ol, arc.weight.clone(), t));
+                }
+            }
+        }
+        let mut fin = None;
+        if let Some(fw) = rule.final_weight(q) {
+            if frame == 0 {
+                fin = Some(fw.clone());
+            } else {
+                let (parent, caller, ret) = inner.frames[frame as usize];
+                let t = self.intern(&mut inner, (parent, caller, ret))?;
+                arcs.push(Arc::new(0, 0, fw.clone(), t));
+            }
+        }
+        let e = (arcs, fin);
+        inner.cache[state as usize] = Some(e.clone());
+        Ok(e)
+    }
+
+    /// Returns the number of states created so far.
+    pub fn num_expanded(&self) -> usize {
+        self.lock().states.len()
+    }
+
+    /// Returns the call stack of `state`, innermost call last, as the
+    /// (calling non-terminal's rule, return state) pairs, and the
+    /// non-terminal and rule state it is at; `None` for a state not yet
+    /// reached.
+    pub fn call_stack(&self, state: StateId) -> Option<(Vec<(Label, StateId)>, Label, StateId)> {
+        let labels: Vec<Label> = {
+            let mut l: Vec<Label> = self.grammar.rules.keys().copied().collect();
+            l.sort_unstable();
+            l
+        };
+        let inner = self.lock();
+        let &(mut frame, r, q) = inner.states.get(state as usize)?;
+        let mut stack = Vec::new();
+        while frame != 0 {
+            let (parent, caller, ret) = inner.frames[frame as usize];
+            stack.push((labels[caller as usize], ret));
+            frame = parent;
+        }
+        stack.reverse();
+        let nt = if r == u32::MAX {
+            self.grammar.root
+        } else {
+            labels[r as usize]
+        };
+        Some((stack, nt, q))
+    }
+
+    /// Expands every state reachable from the start state into a machine,
+    /// numbered in breadth-first order (the order of discovery), then
+    /// removes epsilon arcs when [`ReplaceConfig::remove_epsilon`] is set.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::BudgetExceeded`] when the expansion exceeds the state
+    /// budget (always, for a grammar with recursion other than tail calls
+    /// that is reachable), and the errors of epsilon removal.
+    pub fn materialize<M: MutableFst<W> + Default>(&self) -> Result<M> {
+        let mut out = M::default();
+        let Some(start) = self.start_state()? else {
+            return Ok(out);
+        };
+        debug_assert_eq!(start, 0);
+        let mut s = 0usize;
+        while s < self.num_expanded() {
+            let (arcs, fin) = self.expansion(s as StateId)?;
+            while out.num_states() < self.num_expanded() {
+                out.add_state();
+            }
+            for a in arcs {
+                out.add_arc(s as StateId, a);
+            }
+            if let Some(w) = fin {
+                out.set_final(s as StateId, w);
+            }
+            s += 1;
+        }
+        out.set_start(start);
+        if self.grammar.config.remove_epsilon {
+            out = crate::algorithms::remove_epsilons(&out)?;
+        }
+        Ok(out)
+    }
+}
+
+impl<W: Semiring> crate::algorithms::compose::ArcSource<W> for LazyReplace<'_, W> {
+    fn start(&self) -> Result<Option<StateId>> {
+        self.start_state()
+    }
+
+    fn final_weight(&self, state: StateId) -> Result<Option<W>> {
+        Ok(self.expansion(state)?.1)
+    }
+
+    fn arcs(&self, state: StateId) -> Result<std::borrow::Cow<'_, [Arc<W>]>> {
+        Ok(std::borrow::Cow::Owned(self.expansion(state)?.0))
+    }
+
+    fn num_leaves(&self) -> usize {
+        1
+    }
+
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
+        out.push(state);
+        Ok(())
+    }
+
+    fn filter_states(&self, _state: StateId, _out: &mut Vec<u32>) -> Result<()> {
+        Ok(())
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        if self.expansion(state)?.1.is_some() {
+            visit(0, state);
+        }
+        Ok(())
+    }
+
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, crate::algorithms::compose::ArcRef),
+    ) -> Result<()> {
+        visit(0, crate::algorithms::compose::ArcRef { state, position });
+        Ok(())
+    }
+}
+
+impl<W: Semiring> ReplaceFst<W> {
+    /// Returns the on-demand expansion of this grammar with at most
+    /// `max_states` states; see [`LazyReplace`].
+    ///
+    /// # Errors
+    ///
+    /// As [`LazyReplace::new`].
+    pub fn lazy(&self, max_states: usize) -> Result<LazyReplace<'_, W>> {
+        LazyReplace::new(self, max_states)
+    }
 }
 
 #[cfg(test)]

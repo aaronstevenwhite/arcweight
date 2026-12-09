@@ -26,9 +26,13 @@
 //! # Mathematical Foundation
 //!
 //! Weight conversion implements a semiring mapping $`\phi: S_1 \rightarrow S_2`$:
-//! - The mapping need not be a semiring homomorphism
-//! - Structure is preserved: $`L(\text{convert}(T)) = L(T)`$
-//! - Weight semantics change based on the target semiring
+//! - The mapping need not be a semiring homomorphism; when it is, every
+//!   path sum of the result is the image of the input's path sum
+//! - States, arcs and labels are copied unchanged; a path whose weight maps
+//!   to zero is no longer an accepting path of the relation
+//! - [`ConvertWeight`] provides the conversions between the crate's
+//!   semirings, each stating whether it preserves sums, and
+//!   [`convert_semiring`] applies one
 //!
 //! # Use Cases
 //!
@@ -92,7 +96,11 @@
 use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
-use crate::semiring::Semiring;
+use crate::semiring::{
+    BooleanWeight, IntegerWeight, LogWeight, ProbabilityWeight, RealWeight, Semiring,
+    TropicalWeight,
+};
+use num_traits::{One, Zero};
 
 /// Convert FST between different semiring weight types
 ///
@@ -166,8 +174,9 @@ use crate::semiring::Semiring;
 ///
 /// # Mathematical Properties
 ///
-/// Weight conversion preserves structural properties:
-/// - **Language Preservation:** L(convert(T)) = L(T) exactly
+/// Weight conversion preserves structural properties (the weighted relation
+/// is preserved only when the converter is a semiring homomorphism, and the
+/// set of accepted pairs only when it maps no non-zero weight to zero):
 /// - **Topological Invariance:** All state and arc relationships unchanged
 /// - **Determinism:** Deterministic FSTs remain deterministic
 /// - **Connectivity:** Reachability and coaccessibility preserved
@@ -190,12 +199,9 @@ use crate::semiring::Semiring;
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`](crate::Error::Algorithm) if:
-/// - The input FST is invalid, corrupted, or malformed
-/// - Memory allocation fails during result FST construction
-/// - The converter function produces invalid weight values for target semiring
-/// - Weight conversion encounters overflow, underflow, or numerical errors
-/// - Arc or state creation fails during result construction
+/// None: the converter is infallible, and the result is always `Ok`. Use
+/// [`try_weight_convert`] for a converter that can refuse a weight, and
+/// [`convert_semiring`] for the conversions between the crate's semirings.
 pub fn weight_convert<W1, W2, F, M, C>(fst: &F, converter: C) -> Result<M>
 where
     W1: Semiring,
@@ -239,6 +245,231 @@ where
 
     Ok(result)
 }
+
+/// Converts every weight of `fst` with a converter that may refuse a weight;
+/// otherwise as [`weight_convert`].
+///
+/// # Errors
+///
+/// The first error the converter returns, in state order (final weight
+/// first, then arcs in order).
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::try_weight_convert;
+///
+/// let mut fst = VectorFst::<RealWeight>::new();
+/// let s = fst.add_state();
+/// fst.set_start(s);
+/// fst.set_final(s, RealWeight::new(-1.0));
+/// // a negative value is not a probability
+/// let r: arcweight::Result<VectorFst<ProbabilityWeight>> = try_weight_convert(&fst, |w| {
+///     if *w.value() >= 0.0 {
+///         Ok(ProbabilityWeight::new(*w.value()))
+///     } else {
+///         Err(arcweight::Error::InvalidOperation("negative".into()))
+///     }
+/// });
+/// assert!(r.is_err());
+/// ```
+pub fn try_weight_convert<W1, W2, F, M, C>(fst: &F, mut converter: C) -> Result<M>
+where
+    W1: Semiring,
+    W2: Semiring,
+    F: Fst<W1>,
+    M: MutableFst<W2> + Default,
+    C: FnMut(&W1) -> Result<W2>,
+{
+    let mut result = M::default();
+    for _ in 0..fst.num_states() {
+        result.add_state();
+    }
+    if let Some(start) = fst.start() {
+        result.set_start(start);
+    }
+    for state in fst.states() {
+        if let Some(weight) = fst.final_weight(state) {
+            result.set_final(state, converter(weight)?);
+        }
+        for arc in fst.arcs(state) {
+            let w = converter(&arc.weight)?;
+            result.add_arc(state, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+        }
+    }
+    Ok(result)
+}
+
+/// A conversion of weights into the semiring `T` that maps each weight to
+/// the weight of the same value under `T`'s convention.
+///
+/// [`LogWeight`] and [`TropicalWeight`] hold costs `c` (the mass is
+/// $`e^{-c}`$); [`ProbabilityWeight`], [`RealWeight`] and [`IntegerWeight`]
+/// hold the mass; [`BooleanWeight`] holds whether the weight is non-zero.
+/// The provided conversions are:
+///
+/// | From | To | Preserves path sums | Refuses |
+/// | --- | --- | --- | --- |
+/// | log | probability, real | yes (isomorphism, embedding) | a cost of $`-\infty`$ (an infinite mass) |
+/// | probability | log | yes | an infinite or NaN mass |
+/// | probability | real | yes (embedding) | nothing |
+/// | real | probability | yes, where defined | a negative or NaN value |
+/// | real | log | yes, where defined | a negative, infinite or NaN value |
+/// | integer | real, probability, log | yes, where defined | a magnitude above $`2^{53}`$; a negative value into probability or log |
+/// | real, probability | integer | yes, where defined | a value that is not an integer of magnitude at most $`2^{53}`$ |
+/// | tropical | log | products only (the tropical semiring is the Viterbi approximation of the log semiring) | nothing |
+/// | log | tropical | products only, rounded to the nearest `f32` | nothing |
+/// | Boolean | integer, real, probability, log, tropical | products only (zero to zero, one to one) | nothing |
+/// | integer, real, probability, log, tropical | Boolean | products and supports where no sum cancels (zero to zero, every other weight to one) | nothing |
+///
+/// "Preserves path sums" means the conversion is a semiring homomorphism on
+/// the weights it accepts, so the path sum of every pair in the converted
+/// machine's relation is the converted path sum of the input (up to
+/// floating-point rounding); "products only" means the weight of every
+/// path is converted exactly but sums over paths are not.
+pub trait ConvertWeight<T: Semiring>: Semiring {
+    /// Returns the weight of `T` with the same value as `self`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) for a
+    /// weight `T` cannot hold (see the table on [`ConvertWeight`]).
+    fn convert_weight(&self) -> Result<T>;
+}
+
+/// Converts `fst` into the semiring `W2` by [`ConvertWeight`].
+///
+/// # Errors
+///
+/// The refusal of the first weight `W2` cannot hold.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::convert_semiring;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut fst = VectorFst::<LogWeight>::new();
+/// let (s, t) = (fst.add_state(), fst.add_state());
+/// fst.set_start(s);
+/// fst.set_final(t, LogWeight::new(0.0));
+/// fst.add_arc(s, Arc::new(1, 1, LogWeight::new(2f64.ln()), t));
+/// // cost ln 2 is probability 1/2
+/// let p: VectorFst<ProbabilityWeight> = convert_semiring(&fst)?;
+/// assert!((p.arcs(s).next().unwrap().weight.value() - 0.5).abs() < 1e-15);
+/// # Ok(())
+/// # }
+/// ```
+pub fn convert_semiring<W1, W2, F, M>(fst: &F) -> Result<M>
+where
+    W1: ConvertWeight<W2>,
+    W2: Semiring,
+    F: Fst<W1>,
+    M: MutableFst<W2> + Default,
+{
+    try_weight_convert(fst, |w: &W1| w.convert_weight())
+}
+
+fn refuse<T>(what: &str, from: &str, to: &str, v: impl std::fmt::Display) -> Result<T> {
+    Err(crate::Error::InvalidOperation(format!(
+        "cannot convert the {from} weight {v} to {to}: {what}"
+    )))
+}
+
+/// The largest magnitude an `f64` holds every integer up to.
+const EXACT_INT: f64 = 9_007_199_254_740_992.0;
+
+fn mass_of_cost(from: &str, to: &str, c: f64) -> Result<f64> {
+    if c == f64::NEG_INFINITY || c.is_nan() {
+        return refuse("an infinite or undefined mass", from, to, c);
+    }
+    Ok((-c).exp())
+}
+
+fn cost_of_mass(from: &str, to: &str, m: f64) -> Result<f64> {
+    if m.is_nan() || m < 0.0 || m == f64::INFINITY {
+        return refuse("not a finite non-negative mass", from, to, m);
+    }
+    Ok(-m.ln())
+}
+
+fn integral(from: &str, m: f64) -> Result<i64> {
+    if m.fract() != 0.0 || m.abs() > EXACT_INT || m.is_nan() {
+        return refuse(
+            "not an integer of magnitude at most 2^53",
+            from,
+            "integer",
+            m,
+        );
+    }
+    Ok(m as i64)
+}
+
+fn from_integer(to: &str, v: i64, nonnegative: bool) -> Result<f64> {
+    if (v as f64).abs() > EXACT_INT || v.unsigned_abs() > EXACT_INT as u64 {
+        return refuse("magnitude above 2^53", "integer", to, v);
+    }
+    if nonnegative && v < 0 {
+        return refuse("a negative mass", "integer", to, v);
+    }
+    Ok(v as f64)
+}
+
+macro_rules! convert {
+    ($from:ty => $to:ty, |$w:ident| $body:expr) => {
+        impl ConvertWeight<$to> for $from {
+            fn convert_weight(&self) -> Result<$to> {
+                let $w = self;
+                $body
+            }
+        }
+    };
+}
+
+convert!(LogWeight => ProbabilityWeight, |w| Ok(ProbabilityWeight::new(mass_of_cost("log", "probability", *w.value())?)));
+convert!(LogWeight => RealWeight, |w| Ok(RealWeight::new(mass_of_cost("log", "real", *w.value())?)));
+convert!(ProbabilityWeight => LogWeight, |w| Ok(LogWeight::new(cost_of_mass("probability", "log", *w.value())?)));
+convert!(ProbabilityWeight => RealWeight, |w| Ok(RealWeight::new(*w.value())));
+convert!(RealWeight => ProbabilityWeight, |w| {
+    let v = *w.value();
+    if v.is_nan() || v < 0.0 {
+        return refuse("a negative or undefined mass", "real", "probability", v);
+    }
+    Ok(ProbabilityWeight::new(v))
+});
+convert!(RealWeight => LogWeight, |w| Ok(LogWeight::new(cost_of_mass("real", "log", *w.value())?)));
+convert!(IntegerWeight => RealWeight, |w| Ok(RealWeight::new(from_integer("real", *w.value(), false)?)));
+convert!(IntegerWeight => ProbabilityWeight, |w| Ok(ProbabilityWeight::new(from_integer("probability", *w.value(), true)?)));
+convert!(IntegerWeight => LogWeight, |w| Ok(LogWeight::new(-from_integer("log", *w.value(), true)?.ln())));
+convert!(RealWeight => IntegerWeight, |w| Ok(IntegerWeight::new(integral("real", *w.value())?)));
+convert!(ProbabilityWeight => IntegerWeight, |w| Ok(IntegerWeight::new(integral("probability", *w.value())?)));
+convert!(TropicalWeight => LogWeight, |w| Ok(LogWeight::new(f64::from(*w.value()))));
+convert!(LogWeight => TropicalWeight, |w| Ok(TropicalWeight::new(*w.value() as f32)));
+
+macro_rules! from_boolean {
+    ($($to:ty),*) => {$(
+        impl ConvertWeight<$to> for BooleanWeight {
+            fn convert_weight(&self) -> Result<$to> {
+                Ok(if num_traits::Zero::is_zero(self) { <$to as num_traits::Zero>::zero() } else { <$to as num_traits::One>::one() })
+            }
+        }
+        impl ConvertWeight<BooleanWeight> for $to {
+            fn convert_weight(&self) -> Result<BooleanWeight> {
+                Ok(if num_traits::Zero::is_zero(self) { BooleanWeight::zero() } else { BooleanWeight::one() })
+            }
+        }
+    )*};
+}
+
+from_boolean!(
+    IntegerWeight,
+    RealWeight,
+    ProbabilityWeight,
+    LogWeight,
+    TropicalWeight
+);
 
 #[cfg(test)]
 mod tests {

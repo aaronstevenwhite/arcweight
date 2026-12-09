@@ -5,7 +5,7 @@ extend-exclude = ["Cargo.lock", "tests/golden/*.txt", "tests/proptest-regression
 [default]
 # Deliberate non-words: the misspelled inputs of the spell-checking example, phoneme
 # names (ARPAbet), case-suffix glosses, journal abbreviations, and short label strings
-# used as test data.
+# used as test data; `lok` is a variable name in the kernel tests (log weight, ok).
 extend-ignore-re = [
     "\"(helo|wrold|chekc|speling|corect|exmple)\"",
 ]
@@ -20,3 +20,4 @@ ba = "ba"
 hel = "hel"
 ABD = "ABD"
 nd = "nd"
+lok = "lok"

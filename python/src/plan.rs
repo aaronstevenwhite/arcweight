@@ -4,10 +4,9 @@
 use arcweight::multitape::MultiTapeFst;
 use std::sync::{Arc, Mutex};
 
-use arcweight::interchange::MachineArrays;
 use arcweight::plan::{
-    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Plan, PlanEvaluator, PlanFilter,
-    PlanOptions, Recipe, flatten_leaf_weights,
+    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, InputGradients, InputWeights,
+    ParamLayout, Plan, PlanEvaluator, PlanFilter, PlanOptions, Recipe,
 };
 use arcweight::prelude::Semiring;
 use numpy::{PyArray1, PyArrayMethods};
@@ -225,8 +224,55 @@ pub struct PyPlan {
     stats: PyComposeStats,
     /// Builds an evaluator over the compiled plan and its inputs (kept on the Rust side).
     evaluator: EvaluatorFactory,
-    /// The inputs' leaf weights, flattened in the evaluator's parameter layout.
-    leaf_weights: Arc<dyn Fn() -> Vec<f64> + Send + Sync>,
+    /// The inputs' own weights, one (arc weights, final weights) pair per input.
+    input_weights: InputWeightsFn,
+}
+
+type InputWeightsFn = Arc<dyn Fn() -> Vec<(Vec<f64>, Vec<f64>)> + Send + Sync>;
+
+/// The (arc weights, final weights) pair of every input, in interchange order.
+fn input_weights_of<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
+    inputs: Arc<Vec<MultiTapeFst<W>>>,
+) -> InputWeightsFn {
+    Arc::new(move || {
+        inputs
+            .iter()
+            .map(|m| {
+                let a = m.to_arrays();
+                (a.arc_weights, a.final_weights)
+            })
+            .collect()
+    })
+}
+
+/// Concatenates per-input weights into the flat parameter layout.
+fn flatten(pairs: Vec<(Vec<f64>, Vec<f64>)>) -> Vec<f64> {
+    let mut theta = Vec::with_capacity(pairs.iter().map(|(a, f)| a.len() + f.len()).sum());
+    for (a, f) in pairs {
+        theta.extend_from_slice(&a);
+        theta.extend_from_slice(&f);
+    }
+    theta
+}
+
+/// Moves per-input weight pairs into NumPy: a list of ``(arcs, finals)`` tuples.
+fn pairs_to_py<'py>(
+    py: Python<'py>,
+    pairs: Vec<(Vec<f64>, Vec<f64>)>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let items: Vec<Bound<'py, PyTuple>> = pairs
+        .into_iter()
+        .map(|(a, f)| {
+            PyTuple::new(
+                py,
+                [
+                    PyArray1::from_vec(py, a).into_any(),
+                    PyArray1::from_vec(py, f).into_any(),
+                ],
+            )
+        })
+        .collect::<PyResult<_>>()?;
+    PyTuple::new(py, items)
 }
 
 type EvaluatorFactory = Arc<dyn Fn(EvalOptions) -> arcweight::Result<PlanEvaluator> + Send + Sync>;
@@ -283,8 +329,16 @@ impl PyPlan {
     /// input in order, its arc weights (``MachineArrays.arc_weights`` order) then its final
     /// weights per state. ``float64``.
     fn leaf_weights<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
-        let f = self.leaf_weights.clone();
-        PyArray1::from_vec(py, py.detach(|| f()))
+        let f = self.input_weights.clone();
+        PyArray1::from_vec(py, py.detach(|| flatten(f())))
+    }
+
+    /// The inputs' own weights, one ``(arcs, finals)`` pair of ``float64`` arrays per
+    /// input machine (``MachineArrays.arc_weights`` and ``final_weights`` order): the
+    /// layout of :meth:`PlanEvaluator.evaluate_inputs`.
+    fn input_weights<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let f = self.input_weights.clone();
+        pairs_to_py(py, py.detach(|| f()))
     }
 }
 
@@ -315,11 +369,7 @@ fn wrap_plan<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
     let (core_inputs, weight_inputs) = (inputs.clone(), inputs);
     let evaluator: EvaluatorFactory =
         Arc::new(move |options| PlanEvaluator::new(&core, &core_inputs, options));
-    let leaf_weights = Arc::new(move || {
-        let arrays: Vec<MachineArrays> = weight_inputs.iter().map(|m| m.to_arrays()).collect();
-        let refs: Vec<&MachineArrays> = arrays.iter().collect();
-        flatten_leaf_weights(&refs)
-    });
+    let input_weights = input_weights_of(weight_inputs);
     let num_tapes = plan.machine.num_tapes();
     let machine = Py::new(
         py,
@@ -357,7 +407,7 @@ fn wrap_plan<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
         .unbind(),
         num_components: plan.num_components,
         evaluator,
-        leaf_weights,
+        input_weights,
         component_cyclic: PyArray1::from_vec(py, plan.component_cyclic)
             .into_any()
             .unbind(),
@@ -554,6 +604,323 @@ fn copy_theta(theta: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     Ok(a.as_array().to_vec())
 }
 
+/// The result of one evaluation with weights given per input machine.
+///
+/// Attributes
+/// ----------
+/// total, log_total, residual : float
+///     As for :class:`Evaluation`.
+/// gradient : tuple of (numpy.ndarray, numpy.ndarray)
+///     One ``(arcs, finals)`` pair of ``float64`` arrays per input machine:
+///     ``d ln Z / d weight`` in the layout of the weights passed in.
+/// counts : tuple of (numpy.ndarray, numpy.ndarray)
+///     The expected number of uses of each weight on an accepting path, in the same
+///     layout.
+#[pyclass(module = "arcweight", name = "InputEvaluation", frozen)]
+pub struct PyInputEvaluation {
+    #[pyo3(get)]
+    total: f64,
+    #[pyo3(get)]
+    log_total: f64,
+    #[pyo3(get)]
+    residual: f64,
+    #[pyo3(get)]
+    gradient: Py<PyTuple>,
+    #[pyo3(get)]
+    counts: Py<PyTuple>,
+}
+
+#[pymethods]
+impl PyInputEvaluation {
+    fn __repr__(&self) -> String {
+        format!(
+            "InputEvaluation(total={}, log_total={}, residual={})",
+            self.total, self.log_total, self.residual
+        )
+    }
+}
+
+type Pairs = Vec<(Vec<f64>, Vec<f64>)>;
+
+fn input_evaluation(
+    py: Python<'_>,
+    t: EvalTotals,
+    gradient: Pairs,
+    counts: Pairs,
+) -> PyResult<PyInputEvaluation> {
+    Ok(PyInputEvaluation {
+        total: t.total,
+        log_total: t.log_total,
+        residual: t.residual,
+        gradient: pairs_to_py(py, gradient)?.unbind(),
+        counts: pairs_to_py(py, counts)?.unbind(),
+    })
+}
+
+/// The number of arc weights and of final weights of every input of `layout`.
+fn input_lens(layout: &ParamLayout) -> Vec<(usize, usize)> {
+    (0..layout.arcs.len())
+        .map(|i| {
+            let next = layout.arcs.get(i + 1).copied().unwrap_or(layout.len);
+            (layout.finals[i] - layout.arcs[i], next - layout.finals[i])
+        })
+        .collect()
+}
+
+fn zeroed(lens: &[(usize, usize)]) -> Pairs {
+    lens.iter()
+        .map(|&(a, f)| (vec![0.0; a], vec![0.0; f]))
+        .collect()
+}
+
+fn input_views(pairs: &Pairs) -> Vec<InputWeights<'_>> {
+    pairs
+        .iter()
+        .map(|(arcs, finals)| InputWeights { arcs, finals })
+        .collect()
+}
+
+fn output_views(pairs: &mut Pairs) -> Vec<InputGradients<'_>> {
+    pairs
+        .iter_mut()
+        .map(|(arcs, finals)| InputGradients { arcs, finals })
+        .collect()
+}
+
+fn pair_items<'py>(
+    weights: &Bound<'py, PyAny>,
+) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    weights.extract().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(
+            "weights must be a sequence of (arcs, finals) pairs of numpy arrays of dtype \
+             float64, one pair per input machine",
+        )
+    })
+}
+
+fn copy_1d(a: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    let a: numpy::PyReadonlyArray1<'_, f64> = a.extract().map_err(|_| {
+        pyo3::exceptions::PyTypeError::new_err(
+            "per-input weights must be one-dimensional numpy arrays of dtype float64",
+        )
+    })?;
+    Ok(a.as_array().to_vec())
+}
+
+/// Copies per-input weight pairs out of NumPy, holding the GIL.
+fn copy_input_pairs(weights: &Bound<'_, PyAny>) -> PyResult<Pairs> {
+    pair_items(weights)?
+        .iter()
+        .map(|(a, f)| Ok((copy_1d(a)?, copy_1d(f)?)))
+        .collect()
+}
+
+fn layout_error(lens: &[(usize, usize)], got: &[(usize, usize)]) -> Option<PyErr> {
+    if got.len() != lens.len() {
+        return Some(crate::errors::InvalidMachineError::new_err(format!(
+            "plan evaluation needs weights for {} inputs, got {}",
+            lens.len(),
+            got.len()
+        )));
+    }
+    for (i, (&(na, nf), &(ga, gf))) in lens.iter().zip(got).enumerate() {
+        if (na, nf) != (ga, gf) {
+            return Some(crate::errors::InvalidMachineError::new_err(format!(
+                "input {i} needs {na} arc weights and {nf} final weights, got {ga} and {gf}"
+            )));
+        }
+    }
+    None
+}
+
+/// Copies one job's per-input weights out of NumPy into the flat parameter layout, holding
+/// the GIL.
+fn gather_job(weights: &Bound<'_, PyAny>, layout: &ParamLayout) -> PyResult<Vec<f64>> {
+    let lens = input_lens(layout);
+    let items = pair_items(weights)?;
+    let mut arrays = Vec::with_capacity(items.len());
+    for (a, f) in &items {
+        let a: numpy::PyReadonlyArray1<'_, f64> = a.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "per-input weights must be one-dimensional numpy arrays of dtype float64",
+            )
+        })?;
+        let f: numpy::PyReadonlyArray1<'_, f64> = f.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "per-input weights must be one-dimensional numpy arrays of dtype float64",
+            )
+        })?;
+        arrays.push((a, f));
+    }
+    let got: Vec<(usize, usize)> = arrays
+        .iter()
+        .map(|(a, f)| (a.as_array().len(), f.as_array().len()))
+        .collect();
+    if let Some(e) = layout_error(&lens, &got) {
+        return Err(e);
+    }
+    let mut theta = Vec::with_capacity(layout.len);
+    for (a, f) in &arrays {
+        theta.extend(a.as_array().iter().copied());
+        theta.extend(f.as_array().iter().copied());
+    }
+    Ok(theta)
+}
+
+/// Copies a batch of per-input weights (one pair of two-dimensional arrays per input, one
+/// row per batch element) out of NumPy into one flat parameter vector per row, holding the
+/// GIL.
+fn gather_rows(weights: &Bound<'_, PyAny>, layout: &ParamLayout) -> PyResult<Vec<Vec<f64>>> {
+    let lens = input_lens(layout);
+    let items = pair_items(weights)?;
+    let mut arrays = Vec::with_capacity(items.len());
+    for (a, f) in &items {
+        let a: numpy::PyReadonlyArray2<'_, f64> = a.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "batched per-input weights must be two-dimensional numpy arrays of dtype float64",
+            )
+        })?;
+        let f: numpy::PyReadonlyArray2<'_, f64> = f.extract().map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err(
+                "batched per-input weights must be two-dimensional numpy arrays of dtype float64",
+            )
+        })?;
+        arrays.push((a, f));
+    }
+    let shapes: Vec<([usize; 2], [usize; 2])> = arrays
+        .iter()
+        .map(|(a, f)| {
+            let (sa, sf) = (a.as_array().dim(), f.as_array().dim());
+            ([sa.0, sa.1], [sf.0, sf.1])
+        })
+        .collect();
+    let got: Vec<(usize, usize)> = shapes.iter().map(|(a, f)| (a[1], f[1])).collect();
+    if let Some(e) = layout_error(&lens, &got) {
+        return Err(e);
+    }
+    let rows = shapes.first().map_or(0, |(a, _)| a[0]);
+    if shapes.iter().any(|(a, f)| a[0] != rows || f[0] != rows) {
+        return Err(crate::errors::InvalidMachineError::new_err(
+            "batched per-input weights must all have the same number of rows",
+        ));
+    }
+    let views: Vec<_> = arrays
+        .iter()
+        .map(|(a, f)| (a.as_array(), f.as_array()))
+        .collect();
+    Ok((0..rows)
+        .map(|b| {
+            let mut theta = Vec::with_capacity(layout.len);
+            for (a, f) in &views {
+                theta.extend(a.row(b).iter().copied());
+                theta.extend(f.row(b).iter().copied());
+            }
+            theta
+        })
+        .collect())
+}
+
+fn in_job(py: Python<'_>, err: PyErr, what: &str, k: usize) -> PyErr {
+    PyErr::from_type(err.get_type(py), format!("{what} {k}: {}", err.value(py)))
+}
+
+/// Batch results split into one ``(arcs, finals)`` pair of stacked arrays per input,
+/// computed without the GIL.
+struct Stacked {
+    rows: usize,
+    totals: Vec<f64>,
+    logs: Vec<f64>,
+    residuals: Vec<f64>,
+    gradient: Pairs,
+    counts: Pairs,
+    lens: Vec<(usize, usize)>,
+    error: Option<(usize, arcweight::Error)>,
+}
+
+impl Stacked {
+    fn new(
+        results: Vec<arcweight::Result<arcweight::plan::Evaluation>>,
+        layout: &ParamLayout,
+    ) -> Self {
+        let lens = input_lens(layout);
+        let rows = results.len();
+        let alloc = |lens: &[(usize, usize)]| -> Pairs {
+            lens.iter()
+                .map(|&(a, f)| (Vec::with_capacity(rows * a), Vec::with_capacity(rows * f)))
+                .collect()
+        };
+        let mut out = Stacked {
+            rows,
+            totals: Vec::with_capacity(rows),
+            logs: Vec::with_capacity(rows),
+            residuals: Vec::with_capacity(rows),
+            gradient: alloc(&lens),
+            counts: alloc(&lens),
+            lens,
+            error: None,
+        };
+        for (k, r) in results.into_iter().enumerate() {
+            let e = match r {
+                Ok(e) => e,
+                Err(err) => {
+                    out.error = Some((k, err));
+                    return out;
+                }
+            };
+            out.totals.push(e.totals.total);
+            out.logs.push(e.totals.log_total);
+            out.residuals.push(e.totals.residual);
+            for (i, &(na, nf)) in out.lens.iter().enumerate() {
+                let a = layout.arcs[i];
+                out.gradient[i].0.extend_from_slice(&e.gradient[a..a + na]);
+                out.gradient[i]
+                    .1
+                    .extend_from_slice(&e.gradient[a + na..a + na + nf]);
+                out.counts[i].0.extend_from_slice(&e.counts[a..a + na]);
+                out.counts[i]
+                    .1
+                    .extend_from_slice(&e.counts[a + na..a + na + nf]);
+            }
+        }
+        out
+    }
+
+    fn into_py<'py>(self, py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyTuple>> {
+        if let Some((k, err)) = self.error {
+            return Err(in_job(py, eval_err(err), what, k));
+        }
+        let b = self.rows;
+        let pairs = |pairs: Pairs| -> PyResult<Bound<'py, PyTuple>> {
+            let items: Vec<Bound<'py, PyTuple>> = pairs
+                .into_iter()
+                .zip(&self.lens)
+                .map(|((a, f), &(na, nf))| {
+                    PyTuple::new(
+                        py,
+                        [
+                            PyArray1::from_vec(py, a).reshape([b, na])?.into_any(),
+                            PyArray1::from_vec(py, f).reshape([b, nf])?.into_any(),
+                        ],
+                    )
+                })
+                .collect::<PyResult<_>>()?;
+            PyTuple::new(py, items)
+        };
+        let gradient = pairs(self.gradient)?;
+        let counts = pairs(self.counts)?;
+        PyTuple::new(
+            py,
+            [
+                PyArray1::from_vec(py, self.totals).into_any(),
+                PyArray1::from_vec(py, self.logs).into_any(),
+                PyArray1::from_vec(py, self.residuals).into_any(),
+                gradient.into_any(),
+                counts.into_any(),
+            ],
+        )
+    }
+}
+
 /// Evaluates a compiled plan's total weight ``Z`` and the gradient of ``ln Z`` with
 /// respect to every leaf weight, for weights given per call
 /// (``arcweight::plan::PlanEvaluator``).
@@ -623,6 +990,86 @@ impl PyPlanEvaluator {
             })
             .map_err(eval_err)?;
         Ok(evaluation(py, totals, gradient, counts))
+    }
+
+    /// Evaluates the plan with the weights given per input machine: ``weights`` holds one
+    /// ``(arcs, finals)`` pair of one-dimensional ``float64`` arrays per input (the layout
+    /// of :meth:`Plan.input_weights`; occurrences of an input in the recipe share its
+    /// pair). Returns the gradient and counts in the same layout
+    /// (``arcweight::plan::PlanEvaluator::evaluate_inputs_into``); the result equals
+    /// :meth:`evaluate` on the concatenated weights. To give two occurrences of one
+    /// machine their own weights, list the machine twice in the inputs of
+    /// :func:`compile_plan` and name each copy once in the recipe.
+    ///
+    /// Raises
+    /// ------
+    /// InvalidMachineError
+    ///     Wrong number of pairs or of entries in an array; otherwise as :meth:`evaluate`.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import numpy as np
+    /// >>> import arcweight as aw
+    /// >>> m = aw.MultiTapeFst(2, "real"); s, t = m.add_state(), m.add_state(); m.start = s
+    /// >>> m.set_final(t, 1.0); m.add_arc(s, [1, 1], 1.0, t)
+    /// >>> ev = aw.compile_plan([m], aw.Recipe.leaf(0)).evaluator(semiring="real")
+    /// >>> # z = arc * final = 0.5 * 2.0; d ln z / d arc = 1 / 0.5, d ln z / d final = 1 / 2.0
+    /// >>> r = ev.evaluate_inputs([(np.array([0.5]), np.array([0.0, 2.0]))])
+    /// >>> r.total, r.gradient[0][0].tolist(), r.gradient[0][1].tolist()
+    /// (1.0, [2.0], [0.0, 0.5])
+    fn evaluate_inputs(
+        &self,
+        py: Python<'_>,
+        weights: &Bound<'_, PyAny>,
+    ) -> PyResult<PyInputEvaluation> {
+        let pairs = copy_input_pairs(weights)?;
+        let lens = input_lens(self.inner.layout());
+        let (totals, gradient, counts) = py
+            .detach(|| {
+                let w = input_views(&pairs);
+                let (mut gradient, mut counts) = (zeroed(&lens), zeroed(&lens));
+                let t = {
+                    let mut gv = output_views(&mut gradient);
+                    let mut cv = output_views(&mut counts);
+                    let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+                    self.inner
+                        .evaluate_inputs_into(&mut ws, &w, &mut gv, Some(&mut cv))?
+                };
+                Ok::<_, arcweight::Error>((t, gradient, counts))
+            })
+            .map_err(eval_err)?;
+        input_evaluation(py, totals, gradient, counts)
+    }
+
+    /// Evaluates the plan at a batch of weights given per input machine, in parallel,
+    /// releasing the GIL once for the batch.
+    ///
+    /// Parameters
+    /// ----------
+    /// weights : sequence of (numpy.ndarray, numpy.ndarray)
+    ///     One ``(arcs, finals)`` pair per input machine, of ``float64`` arrays of shapes
+    ///     ``(B, num_arcs)`` and ``(B, num_states)``: row ``b`` of every pair is batch
+    ///     element ``b``.
+    ///
+    /// Returns
+    /// -------
+    /// tuple
+    ///     ``(totals, log_totals, residuals, gradients, counts)``: three ``float64``
+    ///     arrays of shape ``(B,)``, then ``gradients`` and ``counts`` as one
+    ///     ``(arcs, finals)`` pair per input machine, in the shapes of ``weights``.
+    fn evaluate_inputs_many<'py>(
+        &self,
+        py: Python<'py>,
+        weights: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let layout = self.inner.layout();
+        let thetas = gather_rows(weights, layout)?;
+        let inner = &self.inner;
+        let stacked = py.detach(|| {
+            let refs: Vec<&[f64]> = thetas.iter().map(Vec::as_slice).collect();
+            Stacked::new(inner.evaluate_many(&refs), layout)
+        });
+        stacked.into_py(py, "row")
     }
 
     /// Evaluates the plan at every row of ``weights`` (``float64``, shape
@@ -876,8 +1323,10 @@ fn plan_options(
 /// :func:`compile_plan` with that observation followed by :meth:`Plan.evaluator`.
 ///
 /// Built once (the expansion and its workspace stay on the Rust side and are reused).
-/// Weights use the layout of :meth:`leaf_weights`; each call copies the observation words
-/// and the weights out of Python holding the GIL, then evaluates with the GIL released.
+/// Weights are one flat array in the layout of :meth:`leaf_weights`, or one
+/// ``(arcs, finals)`` pair per input machine (:meth:`input_weights`,
+/// :meth:`evaluate_inputs`); each call copies the observation words and the weights out
+/// of Python holding the GIL, then evaluates with the GIL released.
 ///
 /// Parameters
 /// ----------
@@ -888,8 +1337,12 @@ fn plan_options(
 ///     The encoding of the weights passed to :meth:`evaluate`.
 /// max_states, max_work : int, optional
 ///     Budgets; ``None`` means the library's defaults (``plan::DEFAULT_MAX_STATES``,
-///     ``DEFAULT_MAX_WORK``), not unlimited. The state budget bounds the product of the
-///     expansion's states and the observation positions.
+///     ``DEFAULT_MAX_WORK``), not unlimited. When the recipe's unobserved expansion
+///     exceeds a budget or a delay bound, the evaluator compiles each observation into
+///     the recipe instead (:attr:`shares_expansion` is then ``False``); when an
+///     observation's dense product of states and positions exceeds the state budget,
+///     that observation is compiled the same way. So an observation is refused exactly
+///     when :func:`compile_plan` with that observation refuses it.
 /// max_delay, filter
 ///     As for :func:`compile_plan`.
 /// exact_threshold, tolerance, max_iterations
@@ -900,14 +1353,15 @@ fn plan_options(
 /// InvalidMachineError
 ///     Wrong number of words, an epsilon (0) in a word, or wrong weight length.
 /// BudgetExceededError
-///     The product of states and positions exceeds the state budget.
+///     The plan compiled for an observation exceeds the state budget (raised by the
+///     evaluation, as :func:`compile_plan` raises it).
 /// DivergenceError
 ///     A live cycle diverges.
 #[pyclass(module = "arcweight", name = "ObservedEvaluator", frozen)]
 pub struct PyObservedEvaluator {
     inner: Arc<arcweight::plan::ObservedEvaluator>,
     ws: Mutex<arcweight::plan::ObservedWorkspace>,
-    leaf_weights: Arc<dyn Fn() -> Vec<f64> + Send + Sync>,
+    input_weights: InputWeightsFn,
 }
 
 fn observed_new<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
@@ -916,22 +1370,70 @@ fn observed_new<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
     recipe: &Recipe,
     plan_options: &PlanOptions,
     options: EvalOptions,
+    pushed: bool,
 ) -> PyResult<PyObservedEvaluator> {
     let inner = py
-        .detach(|| arcweight::plan::ObservedEvaluator::new(&inputs, recipe, plan_options, options))
+        .detach(|| {
+            if pushed {
+                arcweight::plan::ObservedEvaluator::new_pushed(
+                    &inputs,
+                    recipe,
+                    plan_options,
+                    options,
+                )
+            } else {
+                arcweight::plan::ObservedEvaluator::new(&inputs, recipe, plan_options, options)
+            }
+        })
         .map_err(eval_err)?;
     let ws = inner.workspace();
-    let inputs = Arc::new(inputs);
-    let leaf_weights = Arc::new(move || {
-        let arrays: Vec<MachineArrays> = inputs.iter().map(|m| m.to_arrays()).collect();
-        let refs: Vec<&MachineArrays> = arrays.iter().collect();
-        flatten_leaf_weights(&refs)
-    });
     Ok(PyObservedEvaluator {
         inner: Arc::new(inner),
         ws: Mutex::new(ws),
-        leaf_weights,
+        input_weights: input_weights_of(Arc::new(inputs)),
     })
+}
+
+fn build_observed(
+    py: Python<'_>,
+    inputs: &[Bound<'_, PyAny>],
+    recipe: &PyRecipe,
+    plan_options: &PlanOptions,
+    options: EvalOptions,
+    pushed: bool,
+) -> PyResult<PyObservedEvaluator> {
+    let machines = to_machines(py, inputs)?;
+    macro_rules! typed {
+        ($variant:ident) => {{
+            let mut typed = Vec::with_capacity(machines.len());
+            for m in machines {
+                match m {
+                    MultiMachine::$variant(f) => typed.push(f),
+                    other => {
+                        return Err(SemiringError::new_err(format!(
+                            "ObservedEvaluator needs inputs over one semiring, got {} and {}",
+                            stringify!($variant).to_lowercase(),
+                            other.kind().name()
+                        )));
+                    }
+                }
+            }
+            observed_new(py, typed, &recipe.inner, plan_options, options, pushed)
+        }};
+    }
+    match machines.first() {
+        None => Err(PyValueError::new_err(
+            "ObservedEvaluator needs at least one input",
+        )),
+        Some(MultiMachine::Tropical(_)) => typed!(Tropical),
+        Some(MultiMachine::Log(_)) => typed!(Log),
+        Some(MultiMachine::Probability(_)) => typed!(Probability),
+        Some(MultiMachine::Real(_)) => typed!(Real),
+        Some(MultiMachine::Boolean(_)) => typed!(Boolean),
+        Some(MultiMachine::Integer(_)) => typed!(Integer),
+        Some(MultiMachine::Min(_)) => typed!(Min),
+        Some(MultiMachine::Max(_)) => typed!(Max),
+    }
 }
 
 fn eval_options(
@@ -977,38 +1479,55 @@ impl PyObservedEvaluator {
     ) -> PyResult<Self> {
         let plan_options = plan_options(max_states, max_work, max_delay, filter)?;
         let options = eval_options(semiring, exact_threshold, tolerance, max_iterations)?;
-        let machines = to_machines(py, &inputs)?;
-        macro_rules! typed {
-            ($variant:ident) => {{
-                let mut typed = Vec::with_capacity(machines.len());
-                for m in machines {
-                    match m {
-                        MultiMachine::$variant(f) => typed.push(f),
-                        other => {
-                            return Err(SemiringError::new_err(format!(
-                                "ObservedEvaluator needs inputs over one semiring, got {} and {}",
-                                stringify!($variant).to_lowercase(),
-                                other.kind().name()
-                            )));
-                        }
-                    }
-                }
-                observed_new(py, typed, &recipe.inner, &plan_options, options)
-            }};
-        }
-        match machines.first() {
-            None => Err(PyValueError::new_err(
-                "ObservedEvaluator needs at least one input",
-            )),
-            Some(MultiMachine::Tropical(_)) => typed!(Tropical),
-            Some(MultiMachine::Log(_)) => typed!(Log),
-            Some(MultiMachine::Probability(_)) => typed!(Probability),
-            Some(MultiMachine::Real(_)) => typed!(Real),
-            Some(MultiMachine::Boolean(_)) => typed!(Boolean),
-            Some(MultiMachine::Integer(_)) => typed!(Integer),
-            Some(MultiMachine::Min(_)) => typed!(Min),
-            Some(MultiMachine::Max(_)) => typed!(Max),
-        }
+        build_observed(py, &inputs, recipe, &plan_options, options, false)
+    }
+
+    /// Returns an evaluator that compiles each observation into the recipe, as
+    /// :func:`compile_plan` does, and evaluates that plan; nothing but the inputs is
+    /// shared between evaluations (``arcweight::plan::ObservedEvaluator::new_pushed``).
+    ///
+    /// This form expands only what each observation allows. It is the faster form when
+    /// the recipe's unobserved expansion is much larger than its observed part; the
+    /// constructor is faster when the expansion is small and shared by many evaluations.
+    /// Parameters and methods are those of the constructor. Only a malformed recipe is
+    /// refused here; every other refusal is raised by the evaluation it concerns.
+    ///
+    /// Examples
+    /// --------
+    /// >>> import arcweight as aw
+    /// >>> m = aw.MultiTapeFst(2, "log"); s = m.add_state(); m.start = s
+    /// >>> m.set_final(s, 0.0); m.add_arc(s, [1, 1], 0.0, s)
+    /// >>> ev = aw.ObservedEvaluator.new_pushed([m], aw.Recipe.leaf(0))
+    /// >>> ev.shares_expansion, ev.evaluate([[1, 1], [1, 1]], ev.leaf_weights()).total
+    /// (False, 0.0)
+    #[staticmethod]
+    #[pyo3(signature = (inputs, recipe, *, semiring = "log", max_states = None, max_work = None, max_delay = 64, filter = "sequence", exact_threshold = 64, tolerance = 1e-12, max_iterations = 10_000))]
+    #[allow(clippy::too_many_arguments)]
+    fn new_pushed(
+        py: Python<'_>,
+        inputs: Vec<Bound<'_, PyAny>>,
+        recipe: &PyRecipe,
+        semiring: &str,
+        max_states: Option<usize>,
+        max_work: Option<usize>,
+        max_delay: usize,
+        filter: &str,
+        exact_threshold: usize,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> PyResult<Self> {
+        let plan_options = plan_options(max_states, max_work, max_delay, filter)?;
+        let options = eval_options(semiring, exact_threshold, tolerance, max_iterations)?;
+        build_observed(py, &inputs, recipe, &plan_options, options, true)
+    }
+
+    /// Whether evaluations run over one expansion of the recipe shared by all of them
+    /// (``True``), or compile each observation into the recipe (``False``: built by
+    /// :meth:`new_pushed`, or by the constructor when the unobserved expansion exceeds a
+    /// budget or a delay bound).
+    #[getter]
+    fn shares_expansion(&self) -> bool {
+        self.inner.shares_expansion()
     }
 
     /// The number of parameters (leaf weights).
@@ -1049,8 +1568,91 @@ impl PyObservedEvaluator {
 
     /// The inputs' own weights in the parameter layout (``float64``).
     fn leaf_weights<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
-        let f = self.leaf_weights.clone();
-        PyArray1::from_vec(py, py.detach(|| f()))
+        let f = self.input_weights.clone();
+        PyArray1::from_vec(py, py.detach(|| flatten(f())))
+    }
+
+    /// The inputs' own weights, one ``(arcs, finals)`` pair of ``float64`` arrays per
+    /// input machine: the layout of :meth:`evaluate_inputs`.
+    fn input_weights<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let f = self.input_weights.clone();
+        pairs_to_py(py, py.detach(|| f()))
+    }
+
+    /// Evaluates one observation with the weights given per input machine: ``weights``
+    /// holds one ``(arcs, finals)`` pair of one-dimensional ``float64`` arrays per input
+    /// (the layout of :meth:`input_weights`; occurrences of an input in the recipe share
+    /// its pair). Returns the gradient and counts in the same layout
+    /// (``arcweight::plan::ObservedEvaluator::evaluate_inputs_into``); the result equals
+    /// :meth:`evaluate` on the concatenated weights.
+    ///
+    /// Raises
+    /// ------
+    /// InvalidMachineError
+    ///     Wrong number of pairs or of entries in an array; otherwise as :meth:`evaluate`.
+    fn evaluate_inputs(
+        &self,
+        py: Python<'_>,
+        words: Vec<Vec<u32>>,
+        weights: &Bound<'_, PyAny>,
+    ) -> PyResult<PyInputEvaluation> {
+        let pairs = copy_input_pairs(weights)?;
+        let lens = input_lens(self.inner.layout());
+        let (totals, gradient, counts) = py
+            .detach(|| {
+                let refs: Vec<&[u32]> = words.iter().map(Vec::as_slice).collect();
+                let w = input_views(&pairs);
+                let (mut gradient, mut counts) = (zeroed(&lens), zeroed(&lens));
+                let t = {
+                    let mut gv = output_views(&mut gradient);
+                    let mut cv = output_views(&mut counts);
+                    let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+                    self.inner
+                        .evaluate_inputs_into(&mut ws, &refs, &w, &mut gv, Some(&mut cv))?
+                };
+                Ok::<_, arcweight::Error>((t, gradient, counts))
+            })
+            .map_err(eval_err)?;
+        input_evaluation(py, totals, gradient, counts)
+    }
+
+    /// Evaluates many observations, each with its own weights given per input machine, in
+    /// parallel, releasing the GIL once for the batch.
+    ///
+    /// Parameters
+    /// ----------
+    /// jobs : sequence of (words, weights)
+    ///     ``weights`` as for :meth:`evaluate_inputs`.
+    ///
+    /// Returns
+    /// -------
+    /// tuple
+    ///     ``(totals, log_totals, residuals, gradients, counts)``: three ``float64``
+    ///     arrays of shape ``(B,)``, then ``gradients`` and ``counts`` as one
+    ///     ``(arcs, finals)`` pair per input machine, of shapes ``(B, num_arcs)`` and
+    ///     ``(B, num_states)``.
+    fn evaluate_inputs_many<'py>(
+        &self,
+        py: Python<'py>,
+        jobs: Vec<(Vec<Vec<u32>>, Bound<'py, PyAny>)>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let layout = self.inner.layout();
+        let mut words = Vec::with_capacity(jobs.len());
+        let mut thetas = Vec::with_capacity(jobs.len());
+        for (k, (w, t)) in jobs.into_iter().enumerate() {
+            words.push(w);
+            thetas.push(gather_job(&t, layout).map_err(|e| in_job(py, e, "job", k))?);
+        }
+        let inner = &self.inner;
+        let stacked = py.detach(|| {
+            let pairs: Vec<(&[Vec<u32>], &[f64])> = words
+                .iter()
+                .zip(&thetas)
+                .map(|(w, t)| (w.as_slice(), t.as_slice()))
+                .collect();
+            Stacked::new(inner.evaluate_many(&pairs), layout)
+        });
+        stacked.into_py(py, "job")
     }
 
     /// Evaluates one observation: ``words`` holds one word (sequence of labels) per tape.

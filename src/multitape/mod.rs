@@ -228,6 +228,7 @@ impl<W: Semiring> MultiTapeFst<W> {
             m.add_state();
         }
         m.start = fst.start();
+        m.symbols = vec![fst.input_symbols().cloned(), fst.output_symbols().cloned()];
         for q in fst.states() {
             m.finals[q as usize] = fst.final_weight(q).cloned();
             m.arcs[q as usize] = fst
@@ -259,6 +260,8 @@ impl<W: Semiring> MultiTapeFst<W> {
             )));
         }
         let mut out = M::default();
+        out.set_input_symbols(self.symbols[0].clone());
+        out.set_output_symbols(self.symbols[self.num_tapes - 1].clone());
         for _ in 0..self.num_states() {
             out.add_state();
         }
@@ -460,6 +463,18 @@ pub fn join_with_options<W: Semiring, F: crate::algorithms::compose::ComposeFilt
             left.num_tapes, right.num_tapes
         )));
     }
+    if options.check_symbols {
+        crate::utils::check_symbols(
+            "join",
+            &format!(
+                "the symbol table of tape {left_tape} of the left operand differs from tape \
+                 {right_tape} of the right operand (set ComposeOptions::check_symbols to false \
+                 to join anyway)"
+            ),
+            left.symbols[left_tape].as_ref(),
+            right.symbols[right_tape].as_ref(),
+        )?;
+    }
     let l = encode_for_join(left, left_tape, true)?;
     let r = encode_for_join(right, right_tape, false)?;
     let (c, prov, stats): (VectorFst<W>, Provenance, _) =
@@ -467,6 +482,19 @@ pub fn join_with_options<W: Semiring, F: crate::algorithms::compose::ComposeFilt
     let nl = left.num_tapes;
     let nr = right.num_tapes;
     let mut out = MultiTapeFst::new(nl + nr - 1);
+    // the result's tapes: the left operand's, then the right operand's but
+    // the shared one, whose table is the left's (or the right's when the
+    // left has none)
+    out.symbols = left.symbols.clone();
+    out.symbols[left_tape] = crate::utils::first_symbols(
+        left.symbols[left_tape].as_ref(),
+        right.symbols[right_tape].as_ref(),
+    );
+    out.symbols.extend(
+        (0..nr)
+            .filter(|&t| t != right_tape)
+            .map(|t| right.symbols[t].clone()),
+    );
     for _ in 0..c.num_states() {
         out.add_state();
     }
@@ -638,7 +666,19 @@ pub fn auto_intersect_with<W: Semiring>(
             m.num_tapes
         )));
     }
+    if options.check_symbols {
+        crate::utils::check_symbols(
+            "auto_intersect",
+            &format!(
+                "the symbol tables of tapes {a} and {b} differ (set \
+                 ComposeOptions::check_symbols to false to intersect anyway)"
+            ),
+            m.symbols[a].as_ref(),
+            m.symbols[b].as_ref(),
+        )?;
+    }
     let mut out = MultiTapeFst::new(m.num_tapes);
+    out.symbols = m.symbols.clone();
     let mut prov = Provenance::new(1, 0);
     let mut stats = ComposeStats::default();
     let Some(s0) = m.start else {
@@ -861,6 +901,49 @@ pub fn join_on_with<W: Semiring>(
     let drop: Vec<usize> = pairs[1..].iter().map(|&(_, r)| right_pos(r)).collect();
     let keep: Vec<usize> = (0..m.num_tapes).filter(|t| !drop.contains(t)).collect();
     Ok((m.select_tapes(&keep)?, prov, stats))
+}
+
+impl<W: Semiring> MultiTapeFst<W> {
+    /// Gives this machine the tables of `other`, tape by tape (the machines
+    /// have the same number of tapes).
+    pub(crate) fn copy_symbols_from(&mut self, other: &MultiTapeFst<W>) {
+        self.symbols.clone_from(&other.symbols);
+    }
+
+    /// The tables of a union or concatenation of `parts` (each with the same
+    /// number of tapes): per tape, the first part's table that is present;
+    /// refused when two parts' tables on a tape are incompatible.
+    pub(crate) fn joint_symbols(
+        algorithm: &'static str,
+        parts: &[&MultiTapeFst<W>],
+    ) -> Result<Vec<Option<std::sync::Arc<crate::utils::SymbolTable>>>> {
+        let t = parts.first().map_or(0, |p| p.num_tapes);
+        let mut out = vec![None; t];
+        for (tape, slot) in out.iter_mut().enumerate() {
+            for p in parts {
+                let table = p.symbols[tape].as_ref();
+                crate::utils::check_symbols(
+                    algorithm,
+                    &format!("the symbol tables of tape {tape} of the operands differ"),
+                    slot.as_ref(),
+                    table,
+                )?;
+                if slot.is_none() {
+                    *slot = table.cloned();
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Sets every tape's table.
+    pub(crate) fn set_all_symbols(
+        &mut self,
+        symbols: Vec<Option<std::sync::Arc<crate::utils::SymbolTable>>>,
+    ) {
+        debug_assert_eq!(symbols.len(), self.num_tapes);
+        self.symbols = symbols;
+    }
 }
 
 impl<W: Semiring> crate::utils::TapeSymbols for MultiTapeFst<W> {

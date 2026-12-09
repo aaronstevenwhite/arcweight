@@ -143,6 +143,42 @@ pub struct ReplaceFst<W: Semiring> {
 }
 
 impl<W: Semiring> ReplaceFst<W> {
+    /// Returns the symbol tables of the expansion: the root rule's input and
+    /// output tables (none when the root has no rule).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols)
+    /// when a rule's input or output table is incompatible with the root
+    /// rule's (OpenFst's `ReplaceFst` requires every rule to share the root's
+    /// tables).
+    pub fn symbols(&self) -> Result<[Option<std::sync::Arc<crate::utils::SymbolTable>>; 2]> {
+        let Some(root) = self.rules.get(&self.root) else {
+            return Ok([None, None]);
+        };
+        let mut labels: Vec<&Label> = self.rules.keys().collect();
+        labels.sort_unstable();
+        for l in labels {
+            let r = &self.rules[l];
+            crate::utils::check_symbols(
+                "replace",
+                &format!("the input symbol table of rule {l} differs from the root rule's"),
+                root.input_symbols(),
+                r.input_symbols(),
+            )?;
+            crate::utils::check_symbols(
+                "replace",
+                &format!("the output symbol table of rule {l} differs from the root rule's"),
+                root.output_symbols(),
+                r.output_symbols(),
+            )?;
+        }
+        Ok([
+            root.input_symbols().cloned(),
+            root.output_symbols().cloned(),
+        ])
+    }
+
     /// Create a new replace FST with specified root and grammar rules
     pub fn new(root: Label, rules: HashMap<Label, VectorFst<W>>) -> Self {
         Self {
@@ -292,7 +328,10 @@ where
     W: Semiring + Clone,
     M: MutableFst<W> + Default,
 {
+    let [isyms, osyms] = replace_fst.symbols()?;
     let mut result = M::default();
+    result.set_input_symbols(isyms);
+    result.set_output_symbols(osyms);
     if !replace_fst.rules.contains_key(&replace_fst.root) {
         let s0 = result.add_state();
         result.set_start(s0);
@@ -523,7 +562,10 @@ where
     W: Semiring + Clone,
     M: MutableFst<W> + Default,
 {
-    let result = M::default();
+    let [isyms, osyms] = replace_fst.symbols()?;
+    let mut result = M::default();
+    result.set_input_symbols(isyms);
+    result.set_output_symbols(osyms);
     if !replace_fst.rules.contains_key(&replace_fst.root) {
         return replace(replace_fst);
     }
@@ -821,6 +863,8 @@ pub struct LazyReplace<'a, W: Semiring> {
     root: Option<u32>,
     max_states: usize,
     inner: std::sync::Mutex<LazyReplaceInner<W>>,
+    /// the root rule's input and output tables
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 /// A cached state: its arcs and its final weight.
@@ -863,7 +907,9 @@ impl<'a, W: Semiring> LazyReplace<'a, W> {
             .map(|(i, &l)| (l, i as u32))
             .collect();
         let root = index.get(&grammar.root).copied();
+        let symbols = grammar.symbols()?;
         let lazy = LazyReplace {
+            symbols,
             grammar,
             rules,
             index,
@@ -1032,6 +1078,8 @@ impl<'a, W: Semiring> LazyReplace<'a, W> {
     /// that is reachable), and the errors of epsilon removal.
     pub fn materialize<M: MutableFst<W> + Default>(&self) -> Result<M> {
         let mut out = M::default();
+        out.set_input_symbols(self.symbols[0].clone());
+        out.set_output_symbols(self.symbols[1].clone());
         let Some(start) = self.start_state()? else {
             return Ok(out);
         };
@@ -1059,6 +1107,14 @@ impl<'a, W: Semiring> LazyReplace<'a, W> {
 }
 
 impl<W: Semiring> crate::algorithms::compose::ArcSource<W> for LazyReplace<'_, W> {
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Result<Option<StateId>> {
         self.start_state()
     }

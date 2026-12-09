@@ -417,6 +417,90 @@ pub trait TapeSymbols {
     ) -> crate::Result<()>;
 }
 
+/// Returns whether two optional symbol tables are compatible: either is
+/// absent, or both map the same keys to the same symbols (OpenFst's
+/// `CompatSymbols`; table names are not compared).
+///
+/// Operations that identify two tapes (the shared tape of a composition or
+/// join, the tapes of a union or concatenation) refuse incompatible tables
+/// with [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols).
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::utils::{SymbolTable, symbols_compatible};
+///
+/// let mut a = SymbolTable::new();
+/// a.add_symbol("x");
+/// let mut b = SymbolTable::new();
+/// b.add_symbol("x");
+/// b.set_name("other");
+/// let mut c = SymbolTable::new();
+/// c.add_symbol("y");
+/// assert!(symbols_compatible(Some(&a), Some(&b)));
+/// assert!(!symbols_compatible(Some(&a), Some(&c)));
+/// assert!(symbols_compatible(Some(&a), None));
+/// ```
+pub fn symbols_compatible(a: Option<&SymbolTable>, b: Option<&SymbolTable>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.size() == b.size() && a.iter().eq(b.iter()),
+        _ => true,
+    }
+}
+
+/// The first of two optional tables that is present.
+pub(crate) fn first_symbols(
+    a: Option<&std::sync::Arc<SymbolTable>>,
+    b: Option<&std::sync::Arc<SymbolTable>>,
+) -> Option<std::sync::Arc<SymbolTable>> {
+    a.or(b).cloned()
+}
+
+/// Refuses two tables an operation identifies when they are incompatible.
+pub(crate) fn check_symbols(
+    algorithm: &'static str,
+    what: &str,
+    a: Option<&std::sync::Arc<SymbolTable>>,
+    b: Option<&std::sync::Arc<SymbolTable>>,
+) -> crate::Result<()> {
+    if symbols_compatible(a.map(|t| &**t), b.map(|t| &**t)) {
+        Ok(())
+    } else {
+        Err(crate::Error::IncompatibleSymbols {
+            algorithm,
+            detail: what.to_string(),
+        })
+    }
+}
+
+/// Copies both symbol tables of `from` to `to` (the rule for operations
+/// whose result has the tapes of their one operand).
+pub(crate) fn copy_symbols<W, F, M>(from: &F, to: &mut M)
+where
+    W: crate::semiring::Semiring,
+    F: crate::fst::Fst<W> + ?Sized,
+    M: crate::fst::MutableFst<W> + ?Sized,
+{
+    to.set_input_symbols(from.input_symbols().cloned());
+    to.set_output_symbols(from.output_symbols().cloned());
+}
+
+/// Gives a successful `result` the symbol tables of `from` (the rule for
+/// operations whose result has the tapes of their one operand).
+pub(crate) fn with_symbols<V, W, F, M>(from: &F, result: crate::Result<M>) -> crate::Result<M>
+where
+    V: crate::semiring::Semiring,
+    W: crate::semiring::Semiring,
+    F: crate::fst::Fst<V> + ?Sized,
+    M: crate::fst::MutableFst<W>,
+{
+    result.map(|mut m| {
+        m.set_input_symbols(from.input_symbols().cloned());
+        m.set_output_symbols(from.output_symbols().cloned());
+        m
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

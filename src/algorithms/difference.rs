@@ -123,7 +123,9 @@ where
     let alphabet = collect_alphabet(fst1, fst2)?;
 
     // Step 3: Build complement of fst2
-    let complement_fst2: M = build_complement(fst2, &alphabet)?;
+    let mut complement_fst2: M = build_complement(fst2, &alphabet)?;
+    // the complement reads the same alphabet as `fst2`
+    crate::utils::copy_symbols(fst2, &mut complement_fst2);
 
     // Step 4: Compute intersection of fst1 with complement(fst2)
     intersect(fst1, &complement_fst2)

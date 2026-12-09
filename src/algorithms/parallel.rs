@@ -125,45 +125,52 @@ where
     M: MutableFst<W> + Default + Send,
     MapFn: Fn(&W) -> W + Send + Sync,
 {
-    let num_states = fst.num_states();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let num_states = fst.num_states();
 
-    // Collect all state data in parallel
-    let state_data: Vec<_> = (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| {
-            let final_weight = fst.final_weight(state).map(&map_fn);
-            let arcs: Vec<_> = fst
-                .arcs(state)
-                .map(|arc| Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate))
-                .collect();
-            (final_weight, arcs)
-        })
-        .collect();
+        // Collect all state data in parallel
+        let state_data: Vec<_> = (0..num_states as StateId)
+            .into_par_iter()
+            .map(|state| {
+                let final_weight = fst.final_weight(state).map(&map_fn);
+                let arcs: Vec<_> = fst
+                    .arcs(state)
+                    .map(|arc| Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate))
+                    .collect();
+                (final_weight, arcs)
+            })
+            .collect();
 
-    // Build result FST
-    let mut result = M::default();
+        // Build result FST
+        let mut result = M::default();
 
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    for (state, (final_weight, arcs)) in state_data.into_iter().enumerate() {
-        let state_id = state as StateId;
-
-        if let Some(w) = final_weight {
-            result.set_final(state_id, w);
+        for _ in 0..num_states {
+            result.add_state();
         }
 
-        for arc in arcs {
-            result.add_arc(state_id, arc);
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
 
-    Ok(result)
+        for (state, (final_weight, arcs)) in state_data.into_iter().enumerate() {
+            let state_id = state as StateId;
+
+            if let Some(w) = final_weight {
+                result.set_final(state_id, w);
+            }
+
+            for arc in arcs {
+                result.add_arc(state_id, arc);
+            }
+        }
+
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Non-parallel fallback for map_weights_parallel
@@ -175,31 +182,38 @@ where
     M: MutableFst<W> + Default,
     MapFn: Fn(&W) -> W,
 {
-    let num_states = fst.num_states();
-    let mut result = M::default();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let num_states = fst.num_states();
+        let mut result = M::default();
 
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    for state in 0..num_states as StateId {
-        if let Some(w) = fst.final_weight(state) {
-            result.set_final(state, map_fn(w));
+        for _ in 0..num_states {
+            result.add_state();
         }
 
-        for arc in fst.arcs(state) {
-            result.add_arc(
-                state,
-                Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate),
-            );
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
 
-    Ok(result)
+        for state in 0..num_states as StateId {
+            if let Some(w) = fst.final_weight(state) {
+                result.set_final(state, map_fn(w));
+            }
+
+            for arc in fst.arcs(state) {
+                result.add_arc(
+                    state,
+                    Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate),
+                );
+            }
+        }
+
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Parallel state processing for FST algorithms
@@ -756,48 +770,55 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    use crate::algorithms::determinize::{WeightedSubset, expand_subset};
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        use crate::algorithms::determinize::{WeightedSubset, expand_subset};
 
-    let start = fst
-        .start()
-        .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
+        let start = fst
+            .start()
+            .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
 
-    let mut result = M::default();
-    let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
-    let start_subset = WeightedSubset::start(start);
-    let start_new = result.add_state();
-    result.set_start(start_new);
-    ids.insert(start_subset.clone(), start_new);
-    let mut frontier = vec![(start_subset, start_new)];
+        let mut result = M::default();
+        let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
+        let start_subset = WeightedSubset::start(start);
+        let start_new = result.add_state();
+        result.set_start(start_new);
+        ids.insert(start_subset.clone(), start_new);
+        let mut frontier = vec![(start_subset, start_new)];
 
-    while !frontier.is_empty() {
-        // the expansions are pure: compute the level in parallel, then
-        // number the new subsets in level order on this thread.
-        let expansions: Vec<_> = frontier
-            .par_iter()
-            .map(|(subset, _)| expand_subset(fst, subset))
-            .collect();
-        let mut next = Vec::new();
-        for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
-            if let Some(w) = final_weight {
-                result.set_final(*state, w);
+        while !frontier.is_empty() {
+            // the expansions are pure: compute the level in parallel, then
+            // number the new subsets in level order on this thread.
+            let expansions: Vec<_> = frontier
+                .par_iter()
+                .map(|(subset, _)| expand_subset(fst, subset))
+                .collect();
+            let mut next = Vec::new();
+            for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
+                if let Some(w) = final_weight {
+                    result.set_final(*state, w);
+                }
+                for ((ilabel, olabel), subset, weight) in transitions {
+                    let target = match ids.get(&subset) {
+                        Some(&t) => t,
+                        None => {
+                            let t = result.add_state();
+                            ids.insert(subset.clone(), t);
+                            next.push((subset, t));
+                            t
+                        }
+                    };
+                    result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
+                }
             }
-            for ((ilabel, olabel), subset, weight) in transitions {
-                let target = match ids.get(&subset) {
-                    Some(&t) => t,
-                    None => {
-                        let t = result.add_state();
-                        ids.insert(subset.clone(), t);
-                        next.push((subset, t));
-                        t
-                    }
-                };
-                result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
-            }
+            frontier = next;
         }
-        frontier = next;
-    }
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Non-parallel fallback for determinize_parallel
@@ -808,7 +829,12 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    crate::algorithms::determinize(fst)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { crate::algorithms::determinize(fst) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Merges the equivalent states of a deterministic machine by partition
@@ -841,108 +867,115 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    use std::hash::Hasher;
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        use std::hash::Hasher;
 
-    // Moore's partition refinement: two states stay in one block while they
-    // agree on their final weight and on the multiset of (input label,
-    // output label, weight, target block) of their arcs. each round computes
-    // every state's signature in parallel and numbers the signatures in
-    // state order, so the result does not depend on the thread count. the
-    // partition reached is the coarsest one, as Hopcroft's algorithm finds.
-    let n = fst.num_states();
-    let mut result = M::default();
-    if n == 0 {
-        return Ok(result);
-    }
-    let hash_of = |w: &W| {
-        let mut h = rustc_hash::FxHasher::default();
-        w.hash(&mut h);
-        h.finish()
-    };
-    let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
-        .into_par_iter()
-        .map(|q| fst.arcs(q).collect())
-        .collect();
-
-    let mut block: Vec<usize> = {
-        let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
-        (0..n as StateId)
-            .map(|q| {
-                let l = ids.len();
-                *ids.entry(fst.final_weight(q)).or_insert(l)
-            })
-            .collect()
-    };
-    let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
-    loop {
-        type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
-        let sigs: Vec<Sig<'_, W>> = (0..n)
+        // Moore's partition refinement: two states stay in one block while they
+        // agree on their final weight and on the multiset of (input label,
+        // output label, weight, target block) of their arcs. each round computes
+        // every state's signature in parallel and numbers the signatures in
+        // state order, so the result does not depend on the thread count. the
+        // partition reached is the coarsest one, as Hopcroft's algorithm finds.
+        let n = fst.num_states();
+        let mut result = M::default();
+        if n == 0 {
+            return Ok(result);
+        }
+        let hash_of = |w: &W| {
+            let mut h = rustc_hash::FxHasher::default();
+            w.hash(&mut h);
+            h.finish()
+        };
+        let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
             .into_par_iter()
-            .map(|q| {
-                let mut v: Vec<_> = arcs[q]
-                    .iter()
-                    .map(|a| {
-                        (
-                            a.ilabel,
-                            a.olabel,
-                            hash_of(&a.weight),
-                            block[a.nextstate as usize],
-                            &a.weight,
-                        )
-                    })
-                    .collect();
-                v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
-                (block[q], v)
-            })
+            .map(|q| fst.arcs(q).collect())
             .collect();
-        let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
-        let next: Vec<usize> = sigs
-            .iter()
-            .map(|sg| {
-                let l = ids.len();
-                *ids.entry(sg).or_insert(l)
-            })
-            .collect();
-        let count = ids.len();
-        drop(ids);
-        block = next;
-        if count == num_blocks {
-            break;
-        }
-        num_blocks = count;
-    }
 
-    // one state per block, with a representative's final weight and arcs.
-    let mut rep = vec![None; num_blocks];
-    for (q, &b) in block.iter().enumerate() {
-        if rep[b].is_none() {
-            rep[b] = Some(q as StateId);
+        let mut block: Vec<usize> = {
+            let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
+            (0..n as StateId)
+                .map(|q| {
+                    let l = ids.len();
+                    *ids.entry(fst.final_weight(q)).or_insert(l)
+                })
+                .collect()
+        };
+        let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
+        loop {
+            type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
+            let sigs: Vec<Sig<'_, W>> = (0..n)
+                .into_par_iter()
+                .map(|q| {
+                    let mut v: Vec<_> = arcs[q]
+                        .iter()
+                        .map(|a| {
+                            (
+                                a.ilabel,
+                                a.olabel,
+                                hash_of(&a.weight),
+                                block[a.nextstate as usize],
+                                &a.weight,
+                            )
+                        })
+                        .collect();
+                    v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
+                    (block[q], v)
+                })
+                .collect();
+            let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
+            let next: Vec<usize> = sigs
+                .iter()
+                .map(|sg| {
+                    let l = ids.len();
+                    *ids.entry(sg).or_insert(l)
+                })
+                .collect();
+            let count = ids.len();
+            drop(ids);
+            block = next;
+            if count == num_blocks {
+                break;
+            }
+            num_blocks = count;
         }
-    }
-    for _ in 0..num_blocks {
-        result.add_state();
-    }
-    if let Some(start) = fst.start() {
-        result.set_start(block[start as usize] as StateId);
-    }
-    for (b, r) in rep.iter().enumerate() {
-        let r = r.expect("every block has a state");
-        if let Some(w) = fst.final_weight(r) {
-            result.set_final(b as StateId, w.clone());
+
+        // one state per block, with a representative's final weight and arcs.
+        let mut rep = vec![None; num_blocks];
+        for (q, &b) in block.iter().enumerate() {
+            if rep[b].is_none() {
+                rep[b] = Some(q as StateId);
+            }
         }
-        for a in &arcs[r as usize] {
-            result.add_arc(
-                b as StateId,
-                Arc::new(
-                    a.ilabel,
-                    a.olabel,
-                    a.weight.clone(),
-                    block[a.nextstate as usize] as StateId,
-                ),
-            );
+        for _ in 0..num_blocks {
+            result.add_state();
         }
-    }
-    Ok(result)
+        if let Some(start) = fst.start() {
+            result.set_start(block[start as usize] as StateId);
+        }
+        for (b, r) in rep.iter().enumerate() {
+            let r = r.expect("every block has a state");
+            if let Some(w) = fst.final_weight(r) {
+                result.set_final(b as StateId, w.clone());
+            }
+            for a in &arcs[r as usize] {
+                result.add_arc(
+                    b as StateId,
+                    Arc::new(
+                        a.ilabel,
+                        a.olabel,
+                        a.weight.clone(),
+                        block[a.nextstate as usize] as StateId,
+                    ),
+                );
+            }
+        }
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Minimizes a deterministic machine by partition refinement, without the
@@ -957,7 +990,12 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    crate::algorithms::minimize_hopcroft(fst)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { crate::algorithms::minimize_hopcroft(fst) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 #[cfg(test)]

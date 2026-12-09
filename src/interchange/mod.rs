@@ -492,7 +492,8 @@ pub fn arc_offsets<W: Semiring, F: ExpandedFst<W>>(fst: &F) -> Vec<i64> {
     out
 }
 
-/// Returns a two-tape machine as arrays, without symbol tables.
+/// Returns a two-tape machine as arrays, without symbol tables (`symbols`
+/// holds `None` for both tapes; [`to_arrays_with_symbols`] fills them).
 ///
 /// # Complexity
 ///
@@ -528,7 +529,8 @@ pub fn to_arrays<W: ArrayWeight, F: ExpandedFst<W>>(fst: &F) -> MachineArrays {
     out
 }
 
-/// Builds a two-tape machine from arrays.
+/// Builds a two-tape machine from arrays, with the arrays' symbol tables
+/// when they have them.
 ///
 /// # Errors
 ///
@@ -574,6 +576,10 @@ pub fn from_arrays_ref<W: ArrayWeight, M: MutableFst<W> + Default>(
         )));
     }
     let mut out = M::default();
+    if let [i, o] = arrays.symbols {
+        out.set_input_symbols(i.clone().map(std::sync::Arc::new));
+        out.set_output_symbols(o.clone().map(std::sync::Arc::new));
+    }
     let s = arrays.num_states();
     let a = arrays.num_arcs();
     out.reserve_states(s);
@@ -611,20 +617,23 @@ pub fn from_arrays_ref<W: ArrayWeight, M: MutableFst<W> + Default>(
 /// Returns a two-tape machine as arrays together with its symbol tables.
 ///
 /// This is [`to_arrays`] with `symbols` filled from
-/// [`TapeSymbols`](crate::utils::TapeSymbols).
+/// [`Fst::input_symbols`](crate::fst::Fst::input_symbols) and
+/// [`Fst::output_symbols`](crate::fst::Fst::output_symbols).
 pub fn to_arrays_with_symbols<W, F>(fst: &F) -> MachineArrays
 where
     W: ArrayWeight,
-    F: ExpandedFst<W> + crate::utils::TapeSymbols,
+    F: ExpandedFst<W>,
 {
     let mut a = to_arrays(fst);
-    a.symbols = (0..2)
-        .map(|t| fst.tape_symbols(t).map(|s| (**s).clone()))
-        .collect();
+    a.symbols = vec![
+        fst.input_symbols().map(|s| (**s).clone()),
+        fst.output_symbols().map(|s| (**s).clone()),
+    ];
     a
 }
 
-/// Builds a two-tape machine from arrays and attaches their symbol tables.
+/// Builds a two-tape machine from arrays and attaches their symbol tables
+/// (the same as [`from_arrays`], which attaches them too).
 ///
 /// # Errors
 ///
@@ -632,11 +641,8 @@ where
 pub fn from_arrays_with_symbols<W, M>(arrays: &MachineArrays) -> Result<M>
 where
     W: ArrayWeight,
-    M: MutableFst<W> + Default + crate::utils::TapeSymbols,
+    M: MutableFst<W> + Default,
 {
-    let mut m: M = from_arrays(arrays)?;
-    for (t, table) in arrays.symbols.iter().enumerate() {
-        m.set_tape_symbols(t, table.clone().map(std::sync::Arc::new))?;
-    }
-    Ok(m)
+    // `from_arrays` attaches the tables
+    from_arrays(arrays)
 }

@@ -130,6 +130,10 @@ pub struct EncodeTable<W: Semiring> {
     /// final state whose final weight is not one gets an arc to it labelled
     /// with the encoding of `(0, 0, final weight)`.
     superfinal: Option<StateId>,
+
+    /// The symbol tables of the encoded machine, given back by [`decode`]
+    /// (the encoded machine has none: its labels are codes).
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring + Hash + Eq + Clone> EncodeTable<W> {
@@ -140,6 +144,7 @@ impl<W: Semiring + Hash + Eq + Clone> EncodeTable<W> {
             decode_vec: Vec::new(),
             next_label: 1, // Start from 1, reserve 0 for epsilon
             superfinal: None,
+            symbols: [None, None],
         }
     }
 
@@ -258,6 +263,7 @@ where
     F: Fst<W>,
 {
     let mut table = EncodeTable::new();
+    table.symbols = [fst.input_symbols().cloned(), fst.output_symbols().cloned()];
     let mut result = VectorFst::<TropicalWeight>::new();
 
     // Add same number of states
@@ -374,6 +380,8 @@ where
     W: Semiring + Clone + Hash + Eq,
 {
     let mut result = VectorFst::<W>::new();
+    result.set_input_symbols(table.symbols[0].clone());
+    result.set_output_symbols(table.symbols[1].clone());
 
     // the superfinal state that encode added, if it is still this machine's
     // last state with no arcs: its incoming arcs become final weights again

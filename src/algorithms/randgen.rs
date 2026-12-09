@@ -167,106 +167,114 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result = M::default();
-    let Some(start) = fst.start() else {
-        return Ok(result);
-    };
-    let n = fst.num_states();
-    let acc = accessible(fst);
-    let coacc = coaccessible(fst);
-    let live: Vec<bool> = (0..n).map(|q| acc[q] && coacc[q]).collect();
-    if !live[start as usize] {
-        return Ok(result);
-    }
-    let mut rng = SplitMix64(config.seed.unwrap_or_else(rand::random::<u64>));
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        let Some(start) = fst.start() else {
+            return Ok(result);
+        };
+        let n = fst.num_states();
+        let acc = accessible(fst);
+        let coacc = coaccessible(fst);
+        let live: Vec<bool> = (0..n).map(|q| acc[q] && coacc[q]).collect();
+        if !live[start as usize] {
+            return Ok(result);
+        }
+        let mut rng = SplitMix64(config.seed.unwrap_or_else(rand::random::<u64>));
 
-    // per state: (arc indices to live states, masses of the options, stop mass)
-    let beta = if config.weighted {
-        Some(backward_masses(fst, &live)?)
-    } else {
-        None
-    };
-    let mass = |w: &W| {
-        w.sampling_mass().ok_or(Error::SemiringRequirement {
-            algorithm: "randgen",
-            requirement: "probability-valued (for weighted sampling)",
-        })
-    };
+        // per state: (arc indices to live states, masses of the options, stop mass)
+        let beta = if config.weighted {
+            Some(backward_masses(fst, &live)?)
+        } else {
+            None
+        };
+        let mass = |w: &W| {
+            w.sampling_mass().ok_or(Error::SemiringRequirement {
+                algorithm: "randgen",
+                requirement: "probability-valued (for weighted sampling)",
+            })
+        };
 
-    let mut root = None;
-    for _ in 0..config.npath {
-        let mut q = start;
-        let mut path: Vec<Arc<W>> = Vec::new();
-        let final_weight = loop {
-            let arcs: Vec<Arc<W>> = fst.arcs(q).filter(|a| live[a.nextstate as usize]).collect();
-            let fw = fst.final_weight(q).cloned();
-            // choose an option: Some(i) = arc i, None = stop
-            let choice = match &beta {
-                None => {
-                    let k = arcs.len() + usize::from(fw.is_some());
-                    let i = rng.below(k);
-                    (i < arcs.len()).then_some(i)
-                }
-                Some(beta) => {
-                    // option masses: stop first (when final), then each arc
-                    let mut options: Vec<(Option<usize>, f64)> = Vec::new();
-                    if let Some(f) = &fw {
-                        options.push((None, mass(f)?));
+        let mut root = None;
+        for _ in 0..config.npath {
+            let mut q = start;
+            let mut path: Vec<Arc<W>> = Vec::new();
+            let final_weight = loop {
+                let arcs: Vec<Arc<W>> =
+                    fst.arcs(q).filter(|a| live[a.nextstate as usize]).collect();
+                let fw = fst.final_weight(q).cloned();
+                // choose an option: Some(i) = arc i, None = stop
+                let choice = match &beta {
+                    None => {
+                        let k = arcs.len() + usize::from(fw.is_some());
+                        let i = rng.below(k);
+                        (i < arcs.len()).then_some(i)
                     }
-                    for (i, a) in arcs.iter().enumerate() {
-                        options.push((Some(i), mass(&a.weight)? * beta[a.nextstate as usize]));
-                    }
-                    let total: f64 = options.iter().map(|o| o.1).sum();
-                    let x = rng.next_f64() * total;
-                    let mut acc = 0.0;
-                    let mut pick = None;
-                    for &(o, m) in &options {
-                        if m > 0.0 {
-                            acc += m;
-                            pick = Some(o);
-                            if x < acc {
-                                break;
+                    Some(beta) => {
+                        // option masses: stop first (when final), then each arc
+                        let mut options: Vec<(Option<usize>, f64)> = Vec::new();
+                        if let Some(f) = &fw {
+                            options.push((None, mass(f)?));
+                        }
+                        for (i, a) in arcs.iter().enumerate() {
+                            options.push((Some(i), mass(&a.weight)? * beta[a.nextstate as usize]));
+                        }
+                        let total: f64 = options.iter().map(|o| o.1).sum();
+                        let x = rng.next_f64() * total;
+                        let mut acc = 0.0;
+                        let mut pick = None;
+                        for &(o, m) in &options {
+                            if m > 0.0 {
+                                acc += m;
+                                pick = Some(o);
+                                if x < acc {
+                                    break;
+                                }
                             }
                         }
+                        // a live state has an option of positive mass
+                        pick.unwrap_or(None)
                     }
-                    // a live state has an option of positive mass
-                    pick.unwrap_or(None)
+                };
+                match choice {
+                    None => break fw,
+                    Some(i) => {
+                        if path.len() == config.max_length {
+                            break None;
+                        }
+                        path.push(arcs[i].clone());
+                        q = arcs[i].nextstate;
+                    }
                 }
             };
-            match choice {
-                None => break fw,
-                Some(i) => {
-                    if path.len() == config.max_length {
-                        break None;
-                    }
-                    path.push(arcs[i].clone());
-                    q = arcs[i].nextstate;
-                }
+            let Some(fw) = final_weight else {
+                continue; // longer than max_length: discarded
+            };
+            let root = *root.get_or_insert_with(|| {
+                let r = result.add_state();
+                result.set_start(r);
+                r
+            });
+            let mut cur = root;
+            if path.is_empty() {
+                let end = result.add_state();
+                result.add_arc(root, Arc::new(0, 0, W::one(), end));
+                result.set_final(end, fw);
+                continue;
             }
-        };
-        let Some(fw) = final_weight else {
-            continue; // longer than max_length: discarded
-        };
-        let root = *root.get_or_insert_with(|| {
-            let r = result.add_state();
-            result.set_start(r);
-            r
-        });
-        let mut cur = root;
-        if path.is_empty() {
-            let end = result.add_state();
-            result.add_arc(root, Arc::new(0, 0, W::one(), end));
-            result.set_final(end, fw);
-            continue;
+            for a in &path {
+                let next = result.add_state();
+                result.add_arc(cur, Arc::new(a.ilabel, a.olabel, a.weight.clone(), next));
+                cur = next;
+            }
+            result.set_final(cur, fw);
         }
-        for a in &path {
-            let next = result.add_state();
-            result.add_arc(cur, Arc::new(a.ilabel, a.olabel, a.weight.clone(), next));
-            cur = next;
-        }
-        result.set_final(cur, fw);
-    }
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// The backward sampling masses `β(q)` of the live states, by reverse

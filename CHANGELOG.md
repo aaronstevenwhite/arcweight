@@ -107,6 +107,15 @@ lists every renamed or replaced Rust and Python item.
   observation refuses it. Migration: code that relied on `BudgetExceededError` for a large
   observation passes a smaller `max_states` to the plan path's limit, or checks
   `shares_expansion`.
+- **Behaviour**, library: machines carry their symbol tables through every operation by
+  OpenFst's rules (`Fst::input_symbols`, `MutableFst::set_input_symbols`, ...), and
+  composition, intersection, difference, union, concatenation, join, auto-intersection,
+  replacement and the plan's union and concatenation refuse incompatible tables with
+  `Error::IncompatibleSymbols` (Python `SymbolTableError`). `read_openfst` and
+  `from_arrays` attach tables; `write_openfst` writes them. Migration: give operands
+  compatible tables, or compose with `ComposeOptions { check_symbols: false, .. }`. The
+  Python package keeps its tables on the Python objects (mutable, shared by reference) and
+  applies the same rules to them.
 - **Breaking**, library: `plan::Recipe::Condition` has a field `drop_tape`; struct literals
   add `drop_tape: false` for the previous behaviour.
 - **Breaking**, library: composition is exact in every semiring (the epsilon-sequencing

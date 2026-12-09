@@ -158,4 +158,5 @@ pub use drawing::{DrawingConfig, draw_fst, draw_fst_default};
 pub use encode::{EncodeMapper, EncodeType};
 pub use path_iter::{FstPath, PathIterExt, PathsIterator, StringPath, StringPathsIterator};
 pub use queue::{FifoQueue, LifoQueue, Queue, StateQueue, TopOrderQueue};
-pub use symbol_table::{SymbolTable, TapeSymbols};
+pub use symbol_table::{SymbolTable, TapeSymbols, symbols_compatible};
+pub(crate) use symbol_table::{check_symbols, copy_symbols, first_symbols, with_symbols};

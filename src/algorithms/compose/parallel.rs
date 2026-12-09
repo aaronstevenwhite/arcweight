@@ -83,9 +83,11 @@ where
         options.matcher,
         options.max_states,
         "parallel composition",
+        options.check_symbols,
     )?
     .with_max_work(options.max_work);
     let mut out = M::default();
+    engine.set_symbols(&mut out);
     let Some(start) = engine.start() else {
         return Ok(out);
     };

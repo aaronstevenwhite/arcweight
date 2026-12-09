@@ -157,67 +157,74 @@ where
     W: Semiring + DivisibleSemiring,
     F: Fst<W>,
 {
-    if potentials.len() != fst.num_states() {
-        return Err(Error::InvalidOperation(format!(
-            "Potentials length {} doesn't match FST states {}",
-            potentials.len(),
-            fst.num_states()
-        )));
-    }
-    if !W::properties().commutative {
-        return Err(Error::SemiringRequirement {
-            algorithm: "reweight",
-            requirement: "commutative",
-        });
-    }
-    let divide = |a: &W, b: &W, at: StateId| {
-        a.divide(b).ok_or_else(|| {
-            Error::InvalidOperation(format!("Cannot divide by the potential of state {at}"))
-        })
-    };
-    let to_initial = reweight_type == ReweightType::ToInitial;
-    let mut result = VectorFst::<W>::new();
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-    for p in fst.states() {
-        let vp = &potentials[p as usize];
-        let zero_p = Semiring::is_zero(vp);
-        // as OpenFst: a state of potential zero keeps its weights
-        if let Some(f) = fst.final_weight(p) {
-            let fw = if zero_p {
-                f.clone()
-            } else if to_initial {
-                divide(f, vp, p)?
-            } else {
-                vp.times(f)
-            };
-            result.set_final(p, fw);
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<VectorFst<W>> {
+        if potentials.len() != fst.num_states() {
+            return Err(Error::InvalidOperation(format!(
+                "Potentials length {} doesn't match FST states {}",
+                potentials.len(),
+                fst.num_states()
+            )));
         }
-        for arc in fst.arcs(p) {
-            let vq = &potentials[arc.nextstate as usize];
-            let w = if zero_p || Semiring::is_zero(vq) {
-                arc.weight.clone()
-            } else if to_initial {
-                divide(&arc.weight.times(vq), vp, p)?
-            } else {
-                divide(&vp.times(&arc.weight), vq, arc.nextstate)?
-            };
-            result.add_arc(p, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+        if !W::properties().commutative {
+            return Err(Error::SemiringRequirement {
+                algorithm: "reweight",
+                requirement: "commutative",
+            });
         }
-    }
-    if let Some(start) = fst.start() {
-        let vs = &potentials[start as usize];
-        let w = if Semiring::is_zero(vs) {
-            W::one()
-        } else if to_initial {
-            vs.clone()
-        } else {
-            divide(&W::one(), vs, start)?
+        let divide = |a: &W, b: &W, at: StateId| {
+            a.divide(b).ok_or_else(|| {
+                Error::InvalidOperation(format!("Cannot divide by the potential of state {at}"))
+            })
         };
-        crate::algorithms::push::place_start_weight(&mut result, start, w);
-    }
-    Ok(result)
+        let to_initial = reweight_type == ReweightType::ToInitial;
+        let mut result = VectorFst::<W>::new();
+        for _ in 0..fst.num_states() {
+            result.add_state();
+        }
+        for p in fst.states() {
+            let vp = &potentials[p as usize];
+            let zero_p = Semiring::is_zero(vp);
+            // as OpenFst: a state of potential zero keeps its weights
+            if let Some(f) = fst.final_weight(p) {
+                let fw = if zero_p {
+                    f.clone()
+                } else if to_initial {
+                    divide(f, vp, p)?
+                } else {
+                    vp.times(f)
+                };
+                result.set_final(p, fw);
+            }
+            for arc in fst.arcs(p) {
+                let vq = &potentials[arc.nextstate as usize];
+                let w = if zero_p || Semiring::is_zero(vq) {
+                    arc.weight.clone()
+                } else if to_initial {
+                    divide(&arc.weight.times(vq), vp, p)?
+                } else {
+                    divide(&vp.times(&arc.weight), vq, arc.nextstate)?
+                };
+                result.add_arc(p, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+            }
+        }
+        if let Some(start) = fst.start() {
+            let vs = &potentials[start as usize];
+            let w = if Semiring::is_zero(vs) {
+                W::one()
+            } else if to_initial {
+                vs.clone()
+            } else {
+                divide(&W::one(), vs, start)?
+            };
+            crate::algorithms::push::place_start_weight(&mut result, start, w);
+        }
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 #[cfg(test)]

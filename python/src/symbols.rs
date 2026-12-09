@@ -172,24 +172,9 @@ pub fn check_compatible(
     Ok(())
 }
 
-/// The tables behind `handles`, one per tape, as the core crate stores them on a machine
-/// (`arcweight::utils::TapeSymbols`) and in its arrays. A Python [`PySymbolTable`] is
-/// shared by reference and mutable, so the Python handles stay the API's tables and the
-/// source of truth; these are snapshots of them.
-pub fn core_tables(
-    py: Python<'_>,
-    handles: &[Option<Py<PySymbolTable>>],
-) -> Vec<Option<std::sync::Arc<SymbolTable>>> {
-    handles
-        .iter()
-        .map(|h| {
-            h.as_ref()
-                .map(|t| std::sync::Arc::new(t.borrow(py).inner.clone()))
-        })
-        .collect()
-}
-
-/// Snapshots of the tables behind `handles`, as `MachineArrays::symbols` holds them.
+/// Snapshots of the tables behind `handles`, as `MachineArrays::symbols` holds them. A
+/// Python [`PySymbolTable`] is mutable and shared by reference, so the Python handles are
+/// the source of truth and these are copies made at the time of the call.
 pub fn snapshot(py: Python<'_>, handles: &[Option<Py<PySymbolTable>>]) -> Vec<Option<SymbolTable>> {
     handles
         .iter()
@@ -197,18 +182,10 @@ pub fn snapshot(py: Python<'_>, handles: &[Option<Py<PySymbolTable>>]) -> Vec<Op
         .collect()
 }
 
-/// Sets every tape table of `machine` from `handles`, so the core crate's functions that
-/// read a machine's tables (`interchange::to_arrays_with_symbols`, the OpenFst writer's
-/// table-carrying form, `MultiTapeFst::select_tapes`) see the Python tables.
-pub fn set_tape_symbols<M: arcweight::utils::TapeSymbols>(
-    py: Python<'_>,
-    machine: &mut M,
-    handles: &[Option<Py<PySymbolTable>>],
-) -> PyResult<()> {
-    for (tape, table) in core_tables(py, handles).into_iter().enumerate() {
-        machine
-            .set_tape_symbols(tape, table)
-            .map_err(crate::errors::to_py_err)?;
+/// Clears every tape table of a core machine (see `PyFst::wrap`).
+pub fn clear_tape_symbols<M: arcweight::utils::TapeSymbols>(machine: &mut M) {
+    for tape in 0..machine.num_tapes() {
+        // a tape below `num_tapes` is always accepted
+        let _ = machine.set_tape_symbols(tape, None);
     }
-    Ok(())
 }

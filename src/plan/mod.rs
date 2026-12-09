@@ -1195,6 +1195,7 @@ fn observe<W: Semiring>(
 
     let m = &c.m;
     let mut out = MultiTapeFst::<W>::new(m.num_tapes());
+    out.copy_symbols_from(m);
     // provenance is built directly over the leaves of `c` followed by the
     // acceptors (what substituting a product provenance would give).
     let nl = c.p.num_leaves();
@@ -1523,6 +1524,7 @@ fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
         }
     }
     let mut out = MultiTapeFst::<W>::new(c.m.num_tapes());
+    out.copy_symbols_from(&c.m);
     for _ in &order {
         out.add_state();
     }
@@ -1569,6 +1571,8 @@ fn union<W: Semiring>(parts: &[Part<W>]) -> Result<Part<W>> {
     }
     let eps = vec![0; t];
     let mut out = MultiTapeFst::<W>::new(t);
+    let machines: Vec<&MultiTapeFst<W>> = parts.iter().map(|x| &x.m).collect();
+    out.set_all_symbols(MultiTapeFst::joint_symbols("union", &machines)?);
     let mut op = Provenance::new(parts.len(), 0);
     let start = out.add_state();
     out.set_start(start);
@@ -1642,6 +1646,8 @@ fn concat<W: Semiring>(parts: &[Part<W>]) -> Result<Part<W>> {
     }
     let eps = vec![0; t];
     let mut out = MultiTapeFst::<W>::new(t);
+    let machines: Vec<&MultiTapeFst<W>> = parts.iter().map(|x| &x.m).collect();
+    out.set_all_symbols(MultiTapeFst::joint_symbols("concat", &machines)?);
     let mut op = Provenance::new(parts.len(), 0);
     if parts.iter().any(|x| x.m.start().is_none()) {
         let refs: Vec<&Part<W>> = parts.iter().collect();
@@ -1705,6 +1711,7 @@ fn closure<W: Semiring>(c: &Part<W>) -> Result<Part<W>> {
     let t = c.m.num_tapes();
     let eps = vec![0; t];
     let mut out = MultiTapeFst::<W>::new(t);
+    out.copy_symbols_from(&c.m);
     let mut op = Provenance::new(1, 0);
     let s = out.add_state();
     out.set_start(s);

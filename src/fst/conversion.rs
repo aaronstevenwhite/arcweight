@@ -458,6 +458,26 @@ impl<W: Semiring> Fst<W> for ConvertedFst<W> {
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        match self {
+            ConvertedFst::Vector(fst) => fst.input_symbols(),
+            ConvertedFst::Const(fst) => fst.input_symbols(),
+            ConvertedFst::Compact(fst) => fst.input_symbols(),
+            ConvertedFst::Cache(fst) => fst.input_symbols(),
+            ConvertedFst::Lazy(fst) => fst.input_symbols(),
+        }
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        match self {
+            ConvertedFst::Vector(fst) => fst.output_symbols(),
+            ConvertedFst::Const(fst) => fst.output_symbols(),
+            ConvertedFst::Compact(fst) => fst.output_symbols(),
+            ConvertedFst::Cache(fst) => fst.output_symbols(),
+            ConvertedFst::Lazy(fst) => fst.output_symbols(),
+        }
+    }
+
     fn start(&self) -> Option<StateId> {
         match self {
             ConvertedFst::Vector(fst) => fst.start(),

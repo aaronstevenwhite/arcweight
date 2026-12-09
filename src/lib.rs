@@ -263,6 +263,17 @@ pub enum Error {
         /// The budget that was exceeded.
         limit: usize,
     },
+
+    /// Two symbol tables that an operation identifies are incompatible: both
+    /// are present and they map some key to different symbols (see
+    /// [`utils::symbols_compatible`]).
+    #[error("{algorithm}: incompatible symbol tables: {detail}")]
+    IncompatibleSymbols {
+        /// The algorithm that refused.
+        algorithm: &'static str,
+        /// Which tables differ.
+        detail: String,
+    },
 }
 
 /// Library-wide result type for fallible FST operations.

@@ -25,3 +25,4 @@ mod parallel;
 mod plan;
 mod search;
 mod structure;
+mod symbols;

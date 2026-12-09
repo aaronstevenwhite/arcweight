@@ -199,19 +199,26 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    // Handle empty FST case
-    if fst.num_states() == 0 || fst.start().is_none() {
-        return Ok(M::default());
-    }
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        // Handle empty FST case
+        if fst.num_states() == 0 || fst.start().is_none() {
+            return Ok(M::default());
+        }
 
-    // Choose pruning strategy based on configuration
-    if config.use_forward_backward {
-        prune_forward_backward(fst, &config)
-    } else if let Some(npath) = config.npath {
-        prune_nbest_paths(fst, npath, &config)
-    } else {
-        prune_by_weight(fst, &config)
-    }
+        // Choose pruning strategy based on configuration
+        if config.use_forward_backward {
+            prune_forward_backward(fst, &config)
+        } else if let Some(npath) = config.npath {
+            prune_nbest_paths(fst, npath, &config)
+        } else {
+            prune_by_weight(fst, &config)
+        }
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Prune using forward-backward algorithm

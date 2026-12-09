@@ -160,144 +160,151 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let num_states = fst.num_states();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let num_states = fst.num_states();
 
-    if num_states == 0 {
-        return Ok(M::default());
-    }
-
-    // the letters of the partition refinement are the (input label, output
-    // label, weight) triples of the arcs: two states are equivalent only if
-    // they agree on all three for every arc, not on the input label alone.
-    let (reverse_delta, all_labels) = build_reverse_delta(fst);
-
-    // Initial partition: separate final from non-final states
-    // Also separate states by final weight value for weighted FSTs
-    let partition = initial_partition(fst);
-
-    // the arcs of each letter as (target, source), and the letters on arcs
-    // into each state
-    let mut by_letter: Vec<Vec<(StateId, StateId)>> = vec![Vec::new(); all_labels.len()];
-    let mut in_letters: Vec<Vec<Label>> = vec![Vec::new(); num_states];
-    for (&(target, letter), sources) in &reverse_delta {
-        in_letters[target as usize].push(letter);
-        for &source in sources {
-            by_letter[letter as usize].push((target, source));
+        if num_states == 0 {
+            return Ok(M::default());
         }
-    }
 
-    // a refinable partition: the states of block b are
-    // elems[start[b]..end[b]], loc[q] is q's index in elems, and a block's
-    // marked states are moved to the front of its range, so a split costs
-    // the size of the part that moves (Hopcroft's O(m log n) bound).
-    let mut elems: Vec<StateId> = Vec::with_capacity(num_states);
-    let mut start: Vec<usize> = Vec::new();
-    let mut end: Vec<usize> = Vec::new();
-    let mut block_of: Vec<usize> = vec![0; num_states];
-    for (b, block) in partition.iter().enumerate() {
-        start.push(elems.len());
-        let mut states: Vec<StateId> = block.iter().copied().collect();
-        states.sort_unstable();
-        for q in states {
-            block_of[q as usize] = b;
-            elems.push(q);
+        // the letters of the partition refinement are the (input label, output
+        // label, weight) triples of the arcs: two states are equivalent only if
+        // they agree on all three for every arc, not on the input label alone.
+        let (reverse_delta, all_labels) = build_reverse_delta(fst);
+
+        // Initial partition: separate final from non-final states
+        // Also separate states by final weight value for weighted FSTs
+        let partition = initial_partition(fst);
+
+        // the arcs of each letter as (target, source), and the letters on arcs
+        // into each state
+        let mut by_letter: Vec<Vec<(StateId, StateId)>> = vec![Vec::new(); all_labels.len()];
+        let mut in_letters: Vec<Vec<Label>> = vec![Vec::new(); num_states];
+        for (&(target, letter), sources) in &reverse_delta {
+            in_letters[target as usize].push(letter);
+            for &source in sources {
+                by_letter[letter as usize].push((target, source));
+            }
         }
-        end.push(elems.len());
-    }
-    let mut loc: Vec<usize> = vec![0; num_states];
-    for (i, &q) in elems.iter().enumerate() {
-        loc[q as usize] = i;
-    }
-    let mut marked: Vec<usize> = vec![0; start.len()];
 
-    // a block is queued only with the letters that enter it (queuing every
-    // letter for every block made the worklist quadratic when letters are as
-    // many as arcs, KW-36).
-    let mut letter_mark: Vec<usize> = vec![usize::MAX; all_labels.len()];
-    let mut worklist: VecDeque<(usize, Label)> = VecDeque::new();
-    let queue_block = |worklist: &mut VecDeque<(usize, Label)>,
-                       letter_mark: &mut Vec<usize>,
-                       elems: &[StateId],
-                       b: usize,
-                       range: std::ops::Range<usize>| {
-        for &q in &elems[range] {
-            for &l in &in_letters[q as usize] {
-                if letter_mark[l as usize] != b {
-                    letter_mark[l as usize] = b;
-                    worklist.push_back((b, l));
+        // a refinable partition: the states of block b are
+        // elems[start[b]..end[b]], loc[q] is q's index in elems, and a block's
+        // marked states are moved to the front of its range, so a split costs
+        // the size of the part that moves (Hopcroft's O(m log n) bound).
+        let mut elems: Vec<StateId> = Vec::with_capacity(num_states);
+        let mut start: Vec<usize> = Vec::new();
+        let mut end: Vec<usize> = Vec::new();
+        let mut block_of: Vec<usize> = vec![0; num_states];
+        for (b, block) in partition.iter().enumerate() {
+            start.push(elems.len());
+            let mut states: Vec<StateId> = block.iter().copied().collect();
+            states.sort_unstable();
+            for q in states {
+                block_of[q as usize] = b;
+                elems.push(q);
+            }
+            end.push(elems.len());
+        }
+        let mut loc: Vec<usize> = vec![0; num_states];
+        for (i, &q) in elems.iter().enumerate() {
+            loc[q as usize] = i;
+        }
+        let mut marked: Vec<usize> = vec![0; start.len()];
+
+        // a block is queued only with the letters that enter it (queuing every
+        // letter for every block made the worklist quadratic when letters are as
+        // many as arcs, KW-36).
+        let mut letter_mark: Vec<usize> = vec![usize::MAX; all_labels.len()];
+        let mut worklist: VecDeque<(usize, Label)> = VecDeque::new();
+        let queue_block = |worklist: &mut VecDeque<(usize, Label)>,
+                           letter_mark: &mut Vec<usize>,
+                           elems: &[StateId],
+                           b: usize,
+                           range: std::ops::Range<usize>| {
+            for &q in &elems[range] {
+                for &l in &in_letters[q as usize] {
+                    if letter_mark[l as usize] != b {
+                        letter_mark[l as usize] = b;
+                        worklist.push_back((b, l));
+                    }
                 }
             }
+        };
+        for b in 0..start.len() {
+            queue_block(&mut worklist, &mut letter_mark, &elems, b, start[b]..end[b]);
         }
-    };
-    for b in 0..start.len() {
-        queue_block(&mut worklist, &mut letter_mark, &elems, b, start[b]..end[b]);
-    }
 
-    let mut touched: Vec<usize> = Vec::new();
-    let mut seen_source: Vec<bool> = vec![false; num_states];
-    let mut sources: Vec<StateId> = Vec::new();
-    while let Some((splitter, label)) = worklist.pop_front() {
-        // the states that move on `label` into the splitter block
-        sources.clear();
-        for &(target, source) in &by_letter[label as usize] {
-            if block_of[target as usize] == splitter && !seen_source[source as usize] {
-                seen_source[source as usize] = true;
-                sources.push(source);
+        let mut touched: Vec<usize> = Vec::new();
+        let mut seen_source: Vec<bool> = vec![false; num_states];
+        let mut sources: Vec<StateId> = Vec::new();
+        while let Some((splitter, label)) = worklist.pop_front() {
+            // the states that move on `label` into the splitter block
+            sources.clear();
+            for &(target, source) in &by_letter[label as usize] {
+                if block_of[target as usize] == splitter && !seen_source[source as usize] {
+                    seen_source[source as usize] = true;
+                    sources.push(source);
+                }
+            }
+            for &q in &sources {
+                seen_source[q as usize] = false;
+                let b = block_of[q as usize];
+                if marked[b] == 0 {
+                    touched.push(b);
+                }
+                // move q to the end of the marked prefix of its block
+                let i = loc[q as usize];
+                let j = start[b] + marked[b];
+                let other = elems[j];
+                elems.swap(i, j);
+                loc[other as usize] = i;
+                loc[q as usize] = j;
+                marked[b] += 1;
+            }
+            for b in touched.drain(..) {
+                let m = marked[b];
+                marked[b] = 0;
+                let size = end[b] - start[b];
+                if m == size {
+                    continue;
+                }
+                // the smaller part becomes the new block (Hopcroft): a pending
+                // (b, letter) entry then stands for the larger part, and the new
+                // block is queued with its letters, which covers both parts
+                // whether or not the old entry was already processed.
+                let nb = start.len();
+                let range = if m <= size - m {
+                    let r = start[b]..start[b] + m;
+                    start[b] += m;
+                    r
+                } else {
+                    let r = start[b] + m..end[b];
+                    end[b] = start[b] + m;
+                    r
+                };
+                start.push(range.start);
+                end.push(range.end);
+                marked.push(0);
+                for &q in &elems[range.clone()] {
+                    block_of[q as usize] = nb;
+                }
+                queue_block(&mut worklist, &mut letter_mark, &elems, nb, range);
             }
         }
-        for &q in &sources {
-            seen_source[q as usize] = false;
-            let b = block_of[q as usize];
-            if marked[b] == 0 {
-                touched.push(b);
-            }
-            // move q to the end of the marked prefix of its block
-            let i = loc[q as usize];
-            let j = start[b] + marked[b];
-            let other = elems[j];
-            elems.swap(i, j);
-            loc[other as usize] = i;
-            loc[q as usize] = j;
-            marked[b] += 1;
-        }
-        for b in touched.drain(..) {
-            let m = marked[b];
-            marked[b] = 0;
-            let size = end[b] - start[b];
-            if m == size {
-                continue;
-            }
-            // the smaller part becomes the new block (Hopcroft): a pending
-            // (b, letter) entry then stands for the larger part, and the new
-            // block is queued with its letters, which covers both parts
-            // whether or not the old entry was already processed.
-            let nb = start.len();
-            let range = if m <= size - m {
-                let r = start[b]..start[b] + m;
-                start[b] += m;
-                r
-            } else {
-                let r = start[b] + m..end[b];
-                end[b] = start[b] + m;
-                r
-            };
-            start.push(range.start);
-            end.push(range.end);
-            marked.push(0);
-            for &q in &elems[range.clone()] {
-                block_of[q as usize] = nb;
-            }
-            queue_block(&mut worklist, &mut letter_mark, &elems, nb, range);
-        }
-    }
 
-    let partition: Vec<FxHashSet<StateId>> = (0..start.len())
-        .map(|b| elems[start[b]..end[b]].iter().copied().collect())
-        .collect();
-    let state_to_block = block_of;
+        let partition: Vec<FxHashSet<StateId>> = (0..start.len())
+            .map(|b| elems[start[b]..end[b]].iter().copied().collect())
+            .collect();
+        let state_to_block = block_of;
 
-    // Build the minimized FST
-    build_minimized_fst(fst, &partition, &state_to_block)
+        // Build the minimized FST
+        build_minimized_fst(fst, &partition, &state_to_block)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Builds the reverse transition map `(target, letter) -> sources` and the

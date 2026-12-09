@@ -28,6 +28,7 @@ pyo3::import_exception!(arcweight.errors, DivergenceError);
 /// | `Error::Precondition` | `InvalidMachineError` (a `ValueError`) |
 /// | `Error::BudgetExceeded` | `BudgetExceededError` (an `AlgorithmError`) |
 /// | `Error::WorkBudgetExceeded` | `WorkBudgetExceededError` (a `BudgetExceededError`) |
+/// | `Error::IncompatibleSymbols` | `SymbolTableError` (a `ValueError`) |
 /// | `Error::Io` | the `OSError` subclass for the error kind (`FileNotFoundError`, ...) |
 pub fn to_py_err(err: arcweight::Error) -> PyErr {
     match err {
@@ -38,6 +39,9 @@ pub fn to_py_err(err: arcweight::Error) -> PyErr {
         e @ arcweight::Error::SemiringRequirement { .. } => SemiringError::new_err(e.to_string()),
         e @ arcweight::Error::Precondition { .. } => InvalidMachineError::new_err(e.to_string()),
         e @ arcweight::Error::BudgetExceeded { .. } => BudgetExceededError::new_err(e.to_string()),
+        e @ arcweight::Error::IncompatibleSymbols { .. } => {
+            SymbolTableError::new_err(e.to_string())
+        }
         e @ arcweight::Error::WorkBudgetExceeded { .. } => {
             WorkBudgetExceededError::new_err(e.to_string())
         }

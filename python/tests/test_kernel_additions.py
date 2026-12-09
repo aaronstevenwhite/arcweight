@@ -300,3 +300,32 @@ def test_exported_tables_are_the_machine_tables_at_export_time():
     assert out.symbols[1] is table and out.symbols[2].symbols() == ["<eps>", "x"]
     again = aw.MultiTapeFst.from_arrays(out)
     assert [t is None or t.symbols() for t in again.symbols] == [True, ["<eps>", "a", "b"], ["<eps>", "x"]]
+
+
+def test_a_table_changed_after_import_does_not_make_operands_incompatible():
+    # two machines imported from arrays that share one Python table, the second after a
+    # symbol was added: the Python table is the machines' table, so they compose, unite
+    # and compose lazily (no stale copy of the table is compared)
+    table = aw.SymbolTable(["a"])
+
+    def machine():
+        f = aw.Fst()
+        f.add_states(2)
+        f.start = 0
+        f.add_arc(0, 1, 1, 0.0, 1)
+        f.set_final(1, 0.0)
+        f.input_symbols = table
+        f.output_symbols = table
+        return f
+
+    a = aw.Fst.from_arrays(machine().to_arrays())
+    table.add("b")
+    b = aw.Fst.from_arrays(machine().to_arrays())
+    assert relation(aw.compose(a, b)) == {((1,), (1,)): 0.0}
+    assert relation(aw.union(a, b)) == {((1,), (1,)): 0.0}
+    assert relation(aw.LazyComposition(a, b).expand()) == {((1,), (1,)): 0.0}
+    assert aw.compose(a, b).input_symbols is table
+    # tables that differ are still refused, by the Python tables
+    b.input_symbols = aw.SymbolTable(["z"])
+    with pytest.raises(aw.SymbolTableError):
+        aw.compose(a, b)

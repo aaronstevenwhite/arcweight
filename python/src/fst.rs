@@ -60,11 +60,17 @@ pub struct PyFst {
 
 impl PyFst {
     /// Wraps a machine with the given symbol tables.
+    ///
+    /// The Python tables are the machine's tables (they are mutable and shared by
+    /// reference); the core machine's own tape tables are cleared, so the core crate's
+    /// symbol checks never see a stale snapshot. The binding checks and carries the Python
+    /// tables itself (`symbols::check_compatible`).
     pub fn wrap(
-        machine: Machine,
+        mut machine: Machine,
         input_symbols: Option<Py<PySymbolTable>>,
         output_symbols: Option<Py<PySymbolTable>>,
     ) -> Self {
+        crate::with_machine!(&mut machine, f => crate::symbols::clear_tape_symbols(f));
         PyFst {
             machine,
             input_symbols,

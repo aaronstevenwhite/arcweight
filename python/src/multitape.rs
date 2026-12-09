@@ -62,7 +62,10 @@ pub struct PyMultiTapeFst {
 
 impl PyMultiTapeFst {
     /// Wraps a machine with one symbol table (or `None`) per tape.
-    pub fn wrap(machine: MultiMachine, symbols: Vec<Option<Py<PySymbolTable>>>) -> Self {
+    /// Wraps a machine with the given symbol tables; the core machine's own tape tables
+    /// are cleared (see `PyFst::wrap`).
+    pub fn wrap(mut machine: MultiMachine, symbols: Vec<Option<Py<PySymbolTable>>>) -> Self {
+        with_tagged!(&mut machine, MultiMachine, f => crate::symbols::clear_tape_symbols(f));
         PyMultiTapeFst { machine, symbols }
     }
 
@@ -400,10 +403,7 @@ impl PyMultiTapeFst {
             })
             .map_err(to_py_err)
         })?;
-        Ok(PyMultiTapeFst {
-            machine,
-            symbols: arrays.symbol_tables(py),
-        })
+        Ok(PyMultiTapeFst::wrap(machine, arrays.symbol_tables(py)))
     }
 
     fn __repr__(&self) -> String {

@@ -146,7 +146,12 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    remove_epsilons_impl(fst, options, false).map(|(m, _)| m)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { remove_epsilons_impl(fst, options, false).map(|(m, _)| m) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Returns an equivalent machine without epsilon arcs and the
@@ -164,7 +169,9 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    remove_epsilons_impl(fst, options, true)
+    let (mut m, p) = remove_epsilons_impl::<W, F, M>(fst, options, true)?;
+    crate::utils::copy_symbols(fst, &mut m);
+    Ok((m, p))
 }
 
 fn remove_epsilons_impl<W, F, M>(

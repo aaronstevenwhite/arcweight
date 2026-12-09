@@ -419,32 +419,39 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    if config.nshortest == 0 {
-        return Ok(M::default());
-    }
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        if config.nshortest == 0 {
+            return Ok(M::default());
+        }
 
-    let start = fst
-        .start()
-        .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
+        let start = fst
+            .start()
+            .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
 
-    // Optimization: For single shortest path, use optimized algorithm
-    if config.nshortest == 1 && !config.unique {
-        // Use O(V+E) for acyclic, O((V+E) log V) for cyclic
-        match shortest_path_single_optimized(fst, start)? {
-            Some(path) => {
-                return build_paths_fst(fst, &[path]);
-            }
-            _ => {
-                return Ok(M::default());
+        // Optimization: For single shortest path, use optimized algorithm
+        if config.nshortest == 1 && !config.unique {
+            // Use O(V+E) for acyclic, O((V+E) log V) for cyclic
+            match shortest_path_single_optimized(fst, start)? {
+                Some(path) => {
+                    return build_paths_fst(fst, &[path]);
+                }
+                _ => {
+                    return Ok(M::default());
+                }
             }
         }
-    }
 
-    // Find k-shortest paths using Yen's algorithm
-    let paths = yen_k_shortest_paths(fst, start, config.nshortest, config.unique)?;
+        // Find k-shortest paths using Yen's algorithm
+        let paths = yen_k_shortest_paths(fst, start, config.nshortest, config.unique)?;
 
-    // Build result FST containing all k paths
-    build_paths_fst(fst, &paths)
+        // Build result FST containing all k paths
+        build_paths_fst(fst, &paths)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Yen's k-shortest loopless paths algorithm
@@ -1216,156 +1223,165 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    use crate::fst::VectorFst;
-    use crate::semiring::TropicalWeight;
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        use crate::fst::VectorFst;
+        use crate::semiring::TropicalWeight;
 
-    if config.nshortest == 0 || fst.start().is_none() {
-        return Ok(M::default());
-    }
-    let cost = |w: &W| -> Result<Option<f32>> {
-        match w.sampling_mass() {
-            None if W::one().sampling_mass().is_none() => Err(Error::SemiringRequirement {
-                algorithm: "most_probable_path",
-                requirement: "probability-valued",
-            }),
-            None => Err(Error::Precondition {
-                algorithm: "most_probable_path",
-                message: format!("weight {w} is not a probability (it has no probability mass)"),
-            }),
-            Some(m) if m.is_nan() || m > 1.0 => Err(Error::Precondition {
-                algorithm: "most_probable_path",
-                message: format!("weight {w} has probability mass {m}, greater than one"),
-            }),
-            Some(0.0) => Ok(None),
-            Some(m) => Ok(Some(-(m.ln()) as f32)),
+        if config.nshortest == 0 || fst.start().is_none() {
+            return Ok(M::default());
         }
-    };
-
-    // the tropical search machine: every arc labelled by its own index + 1,
-    // every final weight moved onto an arc to a super-final state labelled
-    // by the number of arcs + 1 + its state, so the found paths name the
-    // input's arcs and final states exactly.
-    let n = fst.num_states();
-    let mut arcs: Vec<(StateId, Arc<W>)> = Vec::new();
-    for s in fst.states() {
-        for a in fst.arcs(s) {
-            arcs.push((s, a));
-        }
-    }
-    let marker_base = arcs.len() as Label + 1;
-    let mut search = VectorFst::<TropicalWeight>::new();
-    for _ in 0..=n {
-        search.add_state();
-    }
-    let superfinal = n as StateId;
-    search.set_start(fst.start().unwrap_or(0));
-    search.set_final(superfinal, TropicalWeight::new(0.0));
-    for (i, (s, a)) in arcs.iter().enumerate() {
-        if let Some(c) = cost(&a.weight)? {
-            let l = i as Label + 1;
-            search.add_arc(*s, Arc::new(l, l, TropicalWeight::new(c), a.nextstate));
-        }
-    }
-    for s in fst.states() {
-        if let Some(rho) = fst.final_weight(s) {
-            if let Some(c) = cost(rho)? {
-                let l = marker_base + s as Label;
-                search.add_arc(s, Arc::new(l, l, TropicalWeight::new(c), superfinal));
+        let cost = |w: &W| -> Result<Option<f32>> {
+            match w.sampling_mass() {
+                None if W::one().sampling_mass().is_none() => Err(Error::SemiringRequirement {
+                    algorithm: "most_probable_path",
+                    requirement: "probability-valued",
+                }),
+                None => Err(Error::Precondition {
+                    algorithm: "most_probable_path",
+                    message: format!(
+                        "weight {w} is not a probability (it has no probability mass)"
+                    ),
+                }),
+                Some(m) if m.is_nan() || m > 1.0 => Err(Error::Precondition {
+                    algorithm: "most_probable_path",
+                    message: format!("weight {w} has probability mass {m}, greater than one"),
+                }),
+                Some(0.0) => Ok(None),
+                Some(m) => Ok(Some(-(m.ln()) as f32)),
             }
-        }
-    }
-
-    // rebuild a found tree over the input's weights.
-    let rebuild = |tree: &VectorFst<TropicalWeight>| -> M {
-        let mut out = M::default();
-        let Some(root) = tree.start() else {
-            return out;
         };
-        let mut map = vec![NO_STATE; tree.num_states()];
-        map[root as usize] = out.add_state();
-        out.set_start(map[root as usize]);
-        let mut stack = vec![root];
-        while let Some(t) = stack.pop() {
-            let from = map[t as usize];
-            for a in tree.arcs(t) {
-                if a.ilabel >= marker_base {
-                    let q = (a.ilabel - marker_base) as StateId;
-                    if let Some(rho) = fst.final_weight(q) {
-                        out.set_final(from, rho.clone());
-                    }
-                } else {
-                    let orig = &arcs[(a.ilabel - 1) as usize].1;
-                    let to = out.add_state();
-                    map[a.nextstate as usize] = to;
-                    out.add_arc(
-                        from,
-                        Arc::new(orig.ilabel, orig.olabel, orig.weight.clone(), to),
-                    );
-                    stack.push(a.nextstate);
+
+        // the tropical search machine: every arc labelled by its own index + 1,
+        // every final weight moved onto an arc to a super-final state labelled
+        // by the number of arcs + 1 + its state, so the found paths name the
+        // input's arcs and final states exactly.
+        let n = fst.num_states();
+        let mut arcs: Vec<(StateId, Arc<W>)> = Vec::new();
+        for s in fst.states() {
+            for a in fst.arcs(s) {
+                arcs.push((s, a));
+            }
+        }
+        let marker_base = arcs.len() as Label + 1;
+        let mut search = VectorFst::<TropicalWeight>::new();
+        for _ in 0..=n {
+            search.add_state();
+        }
+        let superfinal = n as StateId;
+        search.set_start(fst.start().unwrap_or(0));
+        search.set_final(superfinal, TropicalWeight::new(0.0));
+        for (i, (s, a)) in arcs.iter().enumerate() {
+            if let Some(c) = cost(&a.weight)? {
+                let l = i as Label + 1;
+                search.add_arc(*s, Arc::new(l, l, TropicalWeight::new(c), a.nextstate));
+            }
+        }
+        for s in fst.states() {
+            if let Some(rho) = fst.final_weight(s) {
+                if let Some(c) = cost(rho)? {
+                    let l = marker_base + s as Label;
+                    search.add_arc(s, Arc::new(l, l, TropicalWeight::new(c), superfinal));
                 }
             }
         }
-        out
-    };
 
-    if !config.unique {
-        let tree: VectorFst<TropicalWeight> = shortest_path(&search, config)?;
-        return Ok(rebuild(&tree));
-    }
-
-    // unique label sequences: search more paths until enough distinct
-    // sequences are found, keeping the first (best) path of each sequence.
-    let wanted = config.nshortest;
-    let mut k = wanted;
-    loop {
-        let paths = collect_tree_paths(&shortest_path::<TropicalWeight, _, VectorFst<_>>(
-            &search,
-            ShortestPathConfig {
-                nshortest: k,
-                unique: false,
-            },
-        )?);
-        // the tree lists paths in no particular order: rank them by cost so
-        // that the first path of each string is its best.
-        let mut paths = paths;
-        paths.sort_by(|a, b| {
-            let cost = |p: &Vec<(Label, Label, TropicalWeight)>| -> f64 {
-                p.iter().map(|x| *x.2.value() as f64).sum()
+        // rebuild a found tree over the input's weights.
+        let rebuild = |tree: &VectorFst<TropicalWeight>| -> M {
+            let mut out = M::default();
+            let Some(root) = tree.start() else {
+                return out;
             };
-            cost(a).total_cmp(&cost(b))
-        });
-        let found = paths.len();
-        let mut seen = FxHashSet::default();
-        let mut kept: Vec<Vec<(Label, Label, TropicalWeight)>> = Vec::new();
-        for p in paths {
-            let seq = string_pair(
-                p.iter()
-                    .filter(|(l, _, _)| *l < marker_base)
-                    .map(|(l, _, _)| &arcs[(*l - 1) as usize].1),
-            );
-            if seen.insert(seq) {
-                kept.push(p);
-                if kept.len() == wanted {
-                    break;
+            let mut map = vec![NO_STATE; tree.num_states()];
+            map[root as usize] = out.add_state();
+            out.set_start(map[root as usize]);
+            let mut stack = vec![root];
+            while let Some(t) = stack.pop() {
+                let from = map[t as usize];
+                for a in tree.arcs(t) {
+                    if a.ilabel >= marker_base {
+                        let q = (a.ilabel - marker_base) as StateId;
+                        if let Some(rho) = fst.final_weight(q) {
+                            out.set_final(from, rho.clone());
+                        }
+                    } else {
+                        let orig = &arcs[(a.ilabel - 1) as usize].1;
+                        let to = out.add_state();
+                        map[a.nextstate as usize] = to;
+                        out.add_arc(
+                            from,
+                            Arc::new(orig.ilabel, orig.olabel, orig.weight.clone(), to),
+                        );
+                        stack.push(a.nextstate);
+                    }
                 }
             }
-        }
-        if kept.len() == wanted || found < k {
-            let mut tree = VectorFst::<TropicalWeight>::new();
-            let root = tree.add_state();
-            tree.set_start(root);
-            for p in kept {
-                let mut node = root;
-                for (l, _, w) in p {
-                    let next = tree.add_state();
-                    tree.add_arc(node, Arc::new(l, l, w, next));
-                    node = next;
-                }
-            }
+            out
+        };
+
+        if !config.unique {
+            let tree: VectorFst<TropicalWeight> = shortest_path(&search, config)?;
             return Ok(rebuild(&tree));
         }
-        k *= 2;
-    }
+
+        // unique label sequences: search more paths until enough distinct
+        // sequences are found, keeping the first (best) path of each sequence.
+        let wanted = config.nshortest;
+        let mut k = wanted;
+        loop {
+            let paths = collect_tree_paths(&shortest_path::<TropicalWeight, _, VectorFst<_>>(
+                &search,
+                ShortestPathConfig {
+                    nshortest: k,
+                    unique: false,
+                },
+            )?);
+            // the tree lists paths in no particular order: rank them by cost so
+            // that the first path of each string is its best.
+            let mut paths = paths;
+            paths.sort_by(|a, b| {
+                let cost = |p: &Vec<(Label, Label, TropicalWeight)>| -> f64 {
+                    p.iter().map(|x| *x.2.value() as f64).sum()
+                };
+                cost(a).total_cmp(&cost(b))
+            });
+            let found = paths.len();
+            let mut seen = FxHashSet::default();
+            let mut kept: Vec<Vec<(Label, Label, TropicalWeight)>> = Vec::new();
+            for p in paths {
+                let seq = string_pair(
+                    p.iter()
+                        .filter(|(l, _, _)| *l < marker_base)
+                        .map(|(l, _, _)| &arcs[(*l - 1) as usize].1),
+                );
+                if seen.insert(seq) {
+                    kept.push(p);
+                    if kept.len() == wanted {
+                        break;
+                    }
+                }
+            }
+            if kept.len() == wanted || found < k {
+                let mut tree = VectorFst::<TropicalWeight>::new();
+                let root = tree.add_state();
+                tree.set_start(root);
+                for p in kept {
+                    let mut node = root;
+                    for (l, _, w) in p {
+                        let next = tree.add_state();
+                        tree.add_arc(node, Arc::new(l, l, w, next));
+                        node = next;
+                    }
+                }
+                return Ok(rebuild(&tree));
+            }
+            k *= 2;
+        }
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 const NO_STATE: StateId = StateId::MAX;

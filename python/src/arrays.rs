@@ -417,11 +417,11 @@ pub fn holding_gil<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Imports a two-tape machine (one copy: from the NumPy buffers into the machine, made
-/// holding the GIL; see [`holding_gil`]), with the arrays' tables set as its tape tables.
+/// holding the GIL; see [`holding_gil`]). The caller attaches the arrays' Python tables.
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
     use interchange::from_arrays_ref as build;
     let kind = a.kind()?;
-    let mut machine = a.with_view(py, |view| {
+    let machine = a.with_view(py, |view| {
         holding_gil(|| {
             Ok(match kind {
                 SemiringKind::Tropical => Machine::Tropical(build(view)?),
@@ -436,7 +436,5 @@ pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
         })
         .map_err(to_py_err)
     })?;
-    let handles = a.symbol_tables(py);
-    crate::with_machine!(&mut machine, f => crate::symbols::set_tape_symbols(py, f, &handles))?;
     Ok(machine)
 }

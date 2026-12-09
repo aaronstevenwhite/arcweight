@@ -352,6 +352,14 @@ impl<F: Fst<W>, W: Semiring> Fst<W> for FailureFst<F, W> {
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.inner.input_symbols()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.inner.output_symbols()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.inner.start()
     }

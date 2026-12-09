@@ -339,6 +339,23 @@ pub trait Fst<W: Semiring>: Debug + Send + Sync {
     fn is_empty(&self) -> bool {
         self.start().is_none() || self.num_states() == 0
     }
+
+    /// Returns the input symbol table (the table of tape 0), if any.
+    ///
+    /// A symbol table names the labels of one tape; label 0 is epsilon. The
+    /// default returns `None`. Every algorithm states, under "Symbol
+    /// tables", which tables its result carries; see
+    /// [`symbols_compatible`](crate::utils::symbols_compatible) for when two
+    /// tables may be identified.
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
+
+    /// Returns the output symbol table (the table of tape 1), if any. The
+    /// default returns `None`.
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
 }
 
 /// Trait for FSTs that support modification operations.
@@ -592,6 +609,24 @@ pub trait MutableFst<W: Semiring>: Fst<W> {
     ///
     /// $`O(V + E)`$ to deallocate all states and arcs.
     fn clear(&mut self);
+
+    /// Sets or clears the input symbol table (the table of tape 0).
+    ///
+    /// The default ignores the table: a type that does not store symbol
+    /// tables keeps none, and [`Fst::input_symbols`] stays `None`.
+    /// [`VectorFst`](crate::fst::VectorFst), [`ConstFst`] and [`CompactFst`](crate::fst::CompactFst)
+    /// store it.
+    ///
+    /// [`ConstFst`]: crate::fst::ConstFst
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        let _ = table;
+    }
+
+    /// Sets or clears the output symbol table (the table of tape 1), as
+    /// [`set_input_symbols`](MutableFst::set_input_symbols) does for tape 0.
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        let _ = table;
+    }
 }
 
 /// Trait for FSTs with all states and arcs expanded in memory.

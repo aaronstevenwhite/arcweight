@@ -101,7 +101,7 @@ use crate::{Error, Result};
 use engine::Engine;
 
 /// Options of composition.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComposeOptions {
     /// How the right machine's arcs are matched. Default
     /// [`MatcherKind::Auto`].
@@ -116,6 +116,25 @@ pub struct ComposeOptions {
     /// when it would examine more. In a nested composition every node counts
     /// its own moves against its own budget.
     pub max_work: Option<usize>,
+    /// Whether to refuse operands whose shared tape has incompatible symbol
+    /// tables (the left operand's output table against the right operand's
+    /// input table; see [`symbols_compatible`](crate::utils::symbols_compatible))
+    /// with [`Error::IncompatibleSymbols`]. Default `true`; `false` composes
+    /// by label numbers alone, which is the explicit way to compose machines
+    /// whose tables differ.
+    pub check_symbols: bool,
+}
+
+impl Default for ComposeOptions {
+    /// Returns the automatic matcher, no budgets, and symbol tables checked.
+    fn default() -> Self {
+        ComposeOptions {
+            matcher: MatcherKind::default(),
+            max_states: None,
+            max_work: None,
+            check_symbols: true,
+        }
+    }
 }
 
 /// What a composition expanded: the states it created and the moves it
@@ -167,6 +186,7 @@ where
     M: MutableFst<W> + Default,
 {
     let mut out = M::default();
+    engine.set_symbols(&mut out);
     if let Some(prov) = provenance.as_deref_mut() {
         prov.set_reweighted(engine.reweights());
     }
@@ -258,7 +278,11 @@ where
 /// # Errors
 ///
 /// Returns [`Error::SemiringRequirement`] when the semiring is not
-/// commutative.
+/// commutative, and [`Error::IncompatibleSymbols`] when the left operand's
+/// output table and the right operand's input table are incompatible (the
+/// result carries the left operand's input table and the right operand's
+/// output table; [`compose_with`] with [`ComposeOptions::check_symbols`] set
+/// to `false` composes anyway).
 ///
 /// # Examples
 ///
@@ -309,9 +333,11 @@ where
 /// # Errors
 ///
 /// Returns [`Error::SemiringRequirement`] when the semiring is not
-/// commutative, [`Error::Precondition`] when a precondition fails, and
+/// commutative, [`Error::Precondition`] when a precondition fails,
 /// [`Error::BudgetExceeded`] when more than
-/// [`ComposeOptions::max_states`] states would be created.
+/// [`ComposeOptions::max_states`] states would be created, and
+/// [`Error::IncompatibleSymbols`] when the shared tape's tables are
+/// incompatible and [`ComposeOptions::check_symbols`] is `true`.
 ///
 /// # Examples
 ///
@@ -362,6 +388,7 @@ where
         options.matcher,
         options.max_states,
         "composition",
+        options.check_symbols,
     )?
     .with_max_work(options.max_work);
     run_eager(engine, None)
@@ -436,6 +463,7 @@ where
         options.matcher,
         options.max_states,
         "composition",
+        options.check_symbols,
     )?
     .with_max_work(options.max_work);
     let mut prov = Provenance::new(2, 1);
@@ -470,6 +498,7 @@ where
         options.matcher,
         options.max_states,
         "composition",
+        options.check_symbols,
     )?
     .with_max_work(options.max_work);
     let mut prov = Provenance::new(2, 1);
@@ -662,7 +691,10 @@ where
         // No room for the start state.
         engine::require_commutative::<W>("bounded composition")?;
         let empty = left.start().is_none() || right.start().is_none();
-        return Ok((M::default(), empty, ComposeStats::default()));
+        let mut out = M::default();
+        out.set_input_symbols(left.input_symbols().cloned());
+        out.set_output_symbols(right.output_symbols().cloned());
+        return Ok((out, empty, ComposeStats::default()));
     }
     let mut engine = Engine::new(
         Leaf(left),
@@ -671,9 +703,11 @@ where
         MatcherKind::Auto,
         Some(max_states),
         "bounded composition",
+        true,
     )?
     .with_max_work(max_work);
     let mut out = M::default();
+    engine.set_symbols(&mut out);
     let mut complete = true;
     let Some(start) = engine.start() else {
         return Ok((out, true, engine.stats()));

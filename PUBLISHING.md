@@ -64,19 +64,25 @@ Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
    - `verify`: the tag names the workspace version; the changelog has the section;
      `cargo semver-checks` against the newest crates.io release; the full test suite and
      doctests; `cargo package` (the crate builds from its packaged sources).
-   - `wheels` (seven jobs) and `sdist`: abi3 wheels for CPython 3.11 and later on Linux
+   - `wheels` (seven jobs) and `sdist`: per platform, an abi3 wheel for CPython 3.11 and
+     later (3.14 included) and a `cp314t` wheel for free-threaded CPython 3.14, on Linux
      manylinux 2.28 and musllinux 1.2 (x86_64, aarch64), macOS (arm64, x86_64), Windows
-     (x86_64); each is installed in a fresh environment and smoke-tested
-     (`ci/smoke_test_wheel.py`) on CPython 3.11 and 3.14, and the native ones run the full
-     Python suite on 3.14; musllinux wheels are tested in an Alpine container; the sdist
-     is built into a wheel from source and smoke-tested.
+     (x86_64); each native wheel is installed in a fresh environment and smoke-tested
+     (`ci/smoke_test_wheel.py`) on CPython 3.11, 3.14t and 3.14, and the full Python suite
+     runs on 3.14; musllinux abi3 wheels are tested in an Alpine container; the sdist is
+     built into a wheel from source and smoke-tested.
    - `publish-crate` (environment `crates-io`): `cargo publish`. A failure fails the
      release; PyPI is not touched.
-   - `publish-pypi` (environment `pypi`): uploads the seven wheels and the sdist, with
-     PEP 740 attestations.
+   - `publish-pypi` (environment `pypi`), only after the crate is published: uploads the
+     fourteen wheels and the sdist, with PEP 740 attestations.
    - `github-release`: creates the GitHub release with the changelog section as notes and
      every artifact attached.
-6. Check <https://crates.io/crates/arcweight>, <https://pypi.org/project/arcweight/> and
+6. Order with dependants: the crate is published first, then the wheels for every
+   platform and Python version (the workflow enforces both steps in that order); Quivers,
+   which requires ArcWeight 0.4 (Python 3.14 or later on Linux x86_64 and aarch64, macOS
+   arm64 and x86_64, Windows x86_64, all covered by the wheels above), is released only
+   after the PyPI upload has finished.
+7. Check <https://crates.io/crates/arcweight>, <https://pypi.org/project/arcweight/> and
    <https://docs.rs/arcweight>.
 
 To rehearse without publishing, run the workflow by hand (**Actions, Release, Run

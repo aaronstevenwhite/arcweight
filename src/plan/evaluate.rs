@@ -206,10 +206,34 @@ pub fn flatten_leaf_weights(inputs: &[&MachineArrays]) -> Vec<f64> {
     theta
 }
 
+/// The parameter layout of `inputs` and, per input, the offset of each
+/// state's first arc in its state-major arc order.
+pub(super) fn param_layout<W: Semiring>(
+    inputs: &[MultiTapeFst<W>],
+) -> (ParamLayout, Vec<Vec<usize>>) {
+    let mut arcs = Vec::with_capacity(inputs.len());
+    let mut finals = Vec::with_capacity(inputs.len());
+    let mut in_offsets: Vec<Vec<usize>> = Vec::with_capacity(inputs.len());
+    let mut len = 0usize;
+    for m in inputs {
+        let mut o = Vec::with_capacity(m.num_states() + 1);
+        o.push(0);
+        for q in 0..m.num_states() {
+            o.push(o[q] + m.arcs(q as StateId).len());
+        }
+        arcs.push(len);
+        len += o[m.num_states()];
+        finals.push(len);
+        len += m.num_states();
+        in_offsets.push(o);
+    }
+    (ParamLayout { arcs, finals, len }, in_offsets)
+}
+
 // numerics in the two encodings. log values are ln of masses (so the
 // encoding's c is -value); real values are values.
 #[inline]
-fn lse(a: f64, b: f64) -> f64 {
+pub(super) fn lse(a: f64, b: f64) -> f64 {
     if a == f64::NEG_INFINITY {
         return b;
     }
@@ -242,24 +266,7 @@ impl PlanEvaluator {
                     .into(),
             ));
         }
-        // parameter layout and per-input arc offsets.
-        let mut arcs = Vec::with_capacity(inputs.len());
-        let mut finals = Vec::with_capacity(inputs.len());
-        let mut in_offsets: Vec<Vec<usize>> = Vec::with_capacity(inputs.len());
-        let mut len = 0usize;
-        for m in inputs {
-            let mut o = Vec::with_capacity(m.num_states() + 1);
-            o.push(0);
-            for q in 0..m.num_states() {
-                o.push(o[q] + m.arcs(q as StateId).len());
-            }
-            arcs.push(len);
-            len += o[m.num_states()];
-            finals.push(len);
-            len += m.num_states();
-            in_offsets.push(o);
-        }
-        let layout = ParamLayout { arcs, finals, len };
+        let (layout, in_offsets) = param_layout(inputs);
         let bad = |what: String| Error::InvalidOperation(format!("plan evaluation: {what}"));
         let leaf_slot = |leaf: usize, src: &WeightSource| -> Result<Option<u32>> {
             let input = plan.leaf_inputs[leaf];
@@ -877,7 +884,7 @@ impl PlanEvaluator {
     }
 }
 
-fn diverges() -> Error {
+pub(super) fn diverges() -> Error {
     Error::Precondition {
         algorithm: "plan evaluation",
         message: "a cyclic component diverges: a cycle weight has no closure".into(),

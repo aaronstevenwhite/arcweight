@@ -12,12 +12,18 @@
 //! - `plan_evaluation/batch256/n50`: 256 pairs of length 50, compiled
 //!   beforehand, evaluated with `evaluate_batch`;
 //! - `plan_evaluation/batch256/n50/compile`: the 256 plans compiled with
-//!   `compile_plan_batch`.
+//!   `compile_plan_batch`;
+//! - `plan_evaluation/direct/n`: one `ObservedEvaluator::evaluate_into` call
+//!   (total, gradient, and counts) for one pair, without a plan, evaluator
+//!   and workspace reused;
+//! - `plan_evaluation/batch256/n50/direct`: end to end for 256 pairs of
+//!   length 50: `ObservedEvaluator::new` once, then `evaluate_many` (total,
+//!   gradient, and counts for every pair).
 
 use arcweight::multitape::MultiTapeFst;
 use arcweight::plan::{
-    EvalOptions, EvalSemiring, PlanEvaluator, PlanJob, PlanOptions, Recipe, compile_plan,
-    compile_plan_batch, evaluate_batch, flatten_leaf_weights,
+    EvalOptions, EvalSemiring, ObservedEvaluator, PlanEvaluator, PlanJob, PlanOptions, Recipe,
+    compile_plan, compile_plan_batch, evaluate_batch, flatten_leaf_weights,
 };
 use arcweight::prelude::*;
 use criterion::{BenchmarkId, Criterion};
@@ -90,6 +96,25 @@ pub fn plan_evaluation(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("evaluate", n), &n, |bch, _| {
             bch.iter(|| black_box(ev.evaluate_into(&mut ws, &theta, &mut grad, None).unwrap()))
         });
+        let direct = ObservedEvaluator::new(
+            &inputs,
+            &Recipe::Leaf(0),
+            &PlanOptions::default(),
+            options(),
+        )
+        .unwrap();
+        let mut dws = direct.workspace();
+        let mut counts = vec![0.0; direct.layout().len];
+        let w: [&[u32]; 2] = [obs[0].as_deref().unwrap(), obs[1].as_deref().unwrap()];
+        group.bench_with_input(BenchmarkId::new("direct", n), &n, |bch, _| {
+            bch.iter(|| {
+                black_box(
+                    direct
+                        .evaluate_into(&mut dws, &w, &theta, &mut grad, Some(&mut counts))
+                        .unwrap(),
+                )
+            })
+        });
     }
     let plans: Vec<_> = (0..256u64)
         .map(|i| {
@@ -121,6 +146,23 @@ pub fn plan_evaluation(c: &mut Criterion) {
     });
     group.bench_function("batch256/n50", |bch| {
         bch.iter(|| black_box(evaluate_batch(&jobs)))
+    });
+    let word_pairs: Vec<[Vec<u32>; 2]> = (0..256u64)
+        .map(|i| {
+            let (a, b) = words(50, 1000 + i);
+            [a, b]
+        })
+        .collect();
+    let djobs: Vec<(&[Vec<u32>], &[f64])> = word_pairs
+        .iter()
+        .map(|w| (&w[..], theta.as_slice()))
+        .collect();
+    group.bench_function("batch256/n50/direct", |bch| {
+        bch.iter(|| {
+            let ev = ObservedEvaluator::new(&inputs, &recipe, &PlanOptions::default(), options())
+                .unwrap();
+            black_box(ev.evaluate_many(&djobs))
+        })
     });
     group.finish();
 }

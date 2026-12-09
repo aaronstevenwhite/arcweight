@@ -9,7 +9,8 @@
 //! | Case | Algorithm | Time | Space |
 //! |------|-----------|------|-------|
 //! | $`k=1`$, acyclic | Topological | $`O(V+E)`$ | $`O(V)`$ |
-//! | $`k=1`$, cyclic | Dijkstra | $`O((V+E)\log V)`$ | $`O(V)`$ |
+//! | $`k=1`$, cyclic, no arc better than one | Dijkstra | $`O((V+E)\log V)`$ | $`O(V)`$ |
+//! | $`k=1`$, cyclic, some arc better than one | Label correcting (FIFO) | $`O(VE)`$ | $`O(V)`$ |
 //! | $`k>1`$ | Yen's | $`O(kV(E+V\log V))`$ | $`O(kV)`$ |
 //!
 //! # Semiring Requirements
@@ -27,16 +28,30 @@
 //!
 //! ## Single Shortest Path
 //!
-//! For $`k=1`$, the implementation automatically selects the optimal algorithm:
+//! For $`k=1`$ the algorithm is chosen by the structure of the machine and
+//! by what its weights allow. Only the useful states (reachable from the
+//! start and able to reach a final state) take part.
 //!
-//! - **Acyclic:** Single-pass relaxation in topological order — $`O(V+E)`$
-//! - **Cyclic:** Dijkstra's algorithm with priority queue — $`O((V+E)\log V)`$
+//! - **Acyclic** (no cycle reachable from the start): one pass of
+//!   relaxation in topological order, $`O(V+E)`$, correct for any weights.
+//! - **Cyclic, no arc better than one** in the natural order (for
+//!   [`TropicalWeight`], no negative cost): Dijkstra's algorithm with a
+//!   binary heap, $`O((V+E)\log V)`$. Path weights only get worse as a path
+//!   grows, so each state is settled once.
+//! - **Cyclic, some arc better than one** (a negative tropical cost): a
+//!   label-correcting search (Bellman–Ford with a first-in first-out queue,
+//!   an instance of the generic single-source algorithm of Mohri 2002),
+//!   $`O(VE)`$. When a cycle whose weight is better than one lies on an
+//!   accepting path, path weights improve without bound and no best path
+//!   exists: the search detects it (a state queued more than $`V`$ times)
+//!   and refuses with [`Error::Precondition`](crate::Error::Precondition).
+//!   Such a cycle off every accepting path does not matter and is ignored.
 //!
 //! ## K-Shortest Paths (Yen's Algorithm)
 //!
 //! For $`k>1`$, uses Yen's algorithm (1971):
 //!
-//! 1. Find shortest path $`p_1`$ using Dijkstra
+//! 1. Find shortest path $`p_1`$ by a label-correcting search
 //! 2. For $`i = 2, \ldots, k`$:
 //!    - For each node $`v_j`$ in $`p_{i-1}`$:
 //!      - Temporarily remove edges shared with previous paths at $`v_j`$
@@ -86,7 +101,12 @@
 //!     *Numerische Mathematik* 1, 1 (December 1959), 269-271.
 //!     DOI: <https://doi.org/10.1007/BF01386390>
 //!
-//! \[4\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+//! \[4\] Mohri, M. 2002. Semiring frameworks and algorithms for
+//!     shortest-distance problems. *Journal of Automata, Languages and
+//!     Combinatorics* 7, 3 (2002), 321-350.
+//!     DOI: <https://doi.org/10.25596/jalc-2002-321>
+//!
+//! \[5\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
 //!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
 //!     DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
 //!
@@ -371,11 +391,13 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`] if:
-/// - The input FST has no start state
-/// - No paths exist to any final state
-/// - Memory allocation fails during computation
-/// - Weight computation overflows or becomes infinite
+/// - [`Error::Algorithm`] when the machine has no start state (and
+///   `nshortest > 0`).
+/// - [`Error::Precondition`] when a cycle whose weight is better than one in
+///   the natural order (a negative tropical cycle) lies on an accepting
+///   path: path weights then improve without bound and no best path exists.
+///
+/// A machine with no accepting path gives the empty machine, not an error.
 ///
 /// # References
 ///
@@ -659,134 +681,194 @@ where
         .collect())
 }
 
-/// Dijkstra's shortest path with edge exclusion
+/// The best accepting path of a machine that may have cycles.
 ///
-/// Finds shortest path from start to any final state, excluding specified edges.
-fn dijkstra_shortest_path<W, F>(
-    fst: &F,
-    start: StateId,
-    excluded_edges: &FxHashSet<(StateId, Label, Label, StateId)>,
-) -> Result<Option<Path<W>>>
+/// The search runs over the useful states (reachable from `start` and able
+/// to reach a final state), since no other state lies on an accepting path.
+/// The algorithm is chosen by what the weights allow:
+///
+/// - When no arc between useful states is better than one in the natural
+///   order (`one ⊕ w = one`: non-negative tropical costs, non-positive max
+///   scores), path weights only get worse as a path grows, and Dijkstra's
+///   algorithm with a binary heap settles each state once.
+/// - Otherwise a label-correcting search (Bellman–Ford with a first-in
+///   first-out queue) relaxes until no distance improves. A state queued
+///   more than `n` times lies behind an improving cycle (a cycle whose
+///   weight is better than one), on which path weights improve without
+///   bound: the machine has no best path, and the search refuses it.
+///
+/// Distances improve only strictly, so the parent pointers form a tree and
+/// the path is read back from the best final state in at most `n` steps.
+fn best_path_cyclic<W, F>(fst: &F, start: StateId) -> Result<Option<Path<W>>>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    dijkstra_shortest_path_from_node(fst, start, excluded_edges, &FxHashSet::default())
-}
-
-/// Dijkstra's shortest path from specific node with exclusions
-///
-/// # Arguments
-///
-/// - `fst`: Input FST
-/// - `start_node`: Node to start search from
-/// - `excluded_edges`: Set of (from_state, ilabel, olabel, to_state) tuples to exclude
-/// - `excluded_nodes`: Set of nodes that cannot be visited (except start_node)
-fn dijkstra_shortest_path_from_node<W, F>(
-    fst: &F,
-    start_node: StateId,
-    excluded_edges: &FxHashSet<(StateId, Label, Label, StateId)>,
-    excluded_nodes: &FxHashSet<StateId>,
-) -> Result<Option<Path<W>>>
-where
-    W: NaturallyOrderedSemiring,
-    F: Fst<W>,
-{
-    let mut distance = vec![W::zero(); fst.num_states()];
-    let mut parent: Vec<Option<(StateId, Arc<W>)>> = vec![None; fst.num_states()];
-    let mut heap = BinaryHeap::new();
-    let mut visited = FxHashSet::default();
-
-    distance[start_node as usize] = W::one();
-    heap.push(PathState {
-        state: start_node,
-        weight: W::one(),
-    });
-
-    let mut best_final: Option<(StateId, W)> = None;
-
-    while let Some(PathState { state, weight, .. }) = heap.pop() {
-        // Skip if we've found a better path to this state
-        if distance[state as usize].natural_less(&weight) {
-            continue;
+    let n = fst.num_states();
+    // useful states: reachable from the start, and co-reachable from a final
+    // state over reversed arcs.
+    let mut accessible = vec![false; n];
+    let mut stack = vec![start];
+    accessible[start as usize] = true;
+    let mut preds: Vec<Vec<StateId>> = vec![Vec::new(); n];
+    while let Some(q) = stack.pop() {
+        for arc in fst.arcs(q) {
+            let t = arc.nextstate;
+            preds[t as usize].push(q);
+            if !accessible[t as usize] {
+                accessible[t as usize] = true;
+                stack.push(t);
+            }
         }
-
-        if visited.contains(&state) {
-            continue;
+    }
+    let mut useful = vec![false; n];
+    for q in 0..n {
+        if accessible[q] && fst.final_weight(q as StateId).is_some() {
+            useful[q] = true;
+            stack.push(q as StateId);
         }
-        visited.insert(state);
+    }
+    while let Some(q) = stack.pop() {
+        for &p in &preds[q as usize] {
+            if !useful[p as usize] {
+                useful[p as usize] = true;
+                stack.push(p);
+            }
+        }
+    }
+    if !useful[start as usize] {
+        return Ok(None);
+    }
 
-        // Check if this is a final state
-        if let Some(final_weight) = fst.final_weight(state) {
-            let total = weight.times(final_weight);
-            match &best_final {
-                None => best_final = Some((state, total)),
-                Some((_, best_w)) if total.natural_less(best_w) => {
-                    best_final = Some((state, total))
+    let one = W::one();
+    let monotone = (0..n as StateId)
+        .filter(|&q| useful[q as usize])
+        .flat_map(|q| fst.arcs(q))
+        .all(|a| !useful[a.nextstate as usize] || !a.weight.natural_less(&one));
+
+    let mut dist: Vec<Option<W>> = vec![None; n];
+    let mut parent: Vec<Option<(StateId, Arc<W>)>> = vec![None; n];
+    dist[start as usize] = Some(W::one());
+
+    if monotone {
+        let mut settled = vec![false; n];
+        let mut heap = BinaryHeap::new();
+        heap.push(PathState {
+            state: start,
+            weight: W::one(),
+        });
+        while let Some(PathState { state, weight }) = heap.pop() {
+            if settled[state as usize] {
+                continue;
+            }
+            settled[state as usize] = true;
+            for arc in fst.arcs(state) {
+                let t = arc.nextstate;
+                if !useful[t as usize] || settled[t as usize] {
+                    continue;
                 }
-                _ => {}
+                let w = weight.times(&arc.weight);
+                if Semiring::is_zero(&w) {
+                    continue;
+                }
+                if dist[t as usize].as_ref().is_none_or(|d| w.natural_less(d)) {
+                    dist[t as usize] = Some(w.clone());
+                    parent[t as usize] = Some((state, arc.clone()));
+                    heap.push(PathState {
+                        state: t,
+                        weight: w,
+                    });
+                }
             }
         }
-
-        // Explore transitions
-        for arc in fst.arcs(state) {
-            let next_state = arc.nextstate;
-
-            // Skip excluded edges
-            if excluded_edges.contains(&(state, arc.ilabel, arc.olabel, next_state)) {
-                continue;
-            }
-
-            // Skip excluded nodes (but allow if it's the start node)
-            if excluded_nodes.contains(&next_state) && next_state != start_node {
-                continue;
-            }
-
-            let next_weight = weight.times(&arc.weight);
-
-            if <W as num_traits::Zero>::is_zero(&distance[next_state as usize])
-                || next_weight.natural_less(&distance[next_state as usize])
-            {
-                distance[next_state as usize] = next_weight.clone();
-                parent[next_state as usize] = Some((state, arc.clone()));
-
-                heap.push(PathState {
-                    state: next_state,
-                    weight: next_weight,
-                });
-            }
-        }
-    }
-
-    // Reconstruct path to best final state
-    if let Some((final_state, final_weight)) = best_final {
-        let mut states = vec![final_state];
-        let mut arcs = Vec::new();
-        let mut current = final_state;
-
-        while let Some((prev_state, arc)) = &parent[current as usize] {
-            states.push(*prev_state);
-            arcs.push(arc.clone());
-            current = *prev_state;
-        }
-
-        states.reverse();
-        arcs.reverse();
-
-        Ok(Some(Path {
-            states,
-            arcs,
-            weight: final_weight,
-            final_state,
-        }))
     } else {
-        Ok(None)
+        let mut queue = std::collections::VecDeque::from([start]);
+        let mut queued = vec![false; n];
+        queued[start as usize] = true;
+        // a state enters the queue at most once per round of the search, and
+        // without an improving cycle every distance is final after `n`
+        // rounds, so a state queued more than `n` times lies behind one.
+        let mut enqueued = vec![0usize; n];
+        enqueued[start as usize] = 1;
+        while let Some(state) = queue.pop_front() {
+            queued[state as usize] = false;
+            let d = dist[state as usize]
+                .clone()
+                .expect("a queued state has a distance");
+            for arc in fst.arcs(state) {
+                let t = arc.nextstate;
+                if !useful[t as usize] {
+                    continue;
+                }
+                let w = d.times(&arc.weight);
+                if Semiring::is_zero(&w) {
+                    continue;
+                }
+                if dist[t as usize].as_ref().is_none_or(|x| w.natural_less(x)) {
+                    dist[t as usize] = Some(w);
+                    parent[t as usize] = Some((state, arc.clone()));
+                    if !queued[t as usize] {
+                        enqueued[t as usize] += 1;
+                        if enqueued[t as usize] > n {
+                            return Err(Error::Precondition {
+                                algorithm: "shortest_path",
+                                message: format!(
+                                    "state {t} lies behind a cycle whose weight is better than \
+                                     one, so path weights improve without bound and no best \
+                                     path exists"
+                                ),
+                            });
+                        }
+                        queued[t as usize] = true;
+                        queue.push_back(t);
+                    }
+                }
+            }
+        }
     }
+
+    // the best final state, ties broken by the lower state number.
+    let mut best: Option<(StateId, W)> = None;
+    for q in 0..n as StateId {
+        let (Some(d), Some(rho)) = (&dist[q as usize], fst.final_weight(q)) else {
+            continue;
+        };
+        let total = d.times(rho);
+        if !Semiring::is_zero(&total) && best.as_ref().is_none_or(|(_, b)| total.natural_less(b)) {
+            best = Some((q, total));
+        }
+    }
+    let Some((final_state, weight)) = best else {
+        return Ok(None);
+    };
+    let mut states = vec![final_state];
+    let mut arcs = Vec::new();
+    let mut current = final_state;
+    while current != start {
+        let (prev, arc) = parent[current as usize].clone().ok_or_else(|| {
+            Error::Algorithm("shortest_path: a reached state has no parent".into())
+        })?;
+        if arcs.len() >= n {
+            return Err(Error::Algorithm(
+                "shortest_path: parent pointers do not form a tree".into(),
+            ));
+        }
+        states.push(prev);
+        arcs.push(arc);
+        current = prev;
+    }
+    states.reverse();
+    arcs.reverse();
+    Ok(Some(Path {
+        states,
+        arcs,
+        weight,
+        final_state,
+    }))
 }
 
-/// Compute topological ordering using DFS
-///
-/// Returns states in reverse topological order (suitable for relaxation)
+/// Computes a topological order of the states reachable from the start by
+/// depth-first search; `None` when a cycle is reachable from the start.
 fn compute_topological_order<W, F>(fst: &F) -> Option<Vec<StateId>>
 where
     W: Semiring,
@@ -833,13 +915,8 @@ where
         }
     }
 
-    // Process any unvisited states (for completeness)
-    for state in 0..num_states as StateId {
-        if !visited[state as usize] && !dfs(fst, state, &mut visited, &mut rec_stack, &mut order) {
-            return None; // Has cycle
-        }
-    }
-
+    // states not reachable from the start lie on no path from it, so they
+    // are left out (a cycle among them does not matter here)
     // Reverse to get topological order
     order.reverse();
     Some(order)
@@ -954,8 +1031,8 @@ where
         if compute_topological_order(fst).is_some() {
             shortest_path_acyclic(fst, start)
         } else {
-            // Fall back to Dijkstra for cyclic FSTs
-            dijkstra_shortest_path(fst, start, &FxHashSet::default())
+            // Dijkstra or label correcting, by what the weights allow
+            best_path_cyclic(fst, start)
         }
     }
 }

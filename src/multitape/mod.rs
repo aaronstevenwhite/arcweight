@@ -611,7 +611,10 @@ pub fn auto_intersect<W: Semiring>(
 /// an arc of `m`, each final weight is one of `m`'s) and its
 /// [`ComposeStats`](crate::algorithms::compose::ComposeStats) (one state per
 /// created state, one examined move per arc of `m` considered), under the
-/// state and work budgets of `options`.
+/// state and work budgets of `options`. Against the work budget each new
+/// state is also charged the number of labels in its delay buffer, so the
+/// memory the buffers hold is bounded by the budget; the reported statistics
+/// do not include that charge.
 ///
 /// # Errors
 ///
@@ -643,6 +646,7 @@ pub fn auto_intersect_with<W: Semiring>(
     };
     let mut ids: FxHashMap<(StateId, Delay), StateId> = FxHashMap::default();
     let mut order: Vec<(StateId, Delay)> = Vec::new();
+    let mut buffered = 0usize;
     let empty = Delay {
         ahead_a: true,
         pending: Labels::new(),
@@ -694,6 +698,17 @@ pub fn auto_intersect_with<W: Semiring>(
                     if let Some(limit) = options.max_states {
                         if out.num_states() >= limit {
                             return Err(Error::BudgetExceeded {
+                                algorithm: "auto-intersection",
+                                limit,
+                            });
+                        }
+                    }
+                    // the labels a new state buffers are charged to the
+                    // work budget, so the buffers' memory is bounded by it
+                    buffered = buffered.saturating_add(key.1.pending.len());
+                    if let Some(limit) = options.max_work {
+                        if stats.examined_arcs.saturating_add(buffered) > limit {
+                            return Err(Error::WorkBudgetExceeded {
                                 algorithm: "auto-intersection",
                                 limit,
                             });

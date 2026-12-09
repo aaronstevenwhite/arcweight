@@ -20,6 +20,16 @@
 //! (or acceptor) it is. When every input occurs once, in order, the
 //! provenance leaves are the inputs themselves.
 //!
+//! Every compilation runs under a state budget and a work budget
+//! ([`PlanOptions::max_states`], [`PlanOptions::max_work`]; by default
+//! [`DEFAULT_MAX_STATES`] and [`DEFAULT_MAX_WORK`]), checked in each
+//! expansion and over the whole recipe, and refused with
+//! [`Error::BudgetExceeded`] or [`Error::WorkBudgetExceeded`] when exceeded.
+//! A budget is always in force: recipes whose expansion is infinite or
+//! exponential (an intersection of multi-tape operands whose delay buffers
+//! take every word, for example) end with an error instead of exhausting
+//! memory.
+//!
 //! | Task | Item |
 //! | --- | --- |
 //! | Compile a recipe | [`compile_plan`] |
@@ -28,6 +38,7 @@
 //! | The result, as arrays | [`Plan::machine_arrays`], [`Plan::provenance_arrays`] |
 //! | Compile many plans | [`compile_plan_batch`] |
 //! | Total weight and gradient for given leaf weights | [`PlanEvaluator`], [`evaluate_batch`] |
+//! | The same with every tape observed, without building the plan | [`ObservedEvaluator`] |
 //!
 //! # Examples
 //!
@@ -63,8 +74,10 @@
 //! # }
 //! ```
 
+mod direct;
 mod evaluate;
 
+pub use direct::{ObservedEvaluator, ObservedWorkspace};
 pub use evaluate::{
     EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Evaluation, ParamLayout, PlanEvaluator,
     evaluate_batch, flatten_leaf_weights,
@@ -169,11 +182,16 @@ pub enum PlanFilter {
 pub struct PlanOptions {
     /// The largest number of states the expansions may create, in total
     /// over the recipe and in each expansion, before trimming. Exceeding it
-    /// fails with [`Error::BudgetExceeded`].
+    /// fails with [`Error::BudgetExceeded`]. `None` means
+    /// [`DEFAULT_MAX_STATES`]: a budget is always enforced, so no recipe can
+    /// exhaust memory; pass a larger value (up to `usize::MAX`) to raise it.
     pub max_states: Option<usize>,
     /// The largest number of moves the expansions may examine, in total and
     /// in each expansion. Exceeding it fails with
-    /// [`Error::WorkBudgetExceeded`].
+    /// [`Error::WorkBudgetExceeded`]. An auto-intersection also charges the
+    /// labels each new state holds in its delay buffer against this budget
+    /// (not against the reported statistics), so the memory of the buffers
+    /// is bounded too. `None` means [`DEFAULT_MAX_WORK`].
     pub max_work: Option<usize>,
     /// The delay bound of auto-intersections that [`Recipe::Intersect`]
     /// adds for operands with more than one tape.
@@ -182,11 +200,33 @@ pub struct PlanOptions {
     pub filter: PlanFilter,
 }
 
+impl PlanOptions {
+    /// Returns the state budget in force: [`PlanOptions::max_states`], or
+    /// [`DEFAULT_MAX_STATES`] when it is `None`.
+    pub fn state_budget(&self) -> usize {
+        self.max_states.unwrap_or(DEFAULT_MAX_STATES)
+    }
+
+    /// Returns the work budget in force: [`PlanOptions::max_work`], or
+    /// [`DEFAULT_MAX_WORK`] when it is `None`.
+    pub fn work_budget(&self) -> usize {
+        self.max_work.unwrap_or(DEFAULT_MAX_WORK)
+    }
+}
+
+/// The state budget [`PlanOptions`] applies when none is given: 4,194,304
+/// states (2^22) over all expansions of one compilation.
+pub const DEFAULT_MAX_STATES: usize = 1 << 22;
+
+/// The work budget [`PlanOptions`] applies when none is given: 33,554,432
+/// moves (2^25) over all expansions of one compilation.
+pub const DEFAULT_MAX_WORK: usize = 1 << 25;
+
 impl Default for PlanOptions {
     fn default() -> Self {
         PlanOptions {
-            max_states: None,
-            max_work: None,
+            max_states: Some(DEFAULT_MAX_STATES),
+            max_work: Some(DEFAULT_MAX_WORK),
             max_delay: 64,
             filter: PlanFilter::Sequence,
         }
@@ -420,8 +460,8 @@ pub fn compile_plan_batch<W: Semiring>(
 
 fn compose_options<W: Semiring>(ctx: &Ctx<'_, W>) -> ComposeOptions {
     ComposeOptions {
-        max_states: ctx.options.max_states,
-        max_work: ctx.options.max_work,
+        max_states: Some(ctx.options.state_budget()),
+        max_work: Some(ctx.options.work_budget()),
         ..ComposeOptions::default()
     }
 }
@@ -430,7 +470,8 @@ fn compose_options<W: Semiring>(ctx: &Ctx<'_, W>) -> ComposeOptions {
 /// budgets.
 fn charge<W: Semiring>(ctx: &mut Ctx<'_, W>, s: ComposeStats, step: &'static str) -> Result<()> {
     ctx.stats = ctx.stats + s;
-    if let Some(limit) = ctx.options.max_states {
+    {
+        let limit = ctx.options.state_budget();
         if ctx.stats.visited_states > limit {
             return Err(Error::BudgetExceeded {
                 algorithm: step,
@@ -438,7 +479,8 @@ fn charge<W: Semiring>(ctx: &mut Ctx<'_, W>, s: ComposeStats, step: &'static str
             });
         }
     }
-    if let Some(limit) = ctx.options.max_work {
+    {
+        let limit = ctx.options.work_budget();
         if ctx.stats.examined_arcs > limit {
             return Err(Error::WorkBudgetExceeded {
                 algorithm: step,
@@ -814,7 +856,8 @@ fn observe<W: Semiring>(
         let s = head as StateId;
         head += 1;
         stats.visited_states += 1;
-        if let Some(limit) = ctx.options.max_states {
+        {
+            let limit = ctx.options.state_budget();
             if ctx.stats.visited_states + stats.visited_states > limit {
                 return Err(Error::BudgetExceeded {
                     algorithm: "plan (observation)",
@@ -946,7 +989,8 @@ fn observe<W: Semiring>(
             }
         }
         out.set_arcs_unchecked(s, state_arcs);
-        if let Some(limit) = ctx.options.max_work {
+        {
+            let limit = ctx.options.work_budget();
             if ctx.stats.examined_arcs + stats.examined_arcs > limit {
                 return Err(Error::WorkBudgetExceeded {
                     algorithm: "plan (observation)",

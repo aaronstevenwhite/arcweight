@@ -878,20 +878,122 @@ proptest! {
         let recursive = sub.arcs.iter().any(|a| a.1 == 4);
         let calls = root.arcs.iter().any(|a| a.1 == 4);
         prop_assert_eq!(grammar.cyclic_dependencies().is_some(), recursive && calls);
+        // a recursive call is a tail call when its target has no arcs and is
+        // final with weight one (code 1); the eager form accepts recursion
+        // made of tail calls only (right-linear) and refuses the rest.
+        let tail = |a: &(usize, u32, u32, u8, usize)| {
+            sub.finals[a.4] == Some(1) && !sub.arcs.iter().any(|b| b.0 == a.4)
+        };
+        let right_linear = sub.arcs.iter().filter(|a| a.1 == 4).all(tail);
         match replace::<IntegerWeight, VectorFst<_>>(&grammar) {
-            Ok(e) => {
-                prop_assert!(!(recursive && calls));
+            Ok(e) if !(recursive && calls) => {
                 let b: VectorFst<IntegerWeight> = replace_bounded(&grammar, 1).unwrap();
                 same::<oracle::Count>("replace vs bounded", &rel::<IntegerWeight, _>(&b).map_err(TestCaseError::fail)?,
                     &rel::<IntegerWeight, _>(&e).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
             }
+            Ok(_) => {
+                // its relation is checked by replace_right_linear_recursion
+                prop_assert!(right_linear, "a non-tail recursive call was accepted");
+            }
             Err(Error::Precondition { message, .. }) => {
-                prop_assert!(recursive && calls);
+                prop_assert!(recursive && calls && !right_linear);
                 prop_assert!(message.contains("[100, 4, 4]") || message.contains("[4, 4]"), "{}", message);
             }
             Err(e) => prop_assert!(false, "unexpected error {e}"),
         }
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn replace_right_linear_recursion(
+        root in acyclic_spec(GenParams { max_label: 4, ..GenParams::default() }),
+        sub in acyclic_spec(GenParams { max_label: 4, max_states: 4, max_arcs: 5, ..GenParams::default() }),
+        extra in prop::collection::vec((0usize..4, 1u8..=3), 1..=2),
+    ) {
+        use arcweight::algorithms::{ReplaceFst, replace};
+        // the rule `sub` (non-terminal 4) is made right-linear: a new state t
+        // without arcs, final with weight one, and every call of 4 in `sub`
+        // goes to t (a tail call); arcs out of the start read a symbol other
+        // than 4, so every level of recursion reads an input symbol and the
+        // strings of length at most L come from derivations at most L deep.
+        let mut sub = sub;
+        let t = sub.num_states;
+        sub.num_states += 1;
+        sub.finals.push(Some(1));
+        for a in &mut sub.arcs {
+            if a.0 == sub.start && (a.1 == 0 || a.1 == 4) {
+                a.1 = 1;
+            }
+            if a.1 == 4 {
+                a.4 = t;
+            }
+        }
+        for &(s, c) in &extra {
+            let s = s % (t.max(1));
+            if s != sub.start {
+                sub.arcs.push((s, 4, 0, c, t));
+            }
+        }
+        let mut root = root;
+        root.arcs.push((root.start, 4, 0, 1, root.num_states - 1));
+        let mut rules = std::collections::HashMap::new();
+        rules.insert(100, machines::build::<IntegerWeight>(&root));
+        rules.insert(4, machines::build::<IntegerWeight>(&sub));
+        let grammar = ReplaceFst::new(100, rules);
+        let e: VectorFst<IntegerWeight> = replace(&grammar)
+            .map_err(|e| TestCaseError::fail(format!("right-linear grammar refused: {e}")))?;
+        // the oracle: iterated substitution to depth L + 1, restricted to
+        // inputs of length at most L, against the expansion's relation by
+        // enumeration bounded on input length (outputs bounded generously).
+        const L: usize = 4;
+        let mut inner: Relation<oracle::Count> = Relation::new();
+        for _ in 0..=L + 1 {
+            inner = oracle::restrict(&substitute(&sub, 4, &inner), L, 64);
+        }
+        let expected = oracle::restrict(&substitute(&root, 4, &inner), L, 64);
+        let m = machines::to_oracle::<IntegerWeight, _>(&e);
+        let got = oracle::restrict(&oracle::relation_bounded(&m, L, 64, 400), L, 64);
+        same::<oracle::Count>("right-linear replace", &expected, &got).map_err(TestCaseError::fail)?;
+    }
+}
+
+#[test]
+fn replace_refuses_recursion_that_is_not_right_linear() {
+    use arcweight::algorithms::{ReplaceFst, replace};
+    // S -> a S b: the call of S is followed by b, so it is not a tail call.
+    let mut s = VectorFst::<BooleanWeight>::new();
+    let q: Vec<_> = (0..4).map(|_| s.add_state()).collect();
+    s.set_start(q[0]);
+    s.set_final(q[0], BooleanWeight::one());
+    s.set_final(q[3], BooleanWeight::one());
+    s.add_arc(q[0], Arc::new(1, 1, BooleanWeight::one(), q[1]));
+    s.add_arc(q[1], Arc::new(100, 100, BooleanWeight::one(), q[2]));
+    s.add_arc(q[2], Arc::new(2, 2, BooleanWeight::one(), q[3]));
+    let grammar = ReplaceFst::new(100, std::collections::HashMap::from([(100, s)]));
+    match replace::<BooleanWeight, VectorFst<_>>(&grammar) {
+        Err(Error::Precondition { message, .. }) => {
+            assert!(message.contains("not a tail call"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // S -> a S | (empty): right-linear, the language a*.
+    let mut r = VectorFst::<BooleanWeight>::new();
+    let q: Vec<_> = (0..3).map(|_| r.add_state()).collect();
+    r.set_start(q[0]);
+    r.set_final(q[0], BooleanWeight::one());
+    r.set_final(q[2], BooleanWeight::one());
+    r.add_arc(q[0], Arc::new(1, 1, BooleanWeight::one(), q[1]));
+    r.add_arc(q[1], Arc::new(100, 100, BooleanWeight::one(), q[2]));
+    let grammar = ReplaceFst::new(100, std::collections::HashMap::from([(100, r)]));
+    let e: VectorFst<BooleanWeight> = replace(&grammar).unwrap();
+    let m = machines::to_oracle::<BooleanWeight, _>(&e);
+    let got = oracle::relation_bounded(&m, 5, 5, 100);
+    let want: Vec<Vec<u32>> = (0..=5).map(|n| vec![1; n]).collect();
+    let keys: Vec<Vec<u32>> = got.keys().map(|k| k.0.clone()).collect();
+    assert_eq!(keys, want);
 }
 
 // ---------------------------------------------------------------- KW-22
@@ -1374,4 +1476,123 @@ fn kw34_hopcroft_keeps_the_relation_with_a_dead_state() {
         expected,
         "brzozowski"
     );
+}
+
+// ---------------------------------------------------------------- D21
+
+#[test]
+fn d21_acyclicity_and_topological_sorting_are_separate_properties() {
+    use arcweight::properties::PropertyFlags;
+    // start 0 -> 1; a self-loop on state 2, which the start does not reach.
+    // ACYCLIC covers the whole state graph (false), INITIAL_ACYCLIC the part
+    // reachable from the start (true), TOP_SORTED that every arc goes to a
+    // higher state (false: the loop).
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.set_final(1, TropicalWeight::one());
+    f.add_arc(0, Arc::new(1, 1, TropicalWeight::one(), 1));
+    f.add_arc(2, Arc::new(1, 1, TropicalWeight::one(), 2));
+    let p = f.properties();
+    assert!(!p.has_property(PropertyFlags::ACYCLIC));
+    assert!(p.has_property(PropertyFlags::CYCLIC));
+    assert!(p.has_property(PropertyFlags::INITIAL_ACYCLIC));
+    assert!(!p.has_property(PropertyFlags::TOP_SORTED));
+
+    // acyclic but numbered against the arcs: 1 -> 0, start 1.
+    let mut g = VectorFst::<TropicalWeight>::new();
+    g.add_state();
+    g.add_state();
+    g.set_start(1);
+    g.set_final(0, TropicalWeight::one());
+    g.add_arc(1, Arc::new(1, 1, TropicalWeight::one(), 0));
+    let p = g.properties();
+    assert!(p.has_property(PropertyFlags::ACYCLIC));
+    assert!(p.has_property(PropertyFlags::INITIAL_ACYCLIC));
+    assert!(!p.has_property(PropertyFlags::TOP_SORTED));
+
+    // a chain of 200,000 states: the search is iterative (no stack overflow)
+    // and the chain is acyclic and sorted.
+    let mut h = VectorFst::<TropicalWeight>::new();
+    for _ in 0..200_000 {
+        h.add_state();
+    }
+    h.set_start(0);
+    for q in 0..199_999u32 {
+        h.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q + 1));
+    }
+    let p = h.properties();
+    assert!(p.has_property(PropertyFlags::ACYCLIC));
+    assert!(p.has_property(PropertyFlags::TOP_SORTED));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn d21_cycle_properties_match_brute_force(spec in cyclic_spec(GenParams::default())) {
+        use arcweight::properties::PropertyFlags;
+        let f = machines::build::<TropicalWeight>(&spec);
+        let n = spec.num_states;
+        // reach[p][q]: a path of at least one arc from p to q (closure of
+        // the arc relation by repeated squaring of boolean matrices)
+        let mut reach = vec![vec![false; n]; n];
+        for &(s, _, _, _, d) in &spec.arcs {
+            reach[s][d] = true;
+        }
+        for k in 0..n {
+            for p in 0..n {
+                for q in 0..n {
+                    if reach[p][k] && reach[k][q] {
+                        reach[p][q] = true;
+                    }
+                }
+            }
+        }
+        let from_start = |q: usize| q == spec.start || reach[spec.start][q];
+        let cyclic = (0..n).any(|q| reach[q][q]);
+        let initial_cyclic = (0..n).any(|q| from_start(q) && reach[q][q]);
+        let sorted = spec.arcs.iter().all(|a| a.4 > a.0);
+        let p = f.properties();
+        prop_assert_eq!(p.has_property(PropertyFlags::ACYCLIC), !cyclic);
+        prop_assert_eq!(p.has_property(PropertyFlags::CYCLIC), cyclic);
+        prop_assert_eq!(p.has_property(PropertyFlags::INITIAL_ACYCLIC), !initial_cyclic);
+        prop_assert_eq!(p.has_property(PropertyFlags::TOP_SORTED), sorted);
+        prop_assert_eq!(
+            p.has_property(PropertyFlags::ACCESSIBLE),
+            (0..n).all(from_start)
+        );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn d21_functional_is_reported_only_for_functional_machines(spec in acyclic_spec(GenParams::default())) {
+        use arcweight::properties::PropertyFlags;
+        let f = machines::build::<TropicalWeight>(&spec);
+        let p = f.properties();
+        if p.has_property(PropertyFlags::FUNCTIONAL) {
+            let r = machines::spec_relation::<TropicalWeight>(&spec);
+            let inputs: std::collections::BTreeSet<_> = r.keys().map(|k| k.0.clone()).collect();
+            prop_assert_eq!(inputs.len(), r.len(), "an input with two outputs: {:?}", r);
+        }
+    }
+}
+
+#[test]
+fn d21_an_input_epsilon_arc_is_not_reported_functional() {
+    use arcweight::properties::PropertyFlags;
+    // 0 (final) -eps:5-> 1 (final): the empty input has outputs "" and "5".
+    let mut f = VectorFst::<TropicalWeight>::new();
+    f.add_state();
+    f.add_state();
+    f.set_start(0);
+    f.set_final(0, TropicalWeight::one());
+    f.set_final(1, TropicalWeight::one());
+    f.add_arc(0, Arc::new(0, 5, TropicalWeight::one(), 1));
+    assert!(!f.properties().has_property(PropertyFlags::FUNCTIONAL));
 }

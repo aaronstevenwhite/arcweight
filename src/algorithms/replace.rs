@@ -255,16 +255,23 @@ impl<W: Semiring> ReplaceFst<W> {
 ///
 /// # Preconditions
 ///
-/// The rules must not call themselves, directly or through other rules:
-/// such a grammar is context-free and in general has no finite-state
-/// expansion. With `enable_cycle_detection` (the default) a recursive call is
-/// refused; without it, expansion proceeds until `max_depth` nested calls
-/// and is refused there.
+/// A grammar whose rules call themselves, directly or through other rules,
+/// is context-free and in general has no finite-state expansion. Recursion
+/// is accepted when it is *right-linear*: every call on a dependency cycle
+/// is a *tail call*, an arc into a state that has no arcs and is final with
+/// weight one. A tail call returns to its caller's continuation directly
+/// (the caller has nothing left to do), so the call stack stays bounded and
+/// the result is a finite machine with cycles: one copy of a rule per
+/// (rule, continuation). For any other recursive grammar, with
+/// `enable_cycle_detection` (the default) the grammar is refused, naming the
+/// cycle and the non-tail call; without it, expansion proceeds until
+/// `max_depth` nested calls and is refused there. [`replace_bounded`]
+/// expands any recursive grammar to a given nesting depth.
 ///
 /// # Errors
 ///
-/// [`Error::Precondition`](crate::Error::Precondition) for a recursive call
-/// or when `max_depth` is exceeded; errors of epsilon removal when
+/// [`Error::Precondition`](crate::Error::Precondition) for recursion that is
+/// not right-linear, or when `max_depth` is exceeded; errors of epsilon removal when
 /// `remove_epsilon` is set.
 ///
 /// # Complexity
@@ -284,18 +291,165 @@ where
         result.set_final(s0, W::one());
         return Ok(result);
     }
-    if replace_fst.config.enable_cycle_detection {
-        if let Some(cycle) = replace_fst.cyclic_dependencies() {
+    if let Some(cycle) = replace_fst.cyclic_dependencies() {
+        // right-linear recursion (every dependency cycle made of tail calls)
+        // has a bounded call stack and a finite expansion
+        if non_tail_cycle(replace_fst).is_none() {
+            return expand_tail_calls(replace_fst, result);
+        }
+        if replace_fst.config.enable_cycle_detection {
+            let (from, to) = non_tail_cycle(replace_fst).expect("checked above");
             return Err(crate::Error::Precondition {
                 algorithm: "replace",
                 message: format!(
-                    "the rules call each other in a cycle {cycle:?}; a recursive grammar has no \
-                     finite-state expansion in general (replace_bounded expands it to a depth)"
+                    "the rules call each other in a cycle {cycle:?}, and the call of {to} from \
+                     {from} on a cycle is not a tail call; a recursive grammar that is not \
+                     right-linear has no finite-state expansion in general (replace_bounded \
+                     expands it to a depth)"
                 ),
             });
         }
     }
     expand_root(replace_fst, result, None)
+}
+
+/// Whether the non-terminal arc `arc` of `rule` is a tail call: its target
+/// has no arcs and is final with weight one, so after the call returns the
+/// rule can only return itself.
+fn is_tail_call<W: Semiring>(rule: &VectorFst<W>, arc: &Arc<W>) -> bool {
+    rule.num_arcs(arc.nextstate) == 0
+        && rule
+            .final_weight(arc.nextstate)
+            .is_some_and(<W as num_traits::One>::is_one)
+}
+
+/// A call `from -> to` between rules reachable from the root that is not a
+/// tail call and lies on a dependency cycle (`to` reaches `from`), or `None`.
+fn non_tail_cycle<W: Semiring>(g: &ReplaceFst<W>) -> Option<(Label, Label)> {
+    let calls = |nt: Label| -> Vec<(Label, bool)> {
+        let rule = &g.rules[&nt];
+        rule.states()
+            .flat_map(|q| {
+                rule.arcs(q)
+                    .filter(|a| g.rules.contains_key(&a.ilabel))
+                    .map(|a| (a.ilabel, is_tail_call(rule, &a)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let reaches = |from: Label, target: Label| -> bool {
+        let mut seen = HashSet::from([from]);
+        let mut stack = vec![from];
+        while let Some(nt) = stack.pop() {
+            if nt == target {
+                return true;
+            }
+            for (c, _) in calls(nt) {
+                if seen.insert(c) {
+                    stack.push(c);
+                }
+            }
+        }
+        false
+    };
+    let mut reachable = HashSet::from([g.root]);
+    let mut stack = vec![g.root];
+    while let Some(nt) = stack.pop() {
+        for (c, _) in calls(nt) {
+            if reachable.insert(c) {
+                stack.push(c);
+            }
+        }
+    }
+    let mut order: Vec<Label> = reachable.into_iter().collect();
+    order.sort_unstable();
+    for nt in order {
+        for (c, tail) in calls(nt) {
+            if !tail && reaches(c, nt) {
+                return Some((nt, c));
+            }
+        }
+    }
+    None
+}
+
+/// The expansion of a grammar whose recursion is right-linear: one copy of
+/// a rule per (rule, continuation), the continuation being the result state
+/// its final states return to (`None` for the root, whose final states are
+/// final). A non-tail call creates the copy with the call's return state as
+/// continuation; a tail call reuses the caller's continuation, so a tail
+/// recursion returns to a copy that already exists and closes a cycle.
+fn expand_tail_calls<W, M>(g: &ReplaceFst<W>, mut result: M) -> Result<M>
+where
+    W: Semiring + Clone,
+    M: MutableFst<W> + Default,
+{
+    type Key = (Label, Option<StateId>);
+    let mut copies: HashMap<Key, Vec<StateId>> = HashMap::new();
+    let mut queue: Vec<Key> = Vec::new();
+    let mut copy = |key: Key, result: &mut M, queue: &mut Vec<Key>| -> Vec<StateId> {
+        copies
+            .entry(key)
+            .or_insert_with(|| {
+                queue.push(key);
+                g.rules[&key.0]
+                    .states()
+                    .map(|_| result.add_state())
+                    .collect()
+            })
+            .clone()
+    };
+    let root_map = copy((g.root, None), &mut result, &mut queue);
+    let root_rule = &g.rules[&g.root];
+    match root_rule.start() {
+        Some(s) => result.set_start(root_map[s as usize]),
+        None => return Ok(result),
+    }
+    while let Some(key) = queue.pop() {
+        let (nt, cont) = key;
+        let rule = &g.rules[&nt];
+        let map = copy(key, &mut result, &mut queue);
+        for p in rule.states() {
+            for arc in rule.arcs(p) {
+                let from = map[p as usize];
+                let to = map[arc.nextstate as usize];
+                let Some(callee) = g.rules.get(&arc.ilabel) else {
+                    result.add_arc(
+                        from,
+                        Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), to),
+                    );
+                    continue;
+                };
+                let Some(callee_start) = callee.start() else {
+                    continue; // the empty relation: the arc carries no path
+                };
+                let callee_cont = if is_tail_call(rule, &arc) {
+                    cont
+                } else {
+                    Some(to)
+                };
+                let sub = copy((arc.ilabel, callee_cont), &mut result, &mut queue);
+                let (il, ol) = match g.config.return_arc_type {
+                    ReturnArcType::Epsilon => (0, 0),
+                    ReturnArcType::Explicit => (arc.ilabel, arc.olabel),
+                };
+                result.add_arc(
+                    from,
+                    Arc::new(il, ol, arc.weight.clone(), sub[callee_start as usize]),
+                );
+            }
+            if let Some(w) = rule.final_weight(p) {
+                match cont {
+                    None => result.set_final(map[p as usize], w.clone()),
+                    Some(t) => result.add_arc(map[p as usize], Arc::new(0, 0, w.clone(), t)),
+                }
+            }
+        }
+    }
+    if g.config.remove_epsilon {
+        result = crate::algorithms::remove_epsilons(&result)?;
+    }
+    Ok(result)
 }
 
 /// Returns the machine of every derivation of the grammar whose calls are
@@ -685,8 +839,10 @@ mod tests {
 
     #[test]
     fn test_replace_context() {
-        // the call stack: A calls B calls A is a recursive grammar and is
-        // refused; A calls B twice (no recursion) is expanded twice.
+        // A calls B calls A, each call the whole rule (a tail call): the
+        // recursion is right-linear and is expanded; A's language is the least
+        // solution of L = L, the empty language, so the result has no
+        // accepting path. A calls B twice (no recursion) is expanded twice.
         let rule = |calls: &[Label]| {
             let mut f = VectorFst::<TropicalWeight>::new();
             let mut q = f.add_state();
@@ -702,6 +858,18 @@ mod tests {
         let mut rules = HashMap::new();
         rules.insert(1, rule(&[2]));
         rules.insert(2, rule(&[1]));
+        let r: VectorFst<TropicalWeight> = replace(&ReplaceFst::new(1, rules)).unwrap();
+        let d: Vec<TropicalWeight> = crate::algorithms::shortest_distance(&r).unwrap();
+        let total = r
+            .states()
+            .filter_map(|q| r.final_weight(q).map(|f| d[q as usize].times(f)))
+            .fold(TropicalWeight::zero(), |a, b| a.plus(&b));
+        assert!(num_traits::Zero::is_zero(&total));
+        // with a call that is not a tail call (B calls A, then reads 3) the
+        // recursion is not right-linear and is refused.
+        let mut rules = HashMap::new();
+        rules.insert(1, rule(&[2]));
+        rules.insert(2, rule(&[1, 3]));
         let r = replace::<TropicalWeight, VectorFst<TropicalWeight>>(&ReplaceFst::new(1, rules));
         assert!(matches!(r, Err(crate::Error::Precondition { .. })));
 

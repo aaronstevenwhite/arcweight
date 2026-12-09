@@ -301,3 +301,313 @@ proptest! {
         prop_assert_eq!(Lex::from(p), a);
     }
 }
+
+// ------------------------------------------------ single best path, cyclic
+
+/// A machine given by `(src, ilabel, olabel, value, dst)` arcs and final
+/// values, as plain numbers independent of the library.
+struct Costs {
+    n: usize,
+    finals: Vec<Option<f64>>,
+    arcs: Vec<(usize, u32, u32, f64, usize)>,
+}
+
+/// A selective semiring over plain numbers: `times`, its identity, and
+/// `better(a, b)` (the sum, which picks one of its arguments).
+#[derive(Clone, Copy)]
+struct Sel {
+    times: fn(f64, f64) -> f64,
+    one: f64,
+    better: fn(f64, f64) -> f64,
+}
+
+/// (min, +): the tropical semiring.
+const MIN_PLUS: Sel = Sel {
+    times: |a, b| a + b,
+    one: 0.0,
+    better: f64::min,
+};
+
+/// (max, min): the bottleneck semiring of `MaxWeight`.
+const MAX_MIN: Sel = Sel {
+    times: f64::min,
+    one: f64::INFINITY,
+    better: f64::max,
+};
+
+fn pick(k: Sel, a: Option<f64>, b: f64) -> Option<f64> {
+    Some(a.map_or(b, |a| (k.better)(a, b)))
+}
+
+/// The best weight of the walks from state 0 with at most `max_len` arcs
+/// that end at a final state (with the final weight), or `None` when there
+/// is none: dynamic programming over walk length, which is the enumeration
+/// of every walk up to that length with the best taken.
+fn best_bounded(c: &Costs, k: Sel, max_len: usize) -> Option<f64> {
+    let mut cur: Vec<Option<f64>> = vec![None; c.n];
+    cur[0] = Some(k.one);
+    let mut best: Option<f64> = None;
+    for len in 0..=max_len {
+        for q in 0..c.n {
+            if let (Some(d), Some(f)) = (cur[q], c.finals[q]) {
+                best = pick(k, best, (k.times)(d, f));
+            }
+        }
+        if len == max_len {
+            break;
+        }
+        let mut next: Vec<Option<f64>> = vec![None; c.n];
+        for &(s, _, _, v, d) in &c.arcs {
+            if let Some(x) = cur[s] {
+                next[d] = pick(k, next[d], (k.times)(x, v));
+            }
+        }
+        cur = next;
+    }
+    best
+}
+
+/// Whether a cycle of negative cost passes through a state that is both
+/// reachable from state 0 and able to reach a final state (Bellman–Ford in
+/// (min, +) restricted to those states).
+fn negative_useful_cycle(c: &Costs) -> bool {
+    let reach = |from: &[usize], fwd: bool| -> Vec<bool> {
+        let mut seen = vec![false; c.n];
+        let mut stack: Vec<usize> = from.to_vec();
+        for &q in from {
+            seen[q] = true;
+        }
+        while let Some(q) = stack.pop() {
+            for &(s, _, _, _, d) in &c.arcs {
+                let (a, b) = if fwd { (s, d) } else { (d, s) };
+                if a == q && !seen[b] {
+                    seen[b] = true;
+                    stack.push(b);
+                }
+            }
+        }
+        seen
+    };
+    let acc = reach(&[0], true);
+    let finals: Vec<usize> = (0..c.n).filter(|&q| c.finals[q].is_some()).collect();
+    let coacc = reach(&finals, false);
+    let useful: Vec<bool> = (0..c.n).map(|q| acc[q] && coacc[q]).collect();
+    let mut d = vec![0.0f64; c.n];
+    for _ in 0..=c.n {
+        let mut changed = false;
+        for &(s, _, _, v, t) in &c.arcs {
+            if useful[s] && useful[t] && d[s] + v < d[t] {
+                d[t] = d[s] + v;
+                changed = true;
+            }
+        }
+        if !changed {
+            return false;
+        }
+    }
+    true
+}
+
+/// The best weight of the walks of `c` whose arcs read exactly the label
+/// pairs of `labels`, ending at a final state.
+fn best_with_labels(c: &Costs, k: Sel, labels: &[(u32, u32)]) -> Option<f64> {
+    let mut cur: Vec<Option<f64>> = vec![None; c.n];
+    cur[0] = Some(k.one);
+    for &(i, o) in labels {
+        let mut next: Vec<Option<f64>> = vec![None; c.n];
+        for &(s, ai, ao, v, d) in &c.arcs {
+            if (ai, ao) == (i, o) {
+                if let Some(x) = cur[s] {
+                    next[d] = pick(k, next[d], (k.times)(x, v));
+                }
+            }
+        }
+        cur = next;
+    }
+    let mut best = None;
+    for q in 0..c.n {
+        if let (Some(x), Some(f)) = (cur[q], c.finals[q]) {
+            best = pick(k, best, (k.times)(x, f));
+        }
+    }
+    best
+}
+
+/// Reads a linear result machine (one path) into its label pairs and its
+/// path weight.
+fn linear_path<W: Semiring<Value = f32>>(
+    f: &VectorFst<W>,
+    k: Sel,
+) -> Option<(Vec<(u32, u32)>, f64)> {
+    let mut q = f.start()?;
+    let mut labels = Vec::new();
+    let mut total = k.one;
+    loop {
+        let arcs: Vec<_> = f.arcs(q).collect();
+        match arcs.as_slice() {
+            [] => {
+                return Some((labels, (k.times)(total, *f.final_weight(q)?.value() as f64)));
+            }
+            [a] => {
+                assert!(f.final_weight(q).is_none(), "a single best path is linear");
+                labels.push((a.ilabel, a.olabel));
+                total = (k.times)(total, *a.weight.value() as f64);
+                q = a.nextstate;
+            }
+            _ => panic!("a single best path has one arc per state"),
+        }
+    }
+}
+
+fn signed_costs(spec: &machines::Spec) -> Costs {
+    // codes 1..=3 become values -1, 0, 1
+    Costs {
+        n: spec.num_states,
+        finals: spec
+            .finals
+            .iter()
+            .map(|c| c.map(|c| c as f64 - 2.0))
+            .collect(),
+        arcs: spec
+            .arcs
+            .iter()
+            .map(|&(s, i, o, c, d)| (s, i, o, c as f64 - 2.0, d))
+            .collect(),
+    }
+}
+
+fn build_costs<W: Semiring<Value = f32>>(c: &Costs) -> VectorFst<W> {
+    let mut f = VectorFst::<W>::new();
+    for _ in 0..c.n {
+        f.add_state();
+    }
+    f.set_start(0);
+    for (q, v) in c.finals.iter().enumerate() {
+        if let Some(v) = v {
+            f.set_final(q as u32, W::new(*v as f32));
+        }
+    }
+    for &(s, i, o, v, d) in &c.arcs {
+        f.add_arc(s as u32, Arc::new(i, o, W::new(v as f32), d as u32));
+    }
+    f
+}
+
+fn check_single_best<W>(
+    c: &Costs,
+    k: Sel,
+    improving_cycle: bool,
+) -> std::result::Result<(), TestCaseError>
+where
+    W: NaturallyOrderedSemiring<Value = f32>,
+{
+    let f = build_costs::<W>(c);
+    let got = shortest_path::<W, _, VectorFst<W>>(&f, ShortestPathConfig::default());
+    if improving_cycle {
+        match got {
+            Err(Error::Precondition { algorithm, .. }) => {
+                prop_assert_eq!(algorithm, "shortest_path");
+            }
+            other => {
+                return Err(TestCaseError::fail(format!(
+                    "an improving cycle must be refused, got {other:?}"
+                )));
+            }
+        }
+        return Ok(());
+    }
+    let got = got.map_err(|e| TestCaseError::fail(e.to_string()))?;
+    // without an improving cycle on a useful state some best walk is simple,
+    // so walks of at most n - 1 arcs contain one; 2n + 2 checks that nothing
+    // longer is better.
+    let expected = best_bounded(c, k, c.n.saturating_sub(1));
+    prop_assert_eq!(expected, best_bounded(c, k, 2 * c.n + 2));
+    match expected {
+        None => prop_assert_eq!(got.num_states(), 0, "no accepting path: {:?}", got),
+        Some(best) => {
+            let (labels, total) = linear_path(&got, k)
+                .ok_or_else(|| TestCaseError::fail(format!("no path in {got:?}")))?;
+            prop_assert_eq!(total, best, "weight of the path found");
+            prop_assert_eq!(
+                best_with_labels(c, k, &labels),
+                Some(best),
+                "the path found is a best walk of the input"
+            );
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn single_best_path_with_negative_weights_matches_enumeration(
+        spec in machines::cyclic_spec(GenParams { max_states: 5, max_arcs: 8, max_label: 3, epsilon_percent: 20 })
+    ) {
+        let c = signed_costs(&spec);
+        check_single_best::<TropicalWeight>(&c, MIN_PLUS, negative_useful_cycle(&c))?;
+        // the bottleneck semiring has no improving cycle: min is idempotent.
+        check_single_best::<MaxWeight>(&c, MAX_MIN, false)?;
+    }
+}
+
+#[test]
+fn single_best_path_takes_a_negative_arc_after_a_cycle() {
+    // 0 -1/1-> 1, 0 -2/2-> 2, 2 -3/-5-> 1, 1 -4/4-> 0; 1 final 0. The
+    // cycles 0 1 0 (cost 5) and 0 2 1 0 (cost 1) do not improve. Paths to
+    // 1: "1" (1) and "2 3" (-3). Dijkstra settles 1 at cost 1 before it
+    // pops 2 and never revisits it.
+    let c = Costs {
+        n: 3,
+        finals: vec![None, Some(0.0), None],
+        arcs: vec![
+            (0, 1, 1, 1.0, 1),
+            (0, 2, 2, 2.0, 2),
+            (2, 3, 3, -5.0, 1),
+            (1, 4, 4, 4.0, 0),
+        ],
+    };
+    let f = build_costs::<TropicalWeight>(&c);
+    let p: VectorFst<TropicalWeight> = shortest_path(&f, ShortestPathConfig::default()).unwrap();
+    assert_eq!(
+        linear_path(&p, MIN_PLUS),
+        Some((vec![(2, 2), (3, 3)], -3.0))
+    );
+}
+
+#[test]
+fn single_best_path_refuses_an_improving_cycle() {
+    // 0 -1/1-> 1 -2/-2-> 0, 1 final: the cycle 0 1 0 costs -1.
+    let c = Costs {
+        n: 2,
+        finals: vec![None, Some(0.0)],
+        arcs: vec![(0, 1, 1, 1.0, 1), (1, 2, 2, -2.0, 0)],
+    };
+    let f = build_costs::<TropicalWeight>(&c);
+    let r = shortest_path::<_, _, VectorFst<TropicalWeight>>(&f, ShortestPathConfig::default());
+    assert!(
+        matches!(
+            r,
+            Err(Error::Precondition {
+                algorithm: "shortest_path",
+                ..
+            })
+        ),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn single_best_path_ignores_an_improving_cycle_off_every_accepting_path() {
+    // 0 -1/1-> 1 (final 0); 0 -2/0-> 2 -3/-1-> 2: the negative loop at 2
+    // cannot reach a final state, so the best path is "1" with cost 1.
+    let c = Costs {
+        n: 3,
+        finals: vec![None, Some(0.0), None],
+        arcs: vec![(0, 1, 1, 1.0, 1), (0, 2, 2, 0.0, 2), (2, 3, 3, -1.0, 2)],
+    };
+    let f = build_costs::<TropicalWeight>(&c);
+    let p: VectorFst<TropicalWeight> = shortest_path(&f, ShortestPathConfig::default()).unwrap();
+    assert_eq!(linear_path(&p, MIN_PLUS), Some((vec![(1, 1)], 1.0)));
+}

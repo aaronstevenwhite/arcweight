@@ -20,6 +20,8 @@ mod golden;
 mod gpu;
 mod interchange;
 mod multitape;
+mod observed;
+mod parallel;
 mod plan;
 mod search;
 mod structure;

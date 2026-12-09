@@ -680,3 +680,64 @@ fn chains_count_and_bound_their_work() {
     >(&[&f, &f, &f], &tight);
     assert!(matches!(r, Err(Error::WorkBudgetExceeded { .. })), "{r:?}");
 }
+
+/// Two one-state two-tape machines that read any word over {1, 2} on either
+/// tape at any relative speed (arcs 1:eps, 2:eps, eps:1, eps:2, all final).
+/// Intersecting them on both tapes is an auto-intersection whose delay
+/// buffers take every word over {1, 2}: 2^k states at delay k, so the
+/// expansion grows exponentially long before a delay of 64 is reached.
+fn free_speed_leaf() -> MultiTapeFst<RealWeight> {
+    let mut m = MultiTapeFst::<RealWeight>::new(2);
+    m.add_state();
+    m.set_start(0);
+    m.set_final(0, RealWeight::one());
+    for l in [[1, 0], [2, 0], [0, 1], [0, 2]] {
+        m.add_arc(0, &l, RealWeight::new(0.5), 0).unwrap();
+    }
+    m
+}
+
+#[test]
+fn default_budgets_stop_an_exponential_intersection() {
+    // with the default options the compilation must end with a budget
+    // error, not exhaust memory; `None` budgets mean the defaults too.
+    let inputs = vec![free_speed_leaf(), free_speed_leaf()];
+    let r = Recipe::Intersect(vec![Recipe::Leaf(0), Recipe::Leaf(1)]);
+    // (one run, with `None`; the default options hold the same budgets, as
+    // asserted below. the refusal takes about 24 s in a debug build.)
+    let options = PlanOptions {
+        max_states: None,
+        max_work: None,
+        ..PlanOptions::default()
+    };
+    let got = compile_plan(&inputs, &r, &[], &options);
+    assert!(
+        matches!(
+            got,
+            Err(Error::BudgetExceeded { .. } | Error::WorkBudgetExceeded { .. })
+        ),
+        "{:?}",
+        got.map(|p| p.machine.num_states())
+    );
+    let d = PlanOptions::default();
+    assert_eq!(d.max_states, Some(arcweight::plan::DEFAULT_MAX_STATES));
+    assert_eq!(d.max_work, Some(arcweight::plan::DEFAULT_MAX_WORK));
+}
+
+#[test]
+fn a_larger_budget_is_honoured() {
+    // the budgets are limits, not fixed sizes: a plan within an explicitly
+    // raised budget compiles exactly as with the default.
+    let spec = Spec::new(2, &[(1, 1)], &[(0, 1, 1, 1, 1), (1, 2, 2, 1, 1)]);
+    let inputs = vec![leaf::<RealWeight>(&spec), leaf::<RealWeight>(&spec)];
+    let r = Recipe::Compose(vec![Recipe::Leaf(0), Recipe::Leaf(1)]);
+    let a = compile_plan(&inputs, &r, &[], &PlanOptions::default()).unwrap();
+    let big = PlanOptions {
+        max_states: Some(usize::MAX),
+        max_work: Some(usize::MAX),
+        ..PlanOptions::default()
+    };
+    let b = compile_plan(&inputs, &r, &[], &big).unwrap();
+    assert_eq!(a.machine.num_states(), b.machine.num_states());
+    assert_eq!(a.stats.visited_states, b.stats.visited_states);
+}

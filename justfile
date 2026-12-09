@@ -44,11 +44,13 @@ lint:
     {{ pyo3_python }} RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --all-features --locked
     RUSTFLAGS="-D warnings" cargo clippy -p arcweight --all-targets --no-default-features --locked
 
-# Every feature combination (without gpu), gpu alone, everything with all targets.
+# Every feature combination (without gpu), gpu alone, everything with all targets, and the
+# Python extension with mimalloc as its allocator.
 check:
     RUSTFLAGS="-D warnings" cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --no-default-features --features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --all-features --all-targets --locked
+    {{ pyo3_python }} RUSTFLAGS="-D warnings" cargo check -p arcweight-python --features fast-alloc --locked
 
 # The test suite with default, all, and no default features, then the doctests. The
 # benchmark targets are compiled here but run by `just bench` and the CodSpeed job: run

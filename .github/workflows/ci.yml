@@ -198,7 +198,10 @@ jobs:
           tool: cargo-docs-rs@1.0.4,cargo-rdme@2.2.3
       - run: cargo +nightly docs-rs -p arcweight
       - name: README matches the crate documentation
-        run: cargo rdme --check
+        # cargo-rdme resolves intralinks with the nightly it was built against.
+        run: |
+          cargo rdme install-rust-toolchain-for-intralinks
+          cargo rdme --check
 
   # Not part of `ci-ok`: an external site that is down for an hour must not block a
   # merge. A failure here is still a red check, and the scheduled workflow repeats it.

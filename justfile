@@ -55,6 +55,7 @@ test-each-feature:
 # Documentation with warnings denied, as docs.rs builds it, and the README check.
 doc:
     RUSTDOCFLAGS="-D warnings --cfg docsrs" cargo +nightly doc -p arcweight --all-features --no-deps
+    cargo rdme install-rust-toolchain-for-intralinks
     cargo rdme --check
 
 # Compile the benchmarks; `just bench` runs them.

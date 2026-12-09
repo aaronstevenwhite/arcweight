@@ -465,7 +465,73 @@ proptest! {
         // a compact machine is read back as a vector machine unchanged
         let back: VectorFst<TropicalWeight> = copy_into(&CompactFst::<_, DefaultCompactor<_>>::from_fst(&f), VectorFst::new());
         check("to vector", identical(&f, &back))?;
+        // the 64-bit tropical weight, with costs f32 cannot hold: every
+        // lossless compactor keeps them
+        let w = fine64(&spec);
+        check("default64", identical(&w, &copy_into(&w, CompactFst::with_compactor(DefaultCompactor::default()))))?;
+        check("delta64", identical(&w, &copy_into(&w, CompactFst::with_compactor(DeltaCompactor::default()))))?;
+        check("varint64", identical(&w, &copy_into(&w, CompactFst::with_compactor(VarIntCompactor::default()))))?;
+        check("huffman64", identical(&w, &copy_into(&w, CompactFst::with_compactor(HuffmanCompactor::new()))))?;
+        check("lz4_64", identical(&w, &copy_into(&w, CompactFst::with_compactor(LZ4Compactor::new(64, 3)))))?;
+        check("context64", identical(&w, &copy_into(&w, CompactFst::with_compactor(ContextCompactor::new(4, 0.5)))))?;
+        // min64 and max64 likewise
+        let m: VectorFst<Min64Weight> = map_weights(&w, |c| c);
+        check("min64", identical(&m, &copy_into(&m, CompactFst::with_compactor(VarIntCompactor::default()))))?;
+        check("min64 delta", identical(&m, &copy_into(&m, CompactFst::with_compactor(DeltaCompactor::default()))))?;
+        let x: VectorFst<Max64Weight> = map_weights(&w, |c| -c);
+        check("max64", identical(&x, &copy_into(&x, CompactFst::with_compactor(HuffmanCompactor::new()))))?;
+        // and the CSR machine
+        let csr = arcweight::fst::CsrFst::from_fst(&w).unwrap();
+        check("csr64", identical(&w, &csr))?;
     }
+}
+
+/// The spec's machine in `Tropical64Weight`, every cost moved by a part
+/// below the `f32` resolution (`1e3 + k * 1e-9`), so that a store that
+/// passed costs through `f32` would change them.
+fn fine64(spec: &crate::machines::Spec) -> VectorFst<Tropical64Weight> {
+    let base = crate::machines::build::<Tropical64Weight>(spec);
+    let mut k = 0u32;
+    let w: VectorFst<Tropical64Weight> = map_weights(&base, |c| {
+        k += 1;
+        c + 1e3 + f64::from(k) * 1e-9
+    });
+    assert!(w.states().all(|q| {
+        w.arcs(q)
+            .all(|a| f64::from(*a.weight.value() as f32) != *a.weight.value())
+    }));
+    w
+}
+
+/// `f` with every weight `c` (final and arc) replaced by `g(c)`.
+fn map_weights<W: Semiring<Value = f64>>(
+    f: &VectorFst<Tropical64Weight>,
+    mut g: impl FnMut(f64) -> f64,
+) -> VectorFst<W> {
+    let mut out = VectorFst::new();
+    for _ in 0..f.num_states() {
+        out.add_state();
+    }
+    if let Some(s) = f.start() {
+        out.set_start(s);
+    }
+    for q in f.states() {
+        if let Some(w) = f.final_weight(q) {
+            out.set_final(q, W::new(g(*w.value())));
+        }
+        for a in f.arcs(q) {
+            out.add_arc(
+                q,
+                Arc::new(
+                    a.ilabel,
+                    a.olabel,
+                    W::new(g(*a.weight.value())),
+                    a.nextstate,
+                ),
+            );
+        }
+    }
+    out
 }
 
 #[cfg(feature = "zero-copy")]
@@ -516,6 +582,24 @@ proptest! {
         let p = dir.join("l.rkyv");
         arcweight::io::write_log_rkyv(&l, &p).map_err(|e| TestCaseError::fail(e.to_string()))?;
         identical(&l, &arcweight::io::read_log_rkyv(&p).unwrap()).map_err(TestCaseError::fail)?;
+        // tropical64: costs f32 cannot hold survive, at any address and
+        // through files; the archive is the log one's layout, holding the
+        // same f64 costs
+        let w = fine64(&spec);
+        let bytes = arcweight::io::serialize_tropical64_fst(&w).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&w, &arcweight::io::deserialize_tropical64_fst(&bytes).unwrap()).map_err(TestCaseError::fail)?;
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len() + 4);
+        aligned.extend_from_slice(&[0; 4]);
+        aligned.extend_from_slice(&bytes);
+        identical(&w, &arcweight::io::deserialize_tropical64_fst(&aligned[4..]).unwrap()).map_err(TestCaseError::fail)?;
+        prop_assert!(arcweight::io::access_archived_tropical64_fst(&aligned[4..]).is_err());
+        let as_log: VectorFst<LogWeight> = arcweight::io::deserialize_log_fst(&bytes).unwrap();
+        let converted: VectorFst<LogWeight> = arcweight::algorithms::convert_semiring(&w).unwrap();
+        identical(&converted, &as_log).map_err(TestCaseError::fail)?;
+        let p = dir.join("w.rkyv");
+        arcweight::io::write_tropical64_rkyv(&w, &p).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        identical(&w, &arcweight::io::read_tropical64_rkyv(&p).unwrap()).map_err(TestCaseError::fail)?;
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
 

@@ -54,7 +54,7 @@ src/optimization/mod.rs	`mod cache_optimization`	unchanged	cache_optimization	sa
 src/optimization/mod.rs	`mod memory_pool`	unchanged	memory_pool	same name
 src/optimization/mod.rs	`mod simd_ops`	unchanged	simd_ops	same name
 src/optimization/mod.rs	`fn optimize_for_performance`	unchanged	optimize_for_performance	same name
-src/optimization/mod.rs	`struct OptimizedFst`	unchanged	OptimizedFst	same name
+src/optimization/mod.rs	`struct OptimizedFst`	changed	OptimizedFst	same name; reports its wrapped machine's symbol tables
 src/optimization/mod.rs	`fn new`	unchanged	new	same name
 src/optimization/mod.rs	`fn arcs_optimized`	unchanged	arcs_optimized	same name
 src/optimization/mod.rs	`fn bulk_arc_transform`	unchanged	bulk_arc_transform	same name
@@ -69,17 +69,17 @@ src/optimization/simd_ops.rs	`mod prefetch`	unchanged	prefetch	same name
 src/optimization/simd_ops.rs	`fn prefetch_cache_line`	unchanged	prefetch_cache_line	same name
 src/optimization/simd_ops.rs	`fn prefetch_sequential`	unchanged	prefetch_sequential	same name
 src/optimization/simd_ops.rs	`fn prefetch_strided`	unchanged	prefetch_strided	same name
-src/optimization/simd_ops.rs	`fn get_simd_level`	unchanged	get_simd_level	same name
-src/optimization/simd_ops.rs	`fn sse_only`	unchanged	sse_only	same name, unchanged (target-feature-gated module)
-src/optimization/simd_ops.rs	`fn avx2`	unchanged	avx2	same name, unchanged (target-feature-gated module)
-src/optimization/simd_ops.rs	`fn avx512`	unchanged	avx512	same name, unchanged (target-feature-gated module)
+src/optimization/simd_ops.rs	`fn get_simd_level`	changed	get_simd_level	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/optimization/simd_ops.rs	`fn sse_only`	changed	sse_only	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/optimization/simd_ops.rs	`fn avx2`	changed	avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/optimization/simd_ops.rs	`fn avx512`	changed	avx512	crate private; now `pub(crate)`/`pub(super)`, which states it
 src/fst/cache_fst.rs	`struct CacheFst`	unchanged	CacheFst	same name
 src/fst/cache_fst.rs	`fn new`	unchanged	new	same name
 src/fst/cache_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
 src/fst/cache_fst.rs	`fn cached_states_count`	unchanged	cached_states_count	same name
-src/fst/cache_fst.rs	`struct CacheArcIterator`	unchanged	CacheArcIterator	same name
+src/fst/cache_fst.rs	`struct CacheArcIterator`	changed	CacheArcIterator	same name, now re-exported at `fst::CacheArcIterator`
 src/fst/compact_fst.rs	`struct CompactFst`	changed	CompactFst	same name; arcs stored as compactor elements that may each hold several arcs; `arcs_slice` returns the decoded arcs, cached per state; new `num_elements`
-src/fst/compact_fst.rs	`trait Compactor`	changed	Compactor	same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs); existing implementations unchanged
+src/fst/compact_fst.rs	`trait Compactor`	changed	Compactor	same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs) and `packs`, `pack`, `unpack` (packed byte storage, law `unpack(pack(e)) = e`); existing implementations unchanged
 src/fst/compact_fst.rs	`struct DefaultCompactor`	unchanged	DefaultCompactor	same name
 src/fst/compact_fst.rs	`enum CompactElement`	unchanged	CompactElement	same name
 src/fst/compact_fst.rs	`struct BitPackCompactor`	unchanged	BitPackCompactor	same name
@@ -89,27 +89,27 @@ src/fst/compact_fst.rs	`struct QuantizedCompactor`	changed	QuantizedCompactor	sa
 src/fst/compact_fst.rs	`enum QuantizationMode`	unchanged	QuantizationMode	same name
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
 src/fst/compact_fst.rs	`struct QuantizedArc`	changed	QuantizedArc	same name, now re-exported at `fst::QuantizedArc` (was unnameable)
-src/fst/compact_fst.rs	`struct DeltaCompactor`	unchanged	DeltaCompactor	same name
-src/fst/compact_fst.rs	`fn compute_delta`	unchanged	compute_delta	same name
-src/fst/compact_fst.rs	`fn apply_delta`	unchanged	apply_delta	same name
-src/fst/compact_fst.rs	`enum DeltaElement`	unchanged	DeltaElement	same name
-src/fst/compact_fst.rs	`struct VarIntCompactor`	unchanged	VarIntCompactor	same name
-src/fst/compact_fst.rs	`struct VarIntElement`	unchanged	VarIntElement	same name
+src/fst/compact_fst.rs	`struct DeltaCompactor`	changed	DeltaCompactor	same name; stores real deltas from the previous arc (0.3.0 stored every arc absolute), packed
+src/fst/compact_fst.rs	`fn compute_delta`	changed	compute_delta	same name; the delta's weight is `None` when it repeats
+src/fst/compact_fst.rs	`fn apply_delta`	changed	apply_delta	same name; returns `Option<Arc<W>>`, `None` for a field out of range (0.3.0 clamped to 0, a wrong arc); `test_delta_compactor_elements`
+src/fst/compact_fst.rs	`enum DeltaElement`	changed	DeltaElement	same name; `Delta::weight` is `Option<W>` (`None`: the base arc's)
+src/fst/compact_fst.rs	`struct VarIntCompactor`	changed	VarIntCompactor	same name; elements packed as LEB128 bytes (0.3.0 kept three heap `Vec<u8>` per arc)
+src/fst/compact_fst.rs	`struct VarIntElement`	changed	VarIntElement	same name; private fields are integers, packed by the compactor
 src/fst/compact_fst.rs	`struct RunLengthCompactor`	changed	RunLengthCompactor	same name; run-length encoding implemented (runs of constant label/target steps with grouped weights; 0.3.0 stored every arc alone); `similarity_threshold` implemented as the weight grouping tolerance, default 0 (lossless; the 0.3.0 default 0.1 had no effect); new `try_new`, `similarity_threshold`
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
 src/fst/compact_fst.rs	`enum RunLengthElement`	changed	RunLengthElement	same name; `Run` gains `ilabel_step`, `olabel_step`, `nextstate_step` (breaking for literals); now re-exported at `fst::RunLengthElement` (was unnameable)
 src/fst/compact_fst.rs	`struct HuffmanCompactor`	unchanged	HuffmanCompactor	same name
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
 src/fst/compact_fst.rs	`fn analyze_fst`	unchanged	analyze_fst	same name
-src/fst/compact_fst.rs	`struct HuffmanElement`	unchanged	HuffmanElement	same name
+src/fst/compact_fst.rs	`struct HuffmanElement`	changed	HuffmanElement	same name; packed as a bit string (labels without a code as 32 bits)
 src/fst/compact_fst.rs	`struct LZ4Compactor`	unchanged	LZ4Compactor	same name
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
 src/fst/compact_fst.rs	`enum LZ4Element`	unchanged	LZ4Element	same name
 src/fst/compact_fst.rs	`struct ContextCompactor`	unchanged	ContextCompactor	same name
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
-src/fst/compact_fst.rs	`struct ContextElement`	unchanged	ContextElement	same name
+src/fst/compact_fst.rs	`struct ContextElement`	changed	ContextElement	same name; packed
 src/fst/compact_fst.rs	`enum CompressionMode`	unchanged	CompressionMode	same name
-src/fst/compact_fst.rs	`enum ContextData`	unchanged	ContextData	same name
+src/fst/compact_fst.rs	`enum ContextData`	changed	ContextData	same name; `VarInt` fields are `ilabel, olabel, weight, nextstate: u32` (were `encoded_*: Vec<u8>`)
 src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
 src/fst/compact_fst.rs	`fn with_compactor`	unchanged	with_compactor	same name
 src/fst/compact_fst.rs	`fn from_fst`	unchanged	from_fst	same name
@@ -138,7 +138,7 @@ src/fst/compact_fst.rs	`struct StreamingConfig`	unchanged	StreamingConfig	same n
 src/fst/compact_fst.rs	`enum CompressionStrategy`	unchanged	CompressionStrategy	same name
 src/fst/compact_fst.rs	`struct CompressionAnalysis`	changed	CompressionAnalysis	same name, now re-exported
 src/fst/compact_fst.rs	`struct DataCharacteristics`	unchanged	DataCharacteristics	same name
-src/fst/concurrent_fst.rs	`struct ConcurrentFst`	unchanged	ConcurrentFst	same name
+src/fst/concurrent_fst.rs	`struct ConcurrentFst`	changed	ConcurrentFst	same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights
 src/fst/concurrent_fst.rs	`fn new`	unchanged	new	same name
 src/fst/concurrent_fst.rs	`fn with_capacity`	unchanged	with_capacity	same name
 src/fst/concurrent_fst.rs	`fn from_fst`	unchanged	from_fst	same name
@@ -156,7 +156,7 @@ src/fst/concurrent_fst.rs	`fn get_final_weight`	unchanged	get_final_weight	same 
 src/fst/concurrent_fst.rs	`fn get_arcs`	unchanged	get_arcs	same name
 src/fst/const_fst.rs	`struct ConstFst`	unchanged	ConstFst	same name
 src/fst/const_fst.rs	`fn from_fst`	unchanged	from_fst	same name
-src/fst/const_fst.rs	`struct ConstArcIterator`	unchanged	ConstArcIterator	same name
+src/fst/const_fst.rs	`struct ConstArcIterator`	changed	ConstArcIterator	same name, now re-exported at `fst::ConstArcIterator`
 src/fst/conversion.rs	`fn convert_to_vector`	unchanged	convert_to_vector	same name
 src/fst/conversion.rs	`fn convert_to_const`	unchanged	convert_to_const	same name
 src/fst/conversion.rs	`fn convert_to_compact`	unchanged	convert_to_compact	same name
@@ -170,11 +170,11 @@ src/fst/conversion.rs	`fn convert_all_to_vector`	unchanged	convert_all_to_vector
 src/fst/conversion.rs	`fn convert_all_to_compact`	unchanged	convert_all_to_compact	same name
 src/fst/conversion.rs	`enum ConversionStrategy`	unchanged	ConversionStrategy	same name
 src/fst/conversion.rs	`enum ConvertedFst`	unchanged	ConvertedFst	same name
-src/fst/conversion.rs	`struct BoxedArcIterator`	unchanged	BoxedArcIterator	same name
+src/fst/conversion.rs	`struct BoxedArcIterator`	changed	BoxedArcIterator	same name, now re-exported at `fst::BoxedArcIterator`
 src/fst/conversion.rs	`fn auto_convert`	unchanged	auto_convert	same name
 src/fst/conversion.rs	`struct ConversionMetrics`	unchanged	ConversionMetrics	same name
 src/fst/conversion.rs	`fn estimate_conversion_metrics`	unchanged	estimate_conversion_metrics	same name
-src/fst/csr_fst.rs	`struct CsrFst`	unchanged	CsrFst	same name
+src/fst/csr_fst.rs	`struct CsrFst`	changed	CsrFst	same name; stores symbol tables; new `with_symbols`
 src/fst/csr_fst.rs	`fn new`	unchanged	new	same name
 src/fst/csr_fst.rs	`fn from_fst`	unchanged	from_fst	same name
 src/fst/csr_fst.rs	`fn ilabels_slice`	unchanged	ilabels_slice	same name
@@ -188,14 +188,14 @@ src/fst/csr_fst.rs	`fn state_nextstates`	unchanged	state_nextstates	same name
 src/fst/csr_fst.rs	`fn total_arcs`	unchanged	total_arcs	same name
 src/fst/csr_fst.rs	`fn prefetch_state`	unchanged	prefetch_state	same name
 src/fst/csr_fst.rs	`fn memory_usage`	unchanged	memory_usage	same name
-src/fst/csr_fst.rs	`struct CsrArcIterator`	unchanged	CsrArcIterator	same name
-src/fst/csr_fst.rs	`mod simd`	unchanged	simd	same name
-src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`	unchanged	find_arcs_by_ilabel_avx2	same name (`pub unsafe fn`), unchanged
-src/fst/csr_fst.rs	`fn min_weight_avx2`	unchanged	min_weight_avx2	same name (`pub unsafe fn`), unchanged
-src/fst/csr_fst.rs	`fn sum_weights_avx2`	unchanged	sum_weights_avx2	same name (`pub unsafe fn`), unchanged
+src/fst/csr_fst.rs	`struct CsrArcIterator`	changed	CsrArcIterator	same name, now re-exported at `fst::CsrArcIterator`
+src/fst/csr_fst.rs	`mod simd`	changed	simd	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`	changed	find_arcs_by_ilabel_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/fst/csr_fst.rs	`fn min_weight_avx2`	changed	min_weight_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/fst/csr_fst.rs	`fn sum_weights_avx2`	changed	sum_weights_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
 src/fst/failure_fst.rs	`struct FailureFst`	unchanged	FailureFst	same name
-src/fst/failure_fst.rs	`struct FailureArcIterator`	unchanged	FailureArcIterator	same name
-src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`	unchanged	FailureMatchingArcIterator	same name
+src/fst/failure_fst.rs	`struct FailureArcIterator`	changed	FailureArcIterator	same name, now re-exported at `fst::FailureArcIterator`
+src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`	changed	FailureMatchingArcIterator	same name, now re-exported at `fst::FailureMatchingArcIterator`
 src/fst/failure_fst.rs	`fn new`	unchanged	new	same name
 src/fst/failure_fst.rs	`fn set_failure`	unchanged	set_failure	same name
 src/fst/failure_fst.rs	`fn failure_state`	unchanged	failure_state	same name
@@ -207,7 +207,7 @@ src/fst/lazy_compose_fst.rs	`fn num_cached_states`	replaced	num_discovered	redun
 src/fst/lazy_compose_fst.rs	`fn state_pair`	replaced	leaf_states	redundant with `ArcSource::leaf_states` on `LazyCompose`
 src/fst/lazy_compose_fst.rs	`fn clear_arc_cache`	unchanged	clear_arc_cache	same name
 src/fst/lazy_compose_fst.rs	`struct LazyComposeArcIterator`	replaced	arcs	redundant with `ArcSource::arcs` (returns a borrowed slice)
-src/fst/lazy_fst.rs	`struct LazyFstImpl`	unchanged	LazyFstImpl	same name
+src/fst/lazy_fst.rs	`struct LazyFstImpl`	changed	LazyFstImpl	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights
 src/fst/lazy_fst.rs	`struct CacheConfig`	unchanged	CacheConfig	same name
 src/fst/lazy_fst.rs	`enum EvictionPolicy`	unchanged	EvictionPolicy	same name
 src/fst/lazy_fst.rs	`struct LazyStreamingConfig`	unchanged	LazyStreamingConfig	same name
@@ -228,14 +228,14 @@ src/fst/lazy_fst.rs	`fn checkpoint`	unchanged	checkpoint	same name
 src/fst/lazy_fst.rs	`fn estimated_memory_usage`	unchanged	estimated_memory_usage	same name
 src/fst/lazy_fst.rs	`fn needs_checkpoint`	unchanged	needs_checkpoint	same name
 src/fst/lazy_fst.rs	`struct CacheStats`	unchanged	CacheStats	same name
-src/fst/lazy_fst.rs	`struct LazyArcIterator`	unchanged	LazyArcIterator	same name
-src/fst/lazy_fst.rs	`struct StreamingLazyFst`	unchanged	StreamingLazyFst	same name
+src/fst/lazy_fst.rs	`struct LazyArcIterator`	changed	LazyArcIterator	same name, now re-exported at `fst::LazyArcIterator`
+src/fst/lazy_fst.rs	`struct StreamingLazyFst`	changed	StreamingLazyFst	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights
 src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
 src/fst/lazy_fst.rs	`fn reset_streaming`	unchanged	reset_streaming	same name
 src/fst/lazy_fst.rs	`fn streaming_stats`	unchanged	streaming_stats	same name
 src/fst/lazy_fst.rs	`struct StreamingStats`	unchanged	StreamingStats	same name
 src/fst/lazy_fst.rs	`struct EvictingCacheFst`	unchanged	EvictingCacheFst	same name
-src/fst/lazy_fst.rs	`struct CachePerformanceStats`	unchanged	CachePerformanceStats	same name
+src/fst/lazy_fst.rs	`struct CachePerformanceStats`	changed	CachePerformanceStats	same name, now re-exported at `fst::CachePerformanceStats`
 src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
 src/fst/lazy_fst.rs	`fn with_default_config`	unchanged	with_default_config	same name
 src/fst/lazy_fst.rs	`fn cache_stats`	unchanged	cache_stats	same name
@@ -243,7 +243,7 @@ src/fst/lazy_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
 src/fst/lazy_fst.rs	`fn update_cache_config`	unchanged	update_cache_config	same name
 src/fst/lazy_fst.rs	`fn inner`	unchanged	inner	same name
 src/fst/lazy_fst.rs	`fn performance_stats`	unchanged	performance_stats	same name
-src/fst/lazy_fst.rs	`struct EvictingCacheArcIterator`	unchanged	EvictingCacheArcIterator	same name
+src/fst/lazy_fst.rs	`struct EvictingCacheArcIterator`	changed	EvictingCacheArcIterator	same name, now re-exported at `fst::EvictingCacheArcIterator`
 src/fst/traits.rs	`type StateId`	unchanged	StateId	same name
 src/fst/traits.rs	`type Label`	unchanged	Label	same name
 src/fst/traits.rs	`const NO_STATE_ID`	unchanged	NO_STATE_ID	same name
@@ -256,7 +256,7 @@ src/fst/vector_fst.rs	`struct VectorFst`	unchanged	VectorFst	same name
 src/fst/vector_fst.rs	`fn new`	unchanged	new	same name
 src/fst/vector_fst.rs	`fn with_capacity`	unchanged	with_capacity	same name
 src/fst/vector_fst.rs	`fn compute_properties`	unchanged	compute_properties	same name
-src/fst/vector_fst.rs	`struct VectorArcIterator`	unchanged	VectorArcIterator	same name
+src/fst/vector_fst.rs	`struct VectorArcIterator`	changed	VectorArcIterator	same name, now re-exported at `fst::VectorArcIterator`
 src/properties/traits.rs	`struct PropertyFlags`	unchanged	PropertyFlags	same name
 src/properties/traits.rs	`struct FstProperties`	unchanged	FstProperties	same name
 src/properties/traits.rs	`const ACCEPTOR`	unchanged	ACCEPTOR	same name
@@ -447,8 +447,8 @@ src/algorithms/replace.rs	`fn new`	unchanged	new	same name
 src/algorithms/replace.rs	`fn with_config`	unchanged	with_config	same name
 src/algorithms/replace.rs	`fn simple`	unchanged	simple	same name
 src/algorithms/replace.rs	`fn replace`	changed	replace	same name; nested final states no longer final, non-terminal removed from both tapes, right-linear (tail-call) recursion expanded, other recursion refused naming the cycle and the non-tail call, and expanded to a nesting depth by `replace_bounded`
-src/algorithms/replace.rs	`fn validate_grammar`	unchanged	validate_grammar	same name
-src/algorithms/replace.rs	`fn from_string_rules`	unchanged	from_string_rules	same name
+src/algorithms/replace.rs	`fn validate_grammar`	changed	validate_grammar	
+src/algorithms/replace.rs	`fn from_string_rules`	changed	from_string_rules	
 src/algorithms/reverse.rs	`fn reverse`	changed	reverse	same name, `algorithms::rational::reverse` (OpenFst numbering; refuses non-commutative)
 src/algorithms/reweight.rs	`enum ReweightType`	unchanged	ReweightType	same name
 src/algorithms/reweight.rs	`fn reweight`	changed	reweight	same name; OpenFst start-weight handling, commutativity checked
@@ -545,7 +545,7 @@ src/semiring/minmax.rs	`struct MaxWeight`	unchanged	MaxWeight	same name
 src/semiring/minmax.rs	`const NEG_INFINITY`	unchanged	NEG_INFINITY	same name
 src/semiring/minmax.rs	`const INFINITY`	unchanged	INFINITY	same name
 src/semiring/minmax.rs	`fn new`	unchanged	new	same name
-src/semiring/mod.rs	`mod gallic`	changed	gallic	same name; default variant is now the union `SetGallic`
+src/semiring/mod.rs	`mod gallic`	changed	gallic	same name; default variant `LeftGallic`, as in 0.3.0 and OpenFst; the union is the variant `SetGallic` (`UnionGallicWeight<W>`)
 src/semiring/probability.rs	`struct ProbabilityWeight`	unchanged	ProbabilityWeight	same name
 src/semiring/probability.rs	`fn new`	unchanged	new	same name
 src/semiring/product.rs	`struct ProductWeight`	unchanged	ProductWeight	same name
@@ -587,11 +587,11 @@ src/semiring/gallic/mod.rs	`type LeftGallicWeight`	unchanged	LeftGallicWeight	sa
 src/semiring/gallic/mod.rs	`type RightGallicWeight`	unchanged	RightGallicWeight	same name
 src/semiring/gallic/mod.rs	`type RestrictGallicWeight`	unchanged	RestrictGallicWeight	same name
 src/semiring/gallic/mod.rs	`type MinGallicWeight`	changed	MinGallicWeight	same name; sum fixed (natural order, ties by military order)
-src/semiring/gallic/mod.rs	`type StandardGallicWeight`	changed	StandardGallicWeight	same name, `#[deprecated]`, same 0.3.0 values (= `LeftGallicWeight`, since 0.3.0's default summed by longest common prefix)
+src/semiring/gallic/mod.rs	`type StandardGallicWeight`	changed	StandardGallicWeight	same name, not deprecated, same 0.3.0 values: `GallicWeight<W>`, the default (`LeftGallic`, as 0.3.0's default summed by longest common prefix)
 src/semiring/gallic/variant.rs	`trait GallicVariant`	unchanged	GallicVariant	same name, unchanged (the one-pair variants and user variants)
 src/semiring/gallic/variant.rs	`fn longest_common_prefix`	unchanged	longest_common_prefix	same name
 src/semiring/gallic/variant.rs	`fn longest_common_suffix`	unchanged	longest_common_suffix	same name
-src/semiring/gallic/weight.rs	`struct GallicWeight`	changed	GallicWeight	same name; default variant `SetGallic` (union); one-pair API unchanged on every `GallicVariant`; `into_union` new
+src/semiring/gallic/weight.rs	`struct GallicWeight`	changed	GallicWeight	same name; default variant `LeftGallic`; one-pair API unchanged on every `GallicVariant`; set form `GallicWeight<W, SetGallic>`; `into_union` new
 src/semiring/gallic/weight.rs	`fn new`	unchanged	new	same name
 src/semiring/gallic/weight.rs	`fn from_labels`	unchanged	from_labels	same name
 src/semiring/gallic/weight.rs	`fn from_label`	unchanged	from_label	same name
@@ -609,7 +609,7 @@ src/semiring/gallic/variants/left.rs	`struct LeftGallic`	changed	LeftGallic	same
 src/semiring/gallic/variants/min.rs	`struct MinGallic`	unchanged	MinGallic	same name
 src/semiring/gallic/variants/restrict.rs	`struct RestrictGallic`	changed	RestrictGallic	same name; not commutative (corrected)
 src/semiring/gallic/variants/right.rs	`struct RightGallic`	changed	RightGallic	same name; properties corrected (right distributive only)
-src/semiring/gallic/variants/union.rs	`struct UnionGallic`	replaced	LeftGallic	merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `SetGallic` (OpenFst `GALLIC`)
+src/semiring/gallic/variants/union.rs	`struct UnionGallic`	replaced	LeftGallic	merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `LeftGallic` and the union is `SetGallic` (OpenFst `GALLIC`)
 Examples (8)	`examples/edit_distance.rs`	unchanged	examples/edit_distance.rs	
 Examples (8)	`examples/morphological_analyzer.rs`	unchanged	examples/morphological_analyzer.rs	
 Examples (8)	`examples/number_date_normalizer.rs`	unchanged	examples/number_date_normalizer.rs	

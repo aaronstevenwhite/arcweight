@@ -9,14 +9,38 @@ also marked in `CHANGELOG.md`.
 
 ## Rust
 
+### src/optimization/mod.rs
+
+- `struct OptimizedFst`: same name; reports its wrapped machine's symbol tables.
+
+### src/optimization/simd_ops.rs
+
+- `fn get_simd_level`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn sse_only`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn avx512`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+
+### src/fst/cache_fst.rs
+
+- `struct CacheArcIterator`: same name, now re-exported at `fst::CacheArcIterator`.
+
 ### src/fst/compact_fst.rs
 
 - `struct CompactFst`: same name; arcs stored as compactor elements that may each hold several arcs; `arcs_slice` returns the decoded arcs, cached per state; new `num_elements`.
-- `trait Compactor`: same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs); existing implementations unchanged.
+- `trait Compactor`: same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs) and `packs`, `pack`, `unpack` (packed byte storage, law `unpack(pack(e)) = e`); existing implementations unchanged.
 - `struct QuantizedCompactor`: same name; three reserved codes (+inf, -inf, NaN; -inf used to come back as +inf), `levels` 4..=65,536 (was 2..), range checked (`min < max`, finite, `min > 0` logarithmic), new `try_new`.
 - `struct QuantizedArc`: same name, now re-exported at `fst::QuantizedArc` (was unnameable).
+- `struct DeltaCompactor`: same name; stores real deltas from the previous arc (0.3.0 stored every arc absolute), packed.
+- `fn compute_delta`: same name; the delta's weight is `None` when it repeats.
+- `fn apply_delta`: same name; returns `Option<Arc<W>>`, `None` for a field out of range (0.3.0 clamped to 0, a wrong arc); `test_delta_compactor_elements`.
+- `enum DeltaElement`: same name; `Delta::weight` is `Option<W>` (`None`: the base arc's).
+- `struct VarIntCompactor`: same name; elements packed as LEB128 bytes (0.3.0 kept three heap `Vec<u8>` per arc).
+- `struct VarIntElement`: same name; private fields are integers, packed by the compactor.
 - `struct RunLengthCompactor`: same name; run-length encoding implemented (runs of constant label/target steps with grouped weights; 0.3.0 stored every arc alone); `similarity_threshold` implemented as the weight grouping tolerance, default 0 (lossless; the 0.3.0 default 0.1 had no effect); new `try_new`, `similarity_threshold`.
 - `enum RunLengthElement`: same name; `Run` gains `ilabel_step`, `olabel_step`, `nextstate_step` (breaking for literals); now re-exported at `fst::RunLengthElement` (was unnameable).
+- `struct HuffmanElement`: same name; packed as a bit string (labels without a code as 32 bits).
+- `struct ContextElement`: same name; packed.
+- `enum ContextData`: same name; `VarInt` fields are `ilabel, olabel, weight, nextstate: u32` (were `encoded_*: Vec<u8>`).
 - `fn expanded_arcs`: same name, unchanged behaviour (decodes runs).
 - `fn expanded_arcs_cached`: same name; reads through the real per-state cache (0.3.0: no cache).
 - `fn prefetch_arcs`: same name; fills the cache (0.3.0: decoded and discarded).
@@ -26,6 +50,32 @@ also marked in `CHANGELOG.md`.
 - `struct CacheStats`: same name, also re-exported as `fst::CompactCacheStats` (the compact one was unnameable; `fst::CacheStats` is the lazy one).
 - `struct CompressionAnalysis`: same name, now re-exported.
 
+### src/fst/concurrent_fst.rs
+
+- `struct ConcurrentFst`: same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights.
+
+### src/fst/const_fst.rs
+
+- `struct ConstArcIterator`: same name, now re-exported at `fst::ConstArcIterator`.
+
+### src/fst/conversion.rs
+
+- `struct BoxedArcIterator`: same name, now re-exported at `fst::BoxedArcIterator`.
+
+### src/fst/csr_fst.rs
+
+- `struct CsrFst`: same name; stores symbol tables; new `with_symbols`.
+- `struct CsrArcIterator`: same name, now re-exported at `fst::CsrArcIterator`.
+- `mod simd`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn find_arcs_by_ilabel_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn min_weight_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `fn sum_weights_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+
+### src/fst/failure_fst.rs
+
+- `struct FailureArcIterator`: same name, now re-exported at `fst::FailureArcIterator`.
+- `struct FailureMatchingArcIterator`: same name, now re-exported at `fst::FailureMatchingArcIterator`.
+
 ### src/fst/lazy_compose_fst.rs
 
 - `struct LazyComposeFst`: redundant with `algorithms::compose::LazyCompose` (on-demand expansion with cache, budget, provenance; exact filters).
@@ -34,10 +84,22 @@ also marked in `CHANGELOG.md`.
 - `fn state_pair`: redundant with `ArcSource::leaf_states` on `LazyCompose`.
 - `struct LazyComposeArcIterator`: redundant with `ArcSource::arcs` (returns a borrowed slice).
 
+### src/fst/lazy_fst.rs
+
+- `struct LazyFstImpl`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights.
+- `struct LazyArcIterator`: same name, now re-exported at `fst::LazyArcIterator`.
+- `struct StreamingLazyFst`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights.
+- `struct CachePerformanceStats`: same name, now re-exported at `fst::CachePerformanceStats`.
+- `struct EvictingCacheArcIterator`: same name, now re-exported at `fst::EvictingCacheArcIterator`.
+
 ### src/fst/traits.rs
 
 - `trait Fst`: same name; gains defaulted `input_symbols`/`output_symbols`; laws.
 - `trait MutableFst`: same name; gains defaulted `set_input_symbols`/`set_output_symbols`; laws.
+
+### src/fst/vector_fst.rs
+
+- `struct VectorArcIterator`: same name, now re-exported at `fst::VectorArcIterator`.
 
 ### src/io/binary_format.rs
 
@@ -145,6 +207,8 @@ also marked in `CHANGELOG.md`.
 
 - `enum ReturnArcType`: same name, now re-exported at `algorithms::ReturnArcType` (was unreachable).
 - `fn replace`: same name; nested final states no longer final, non-terminal removed from both tapes, right-linear (tail-call) recursion expanded, other recursion refused naming the cycle and the non-tail call, and expanded to a nesting depth by `replace_bounded`.
+- `fn validate_grammar`: .
+- `fn from_string_rules`: .
 
 ### src/algorithms/reverse.rs
 
@@ -199,7 +263,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/semiring/mod.rs
 
-- `mod gallic`: same name; default variant is now the union `SetGallic`.
+- `mod gallic`: same name; default variant `LeftGallic`, as in 0.3.0 and OpenFst; the union is the variant `SetGallic` (`UnionGallicWeight<W>`).
 
 ### src/semiring/string.rs
 
@@ -212,11 +276,11 @@ also marked in `CHANGELOG.md`.
 ### src/semiring/gallic/mod.rs
 
 - `type MinGallicWeight`: same name; sum fixed (natural order, ties by military order).
-- `type StandardGallicWeight`: same name, `#[deprecated]`, same 0.3.0 values (= `LeftGallicWeight`, since 0.3.0's default summed by longest common prefix).
+- `type StandardGallicWeight`: same name, not deprecated, same 0.3.0 values: `GallicWeight<W>`, the default (`LeftGallic`, as 0.3.0's default summed by longest common prefix).
 
 ### src/semiring/gallic/weight.rs
 
-- `struct GallicWeight`: same name; default variant `SetGallic` (union); one-pair API unchanged on every `GallicVariant`; `into_union` new.
+- `struct GallicWeight`: same name; default variant `LeftGallic`; one-pair API unchanged on every `GallicVariant`; set form `GallicWeight<W, SetGallic>`; `into_union` new.
 
 ### src/semiring/gallic/variants/left.rs
 
@@ -232,7 +296,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/semiring/gallic/variants/union.rs
 
-- `struct UnionGallic`: merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `SetGallic` (OpenFst `GALLIC`).
+- `struct UnionGallic`: merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `LeftGallic` and the union is `SetGallic` (OpenFst `GALLIC`).
 
 ## Python
 

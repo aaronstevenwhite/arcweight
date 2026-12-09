@@ -96,6 +96,9 @@ def classify(item: str, text: str) -> tuple[str, str]:
         return "replaced", first_name(text) or name
     if low.startswith("restored"):
         return "restored", first_name(text) or name
+    if low.startswith("crate private"):
+        # the item keeps its name; the text names its visibility, not a form
+        return "changed", name
     if re.match(r"(same name|present)\b", low):
         unchanged = re.fullmatch(
             r"(same name|present)( \([^)]*\))?(, builds under .*)?(,? unchanged( \([^)]*\))?)?",

@@ -4,6 +4,7 @@
 archives written here read back identically and, where pynini is installed, read in
 OpenFst to the same machines."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,16 @@ import arcweight as aw
 GOLDEN = Path(__file__).resolve().parents[2] / "tests" / "golden" / "openfst"
 CONST = sorted(p.stem for p in GOLDEN.glob("const_*.fst")) if GOLDEN.is_dir() else []
 FARS = sorted(p.stem for p in GOLDEN.glob("far_*.far")) if GOLDEN.is_dir() else []
-needs_golden = pytest.mark.skipif(not GOLDEN.is_dir(), reason="needs the repository checkout (tests/golden/openfst)")
+needs_golden = pytest.mark.skipif(
+    not GOLDEN.is_dir(),
+    reason="needs the golden files of the repository checkout, not shipped in the sdist: "
+    "https://github.com/aaronstevenwhite/arcweight/tree/main/tests/golden/openfst",
+)
+
+try:
+    import pywrapfst
+except ImportError:  # pynini (OpenFst's Python wrapper) is optional
+    pywrapfst = None
 
 
 def _contents(fst):
@@ -134,9 +144,13 @@ def test_sttable_entries_are_written_in_key_order_and_stlist_in_mapping_order(tm
 
 
 @needs_golden
+@pytest.mark.skipif(
+    pywrapfst is None and not os.environ.get("ARCWEIGHT_REQUIRE_OPENFST"),
+    reason="needs pynini, https://pypi.org/project/pynini/ (set ARCWEIGHT_REQUIRE_OPENFST=1 "
+    "to fail instead of skipping)",
+)
 @pytest.mark.parametrize("far_type", ["sttable", "stlist"])
 def test_openfst_reads_archives_written_here(far_type, tmp_path):
-    pywrapfst = pytest.importorskip("pywrapfst")
     for arc_type in ("standard", "log64"):
         machines = _cases_of("standard" if arc_type == "standard" else "log64")
         path = tmp_path / f"{arc_type}.far"

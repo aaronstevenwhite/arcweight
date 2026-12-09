@@ -9,6 +9,21 @@ marked in `CHANGELOG.md`.
 
 ## Rust
 
+### `src/fst/compact_fst.rs`
+
+- `struct CompactFst`: same name; arcs stored as compactor elements that may each hold several arcs; `arcs_slice` returns the decoded arcs (D27: it returned an empty slice), cached per state; new `num_elements`; tests `formats::run_length_compactor_forms_runs_losslessly`, `formats::d27_compact_machines_compose_like_vector_machines`, `formats::lossless_compactors_round_trip`.
+- `trait Compactor`: same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs); existing implementations unchanged; tests as `CompactFst`.
+- `struct QuantizedCompactor`: same name; three reserved codes (+inf, -inf, NaN; -inf used to come back as +inf), `levels` 4..=65,536 (was 2..), range checked (`min < max`, finite, `min > 0` logarithmic), new `try_new`; tests `formats::quantized_compactor_keeps_weights_within_half_a_step`, `formats::quantized_compactor_keeps_infinities_and_checks_its_range`.
+- `struct QuantizedArc`: same name, now re-exported at `fst::QuantizedArc` (was unnameable).
+- `struct RunLengthCompactor`: same name; run-length encoding implemented (runs of constant label/target steps with grouped weights; 0.3.0 stored every arc alone); `similarity_threshold` implemented as the weight grouping tolerance, default 0 (lossless; the 0.3.0 default 0.1 had no effect); new `try_new`, `similarity_threshold()`; tests `formats::run_length_compactor_forms_runs_losslessly`, `formats::run_length_threshold_groups_close_weights`, `formats::run_length_sizes`.
+- `enum RunLengthElement`: same name; `Run` gains `ilabel_step`, `olabel_step`, `nextstate_step` (breaking for literals); now re-exported at `fst::RunLengthElement` (was unnameable); tests as `RunLengthCompactor`.
+- `fn expanded_arcs_cached`: same name; reads through the real per-state cache (0.3.0: no cache); `formats::d27_compact_machines_compose_like_vector_machines`.
+- `fn prefetch_arcs`: same name; fills the cache (0.3.0: decoded and discarded); doctest.
+- `fn clear_arc_cache`: same name; receiver `&self` -> `&mut self` (breaking: cached slices borrow the cache); drops the cache (0.3.0: no-op); `formats::d27_*`.
+- `fn cache_stats`: same name; real hits, misses, size, bytes (0.3.0: zeros); `formats::d27_*`.
+- `fn set_prefetching`: same name; decoding a state also decodes its arcs' targets (0.3.0: no-op); `formats::d27_*`.
+- `struct CacheStats`: same name, also re-exported as `fst::CompactCacheStats` (the compact one was unnameable; `fst::CacheStats` is the lazy one).
+
 ### `src/fst/lazy_compose_fst.rs`
 
 - `struct LazyComposeFst`: redundant with `algorithms::compose::LazyCompose` (on-demand expansion with cache, budget, provenance; exact filters).
@@ -295,7 +310,7 @@ marked in `CHANGELOG.md`.
 - `function prune`: `prune(fst, threshold)`.
 - `function state_sort`: `state_sort(fst, order)`.
 - `function topsort`: `topsort(fst)`; `topsort_with_provenance`.
-- `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs).
+- `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold.
 - `function reweight`: `reweight(fst, potentials, to)`.
 - `function condense`: `condense(fst)`; also `components(fst)`.
 - `function partition`: `partition(fst)` (NumPy `uint32`).
@@ -311,7 +326,7 @@ marked in `CHANGELOG.md`.
 - `function arc_sum`: `arc_sum(fst)`.
 - `function arc_unique`: `arc_unique(fst)`.
 - `function isomorphic`: `isomorphic(a, b)`.
-- `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it).
+- `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion.
 - `function compose_parallel`: `compose(a, b, method="parallel")`.
 - `function determinize_parallel`: `determinize(fst, parallel=True)`.
 - `function minimize_parallel`: `minimize(fst, parallel=True)`.
@@ -327,8 +342,8 @@ marked in `CHANGELOG.md`.
 - `function create_far_py`: `create_far(path)`.
 - `function read_text_py`: `read_text(path, semiring)`.
 - `function write_text_py`: `write_text(fst, path)`.
-- `function read_openfst_py`: `read_openfst(path)`.
-- `function write_openfst_py`: `write_openfst(fst, path)`.
+- `function read_openfst_py`: `read_openfst(path)` (OpenFst `vector` and `const` files, `standard`, `log` and `log64` arcs, with symbol tables); OpenFst FAR archives by `read_openfst_far`.
+- `function write_openfst_py`: `write_openfst(fst, path)` (tropical and log machines with symbol tables); OpenFst FAR archives by `write_openfst_far(path, machines, far_type=)`.
 - `function read_rkyv_py`: `read_rkyv(path, semiring)`.
 - `function write_rkyv_py`: `write_rkyv(fst, path)`.
 - `function serialize_rkyv_py`: `serialize_rkyv(fst)`.
@@ -352,7 +367,7 @@ marked in `CHANGELOG.md`.
 
 - `default`: `default = ["parallel", "serde"]`, unchanged.
 - `parallel`: `parallel`, unchanged (Rayon variants: `compose(method="parallel")`, ...).
-- `serde`: `serde`, unchanged (bincode binary format; KW-2 tracks bincode's replacement).
+- `serde`: `serde`, unchanged (the native binary format writes the same bytes as 0.3.0; its weight encoding is the crate's own since bincode was replaced, KW-2).
 - `fast-alloc`: `fast-alloc`: exports `arcweight::FastAlloc`; installed by the benches, examples and the Python extension, never by the library.
 - `zero-copy`: `zero-copy`, unchanged (rkyv, memory-mapped loading).
 - `gpu`: `gpu`, kept (restored on the kernel branch; wgpu 24).

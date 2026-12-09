@@ -36,7 +36,11 @@ def _contents(fst):
     return finals, arcs
 
 
-@pytest.mark.skipif(not CASES, reason="needs the repository checkout (tests/golden/openfst)")
+@pytest.mark.skipif(
+    not CASES,
+    reason="needs the golden files of the repository checkout, not shipped in the sdist: "
+    "https://github.com/aaronstevenwhite/arcweight/tree/main/tests/golden/openfst",
+)
 @pytest.mark.parametrize("name", CASES)
 def test_reads_files_written_by_openfst(name, tmp_path):
     expected = _listing(name)

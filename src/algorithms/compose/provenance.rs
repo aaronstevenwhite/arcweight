@@ -85,7 +85,9 @@ impl Provenance {
         debug_assert_eq!(filters.len(), self.num_nodes);
         self.state_leaves.extend_from_slice(leaves);
         self.state_filters.extend_from_slice(filters);
-        finals.sort_by_key(|&(leaf, _)| leaf);
+        if !finals.is_sorted_by_key(|&(leaf, _)| leaf) {
+            finals.sort_by_key(|&(leaf, _)| leaf);
+        }
         let mut it = finals.iter().peekable();
         for leaf in 0..self.num_leaves {
             while let Some(&&(l, s)) = it.peek() {
@@ -103,7 +105,9 @@ impl Provenance {
     /// Adds one arc; `refs` holds `(leaf, source)` pairs. The sort is
     /// stable, so sources of one leaf keep their order.
     pub(crate) fn push_arc(&mut self, refs: &mut [(usize, WeightSource)]) {
-        refs.sort_by_key(|&(leaf, _)| leaf);
+        if !refs.is_sorted_by_key(|&(leaf, _)| leaf) {
+            refs.sort_by_key(|&(leaf, _)| leaf);
+        }
         let mut it = refs.iter().peekable();
         for leaf in 0..self.num_leaves {
             while let Some(&&(l, r)) = it.peek() {

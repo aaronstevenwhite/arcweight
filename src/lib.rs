@@ -273,6 +273,19 @@ pub enum Error {
         /// Which tables differ.
         detail: String,
     },
+
+    /// The GPU cannot run a request: no adapter, a device limit, a weight
+    /// encoding or method the kernels do not provide, or values past their
+    /// `f32` margin. The CPU path computes the same result;
+    /// [`Backend::GpuOrCpu`](algorithms::distance::Backend) falls back to it
+    /// on this error and on no other.
+    #[error("{algorithm}: the GPU cannot run this request: {reason}")]
+    GpuUnsupported {
+        /// The operation that refused.
+        algorithm: &'static str,
+        /// Why, naming the limit, encoding or method.
+        reason: String,
+    },
 }
 
 /// Library-wide result type for fallible FST operations.

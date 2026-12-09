@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::hint::black_box;
 
 use arcweight::algorithms::{
-    difference, intersect, minimize_hopcroft, project_input, prune, push_weights, state_sort,
-    synchronize, PruneConfig, StateSortType,
+    ProjectTape, PruneConfig, StateSortType, difference, intersect, minimize_hopcroft, project,
+    prune, push_weights, state_sort, synchronize,
 };
 use arcweight::fst::{ConstFst, CsrFst};
 use arcweight::optimization::cache_optimization::layout_optimization::reorder_for_locality;
@@ -186,7 +186,7 @@ pub fn more_structure(c: &mut Criterion) {
     });
     let t = inputs::random(5000, 4, 20, 100, false, 37, trop);
     g.bench_function("project_input/5000", |bench| {
-        bench.iter(|| project_input::<_, _, VectorFst<_>>(&t).unwrap())
+        bench.iter(|| project::<_, _, VectorFst<_>>(&t, ProjectTape::Input).unwrap())
     });
     g.bench_function("synchronize/5000", |bench| {
         bench.iter(|| synchronize::<_, _, VectorFst<_>>(&t).unwrap())
@@ -238,6 +238,8 @@ pub fn optimization(c: &mut Criterion) {
 pub fn parallel(c: &mut Criterion) {
     #[cfg(feature = "parallel")]
     {
+        use arcweight::algorithms::ComposeOptions;
+        use arcweight::algorithms::compose::SequenceFilter;
         use arcweight::algorithms::parallel::{
             compose_parallel, determinize_parallel, minimize_parallel, shortest_distance_parallel,
         };
@@ -247,7 +249,15 @@ pub fn parallel(c: &mut Criterion) {
         let a = inputs::random(1000, 4, 20, 0, false, 1, trop);
         let b = inputs::random(1000, 4, 20, 0, false, 2, trop);
         g.bench_function("compose/random-no-eps/1000", |bench| {
-            bench.iter(|| compose_parallel::<_, _, _, VectorFst<_>>(&a, &b).unwrap())
+            bench.iter(|| {
+                compose_parallel::<_, _, _, VectorFst<_>, _>(
+                    &a,
+                    &b,
+                    SequenceFilter::default(),
+                    &ComposeOptions::default(),
+                )
+                .unwrap()
+            })
         });
         let lex = inputs::lexicon(2000, 8, 26, 6, trop);
         g.bench_function("determinize/lexicon/2000", |bench| {

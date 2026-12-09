@@ -196,6 +196,20 @@ pub use string::StringWeight;
 pub use traits::*;
 pub use tropical::TropicalWeight;
 
+/// The weight for structure-only machines: machines built for their
+/// topology, whose numeric weights are kept elsewhere and attached later
+/// through [`Provenance`](crate::algorithms::compose::Provenance).
+///
+/// It is the Boolean semiring: [`BooleanWeight::one`](num_traits::One::one)
+/// marks an arc or a final state that exists, and zero marks absence, which
+/// structure-only work needs (a final weight of zero means "not final").
+/// Composition, union, concatenation, closure, projection, inversion,
+/// reversal, and the structure passes never merge arcs, so they produce
+/// the same states and arcs over `UnitWeight` as over any other
+/// commutative semiring; their provenance maps each arc to the leaf arcs
+/// whose weights it multiplies.
+pub type UnitWeight = BooleanWeight;
+
 // Re-export gallic types for convenience
 pub use gallic::{
     GallicWeight, LeftGallic, LeftGallicWeight, MinGallic, MinGallicWeight, RestrictGallic,

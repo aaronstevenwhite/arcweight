@@ -71,10 +71,10 @@ use super::{
     CacheConfig, CacheFst, CompactFst, ConstFst, DefaultCompactor, EvictingCacheFst, LazyFstImpl,
     LazyState, VectorFst,
 };
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Convert any FST to VectorFst (mutable format)
 ///
@@ -322,7 +322,7 @@ where
 /// ```
 pub fn convert_to_lazy<W, F>(
     fst: &F,
-) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync>>
+) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync + use<W, F>>>
 where
     W: Semiring,
     F: Fst<W>,

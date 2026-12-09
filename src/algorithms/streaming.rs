@@ -3,9 +3,8 @@
 //! This module provides algorithms optimized for streaming/real-time applications
 //! where low latency and bounded memory are important.
 
-use crate::fst::{Fst, MutableFst, StateId};
+use crate::fst::{Fst, StateId};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
-use crate::Result;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -146,132 +145,6 @@ where
     }
 }
 
-/// Bounded memory composition
-///
-/// Performs composition with a memory limit, useful for resource-constrained
-/// environments. If the composition would exceed `max_states`, it returns an error
-/// immediately when the limit is reached during construction, not after completion.
-///
-/// # Examples
-///
-/// ```rust
-/// use arcweight::prelude::*;
-/// use arcweight::algorithms::compose_bounded;
-///
-/// let mut fst1 = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst1.add_state();
-/// let s1 = fst1.add_state();
-/// fst1.set_start(s0);
-/// fst1.set_final(s1, TropicalWeight::one());
-/// fst1.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
-///
-/// let mut fst2 = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst2.add_state();
-/// let s1 = fst2.add_state();
-/// fst2.set_start(s0);
-/// fst2.set_final(s1, TropicalWeight::one());
-/// fst2.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
-///
-/// let result = compose_bounded(&fst1, &fst2, 1000)?;
-/// # Ok::<(), arcweight::Error>(())
-/// ```
-pub fn compose_bounded<W, F1, F2>(
-    fst1: &F1,
-    fst2: &F2,
-    max_states: usize,
-) -> Result<crate::fst::VectorFst<W>>
-where
-    W: Semiring + Clone,
-    F1: Fst<W>,
-    F2: Fst<W>,
-{
-    use crate::algorithms::compose::ComposeFilter;
-    use crate::algorithms::compose::DefaultComposeFilter;
-    use std::collections::HashMap;
-
-    let start1 = fst1
-        .start()
-        .ok_or_else(|| crate::Error::Algorithm("First FST has no start state".into()))?;
-    let start2 = fst2
-        .start()
-        .ok_or_else(|| crate::Error::Algorithm("Second FST has no start state".into()))?;
-
-    let mut result = crate::fst::VectorFst::default();
-    let mut state_map = HashMap::new();
-    let mut queue = Vec::new();
-    let filter = DefaultComposeFilter;
-
-    // create start state
-    let start_state = result.add_state();
-
-    // Check limit immediately (after creating start state)
-    if result.num_states() > max_states {
-        return Err(crate::Error::Algorithm(format!(
-            "Composition would exceed limit of {} states (start state alone exceeds limit)",
-            max_states
-        )));
-    }
-
-    result.set_start(start_state);
-    state_map.insert(
-        (
-            start1,
-            start2,
-            <DefaultComposeFilter as ComposeFilter<W>>::start(),
-        ),
-        start_state,
-    );
-    queue.push((
-        start1,
-        start2,
-        <DefaultComposeFilter as ComposeFilter<W>>::start(),
-        start_state,
-    ));
-
-    // process states
-    while let Some((s1, s2, fs, current)) = queue.pop() {
-        // handle final states
-        if let (Some(w1), Some(w2)) = (fst1.final_weight(s1), fst2.final_weight(s2)) {
-            result.set_final(current, w1.times(w2));
-        }
-
-        // process arc pairs
-        for arc1 in fst1.arcs(s1) {
-            for arc2 in fst2.arcs(s2) {
-                if let Some((mut arc, next_fs)) = filter.filter_arc(&arc1, &arc2, &fs) {
-                    let next_key = (arc1.nextstate, arc2.nextstate, next_fs);
-
-                    let next_state = match state_map.get(&next_key) {
-                        Some(&state) => state,
-                        None => {
-                            let state = result.add_state();
-
-                            // Check limit after adding new state
-                            // Use >= for strict enforcement: if we've reached the limit, stop
-                            if result.num_states() >= max_states {
-                                return Err(crate::Error::Algorithm(format!(
-                                    "Composition exceeded limit of {} states (reached {})",
-                                    max_states,
-                                    result.num_states()
-                                )));
-                            }
-
-                            state_map.insert(next_key, state);
-                            queue.push((arc1.nextstate, arc2.nextstate, next_fs, state));
-                            state
-                        }
-                    };
-
-                    arc.nextstate = next_state;
-                    result.add_arc(current, arc);
-                }
-            }
-        }
-    }
-
-    Ok(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,46 +174,5 @@ mod tests {
         let (state, weight) = result.unwrap();
         assert_eq!(state, s0);
         assert_eq!(*weight.value(), 0.0);
-    }
-
-    #[test]
-    fn test_compose_bounded() {
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s1, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
-
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst2.add_state();
-        let s1 = fst2.add_state();
-        fst2.set_start(s0);
-        fst2.set_final(s1, TropicalWeight::one());
-        fst2.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
-
-        let result = compose_bounded(&fst1, &fst2, 1000).unwrap();
-        assert!(result.num_states() > 0);
-    }
-
-    #[test]
-    fn test_compose_bounded_limit() {
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s1, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::new(1, 1, TropicalWeight::one(), s1));
-
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst2.add_state();
-        let s1 = fst2.add_state();
-        fst2.set_start(s0);
-        fst2.set_final(s1, TropicalWeight::one());
-        fst2.add_arc(s0, Arc::new(1, 2, TropicalWeight::one(), s1));
-
-        // Should succeed with large limit
-        let result = compose_bounded(&fst1, &fst2, 10).unwrap();
-        assert!(result.num_states() <= 10);
     }
 }

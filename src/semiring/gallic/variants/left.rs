@@ -9,7 +9,7 @@
 //!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
 use crate::fst::Label;
-use crate::semiring::gallic::variant::{longest_common_prefix, GallicVariant};
+use crate::semiring::gallic::variant::{GallicVariant, longest_common_prefix};
 use crate::semiring::{Semiring, SemiringProperties};
 
 /// Left Gallic semiring variant.

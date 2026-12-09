@@ -417,7 +417,7 @@ fn apply_phonological_rules(input: &str, rules: Vec<VectorFst<TropicalWeight>>) 
         println!("\nStep {step}: Applying rule {step}");
 
         // Compose current result with next rule
-        current_fst = compose_default(&current_fst, rule)?;
+        current_fst = compose(&current_fst, rule)?;
 
         // Extract intermediate result
         if let Some(intermediate) = extract_output_string(&current_fst) {
@@ -453,7 +453,7 @@ fn main() -> Result<()> {
 
     for test in harmony_tests {
         let input_fst = build_word_fst(test);
-        let composed: VectorFst<TropicalWeight> = compose_default(&input_fst, &harmony_fst)?;
+        let composed: VectorFst<TropicalWeight> = compose(&input_fst, &harmony_fst)?;
         if let Some(output) = extract_output_string(&composed) {
             println!("  '{test}' → '{output}'");
         }
@@ -469,7 +469,7 @@ fn main() -> Result<()> {
 
     for test in cluster_tests {
         let input_fst = build_word_fst(test);
-        let composed: VectorFst<TropicalWeight> = compose_default(&input_fst, &cluster_fst)?;
+        let composed: VectorFst<TropicalWeight> = compose(&input_fst, &cluster_fst)?;
         if let Some(output) = extract_output_string(&composed) {
             println!("  '{test}' → '{output}'");
         }
@@ -485,7 +485,7 @@ fn main() -> Result<()> {
 
     for test in epenthesis_tests {
         let input_fst = build_word_fst(test);
-        let composed: VectorFst<TropicalWeight> = compose_default(&input_fst, &epenthesis_fst)?;
+        let composed: VectorFst<TropicalWeight> = compose(&input_fst, &epenthesis_fst)?;
         if let Some(output) = extract_output_string(&composed) {
             println!("  '{test}' → '{output}'");
         }
@@ -501,7 +501,7 @@ fn main() -> Result<()> {
 
     for test in devoicing_tests {
         let input_fst = build_word_fst(test);
-        let composed: VectorFst<TropicalWeight> = compose_default(&input_fst, &devoicing_fst)?;
+        let composed: VectorFst<TropicalWeight> = compose(&input_fst, &devoicing_fst)?;
         if let Some(output) = extract_output_string(&composed) {
             println!("  '{test}' → '{output}'");
         }

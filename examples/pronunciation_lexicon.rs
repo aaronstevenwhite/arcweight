@@ -311,7 +311,7 @@ fn build_g2p_rules() -> VectorFst<TropicalWeight> {
 /// Extract phonemes from a G2P result
 fn extract_g2p_phonemes(fst: &VectorFst<TropicalWeight>, word: &str) -> Vec<Phoneme> {
     let word_fst = word_acceptor(word);
-    let composed: Result<VectorFst<TropicalWeight>> = compose_default(&word_fst, fst);
+    let composed: Result<VectorFst<TropicalWeight>> = compose(&word_fst, fst);
     if let Ok(composed) = composed {
         if let Some(start) = composed.start() {
             let mut phonemes = Vec::new();

@@ -170,4 +170,4 @@
 
 mod traits;
 
-pub use traits::{compute_properties, FstProperties, PropertyFlags};
+pub use traits::{FstProperties, PropertyFlags, compute_properties};

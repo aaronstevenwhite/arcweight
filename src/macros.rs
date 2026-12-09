@@ -122,10 +122,10 @@
 #[macro_export]
 macro_rules! fst {
     (
-        start: $start:expr,
-        finals: [$($final:expr),* $(,)?],
+        start: $start:expr_2021,
+        finals: [$($final:expr_2021),* $(,)?],
         arcs: [$(
-            ($from:expr, $to:expr, $ilabel:expr, $olabel:expr, $weight:expr)
+            ($from:expr_2021, $to:expr_2021, $ilabel:expr_2021, $olabel:expr_2021, $weight:expr_2021)
         ),* $(,)?]
     ) => {{
         let mut fst = $crate::fst::VectorFst::<$crate::semiring::TropicalWeight>::new();
@@ -219,7 +219,7 @@ macro_rules! fst {
 /// [`SymbolTable`]: crate::utils::SymbolTable
 #[macro_export]
 macro_rules! symt {
-    [$($symbol:expr),* $(,)?] => {{
+    [$($symbol:expr_2021),* $(,)?] => {{
         let mut table = $crate::utils::SymbolTable::new();
         $(
             table.add_symbol($symbol);
@@ -302,11 +302,11 @@ macro_rules! symt {
 #[macro_export]
 macro_rules! fst_path {
     (
-        states: [$($state:expr),* $(,)?],
+        states: [$($state:expr_2021),* $(,)?],
         arcs: [$(
-            ($ilabel:expr, $olabel:expr, $weight:expr)
+            ($ilabel:expr_2021, $olabel:expr_2021, $weight:expr_2021)
         ),* $(,)?],
-        weight: $total_weight:expr
+        weight: $total_weight:expr_2021
     ) => {{
         {
             let states_vec = vec![$($state),*];

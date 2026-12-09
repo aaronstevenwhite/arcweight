@@ -1,0 +1,183 @@
+//! Operands of composition: machines that expand one state at a time.
+
+use crate::Result;
+use crate::arc::Arc;
+use crate::fst::{ExpandedFst, StateId};
+use crate::semiring::Semiring;
+use std::borrow::Cow;
+
+/// A reference to one arc of a leaf machine: its source state and its
+/// position in that state's arc list.
+///
+/// A leaf machine is an operand that is not itself a composition. The global
+/// arc index used by the bulk exports is
+/// `arc_offsets[state] + position`, where `arc_offsets` is the prefix sum
+/// of the leaf machine's per-state arc counts in state order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ArcRef {
+    /// The state the arc leaves.
+    pub state: StateId,
+    /// The arc's position in the state's arc list.
+    pub position: u32,
+}
+
+/// A machine that composition can read state by state.
+///
+/// An arc source is either a leaf machine (an [`ExpandedFst`] wrapped in
+/// [`Leaf`]) or an on-demand composition
+/// ([`LazyCompose`](super::LazyCompose)), whose states are computed when
+/// first read and may fail to compute, for example when a state budget is
+/// exceeded. Every method is therefore fallible.
+///
+/// # Laws
+///
+/// - The answers for a state never change once given: `arcs(s)` returns the
+///   same arcs in the same order on every call, and so do `final_weight`
+///   and the provenance methods.
+/// - `num_leaves` is fixed for the lifetime of the source, and
+///   `leaf_states` and `arc_leaves` report exactly that many leaves, in
+///   operand order from left to right.
+pub trait ArcSource<W: Semiring> {
+    /// Returns the start state, or `None` for a machine with no states.
+    fn start(&self) -> Result<Option<StateId>>;
+
+    /// Returns the final weight of `state`, or `None` when it is not final.
+    fn final_weight(&self, state: StateId) -> Result<Option<W>>;
+
+    /// Returns the arcs leaving `state`, in a fixed order.
+    fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>>;
+
+    /// Returns the number of leaf machines this source is built from.
+    fn num_leaves(&self) -> usize;
+
+    /// Appends the leaf states that `state` stands for, one per leaf.
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()>;
+
+    /// Appends the filter-state indices that `state` carries, one per
+    /// composition node inside this source (`num_leaves() - 1` entries), in
+    /// the order of a post-order walk of the composition tree.
+    fn filter_states(&self, state: StateId, out: &mut Vec<u32>) -> Result<()>;
+
+    /// Calls `visit(leaf, state)` for every leaf state whose final weight is
+    /// a factor of `state`'s final weight; nothing when `state` is not final.
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()>;
+
+    /// Calls `visit(leaf, arc)` for every leaf arc that the arc at
+    /// `position` of `state` consumed. A leaf that did not advance is not
+    /// visited.
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()>;
+}
+
+/// A leaf machine: an [`ExpandedFst`] read as an [`ArcSource`].
+#[derive(Debug, Clone, Copy)]
+pub struct Leaf<'a, F>(pub &'a F);
+
+impl<W: Semiring, F: ExpandedFst<W>> ArcSource<W> for Leaf<'_, F> {
+    fn start(&self) -> Result<Option<StateId>> {
+        Ok(self.0.start())
+    }
+
+    fn final_weight(&self, state: StateId) -> Result<Option<W>> {
+        Ok(self.0.final_weight(state).cloned())
+    }
+
+    fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>> {
+        Ok(Cow::Borrowed(self.0.arcs_slice(state)))
+    }
+
+    fn num_leaves(&self) -> usize {
+        1
+    }
+
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
+        out.push(state);
+        Ok(())
+    }
+
+    fn filter_states(&self, _state: StateId, _out: &mut Vec<u32>) -> Result<()> {
+        Ok(())
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        if self.0.final_weight(state).is_some() {
+            visit(0, state);
+        }
+        Ok(())
+    }
+
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()> {
+        visit(0, ArcRef { state, position });
+        Ok(())
+    }
+}
+
+/// Returns the states reachable from the start state, in breadth-first
+/// order.
+pub(crate) fn reachable_states<W: Semiring, S: ArcSource<W>>(source: &S) -> Result<Vec<StateId>> {
+    let Some(start) = source.start()? else {
+        return Ok(Vec::new());
+    };
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut order = vec![start];
+    seen.insert(start);
+    let mut i = 0;
+    while i < order.len() {
+        let s = order[i];
+        i += 1;
+        for arc in source.arcs(s)?.iter() {
+            if seen.insert(arc.nextstate) {
+                order.push(arc.nextstate);
+            }
+        }
+    }
+    Ok(order)
+}
+
+impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
+    fn start(&self) -> Result<Option<StateId>> {
+        (**self).start()
+    }
+
+    fn final_weight(&self, state: StateId) -> Result<Option<W>> {
+        (**self).final_weight(state)
+    }
+
+    fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>> {
+        (**self).arcs(state)
+    }
+
+    fn num_leaves(&self) -> usize {
+        (**self).num_leaves()
+    }
+
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
+        (**self).leaf_states(state, out)
+    }
+
+    fn filter_states(&self, state: StateId, out: &mut Vec<u32>) -> Result<()> {
+        (**self).filter_states(state, out)
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        (**self).final_leaves(state, visit)
+    }
+
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()> {
+        (**self).arc_leaves(state, position, visit)
+    }
+}

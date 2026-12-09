@@ -9,7 +9,7 @@
 //!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
 
 use crate::fst::Label;
-use crate::semiring::gallic::variant::{longest_common_suffix, GallicVariant};
+use crate::semiring::gallic::variant::{GallicVariant, longest_common_suffix};
 use crate::semiring::{Semiring, SemiringProperties};
 
 /// Right Gallic semiring variant.

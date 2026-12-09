@@ -264,7 +264,7 @@ pub mod variants;
 mod weight;
 mod weight_semiring;
 
-pub use variant::{longest_common_prefix, longest_common_suffix, GallicVariant};
+pub use variant::{GallicVariant, longest_common_prefix, longest_common_suffix};
 pub use variants::{LeftGallic, MinGallic, RestrictGallic, RightGallic, UnionGallic};
 pub use weight::GallicWeight;
 

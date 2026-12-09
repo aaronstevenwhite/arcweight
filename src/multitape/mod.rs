@@ -1,0 +1,671 @@
+//! Multi-tape machines: weighted machines whose arcs carry one label per
+//! tape, with projection, tape permutation, join, and auto-intersection.
+//!
+//! A machine with $`n`$ tapes defines a weighted $`n`$-ary relation: the
+//! weight of a tuple of strings $`(x_0, \ldots, x_{n-1})`$ is the path sum
+//! over the accepting paths whose labels on tape $`t`$, epsilons removed,
+//! spell $`x_t`$. A transducer is a machine with two tapes (tape 0 the
+//! input, tape 1 the output) and an acceptor one with one tape.
+//!
+//! | Task | Item |
+//! | --- | --- |
+//! | Build a machine | [`MultiTapeFst::new`], [`MultiTapeFst::add_state`], [`MultiTapeFst::add_arc`] |
+//! | Convert from and to two-tape machines | [`MultiTapeFst::from_fst`], [`MultiTapeFst::to_fst`] |
+//! | Keep some tapes, in a given order | [`MultiTapeFst::select_tapes`] |
+//! | Join two machines on one tape each | [`join`], [`join_with_provenance`] |
+//! | Keep the tuples whose strings agree on two tapes | [`auto_intersect`] |
+//! | Join on several tape pairs | [`join_on`] |
+//!
+//! Join on one tape pair is rational and is computed exactly, with the
+//! epsilon-sequencing filter of composition on the shared tape. Join on
+//! more than one tape pair, and auto-intersection, are not rational in
+//! general (Kempe, Champarnaud, and Eisner 2004): their results can be
+//! non-rational relations with undecidable properties. This module computes
+//! them with the delay-bounded construction of Kempe et al. (2006): the
+//! state records the part of one tape not yet matched on the other, and
+//! the construction refuses with [`Error::Precondition`] when that delay
+//! exceeds a caller-given bound instead of truncating.
+//!
+//! # Examples
+//!
+//! ```
+//! use arcweight::prelude::*;
+//! use arcweight::multitape::{join, MultiTapeFst};
+//!
+//! # fn main() -> arcweight::Result<()> {
+//! // A: tapes (a, b) with one arc 1:2; B: tapes (b, c) with one arc 2:3.
+//! let mut a = MultiTapeFst::<LogWeight>::new(2);
+//! let (p, q) = (a.add_state(), a.add_state());
+//! a.set_start(p);
+//! a.set_final(q, LogWeight::one());
+//! a.add_arc(p, &[1, 2], LogWeight::new(0.5), q)?;
+//! let mut b = MultiTapeFst::<LogWeight>::new(2);
+//! let (p, q) = (b.add_state(), b.add_state());
+//! b.set_start(p);
+//! b.set_final(q, LogWeight::one());
+//! b.add_arc(p, &[2, 3], LogWeight::new(0.25), q)?;
+//!
+//! // Join A's tape 1 with B's tape 0: tapes (a, b, c).
+//! let j = join(&a, 1, &b, 0)?;
+//! assert_eq!(j.num_tapes(), 3);
+//! let arc = &j.arcs(j.start().unwrap())[0];
+//! assert_eq!(arc.labels.as_slice(), &[1, 2, 3]);
+//! assert_eq!(arc.weight, LogWeight::new(0.75));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Kempe, A., Champarnaud, J.-M., and Eisner, J. 2004. A note on join and
+//!     auto-intersection of n-ary rational relations. In *Proceedings of the
+//!     Eindhoven FASTAR Days* (Eindhoven, Netherlands, 2004). TU/e CS Technical
+//!     Report 04-40, 64–78.
+//!
+//! \[2\] Kempe, A., Champarnaud, J.-M., Eisner, J., Guingne, F., and Nicart, F.
+//!     2006. A class of rational n-WFSM auto-intersections. In *Implementation
+//!     and Application of Automata (CIAA 2005)*. Lecture Notes in Computer
+//!     Science, Springer, Berlin, 188–198. <https://doi.org/10.1007/11605157_16>
+
+use crate::algorithms::compose::{
+    ComposeOptions, Provenance, SequenceFilter, compose_with_provenance,
+};
+use crate::arc::Arc;
+use crate::fst::{ExpandedFst, Fst, Label, MutableFst, StateId, VectorFst};
+use crate::semiring::Semiring;
+use crate::{Error, Result};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+/// The labels of one arc, one per tape.
+pub type Labels = SmallVec<[Label; 4]>;
+
+/// An arc of a multi-tape machine.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MultiTapeArc<W: Semiring> {
+    /// One label per tape; 0 is epsilon.
+    pub labels: Labels,
+    /// The arc's weight.
+    pub weight: W,
+    /// The target state.
+    pub nextstate: StateId,
+}
+
+/// A weighted machine with a fixed number of tapes.
+///
+/// States are numbered `0..num_states()` in order of creation; arcs of a
+/// state keep the order in which they were added.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiTapeFst<W: Semiring> {
+    num_tapes: usize,
+    start: Option<StateId>,
+    finals: Vec<Option<W>>,
+    arcs: Vec<Vec<MultiTapeArc<W>>>,
+}
+
+impl<W: Semiring> MultiTapeFst<W> {
+    /// Creates an empty machine with `num_tapes` tapes.
+    pub fn new(num_tapes: usize) -> Self {
+        MultiTapeFst {
+            num_tapes,
+            start: None,
+            finals: Vec::new(),
+            arcs: Vec::new(),
+        }
+    }
+
+    /// Returns the number of tapes.
+    pub fn num_tapes(&self) -> usize {
+        self.num_tapes
+    }
+
+    /// Returns the number of states.
+    pub fn num_states(&self) -> usize {
+        self.finals.len()
+    }
+
+    /// Returns the number of arcs.
+    pub fn num_arcs_total(&self) -> usize {
+        self.arcs.iter().map(Vec::len).sum()
+    }
+
+    /// Returns the start state.
+    pub fn start(&self) -> Option<StateId> {
+        self.start
+    }
+
+    /// Adds a state and returns its id.
+    pub fn add_state(&mut self) -> StateId {
+        self.finals.push(None);
+        self.arcs.push(Vec::new());
+        (self.finals.len() - 1) as StateId
+    }
+
+    /// Sets the start state.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `state` does not exist.
+    pub fn set_start(&mut self, state: StateId) {
+        assert!(
+            (state as usize) < self.num_states(),
+            "state {state} does not exist"
+        );
+        self.start = Some(state);
+    }
+
+    /// Sets the final weight of `state`; zero makes it non-final.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `state` does not exist.
+    pub fn set_final(&mut self, state: StateId, weight: W) {
+        let w = (!Semiring::is_zero(&weight)).then_some(weight);
+        self.finals[state as usize] = w;
+    }
+
+    /// Returns the final weight of `state`, or `None` when it is not final.
+    pub fn final_weight(&self, state: StateId) -> Option<&W> {
+        self.finals[state as usize].as_ref()
+    }
+
+    /// Returns the arcs leaving `state`.
+    pub fn arcs(&self, state: StateId) -> &[MultiTapeArc<W>] {
+        &self.arcs[state as usize]
+    }
+
+    /// Adds an arc from `state`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when `labels` does not have one
+    /// label per tape or a state does not exist.
+    pub fn add_arc(
+        &mut self,
+        state: StateId,
+        labels: &[Label],
+        weight: W,
+        nextstate: StateId,
+    ) -> Result<()> {
+        if labels.len() != self.num_tapes {
+            return Err(Error::InvalidOperation(format!(
+                "an arc of a {}-tape machine needs {} labels, got {}",
+                self.num_tapes,
+                self.num_tapes,
+                labels.len()
+            )));
+        }
+        let n = self.num_states();
+        if state as usize >= n || nextstate as usize >= n {
+            return Err(Error::InvalidOperation(format!(
+                "arc {state} -> {nextstate} refers to a state that does not exist ({n} states)"
+            )));
+        }
+        self.arcs[state as usize].push(MultiTapeArc {
+            labels: labels.iter().copied().collect(),
+            weight,
+            nextstate,
+        });
+        Ok(())
+    }
+
+    /// Returns the two-tape machine `fst` as a multi-tape machine with tape 0
+    /// its input tape and tape 1 its output tape.
+    pub fn from_fst<F: Fst<W>>(fst: &F) -> Self {
+        let mut m = MultiTapeFst::new(2);
+        for _ in 0..fst.num_states() {
+            m.add_state();
+        }
+        m.start = fst.start();
+        for q in fst.states() {
+            m.finals[q as usize] = fst.final_weight(q).cloned();
+            m.arcs[q as usize] = fst
+                .arcs(q)
+                .map(|a| MultiTapeArc {
+                    labels: [a.ilabel, a.olabel].into_iter().collect(),
+                    weight: a.weight,
+                    nextstate: a.nextstate,
+                })
+                .collect();
+        }
+        m
+    }
+
+    /// Returns the machine as a two-tape machine: tape 0 becomes the input
+    /// tape and tape 1 the output tape; a one-tape machine becomes an
+    /// acceptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when the machine has more than
+    /// two tapes or none (select two tapes first with
+    /// [`Self::select_tapes`]).
+    pub fn to_fst<M: MutableFst<W> + Default>(&self) -> Result<M> {
+        if self.num_tapes == 0 || self.num_tapes > 2 {
+            return Err(Error::InvalidOperation(format!(
+                "a {}-tape machine is not a two-tape machine; select one or two tapes first",
+                self.num_tapes
+            )));
+        }
+        let mut out = M::default();
+        for _ in 0..self.num_states() {
+            out.add_state();
+        }
+        for q in 0..self.num_states() {
+            let s = q as StateId;
+            if let Some(w) = &self.finals[q] {
+                out.set_final(s, w.clone());
+            }
+            for a in &self.arcs[q] {
+                let o = if self.num_tapes == 2 {
+                    a.labels[1]
+                } else {
+                    a.labels[0]
+                };
+                out.add_arc(s, Arc::new(a.labels[0], o, a.weight.clone(), a.nextstate));
+            }
+        }
+        if let Some(s) = self.start {
+            out.set_start(s);
+        }
+        Ok(out)
+    }
+
+    /// Returns the machine restricted to the tapes `tapes`, in that order.
+    ///
+    /// Tape `k` of the result is tape `tapes[k]` of the machine. When `tapes`
+    /// is a permutation of all tapes this permutes the tapes; when it omits
+    /// some, it projects onto the rest, and the weight of a tuple of the
+    /// result is the sum over the omitted tapes' strings. States, arcs,
+    /// weights, and arc order are unchanged.
+    ///
+    /// # Complexity
+    ///
+    /// $`O(V + E \cdot k)`$ for `k` selected tapes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when a tape is out of range or
+    /// repeated.
+    pub fn select_tapes(&self, tapes: &[usize]) -> Result<Self> {
+        let mut seen = vec![false; self.num_tapes];
+        for &t in tapes {
+            if t >= self.num_tapes || std::mem::replace(&mut seen[t], true) {
+                return Err(Error::InvalidOperation(format!(
+                    "tape {t} is out of range or repeated in a selection from {} tapes",
+                    self.num_tapes
+                )));
+            }
+        }
+        Ok(MultiTapeFst {
+            num_tapes: tapes.len(),
+            start: self.start,
+            finals: self.finals.clone(),
+            arcs: self
+                .arcs
+                .iter()
+                .map(|v| {
+                    v.iter()
+                        .map(|a| MultiTapeArc {
+                            labels: tapes.iter().map(|&t| a.labels[t]).collect(),
+                            weight: a.weight.clone(),
+                            nextstate: a.nextstate,
+                        })
+                        .collect()
+                })
+                .collect(),
+        })
+    }
+}
+
+/// Encodes the tapes of `m` other than `shared` as one label (0 when all of
+/// them are epsilon) on the tape `encoded_side` of a two-tape machine whose
+/// other tape carries the shared tape. Arc order is kept, so arc positions
+/// coincide.
+fn encode_for_join<W: Semiring>(
+    m: &MultiTapeFst<W>,
+    shared: usize,
+    shared_is_output: bool,
+) -> Result<VectorFst<W>> {
+    let mut table: FxHashMap<Labels, Label> = FxHashMap::default();
+    let mut out = VectorFst::<W>::new();
+    for _ in 0..m.num_states() {
+        out.add_state();
+    }
+    for q in 0..m.num_states() {
+        let s = q as StateId;
+        if let Some(w) = &m.finals[q] {
+            out.set_final(s, w.clone());
+        }
+        for a in &m.arcs[q] {
+            let rest: Labels = (0..m.num_tapes)
+                .filter(|&t| t != shared)
+                .map(|t| a.labels[t])
+                .collect();
+            let code = if rest.iter().all(|&l| l == 0) {
+                0
+            } else {
+                let next = table.len() as u64 + 1;
+                if next > Label::MAX as u64 {
+                    return Err(Error::BudgetExceeded {
+                        algorithm: "join",
+                        limit: Label::MAX as usize,
+                    });
+                }
+                *table.entry(rest).or_insert(next as Label)
+            };
+            let (i, o) = if shared_is_output {
+                (code, a.labels[shared])
+            } else {
+                (a.labels[shared], code)
+            };
+            out.add_arc(s, Arc::new(i, o, a.weight.clone(), a.nextstate));
+        }
+    }
+    if let Some(s) = m.start {
+        out.set_start(s);
+    }
+    Ok(out)
+}
+
+/// Returns the join of `left` on tape `left_tape` with `right` on tape
+/// `right_tape`, with its provenance (leaf 0 is `left`, leaf 1 is `right`,
+/// with the arc positions of the multi-tape machines).
+///
+/// The result's tapes are the tapes of `left` in order, followed by the
+/// tapes of `right` other than `right_tape`, in order. The weight of a tuple
+/// is the product of the weights of its restrictions in the operands, the
+/// shared string appearing once:
+///
+/// ```math
+/// J(x, y) = L(x) \otimes R(y') \quad\text{where } y'_{\text{right\_tape}} = x_{\text{left\_tape}}.
+/// ```
+///
+/// Epsilons on the shared tape are interleaved by the epsilon-sequencing
+/// filter, so every pair of matching paths gives one path; the result is
+/// computed by [`compose_with_provenance`] on two-tape encodings of the
+/// operands, and its states and arcs are those of that composition.
+///
+/// # Semiring requirements
+///
+/// Commutative.
+///
+/// # Complexity
+///
+/// As for composition, plus $`O(E \cdot n)`$ to encode and decode labels.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidOperation`] when a tape index is out of range,
+/// and [`Error::SemiringRequirement`] for a non-commutative semiring.
+pub fn join_with_provenance<W: Semiring>(
+    left: &MultiTapeFst<W>,
+    left_tape: usize,
+    right: &MultiTapeFst<W>,
+    right_tape: usize,
+) -> Result<(MultiTapeFst<W>, Provenance)> {
+    if left_tape >= left.num_tapes || right_tape >= right.num_tapes {
+        return Err(Error::InvalidOperation(format!(
+            "join on tapes {left_tape} and {right_tape} of machines with {} and {} tapes",
+            left.num_tapes, right.num_tapes
+        )));
+    }
+    let l = encode_for_join(left, left_tape, true)?;
+    let r = encode_for_join(right, right_tape, false)?;
+    let (c, prov): (VectorFst<W>, Provenance) = compose_with_provenance(
+        &l,
+        &r,
+        SequenceFilter::default(),
+        &ComposeOptions::default(),
+    )?;
+    let nl = left.num_tapes;
+    let nr = right.num_tapes;
+    let mut out = MultiTapeFst::new(nl + nr - 1);
+    for _ in 0..c.num_states() {
+        out.add_state();
+    }
+    out.start = c.start();
+    let mut a = 0usize;
+    for q in c.states() {
+        out.finals[q as usize] = c.final_weight(q).cloned();
+        for arc in c.arcs_slice(q) {
+            let mut labels: Labels = SmallVec::from_elem(0, nl + nr - 1);
+            if let Some(r1) = prov.arc_arcs(a, 0).next() {
+                let la = &left.arcs[r1.state as usize][r1.position as usize];
+                labels[..nl].copy_from_slice(&la.labels);
+            }
+            if let Some(r2) = prov.arc_arcs(a, 1).next() {
+                let ra = &right.arcs[r2.state as usize][r2.position as usize];
+                for (k, t) in (0..nr).filter(|&t| t != right_tape).enumerate() {
+                    labels[nl + k] = ra.labels[t];
+                }
+                // On a right move the shared tape reads epsilon, which is
+                // also the right arc's label there.
+                labels[left_tape] = ra.labels[right_tape].max(labels[left_tape]);
+            }
+            out.arcs[q as usize].push(MultiTapeArc {
+                labels,
+                weight: arc.weight.clone(),
+                nextstate: arc.nextstate,
+            });
+            a += 1;
+        }
+    }
+    Ok((out, prov))
+}
+
+/// Returns the join of two machines on one tape each. See
+/// [`join_with_provenance`].
+///
+/// # Errors
+///
+/// As for [`join_with_provenance`].
+pub fn join<W: Semiring>(
+    left: &MultiTapeFst<W>,
+    left_tape: usize,
+    right: &MultiTapeFst<W>,
+    right_tape: usize,
+) -> Result<MultiTapeFst<W>> {
+    Ok(join_with_provenance(left, left_tape, right, right_tape)?.0)
+}
+
+/// The unmatched part of two tapes: labels read on tape `a` (`ahead_a`) or
+/// on tape `b` that the other has not read yet. At most one side is
+/// non-empty.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Delay {
+    ahead_a: bool,
+    pending: Labels,
+}
+
+/// Advances a delay by the labels `la` on tape `a` and `lb` on tape `b`;
+/// returns `None` when the tapes disagree.
+fn advance(d: &Delay, la: Label, lb: Label) -> Option<Delay> {
+    // Strings read so far: A = common + (pending if ahead_a), B likewise.
+    let mut ahead_a: Vec<Label> = if d.ahead_a {
+        d.pending.to_vec()
+    } else {
+        Vec::new()
+    };
+    let mut ahead_b: Vec<Label> = if d.ahead_a {
+        Vec::new()
+    } else {
+        d.pending.to_vec()
+    };
+    if la != 0 {
+        ahead_a.push(la);
+    }
+    if lb != 0 {
+        ahead_b.push(lb);
+    }
+    let k = ahead_a.len().min(ahead_b.len());
+    if ahead_a[..k] != ahead_b[..k] {
+        return None;
+    }
+    Some(if ahead_a.len() >= ahead_b.len() {
+        Delay {
+            ahead_a: true,
+            pending: ahead_a[k..].iter().copied().collect(),
+        }
+    } else {
+        Delay {
+            ahead_a: false,
+            pending: ahead_b[k..].iter().copied().collect(),
+        }
+    })
+}
+
+/// Returns the auto-intersection of `m` on tapes `a` and `b`: the machine
+/// whose relation keeps exactly the tuples of `m`'s relation whose strings on
+/// tapes `a` and `b` are equal, with their weights.
+///
+/// The construction pairs each state with the *delay*, the suffix read on
+/// one of the two tapes that the other has not yet read; a move that makes
+/// the tapes disagree is dropped, and a state is final only with an empty
+/// delay. Each path of `m` yields at most one path of the result, so weights
+/// are exact in every semiring. States are numbered in breadth-first order
+/// of discovery and arcs keep the order of `m`'s arcs.
+///
+/// # Preconditions
+///
+/// The delay of every reachable state stays at most `max_delay` labels.
+/// This holds for every acyclic machine with `max_delay` at least its
+/// longest path, and for the class of machines of Kempe et al. (2006) with a
+/// suitable bound; when the auto-intersection is not rational the delay is
+/// unbounded. Checked; refused, never truncated.
+///
+/// # Complexity
+///
+/// $`O(V \cdot D)`$ states for $`D`$ distinct reachable delays, each arc
+/// costing $`O(\text{max\_delay})`$.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidOperation`] when a tape is out of range or
+/// `a == b`, and [`Error::Precondition`] when a reachable delay exceeds
+/// `max_delay`.
+///
+/// # References
+///
+/// \[1\] Kempe, A., Champarnaud, J.-M., Eisner, J., Guingne, F., and Nicart, F.
+///     2006. A class of rational n-WFSM auto-intersections. In *Implementation
+///     and Application of Automata (CIAA 2005)*. Lecture Notes in Computer
+///     Science, Springer, Berlin, 188–198. <https://doi.org/10.1007/11605157_16>
+pub fn auto_intersect<W: Semiring>(
+    m: &MultiTapeFst<W>,
+    a: usize,
+    b: usize,
+    max_delay: usize,
+) -> Result<MultiTapeFst<W>> {
+    if a >= m.num_tapes || b >= m.num_tapes || a == b {
+        return Err(Error::InvalidOperation(format!(
+            "auto-intersection on tapes {a} and {b} of a {}-tape machine",
+            m.num_tapes
+        )));
+    }
+    let mut out = MultiTapeFst::new(m.num_tapes);
+    let Some(s0) = m.start else {
+        return Ok(out);
+    };
+    let mut ids: FxHashMap<(StateId, Delay), StateId> = FxHashMap::default();
+    let mut order: Vec<(StateId, Delay)> = Vec::new();
+    let empty = Delay {
+        ahead_a: true,
+        pending: Labels::new(),
+    };
+    ids.insert((s0, empty.clone()), 0);
+    order.push((s0, empty));
+    out.add_state();
+    out.start = Some(0);
+    let mut i = 0;
+    while i < order.len() {
+        let (q, d) = order[i].clone();
+        let s = i as StateId;
+        i += 1;
+        if d.pending.is_empty() {
+            out.finals[s as usize] = m.finals[q as usize].clone();
+        }
+        for arc in &m.arcs[q as usize] {
+            let Some(nd) = advance(&d, arc.labels[a], arc.labels[b]) else {
+                continue;
+            };
+            if nd.pending.len() > max_delay {
+                return Err(Error::Precondition {
+                    algorithm: "auto-intersection",
+                    message: format!(
+                        "the delay between tapes {a} and {b} exceeds {max_delay} labels at state \
+                         {}; the auto-intersection may not be rational",
+                        arc.nextstate
+                    ),
+                });
+            }
+            let key = (arc.nextstate, nd);
+            let t = match ids.get(&key) {
+                Some(&t) => t,
+                None => {
+                    let t = out.add_state();
+                    ids.insert(key.clone(), t);
+                    order.push(key);
+                    t
+                }
+            };
+            out.arcs[s as usize].push(MultiTapeArc {
+                labels: arc.labels.clone(),
+                weight: arc.weight.clone(),
+                nextstate: t,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Returns the join of `left` and `right` on the tape pairs `pairs`
+/// (`(left tape, right tape)`), the first pair joined exactly and each
+/// further pair imposed by [`auto_intersect`] with bound `max_delay` and the
+/// duplicated tape then dropped.
+///
+/// The result's tapes are those of `left` in order, followed by the tapes of
+/// `right` not in any pair, in order.
+///
+/// # Preconditions
+///
+/// At least one pair; tapes in range and not repeated; for two or more
+/// pairs, the delay bound of [`auto_intersect`] (checked; refused).
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidOperation`] for an empty, out-of-range, or
+/// repeated pair list, and the errors of [`join`] and [`auto_intersect`].
+pub fn join_on<W: Semiring>(
+    left: &MultiTapeFst<W>,
+    right: &MultiTapeFst<W>,
+    pairs: &[(usize, usize)],
+    max_delay: usize,
+) -> Result<MultiTapeFst<W>> {
+    let Some(&(l0, r0)) = pairs.first() else {
+        return Err(Error::InvalidOperation("join on no tape pair".into()));
+    };
+    let mut seen_l = vec![false; left.num_tapes];
+    let mut seen_r = vec![false; right.num_tapes];
+    for &(l, r) in pairs {
+        if l >= left.num_tapes
+            || r >= right.num_tapes
+            || std::mem::replace(&mut seen_l[l], true)
+            || std::mem::replace(&mut seen_r[r], true)
+        {
+            return Err(Error::InvalidOperation(format!(
+                "tape pair ({l}, {r}) is out of range or repeated"
+            )));
+        }
+    }
+    let mut m = join(left, l0, right, r0)?;
+    // Position in the joined machine of right tape t (t != r0).
+    let nl = left.num_tapes;
+    let right_pos = |t: usize| nl + t - usize::from(t > r0);
+    for &(l, r) in &pairs[1..] {
+        m = auto_intersect(&m, l, right_pos(r), max_delay)?;
+    }
+    let drop: Vec<usize> = pairs[1..].iter().map(|&(_, r)| right_pos(r)).collect();
+    let keep: Vec<usize> = (0..m.num_tapes).filter(|t| !drop.contains(t)).collect();
+    m.select_tapes(&keep)
+}

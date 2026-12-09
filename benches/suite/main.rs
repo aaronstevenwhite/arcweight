@@ -22,7 +22,7 @@ use std::hint::black_box;
 
 use arcweight::algorithms::ArcSortType;
 use arcweight::prelude::*;
-use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 
 mod coverage;
 mod inputs;
@@ -41,14 +41,14 @@ fn compose(c: &mut Criterion) {
         let a = inputs::random(n, 4, 20, 0, false, 1, trop);
         let b = inputs::random(n, 4, 20, 0, false, 2, trop);
         g.bench_with_input(BenchmarkId::new("random-no-eps", n), &n, |bench, _| {
-            bench.iter(|| compose_default::<_, _, _, VectorFst<_>>(&a, &b).unwrap())
+            bench.iter(|| arcweight::algorithms::compose::<_, _, _, VectorFst<_>>(&a, &b).unwrap())
         });
     }
     // a string of 50 labels against a large transducer: the typical lookup pattern
     let s = inputs::string::<TropicalWeight>(50, 20, 3);
     let t = inputs::random(5000, 8, 20, 0, false, 4, trop);
     g.bench_function("string-x-random/5000", |bench| {
-        bench.iter(|| compose_default::<_, _, _, VectorFst<_>>(&s, &t).unwrap())
+        bench.iter(|| arcweight::algorithms::compose::<_, _, _, VectorFst<_>>(&s, &t).unwrap())
     });
     g.finish();
 }

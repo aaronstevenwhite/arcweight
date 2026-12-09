@@ -32,7 +32,7 @@
 
 use crate::algorithms::{determinize, intersect};
 use crate::arc::Arc;
-use crate::fst::{Fst, Label, MutableFst};
+use crate::fst::{ExpandedFst, Fst, Label, MutableFst};
 use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use core::hash::Hash;
@@ -108,9 +108,9 @@ use std::collections::{HashMap, HashSet};
 pub fn difference<W, F1, F2, M>(fst1: &F1, fst2: &F2) -> Result<M>
 where
     W: DivisibleSemiring + Hash + Clone + Ord + Eq,
-    F1: Fst<W>,
+    F1: ExpandedFst<W>,
     F2: Fst<W>,
-    M: MutableFst<W> + Default,
+    M: MutableFst<W> + ExpandedFst<W> + Default,
 {
     // Step 1: Validate inputs are acceptors
     validate_acceptor(fst1)?;

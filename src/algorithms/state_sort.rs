@@ -206,7 +206,7 @@ pub enum StateSortType {
 /// - **Memory:** BFS uses queue (O(width)), DFS uses stack (O(depth))
 /// - **Preprocessing:** Consider [`connect`] first to remove unreachable states
 ///
-/// [`connect`]: crate::algorithms::connect::connect
+/// [`connect`]: fn@crate::algorithms::connect
 ///
 /// # Errors
 ///
@@ -265,7 +265,7 @@ pub enum StateSortType {
 /// - [`connect`] - Removes unreachable states before sorting
 /// - [`StateSortType`] - Enumeration of available sorting strategies
 ///
-/// [`connect`]: crate::algorithms::connect::connect
+/// [`connect`]: fn@crate::algorithms::connect
 pub fn state_sort<W, F>(fst: &F, sort_type: StateSortType) -> Result<VectorFst<W>>
 where
     W: Semiring + Clone,

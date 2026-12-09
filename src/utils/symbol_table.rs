@@ -194,7 +194,7 @@ use std::collections::HashMap;
 /// - [Working with FSTs](../../docs/working-with-fsts/README.md) for usage patterns
 /// - [`Arc`](crate::arc::Arc) for the arc type that uses symbolic labels
 /// - [I/O module](crate::io) for serialization with symbol tables
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolTable {
     symbols: Vec<String>,
     symbol_map: HashMap<String, Label>,
@@ -304,7 +304,7 @@ impl SymbolTable {
     }
 
     /// Get all keys (IDs)
-    pub fn keys(&self) -> impl Iterator<Item = Label> {
+    pub fn keys(&self) -> impl Iterator<Item = Label> + use<> {
         0..self.symbols.len() as Label
     }
 

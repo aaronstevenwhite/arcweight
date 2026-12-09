@@ -1,13 +1,11 @@
 //! Lazy composition: a composition whose states are computed on demand.
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc as Shared;
 
-use arcweight::fst::LazyComposeFst;
 use arcweight::prelude::*;
 use pyo3::prelude::*;
 
-use crate::errors::{AlgorithmError, BudgetExceededError, SemiringError};
+use crate::errors::SemiringError;
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::symbols::{PySymbolTable, check_compatible};
@@ -31,13 +29,10 @@ enum Operands {
 /// the start state, breadth first, and stops with :class:`BudgetExceededError` when more
 /// than ``max_states`` states would be created.
 ///
-/// Known defect: the library's lazy composition does not report final weights (KW-15 in
-/// the tooling progress log), so :meth:`expand` raises :class:`AlgorithmError` as soon
-/// as it reaches a final state instead of returning a machine without final states.
-///
-/// Each call to :meth:`expand` or :meth:`to_arrays` starts from an empty cache: the
-/// library's lazy composition type borrows its operands and cannot be kept between calls
-/// from Python. A persistent cache needs an owning lazy type in the core crate (planned).
+/// Each call to :meth:`expand` or :meth:`to_arrays` builds the library's
+/// ``compose::LazyCompose`` over the copied operands and materializes the reachable part;
+/// the expansion cache is not kept between calls, because ``LazyCompose`` borrows its
+/// operands.
 ///
 /// Parameters
 /// ----------
@@ -60,57 +55,24 @@ pub struct PyLazyComposition {
     output_symbols: Option<Py<PySymbolTable>>,
 }
 
-/// Why an expansion stopped.
-enum Stop {
-    /// More than this many states are reachable.
-    Budget(usize),
-    /// A final state was reached whose final weight the library does not report.
-    FinalWeightUnavailable,
-}
-
 fn expand_typed<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
-    max_states: usize,
-) -> std::result::Result<VectorFst<W>, Stop> {
-    let lazy = LazyComposeFst::new(&pair.0, &pair.1);
-    let mut out = VectorFst::<W>::new();
-    let Some(start) = lazy.start() else {
-        return Ok(out);
+    max_states: Option<usize>,
+) -> Result<VectorFst<W>> {
+    use arcweight::algorithms::ComposeOptions;
+    use arcweight::algorithms::compose::{LazyCompose, Leaf, SequenceFilter};
+    let options = ComposeOptions {
+        max_states,
+        ..ComposeOptions::default()
     };
-    let mut ids: HashMap<StateId, StateId> = HashMap::new();
-    let mut queue = VecDeque::new();
-    ids.insert(start, out.add_state());
-    out.set_start(0);
-    queue.push_back(start);
-    while let Some(s) = queue.pop_front() {
-        let from = ids[&s];
-        match lazy.final_weight(s) {
-            Some(w) => out.set_final(from, w.clone()),
-            // `LazyComposeFst::final_weight` returns `None` for every state (KW-15), so a
-            // final state cannot be given its weight: refuse rather than drop it
-            None if lazy.is_final(s) => return Err(Stop::FinalWeightUnavailable),
-            None => {}
-        }
-        for arc in lazy.arcs(s) {
-            let to = match ids.get(&arc.nextstate) {
-                Some(&to) => to,
-                None => {
-                    if ids.len() >= max_states {
-                        return Err(Stop::Budget(max_states));
-                    }
-                    let to = out.add_state();
-                    ids.insert(arc.nextstate, to);
-                    queue.push_back(arc.nextstate);
-                    to
-                }
-            };
-            out.add_arc(
-                from,
-                Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), to),
-            );
-        }
-    }
-    Ok(out)
+    let lazy = LazyCompose::new(
+        Leaf(&pair.0),
+        Leaf(&pair.1),
+        SequenceFilter::default(),
+        &options,
+    )?;
+    let (fst, _provenance) = lazy.materialize::<VectorFst<W>>()?;
+    Ok(fst)
 }
 
 macro_rules! expand_all {
@@ -130,19 +92,10 @@ macro_rules! expand_all {
 
 impl PyLazyComposition {
     fn expand_machine(&self, py: Python<'_>, max_states: Option<usize>) -> PyResult<PyFst> {
-        let max = max_states.unwrap_or(usize::MAX);
         let ops = &self.operands;
         let machine = py
-            .detach(|| expand_all!(ops, max))
-            .map_err(|stop| match stop {
-                Stop::Budget(limit) => BudgetExceededError::new_err(format!(
-                    "the composition has more than {limit} reachable states"
-                )),
-                Stop::FinalWeightUnavailable => AlgorithmError::new_err(
-                    "the library's lazy composition does not report final weights (KW-15), so \
-                 a reachable final state cannot be expanded; use compose() instead",
-                ),
-            })?;
+            .detach(|| expand_all!(ops, max_states))
+            .map_err(crate::errors::to_py_err)?;
         Ok(PyFst::wrap(
             machine,
             self.input_symbols.as_ref().map(|t| t.clone_ref(py)),

@@ -1,0 +1,158 @@
+//! Round trips through the array schema, and refusal of malformed arrays.
+
+use crate::machines::{self, Bridge, GenParams, acyclic_spec, cyclic_spec};
+use arcweight::algorithms::compose::{ComposeOptions, SequenceFilter, compose_with_provenance};
+use arcweight::interchange::{
+    ArrayWeight, MachineArrays, SCHEMA_VERSION, arc_offsets, from_arrays, to_arrays,
+};
+use arcweight::prelude::*;
+use proptest::prelude::*;
+
+fn same_machine<W: Semiring, A: Fst<W>, B: Fst<W>>(a: &A, b: &B) -> bool {
+    a.num_states() == b.num_states()
+        && a.start() == b.start()
+        && a.states().all(|s| {
+            a.final_weight(s) == b.final_weight(s)
+                && a.arcs(s).collect::<Vec<_>>() == b.arcs(s).collect::<Vec<_>>()
+        })
+}
+
+fn round_trip<W: Bridge + ArrayWeight>(spec: &machines::Spec) -> std::result::Result<(), String> {
+    let f = machines::build::<W>(spec);
+    let arrays = to_arrays(&f);
+    arrays.validate().map_err(|e| e.to_string())?;
+    let back: VectorFst<W> = from_arrays(&arrays).map_err(|e| e.to_string())?;
+    if !same_machine(&f, &back) {
+        return Err("round trip changed the machine".into());
+    }
+    if to_arrays(&back) != arrays {
+        return Err("arrays differ after a round trip".into());
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn arrays_round_trip_every_semiring(s in cyclic_spec(GenParams::default())) {
+        round_trip::<LogWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<TropicalWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<ProbabilityWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<RealWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<BooleanWeight>(&s).map_err(TestCaseError::fail)?;
+        round_trip::<IntegerWeight>(&s).map_err(TestCaseError::fail)?;
+    }
+
+    /// Provenance arrays recompute every composed arc weight from the leaf
+    /// weight arrays, the way a caller holding weights elsewhere would.
+    #[test]
+    fn provenance_arrays_recompute_weights(
+        a in acyclic_spec(GenParams::default()),
+        b in acyclic_spec(GenParams::default()),
+    ) {
+        let fa = machines::build::<RealWeight>(&a);
+        let fb = machines::build::<RealWeight>(&b);
+        let (c, prov): (VectorFst<RealWeight>, _) =
+            compose_with_provenance(&fa, &fb, SequenceFilter::default(), &ComposeOptions::default())
+                .unwrap();
+        let (aa, ab, ac) = (to_arrays(&fa), to_arrays(&fb), to_arrays(&c));
+        let (oa, ob) = (arc_offsets(&fa), arc_offsets(&fb));
+        prop_assert_eq!(&oa, &aa.arc_offsets);
+        let p = prov.to_arrays(&[&oa, &ob]).unwrap();
+        prop_assert_eq!(p.num_arcs as usize, ac.num_arcs());
+        let leaves = [&aa, &ab];
+        for arc in 0..ac.num_arcs() {
+            let mut w = 1.0;
+            for leaf in 0..2 {
+                let row = arc * 2 + leaf;
+                for k in p.arc_source_offsets[row] as usize..p.arc_source_offsets[row + 1] as usize {
+                    prop_assert_eq!(p.arc_source_kinds[k], 0);
+                    w *= leaves[leaf].arc_weights[p.arc_source_indices[k] as usize];
+                }
+            }
+            prop_assert_eq!(w, ac.arc_weights[arc]);
+        }
+        // The single-id form agrees with the CSR form.
+        let ids = prov.single_arc_ids(0, &oa).unwrap();
+        for (arc, &id) in ids.iter().enumerate() {
+            let row = arc * 2;
+            let (lo, hi) = (p.arc_source_offsets[row] as usize, p.arc_source_offsets[row + 1] as usize);
+            prop_assert_eq!(id, if lo == hi { -1 } else { p.arc_source_indices[lo] });
+        }
+    }
+}
+
+fn sample() -> MachineArrays {
+    let mut f = VectorFst::<LogWeight>::new();
+    let s0 = f.add_state();
+    let s1 = f.add_state();
+    f.set_start(s0);
+    f.set_final(s1, LogWeight::new(0.25));
+    f.add_arc(s0, Arc::new(1, 2, LogWeight::new(0.5), s1));
+    to_arrays(&f)
+}
+
+#[test]
+fn malformed_arrays_are_refused() {
+    let ok = sample();
+    assert_eq!(ok.schema_version, SCHEMA_VERSION);
+    let cases: Vec<(&str, Box<dyn Fn(&mut MachineArrays)>)> = vec![
+        ("version", Box::new(|a| a.schema_version = 99)),
+        (
+            "offsets length",
+            Box::new(|a| a.arc_offsets.pop().map(|_| ()).unwrap()),
+        ),
+        ("offsets start", Box::new(|a| a.arc_offsets[0] = 1)),
+        ("target", Box::new(|a| a.arc_targets[0] = 7)),
+        ("negative target", Box::new(|a| a.arc_targets[0] = -1)),
+        ("start", Box::new(|a| a.start = 5)),
+        ("label", Box::new(|a| a.arc_labels[0] = -3)),
+        ("label width", Box::new(|a| a.arc_labels[0] = 1 << 40)),
+        ("weights length", Box::new(|a| a.arc_weights.push(0.0))),
+        (
+            "symbols length",
+            Box::new(|a| a.symbols.pop().map(|_| ()).unwrap()),
+        ),
+        (
+            "symbol missing",
+            Box::new(|a| a.symbols[0] = Some(SymbolTable::new())),
+        ),
+    ];
+    for (what, mutate) in cases {
+        let mut a = ok.clone();
+        mutate(&mut a);
+        let r: Result<VectorFst<LogWeight>> = from_arrays(&a);
+        assert!(r.is_err(), "{what} was accepted");
+    }
+    // Encoding mismatch: log arrays into the probability semiring.
+    let r: Result<VectorFst<ProbabilityWeight>> = from_arrays(&ok);
+    assert!(r.is_err());
+    // Values outside the domain.
+    let mut a = ok.clone();
+    a.arc_weights[0] = f64::NAN;
+    assert!(from_arrays::<LogWeight, VectorFst<LogWeight>>(&a).is_err());
+    assert!(
+        TropicalWeight::from_f64(0.1).is_err(),
+        "0.1 is not exact in f32"
+    );
+    assert!(TropicalWeight::from_f64(0.5).is_ok());
+    assert!(ProbabilityWeight::from_f64(-1.0).is_err());
+    assert!(BooleanWeight::from_f64(0.5).is_err());
+    assert!(IntegerWeight::from_f64(1.5).is_err());
+    assert!(IntegerWeight::from_f64(1e17).is_err());
+}
+
+#[test]
+fn zero_and_one_encode_as_documented() {
+    assert_eq!(LogWeight::zero().to_f64(), f64::INFINITY);
+    assert_eq!(LogWeight::one().to_f64(), 0.0);
+    assert_eq!(TropicalWeight::zero().to_f64(), f64::INFINITY);
+    assert_eq!(TropicalWeight::one().to_f64(), 0.0);
+    assert_eq!(ProbabilityWeight::zero().to_f64(), 0.0);
+    assert_eq!(RealWeight::one().to_f64(), 1.0);
+    assert_eq!(MinWeight::zero().to_f64(), f64::INFINITY);
+    assert_eq!(MinWeight::one().to_f64(), f64::NEG_INFINITY);
+    assert_eq!(MaxWeight::zero().to_f64(), f64::NEG_INFINITY);
+    assert_eq!(MaxWeight::one().to_f64(), f64::INFINITY);
+}

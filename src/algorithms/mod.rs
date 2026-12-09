@@ -15,7 +15,7 @@
 //! | Composition | [`compose()`], [`intersect()`], [`difference()`] | Combining transducers |
 //! | Optimization | [`determinize()`], [`minimize()`], [`remove_epsilons`] | Reducing FST size |
 //! | Path Finding | [`shortest_path()`], [`shortest_distance()`] | Decoding, scoring |
-//! | Transformation | [`reverse()`], [`project_input`], [`project_output`] | FST manipulation |
+//! | Transformation | [`reverse()`], [`project()`], [`invert()`] | FST manipulation |
 //! | Construction | [`union()`], [`concat()`], [`closure()`] | Building FSTs |
 //!
 //! # Complexity Summary
@@ -38,11 +38,12 @@
 //!
 //! ## Composition
 //!
-//! - [`compose()`] - Compose two FSTs: $`T_1 \circ T_2`$
-//! - [`compose_default()`] - Composition with standard label matching
-//! - [`compose_sorted()`] - Optimized composition using sorted arcs
-//! - [`compose_with_lookahead()`] - Composition with lookahead filtering
-//! - [`intersect()`] - Intersection of acceptor languages
+//! - [`compose()`] returns the composition $`T_1 \circ T_2`$ under the
+//!   epsilon-sequencing filter; [`compose_with()`] takes a filter and
+//!   [`ComposeOptions`]; [`compose_with_provenance()`] also returns the
+//!   [`Provenance`](compose::Provenance); the [`compose`](mod@compose)
+//!   module holds the filters, matchers, and on-demand composition.
+//! - [`intersect()`] returns the intersection of two acceptors.
 //! - [`difference()`] - Language difference $`L(A_1) - L(A_2)`$
 //!
 //! ## Optimization
@@ -71,7 +72,7 @@
 //! ## Transformation
 //!
 //! - [`reverse()`] - Reverse arc directions and swap initial/final states
-//! - [`project_input()`], [`project_output()`] - Project transducer to acceptor
+//! - [`project(, ProjectTape::Input)`], [`project(, ProjectTape::Output)`] - Project transducer to acceptor
 //! - [`synchronize()`] - Synchronize input/output label timing
 //! - [`push_weights()`], [`push_labels()`] - Push toward initial/final states
 //! - [`reweight()`] - Reweight using potential function
@@ -81,7 +82,7 @@
 //! - [`topsort()`] - Topological sort of states
 //! - [`state_sort()`] - Sort states by BFS/DFS/topological order
 //! - [`replace()`] - Replace labels with sub-FSTs
-//! - [`condense()`] - Contract strongly connected components
+//! - [`structure::components()`] - Strongly connected components and condensation
 //! - [`partition()`] - Partition states into equivalence classes
 //! - [`weight_convert()`] - Convert between semiring types
 //! - [`isomorphic()`] - Test FST structural equivalence
@@ -119,7 +120,7 @@
 //!     lexicon: &VectorFst<TropicalWeight>,
 //! ) -> Result<VectorFst<TropicalWeight>> {
 //!     // G ∘ L composition
-//!     let gl: VectorFst<TropicalWeight> = compose_default(grammar, lexicon)?;
+//!     let gl: VectorFst<TropicalWeight> = compose(grammar, lexicon)?;
 //!
 //!     // Optimize for runtime
 //!     let det: VectorFst<TropicalWeight> = determinize(&gl)?;
@@ -156,27 +157,20 @@
 mod arc_sort;
 mod arc_sum;
 mod arc_unique;
-mod closure;
-mod compose;
-mod compose_lookahead;
-mod concat;
-mod condense;
-mod connect;
+pub mod compose;
 mod decode;
 mod determinize;
 mod difference;
 mod encode;
-mod intersect;
 mod isomorphic;
 mod minimize;
 mod minimize_hopcroft;
 mod partition;
-mod project;
 mod prune;
 mod push;
 mod randgen;
+pub mod rational;
 mod replace;
-mod reverse;
 mod reweight;
 mod rmepsilon;
 mod shortest_distance;
@@ -184,50 +178,41 @@ mod shortest_distance_acyclic;
 mod shortest_path;
 mod state_sort;
 mod streaming;
+pub mod structure;
 mod synchronize;
-mod topsort;
-mod union;
 mod weight_convert;
 
-pub use arc_sort::{arc_sort, ArcSortType};
+pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
-pub use closure::{closure, closure_plus};
-pub use compose::{compose, compose_default, compose_sorted, ComposeFilter, DefaultComposeFilter};
-pub use compose_lookahead::{
-    compose_with_lookahead, LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter,
-    MatcherLookaheadFilter,
+pub use compose::{
+    ComposeOptions, compose, compose_bounded, compose_parallel, compose_with,
+    compose_with_provenance, intersect,
 };
-pub use concat::concat;
-pub use condense::condense;
-pub use connect::connect;
 pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_output};
 pub use determinize::determinize;
 pub use difference::difference;
-pub use encode::{decode, encode, EncodeTable};
-pub use intersect::intersect;
+pub use encode::{EncodeTable, decode, encode};
 pub use isomorphic::isomorphic;
 pub use minimize::minimize;
 pub use minimize_hopcroft::minimize_hopcroft;
+pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
+pub use structure::{connect, topological_order, topsort};
 pub mod parallel;
 pub use partition::partition;
-pub use project::{project_input, project_output};
-pub use prune::{prune, PruneConfig};
-pub use push::{push, push_labels, push_weights, PushConfig};
-pub use randgen::{randgen, RandGenConfig};
-pub use replace::{replace, ReplaceConfig, ReplaceFst};
-pub use reverse::reverse;
-pub use reweight::{reweight, ReweightType};
+pub use prune::{PruneConfig, prune};
+pub use push::{PushConfig, push, push_labels, push_weights};
+pub use randgen::{RandGenConfig, randgen};
+pub use replace::{ReplaceConfig, ReplaceFst, replace};
+pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::remove_epsilons;
 pub use shortest_distance::shortest_distance;
 pub use shortest_distance_acyclic::{
     is_acyclic, shortest_distance_acyclic, shortest_distance_acyclic_reverse,
     shortest_distance_auto,
 };
-pub use shortest_path::{shortest_path, shortest_path_single, ShortestPathConfig};
-pub use state_sort::{state_sort, StateSortType};
-pub use streaming::{compose_bounded, StreamingShortestPath};
+pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
+pub use state_sort::{StateSortType, state_sort};
+pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;
-pub use topsort::topsort;
-pub use union::union;
 pub use weight_convert::weight_convert;

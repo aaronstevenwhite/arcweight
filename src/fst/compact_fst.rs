@@ -1868,7 +1868,7 @@ fn build_huffman_codes(frequencies: &HashMap<u32, u32>) -> HashMap<u32, Vec<u8>>
     let mut sorted_items: Vec<_> = frequencies.iter().collect();
     sorted_items.sort_by(|a, b| b.1.cmp(a.1)); // Sort by frequency descending
 
-    for (i, (&label, _)) in sorted_items.iter().enumerate() {
+    for (i, &(&label, _)) in sorted_items.iter().enumerate() {
         // Simple encoding: more frequent items get shorter codes
         let code_length = (i / 2 + 1).min(8); // Max 8 bits
         let mut code = vec![0u8; code_length];

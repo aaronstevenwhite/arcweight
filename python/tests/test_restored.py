@@ -62,8 +62,8 @@ def test_bounded_compose_refuses_past_the_budget():
 
 def test_compose_option_errors():
     a = chain()
-    with pytest.raises(ValueError, match="max_states"):
-        aw.compose(a, a, method="parallel", max_states=3)
+    with pytest.raises(aw.BudgetExceededError):
+        aw.compose(a, a, method="parallel", max_states=1)
     with pytest.raises(ValueError, match="unknown"):
         aw.compose(a, a, method="fastest")
 

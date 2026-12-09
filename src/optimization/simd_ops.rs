@@ -704,40 +704,42 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_storeu_ps};
 
-        let len = left.len();
-        let simd_len = len & !3; // Process 4 elements at a time
+            let len = left.len();
+            let simd_len = len & !3; // Process 4 elements at a time
 
-        for i in (0..simd_len).step_by(4) {
-            let left_array = [
-                *left[i].value(),
-                *left[i + 1].value(),
-                *left[i + 2].value(),
-                *left[i + 3].value(),
-            ];
-            let right_array = [
-                *right[i].value(),
-                *right[i + 1].value(),
-                *right[i + 2].value(),
-                *right[i + 3].value(),
-            ];
+            for i in (0..simd_len).step_by(4) {
+                let left_array = [
+                    *left[i].value(),
+                    *left[i + 1].value(),
+                    *left[i + 2].value(),
+                    *left[i + 3].value(),
+                ];
+                let right_array = [
+                    *right[i].value(),
+                    *right[i + 1].value(),
+                    *right[i + 2].value(),
+                    *right[i + 3].value(),
+                ];
 
-            let left_vals = _mm_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm_loadu_ps(right_array.as_ptr());
-            let min_vals = _mm_min_ps(left_vals, right_vals);
+                let left_vals = _mm_loadu_ps(left_array.as_ptr());
+                let right_vals = _mm_loadu_ps(right_array.as_ptr());
+                let min_vals = _mm_min_ps(left_vals, right_vals);
 
-            let mut result_array = [0.0f32; 4];
-            _mm_storeu_ps(result_array.as_mut_ptr(), min_vals);
+                let mut result_array = [0.0f32; 4];
+                _mm_storeu_ps(result_array.as_mut_ptr(), min_vals);
 
-            for j in 0..4 {
-                result[i + j] = TropicalWeight::new(result_array[j]);
+                for j in 0..4 {
+                    result[i + j] = TropicalWeight::new(result_array[j]);
+                }
             }
-        }
 
-        // Handle remaining elements
-        for i in simd_len..len {
-            result[i] = left[i].plus(&right[i]);
+            // Handle remaining elements
+            for i in simd_len..len {
+                result[i] = left[i].plus(&right[i]);
+            }
         }
     }
 
@@ -747,108 +749,114 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        use std::arch::x86_64::{_mm_add_ps, _mm_loadu_ps, _mm_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm_add_ps, _mm_loadu_ps, _mm_storeu_ps};
 
-        let len = left.len();
-        let simd_len = len & !3;
+            let len = left.len();
+            let simd_len = len & !3;
 
-        for i in (0..simd_len).step_by(4) {
-            let left_array = [
-                *left[i].value(),
-                *left[i + 1].value(),
-                *left[i + 2].value(),
-                *left[i + 3].value(),
-            ];
-            let right_array = [
-                *right[i].value(),
-                *right[i + 1].value(),
-                *right[i + 2].value(),
-                *right[i + 3].value(),
-            ];
+            for i in (0..simd_len).step_by(4) {
+                let left_array = [
+                    *left[i].value(),
+                    *left[i + 1].value(),
+                    *left[i + 2].value(),
+                    *left[i + 3].value(),
+                ];
+                let right_array = [
+                    *right[i].value(),
+                    *right[i + 1].value(),
+                    *right[i + 2].value(),
+                    *right[i + 3].value(),
+                ];
 
-            let left_vals = _mm_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm_loadu_ps(right_array.as_ptr());
-            let sum_vals = _mm_add_ps(left_vals, right_vals);
+                let left_vals = _mm_loadu_ps(left_array.as_ptr());
+                let right_vals = _mm_loadu_ps(right_array.as_ptr());
+                let sum_vals = _mm_add_ps(left_vals, right_vals);
 
-            let mut result_array = [0.0f32; 4];
-            _mm_storeu_ps(result_array.as_mut_ptr(), sum_vals);
+                let mut result_array = [0.0f32; 4];
+                _mm_storeu_ps(result_array.as_mut_ptr(), sum_vals);
 
-            for j in 0..4 {
-                result[i + j] = TropicalWeight::new(result_array[j]);
+                for j in 0..4 {
+                    result[i + j] = TropicalWeight::new(result_array[j]);
+                }
             }
-        }
 
-        for i in simd_len..len {
-            result[i] = left[i].times(&right[i]);
+            for i in simd_len..len {
+                result[i] = left[i].times(&right[i]);
+            }
         }
     }
 
     #[target_feature(enable = "sse")]
     unsafe fn simd_min_sse(weights: &[TropicalWeight]) -> TropicalWeight {
-        use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_set1_ps, _mm_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_set1_ps, _mm_storeu_ps};
 
-        let len = weights.len();
-        let simd_len = len & !3;
+            let len = weights.len();
+            let simd_len = len & !3;
 
-        let mut min_vec = _mm_set1_ps(f32::INFINITY);
+            let mut min_vec = _mm_set1_ps(f32::INFINITY);
 
-        for i in (0..simd_len).step_by(4) {
-            let vals_array = [
-                *weights[i].value(),
-                *weights[i + 1].value(),
-                *weights[i + 2].value(),
-                *weights[i + 3].value(),
-            ];
-            let vals = _mm_loadu_ps(vals_array.as_ptr());
-            min_vec = _mm_min_ps(min_vec, vals);
+            for i in (0..simd_len).step_by(4) {
+                let vals_array = [
+                    *weights[i].value(),
+                    *weights[i + 1].value(),
+                    *weights[i + 2].value(),
+                    *weights[i + 3].value(),
+                ];
+                let vals = _mm_loadu_ps(vals_array.as_ptr());
+                min_vec = _mm_min_ps(min_vec, vals);
+            }
+
+            let mut result_array = [0.0f32; 4];
+            _mm_storeu_ps(result_array.as_mut_ptr(), min_vec);
+            let mut min_val = result_array[0];
+            for &val in &result_array[1..] {
+                min_val = min_val.min(val);
+            }
+
+            for weight in weights.iter().skip(simd_len) {
+                min_val = min_val.min(*weight.value());
+            }
+
+            TropicalWeight::new(min_val)
         }
-
-        let mut result_array = [0.0f32; 4];
-        _mm_storeu_ps(result_array.as_mut_ptr(), min_vec);
-        let mut min_val = result_array[0];
-        for &val in &result_array[1..] {
-            min_val = min_val.min(val);
-        }
-
-        for weight in weights.iter().skip(simd_len) {
-            min_val = min_val.min(*weight.value());
-        }
-
-        TropicalWeight::new(min_val)
     }
 
     #[target_feature(enable = "sse")]
     unsafe fn simd_max_sse(weights: &[TropicalWeight]) -> TropicalWeight {
-        use std::arch::x86_64::{_mm_loadu_ps, _mm_max_ps, _mm_set1_ps, _mm_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm_loadu_ps, _mm_max_ps, _mm_set1_ps, _mm_storeu_ps};
 
-        let len = weights.len();
-        let simd_len = len & !3;
+            let len = weights.len();
+            let simd_len = len & !3;
 
-        let mut max_vec = _mm_set1_ps(f32::NEG_INFINITY);
+            let mut max_vec = _mm_set1_ps(f32::NEG_INFINITY);
 
-        for i in (0..simd_len).step_by(4) {
-            let vals_array = [
-                *weights[i].value(),
-                *weights[i + 1].value(),
-                *weights[i + 2].value(),
-                *weights[i + 3].value(),
-            ];
-            let vals = _mm_loadu_ps(vals_array.as_ptr());
-            max_vec = _mm_max_ps(max_vec, vals);
+            for i in (0..simd_len).step_by(4) {
+                let vals_array = [
+                    *weights[i].value(),
+                    *weights[i + 1].value(),
+                    *weights[i + 2].value(),
+                    *weights[i + 3].value(),
+                ];
+                let vals = _mm_loadu_ps(vals_array.as_ptr());
+                max_vec = _mm_max_ps(max_vec, vals);
+            }
+
+            let mut result_array = [0.0f32; 4];
+            _mm_storeu_ps(result_array.as_mut_ptr(), max_vec);
+            let mut max_val = result_array[0];
+            for &val in &result_array[1..] {
+                max_val = max_val.max(val);
+            }
+
+            for weight in weights.iter().skip(simd_len) {
+                max_val = max_val.max(*weight.value());
+            }
+
+            TropicalWeight::new(max_val)
         }
-
-        let mut result_array = [0.0f32; 4];
-        _mm_storeu_ps(result_array.as_mut_ptr(), max_vec);
-        let mut max_val = result_array[0];
-        for &val in &result_array[1..] {
-            max_val = max_val.max(val);
-        }
-
-        for weight in weights.iter().skip(simd_len) {
-            max_val = max_val.max(*weight.value());
-        }
-
-        TropicalWeight::new(max_val)
     }
 
     // ============ AVX2 implementations (256-bit, 8 floats) ============
@@ -872,48 +880,50 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        use std::arch::x86_64::{_mm256_loadu_ps, _mm256_min_ps, _mm256_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm256_loadu_ps, _mm256_min_ps, _mm256_storeu_ps};
 
-        let len = left.len();
-        let simd_len = len & !7; // Process 8 elements at a time
+            let len = left.len();
+            let simd_len = len & !7; // Process 8 elements at a time
 
-        for i in (0..simd_len).step_by(8) {
-            let left_array = [
-                *left[i].value(),
-                *left[i + 1].value(),
-                *left[i + 2].value(),
-                *left[i + 3].value(),
-                *left[i + 4].value(),
-                *left[i + 5].value(),
-                *left[i + 6].value(),
-                *left[i + 7].value(),
-            ];
-            let right_array = [
-                *right[i].value(),
-                *right[i + 1].value(),
-                *right[i + 2].value(),
-                *right[i + 3].value(),
-                *right[i + 4].value(),
-                *right[i + 5].value(),
-                *right[i + 6].value(),
-                *right[i + 7].value(),
-            ];
+            for i in (0..simd_len).step_by(8) {
+                let left_array = [
+                    *left[i].value(),
+                    *left[i + 1].value(),
+                    *left[i + 2].value(),
+                    *left[i + 3].value(),
+                    *left[i + 4].value(),
+                    *left[i + 5].value(),
+                    *left[i + 6].value(),
+                    *left[i + 7].value(),
+                ];
+                let right_array = [
+                    *right[i].value(),
+                    *right[i + 1].value(),
+                    *right[i + 2].value(),
+                    *right[i + 3].value(),
+                    *right[i + 4].value(),
+                    *right[i + 5].value(),
+                    *right[i + 6].value(),
+                    *right[i + 7].value(),
+                ];
 
-            let left_vals = _mm256_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm256_loadu_ps(right_array.as_ptr());
-            let min_vals = _mm256_min_ps(left_vals, right_vals);
+                let left_vals = _mm256_loadu_ps(left_array.as_ptr());
+                let right_vals = _mm256_loadu_ps(right_array.as_ptr());
+                let min_vals = _mm256_min_ps(left_vals, right_vals);
 
-            let mut result_array = [0.0f32; 8];
-            _mm256_storeu_ps(result_array.as_mut_ptr(), min_vals);
+                let mut result_array = [0.0f32; 8];
+                _mm256_storeu_ps(result_array.as_mut_ptr(), min_vals);
 
-            for j in 0..8 {
-                result[i + j] = TropicalWeight::new(result_array[j]);
+                for j in 0..8 {
+                    result[i + j] = TropicalWeight::new(result_array[j]);
+                }
             }
-        }
 
-        // Handle remaining elements with SSE or scalar
-        for i in simd_len..len {
-            result[i] = left[i].plus(&right[i]);
+            // Handle remaining elements with SSE or scalar
+            for i in simd_len..len {
+                result[i] = left[i].plus(&right[i]);
+            }
         }
     }
 
@@ -923,124 +933,134 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        use std::arch::x86_64::{_mm256_add_ps, _mm256_loadu_ps, _mm256_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{_mm256_add_ps, _mm256_loadu_ps, _mm256_storeu_ps};
 
-        let len = left.len();
-        let simd_len = len & !7;
+            let len = left.len();
+            let simd_len = len & !7;
 
-        for i in (0..simd_len).step_by(8) {
-            let left_array = [
-                *left[i].value(),
-                *left[i + 1].value(),
-                *left[i + 2].value(),
-                *left[i + 3].value(),
-                *left[i + 4].value(),
-                *left[i + 5].value(),
-                *left[i + 6].value(),
-                *left[i + 7].value(),
-            ];
-            let right_array = [
-                *right[i].value(),
-                *right[i + 1].value(),
-                *right[i + 2].value(),
-                *right[i + 3].value(),
-                *right[i + 4].value(),
-                *right[i + 5].value(),
-                *right[i + 6].value(),
-                *right[i + 7].value(),
-            ];
+            for i in (0..simd_len).step_by(8) {
+                let left_array = [
+                    *left[i].value(),
+                    *left[i + 1].value(),
+                    *left[i + 2].value(),
+                    *left[i + 3].value(),
+                    *left[i + 4].value(),
+                    *left[i + 5].value(),
+                    *left[i + 6].value(),
+                    *left[i + 7].value(),
+                ];
+                let right_array = [
+                    *right[i].value(),
+                    *right[i + 1].value(),
+                    *right[i + 2].value(),
+                    *right[i + 3].value(),
+                    *right[i + 4].value(),
+                    *right[i + 5].value(),
+                    *right[i + 6].value(),
+                    *right[i + 7].value(),
+                ];
 
-            let left_vals = _mm256_loadu_ps(left_array.as_ptr());
-            let right_vals = _mm256_loadu_ps(right_array.as_ptr());
-            let sum_vals = _mm256_add_ps(left_vals, right_vals);
+                let left_vals = _mm256_loadu_ps(left_array.as_ptr());
+                let right_vals = _mm256_loadu_ps(right_array.as_ptr());
+                let sum_vals = _mm256_add_ps(left_vals, right_vals);
 
-            let mut result_array = [0.0f32; 8];
-            _mm256_storeu_ps(result_array.as_mut_ptr(), sum_vals);
+                let mut result_array = [0.0f32; 8];
+                _mm256_storeu_ps(result_array.as_mut_ptr(), sum_vals);
 
-            for j in 0..8 {
-                result[i + j] = TropicalWeight::new(result_array[j]);
+                for j in 0..8 {
+                    result[i + j] = TropicalWeight::new(result_array[j]);
+                }
             }
-        }
 
-        for i in simd_len..len {
-            result[i] = left[i].times(&right[i]);
+            for i in simd_len..len {
+                result[i] = left[i].times(&right[i]);
+            }
         }
     }
 
     #[target_feature(enable = "avx2")]
     unsafe fn simd_min_avx2(weights: &[TropicalWeight]) -> TropicalWeight {
-        use std::arch::x86_64::{_mm256_loadu_ps, _mm256_min_ps, _mm256_set1_ps, _mm256_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{
+                _mm256_loadu_ps, _mm256_min_ps, _mm256_set1_ps, _mm256_storeu_ps,
+            };
 
-        let len = weights.len();
-        let simd_len = len & !7;
+            let len = weights.len();
+            let simd_len = len & !7;
 
-        let mut min_vec = _mm256_set1_ps(f32::INFINITY);
+            let mut min_vec = _mm256_set1_ps(f32::INFINITY);
 
-        for i in (0..simd_len).step_by(8) {
-            let vals_array = [
-                *weights[i].value(),
-                *weights[i + 1].value(),
-                *weights[i + 2].value(),
-                *weights[i + 3].value(),
-                *weights[i + 4].value(),
-                *weights[i + 5].value(),
-                *weights[i + 6].value(),
-                *weights[i + 7].value(),
-            ];
-            let vals = _mm256_loadu_ps(vals_array.as_ptr());
-            min_vec = _mm256_min_ps(min_vec, vals);
+            for i in (0..simd_len).step_by(8) {
+                let vals_array = [
+                    *weights[i].value(),
+                    *weights[i + 1].value(),
+                    *weights[i + 2].value(),
+                    *weights[i + 3].value(),
+                    *weights[i + 4].value(),
+                    *weights[i + 5].value(),
+                    *weights[i + 6].value(),
+                    *weights[i + 7].value(),
+                ];
+                let vals = _mm256_loadu_ps(vals_array.as_ptr());
+                min_vec = _mm256_min_ps(min_vec, vals);
+            }
+
+            let mut result_array = [0.0f32; 8];
+            _mm256_storeu_ps(result_array.as_mut_ptr(), min_vec);
+            let mut min_val = result_array[0];
+            for &val in &result_array[1..] {
+                min_val = min_val.min(val);
+            }
+
+            for weight in weights.iter().skip(simd_len) {
+                min_val = min_val.min(*weight.value());
+            }
+
+            TropicalWeight::new(min_val)
         }
-
-        let mut result_array = [0.0f32; 8];
-        _mm256_storeu_ps(result_array.as_mut_ptr(), min_vec);
-        let mut min_val = result_array[0];
-        for &val in &result_array[1..] {
-            min_val = min_val.min(val);
-        }
-
-        for weight in weights.iter().skip(simd_len) {
-            min_val = min_val.min(*weight.value());
-        }
-
-        TropicalWeight::new(min_val)
     }
 
     #[target_feature(enable = "avx2")]
     unsafe fn simd_max_avx2(weights: &[TropicalWeight]) -> TropicalWeight {
-        use std::arch::x86_64::{_mm256_loadu_ps, _mm256_max_ps, _mm256_set1_ps, _mm256_storeu_ps};
+        unsafe {
+            use std::arch::x86_64::{
+                _mm256_loadu_ps, _mm256_max_ps, _mm256_set1_ps, _mm256_storeu_ps,
+            };
 
-        let len = weights.len();
-        let simd_len = len & !7;
+            let len = weights.len();
+            let simd_len = len & !7;
 
-        let mut max_vec = _mm256_set1_ps(f32::NEG_INFINITY);
+            let mut max_vec = _mm256_set1_ps(f32::NEG_INFINITY);
 
-        for i in (0..simd_len).step_by(8) {
-            let vals_array = [
-                *weights[i].value(),
-                *weights[i + 1].value(),
-                *weights[i + 2].value(),
-                *weights[i + 3].value(),
-                *weights[i + 4].value(),
-                *weights[i + 5].value(),
-                *weights[i + 6].value(),
-                *weights[i + 7].value(),
-            ];
-            let vals = _mm256_loadu_ps(vals_array.as_ptr());
-            max_vec = _mm256_max_ps(max_vec, vals);
+            for i in (0..simd_len).step_by(8) {
+                let vals_array = [
+                    *weights[i].value(),
+                    *weights[i + 1].value(),
+                    *weights[i + 2].value(),
+                    *weights[i + 3].value(),
+                    *weights[i + 4].value(),
+                    *weights[i + 5].value(),
+                    *weights[i + 6].value(),
+                    *weights[i + 7].value(),
+                ];
+                let vals = _mm256_loadu_ps(vals_array.as_ptr());
+                max_vec = _mm256_max_ps(max_vec, vals);
+            }
+
+            let mut result_array = [0.0f32; 8];
+            _mm256_storeu_ps(result_array.as_mut_ptr(), max_vec);
+            let mut max_val = result_array[0];
+            for &val in &result_array[1..] {
+                max_val = max_val.max(val);
+            }
+
+            for weight in weights.iter().skip(simd_len) {
+                max_val = max_val.max(*weight.value());
+            }
+
+            TropicalWeight::new(max_val)
         }
-
-        let mut result_array = [0.0f32; 8];
-        _mm256_storeu_ps(result_array.as_mut_ptr(), max_vec);
-        let mut max_val = result_array[0];
-        for &val in &result_array[1..] {
-            max_val = max_val.max(val);
-        }
-
-        for weight in weights.iter().skip(simd_len) {
-            max_val = max_val.max(*weight.value());
-        }
-
-        TropicalWeight::new(max_val)
     }
 
     // ============ AVX-512 implementations (512-bit, 16 floats) ============
@@ -1103,7 +1123,7 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        simd_plus_avx2(left, right, result)
+        unsafe { simd_plus_avx2(left, right, result) }
     }
 
     #[cfg(target_feature = "avx512f")]
@@ -1149,7 +1169,7 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        simd_times_avx2(left, right, result)
+        unsafe { simd_times_avx2(left, right, result) }
     }
 
     #[cfg(target_feature = "avx512f")]
@@ -1187,7 +1207,7 @@ mod tropical_simd {
 
     #[cfg(not(target_feature = "avx512f"))]
     unsafe fn simd_min_avx512(weights: &[TropicalWeight]) -> TropicalWeight {
-        simd_min_avx2(weights)
+        unsafe { simd_min_avx2(weights) }
     }
 
     #[cfg(target_feature = "avx512f")]
@@ -1225,7 +1245,7 @@ mod tropical_simd {
 
     #[cfg(not(target_feature = "avx512f"))]
     unsafe fn simd_max_avx512(weights: &[TropicalWeight]) -> TropicalWeight {
-        simd_max_avx2(weights)
+        unsafe { simd_max_avx2(weights) }
     }
 }
 
@@ -1309,28 +1329,30 @@ mod log_simd {
         right: &[LogWeight],
         result: &mut [LogWeight],
     ) {
-        use std::arch::x86_64::{_mm_add_pd, _mm_loadu_pd, _mm_storeu_pd};
+        unsafe {
+            use std::arch::x86_64::{_mm_add_pd, _mm_loadu_pd, _mm_storeu_pd};
 
-        let len = left.len();
-        let simd_len = len & !1; // Process 2 f64s at a time
+            let len = left.len();
+            let simd_len = len & !1; // Process 2 f64s at a time
 
-        for i in (0..simd_len).step_by(2) {
-            let left_array = [*left[i].value(), *left[i + 1].value()];
-            let right_array = [*right[i].value(), *right[i + 1].value()];
+            for i in (0..simd_len).step_by(2) {
+                let left_array = [*left[i].value(), *left[i + 1].value()];
+                let right_array = [*right[i].value(), *right[i + 1].value()];
 
-            let left_vals = _mm_loadu_pd(left_array.as_ptr());
-            let right_vals = _mm_loadu_pd(right_array.as_ptr());
-            let sum_vals = _mm_add_pd(left_vals, right_vals);
+                let left_vals = _mm_loadu_pd(left_array.as_ptr());
+                let right_vals = _mm_loadu_pd(right_array.as_ptr());
+                let sum_vals = _mm_add_pd(left_vals, right_vals);
 
-            let mut result_array = [0.0f64; 2];
-            _mm_storeu_pd(result_array.as_mut_ptr(), sum_vals);
+                let mut result_array = [0.0f64; 2];
+                _mm_storeu_pd(result_array.as_mut_ptr(), sum_vals);
 
-            result[i] = LogWeight::new(result_array[0]);
-            result[i + 1] = LogWeight::new(result_array[1]);
-        }
+                result[i] = LogWeight::new(result_array[0]);
+                result[i + 1] = LogWeight::new(result_array[1]);
+            }
 
-        for i in simd_len..len {
-            result[i] = left[i].times(&right[i]);
+            for i in simd_len..len {
+                result[i] = left[i].times(&right[i]);
+            }
         }
     }
 
@@ -1340,39 +1362,41 @@ mod log_simd {
         right: &[LogWeight],
         result: &mut [LogWeight],
     ) {
-        use std::arch::x86_64::{_mm256_add_pd, _mm256_loadu_pd, _mm256_storeu_pd};
+        unsafe {
+            use std::arch::x86_64::{_mm256_add_pd, _mm256_loadu_pd, _mm256_storeu_pd};
 
-        let len = left.len();
-        let simd_len = len & !3; // Process 4 f64s at a time
+            let len = left.len();
+            let simd_len = len & !3; // Process 4 f64s at a time
 
-        for i in (0..simd_len).step_by(4) {
-            let left_array = [
-                *left[i].value(),
-                *left[i + 1].value(),
-                *left[i + 2].value(),
-                *left[i + 3].value(),
-            ];
-            let right_array = [
-                *right[i].value(),
-                *right[i + 1].value(),
-                *right[i + 2].value(),
-                *right[i + 3].value(),
-            ];
+            for i in (0..simd_len).step_by(4) {
+                let left_array = [
+                    *left[i].value(),
+                    *left[i + 1].value(),
+                    *left[i + 2].value(),
+                    *left[i + 3].value(),
+                ];
+                let right_array = [
+                    *right[i].value(),
+                    *right[i + 1].value(),
+                    *right[i + 2].value(),
+                    *right[i + 3].value(),
+                ];
 
-            let left_vals = _mm256_loadu_pd(left_array.as_ptr());
-            let right_vals = _mm256_loadu_pd(right_array.as_ptr());
-            let sum_vals = _mm256_add_pd(left_vals, right_vals);
+                let left_vals = _mm256_loadu_pd(left_array.as_ptr());
+                let right_vals = _mm256_loadu_pd(right_array.as_ptr());
+                let sum_vals = _mm256_add_pd(left_vals, right_vals);
 
-            let mut result_array = [0.0f64; 4];
-            _mm256_storeu_pd(result_array.as_mut_ptr(), sum_vals);
+                let mut result_array = [0.0f64; 4];
+                _mm256_storeu_pd(result_array.as_mut_ptr(), sum_vals);
 
-            for j in 0..4 {
-                result[i + j] = LogWeight::new(result_array[j]);
+                for j in 0..4 {
+                    result[i + j] = LogWeight::new(result_array[j]);
+                }
             }
-        }
 
-        for i in simd_len..len {
-            result[i] = left[i].times(&right[i]);
+            for i in simd_len..len {
+                result[i] = left[i].times(&right[i]);
+            }
         }
     }
 
@@ -1384,88 +1408,90 @@ mod log_simd {
         right: &[LogWeight],
         result: &mut [LogWeight],
     ) {
-        use std::arch::x86_64::{
-            _mm256_add_pd, _mm256_and_pd, _mm256_castsi256_pd, _mm256_loadu_pd, _mm256_max_pd,
-            _mm256_set1_epi64x, _mm256_storeu_pd, _mm256_sub_pd,
-        };
+        unsafe {
+            use std::arch::x86_64::{
+                _mm256_add_pd, _mm256_and_pd, _mm256_castsi256_pd, _mm256_loadu_pd, _mm256_max_pd,
+                _mm256_set1_epi64x, _mm256_storeu_pd, _mm256_sub_pd,
+            };
 
-        let len = left.len();
-        let simd_len = len & !3;
+            let len = left.len();
+            let simd_len = len & !3;
 
-        // Constant for absolute value mask (clear sign bit)
-        let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7FFFFFFFFFFFFFFF_u64 as i64));
+            // Constant for absolute value mask (clear sign bit)
+            let abs_mask = _mm256_castsi256_pd(_mm256_set1_epi64x(0x7FFFFFFFFFFFFFFF_u64 as i64));
 
-        for i in (0..simd_len).step_by(4) {
-            // Check for infinities (zeros in log semiring)
-            let mut has_inf = false;
-            for j in 0..4 {
-                if left[i + j].value().is_infinite() || right[i + j].value().is_infinite() {
-                    has_inf = true;
-                    break;
-                }
-            }
-
-            if has_inf {
-                // Fall back to scalar for infinity handling
+            for i in (0..simd_len).step_by(4) {
+                // Check for infinities (zeros in log semiring)
+                let mut has_inf = false;
                 for j in 0..4 {
-                    result[i + j] = left[i + j].plus(&right[i + j]);
+                    if left[i + j].value().is_infinite() || right[i + j].value().is_infinite() {
+                        has_inf = true;
+                        break;
+                    }
                 }
-                continue;
+
+                if has_inf {
+                    // Fall back to scalar for infinity handling
+                    for j in 0..4 {
+                        result[i + j] = left[i + j].plus(&right[i + j]);
+                    }
+                    continue;
+                }
+
+                let left_array = [
+                    -*left[i].value(),
+                    -*left[i + 1].value(),
+                    -*left[i + 2].value(),
+                    -*left[i + 3].value(),
+                ];
+                let right_array = [
+                    -*right[i].value(),
+                    -*right[i + 1].value(),
+                    -*right[i + 2].value(),
+                    -*right[i + 3].value(),
+                ];
+
+                let a = _mm256_loadu_pd(left_array.as_ptr());
+                let b = _mm256_loadu_pd(right_array.as_ptr());
+
+                // max(a, b)
+                let max_ab = _mm256_max_pd(a, b);
+
+                // |a - b|
+                let diff = _mm256_sub_pd(a, b);
+                let abs_diff = _mm256_and_pd(abs_mask, diff);
+
+                // Store intermediate results and compute log(1 + exp(-|diff|)) using scalar
+                let mut max_array = [0.0f64; 4];
+                let mut abs_diff_array = [0.0f64; 4];
+                _mm256_storeu_pd(max_array.as_mut_ptr(), max_ab);
+                _mm256_storeu_pd(abs_diff_array.as_mut_ptr(), abs_diff);
+
+                // Compute log(1 + exp(-x)) with scalar math (more accurate)
+                let mut log1pexp = [0.0f64; 4];
+                for j in 0..4 {
+                    let x = abs_diff_array[j];
+                    // Use log1p for better numerical stability
+                    log1pexp[j] = (1.0 + (-x).exp()).ln();
+                }
+
+                // max + log(1 + exp(-|diff|))
+                let log1pexp_vec = _mm256_loadu_pd(log1pexp.as_ptr());
+                let sum = _mm256_add_pd(max_ab, log1pexp_vec);
+
+                let mut result_array = [0.0f64; 4];
+                _mm256_storeu_pd(result_array.as_mut_ptr(), sum);
+
+                // Negate back to log semiring convention
+                for j in 0..4 {
+                    result[i + j] = LogWeight::new(-result_array[j]);
+                }
             }
 
-            let left_array = [
-                -*left[i].value(),
-                -*left[i + 1].value(),
-                -*left[i + 2].value(),
-                -*left[i + 3].value(),
-            ];
-            let right_array = [
-                -*right[i].value(),
-                -*right[i + 1].value(),
-                -*right[i + 2].value(),
-                -*right[i + 3].value(),
-            ];
-
-            let a = _mm256_loadu_pd(left_array.as_ptr());
-            let b = _mm256_loadu_pd(right_array.as_ptr());
-
-            // max(a, b)
-            let max_ab = _mm256_max_pd(a, b);
-
-            // |a - b|
-            let diff = _mm256_sub_pd(a, b);
-            let abs_diff = _mm256_and_pd(abs_mask, diff);
-
-            // Store intermediate results and compute log(1 + exp(-|diff|)) using scalar
-            let mut max_array = [0.0f64; 4];
-            let mut abs_diff_array = [0.0f64; 4];
-            _mm256_storeu_pd(max_array.as_mut_ptr(), max_ab);
-            _mm256_storeu_pd(abs_diff_array.as_mut_ptr(), abs_diff);
-
-            // Compute log(1 + exp(-x)) with scalar math (more accurate)
-            let mut log1pexp = [0.0f64; 4];
-            for j in 0..4 {
-                let x = abs_diff_array[j];
-                // Use log1p for better numerical stability
-                log1pexp[j] = (1.0 + (-x).exp()).ln();
+            // Handle remaining elements
+            for i in simd_len..len {
+                result[i] = left[i].plus(&right[i]);
             }
-
-            // max + log(1 + exp(-|diff|))
-            let log1pexp_vec = _mm256_loadu_pd(log1pexp.as_ptr());
-            let sum = _mm256_add_pd(max_ab, log1pexp_vec);
-
-            let mut result_array = [0.0f64; 4];
-            _mm256_storeu_pd(result_array.as_mut_ptr(), sum);
-
-            // Negate back to log semiring convention
-            for j in 0..4 {
-                result[i + j] = LogWeight::new(-result_array[j]);
-            }
-        }
-
-        // Handle remaining elements
-        for i in simd_len..len {
-            result[i] = left[i].plus(&right[i]);
         }
     }
 }
@@ -1507,11 +1533,7 @@ mod fallback_simd {
             weights
                 .iter()
                 .fold(TropicalWeight::new(f32::NEG_INFINITY), |acc, w| {
-                    if w.value() > acc.value() {
-                        *w
-                    } else {
-                        acc
-                    }
+                    if w.value() > acc.value() { *w } else { acc }
                 })
         }
     }
@@ -1531,11 +1553,7 @@ mod fallback_simd {
 
         fn simd_min(weights: &[LogWeight]) -> LogWeight {
             weights.iter().fold(LogWeight::zero(), |acc, w| {
-                if w.value() < acc.value() {
-                    *w
-                } else {
-                    acc
-                }
+                if w.value() < acc.value() { *w } else { acc }
             })
         }
 

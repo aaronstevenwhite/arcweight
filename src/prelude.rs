@@ -41,7 +41,7 @@
 //!
 //! | Operation | Functions | Complexity |
 //! |-----------|-----------|------------|
-//! | Composition | [`compose()`], [`compose_default()`] | $`O(\|V_1\| \cdot \|V_2\| \cdot D_1 \cdot D_2)`$ |
+//! | Composition | [`compose()`], [`compose_with()`] | $`O(\|V_1\| \cdot \|V_2\| \cdot D_1 \cdot D_2)`$ |
 //! | Concatenation | [`concat()`] | $`O(\|V\| + \|E\|)`$ |
 //! | Union | [`union()`] | $`O(\|V\| + \|E\|)`$ |
 //! | Closure | [`closure()`], [`closure_plus()`] | $`O(\|V\| + \|E\|)`$ |
@@ -127,15 +127,18 @@
 pub use num_traits::{One, Zero};
 
 pub use crate::{
+    // error handling
+    Error,
+    Result,
     // algorithms
     algorithms::{
-        arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_default, concat,
-        condense, connect, decode, decode_linear_fst, decode_linear_fst_input,
-        decode_linear_fst_output, determinize, encode, isomorphic, minimize, minimize_hopcroft,
-        partition, project_input, project_output, prune, remove_epsilons, reverse, reweight,
+        ArcSortType, ComposeOptions, EncodeTable, ProjectTape, ReweightType, ShortestPathConfig,
+        StateSortType, arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_with,
+        concat, connect, decode, decode_linear_fst, decode_linear_fst_input,
+        decode_linear_fst_output, determinize, encode, intersect, invert, isomorphic, minimize,
+        minimize_hopcroft, partition, project, prune, remove_epsilons, reverse, reweight,
         shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
-        weight_convert, ArcSortType, ComposeFilter, DefaultComposeFilter, EncodeTable,
-        ReweightType, ShortestPathConfig, StateSortType,
+        weight_convert,
     },
 
     // core types
@@ -143,33 +146,29 @@ pub use crate::{
     // fst implementations
     fst::{CompactFst, ConstFst, VectorFst},
 
-    fst::{ExpandedFst, Fst, Label, MutableFst, StateId, NO_LABEL, NO_STATE_ID},
+    fst::{ExpandedFst, Fst, Label, MutableFst, NO_LABEL, NO_STATE_ID, StateId},
 
     // i/o
     io::{read_openfst, read_text, write_openfst, write_text},
 
     // optimization
     optimization::{
-        optimize_for_performance, prefetch_cache_line, AccessPattern, ArcPool, CacheMetadata,
-        OptimizationRecommendation, OptimizedFst, SimdOps,
+        AccessPattern, ArcPool, CacheMetadata, OptimizationRecommendation, OptimizedFst, SimdOps,
+        optimize_for_performance, prefetch_cache_line,
     },
 
     // properties
-    properties::{compute_properties, FstProperties, PropertyFlags},
+    properties::{FstProperties, PropertyFlags, compute_properties},
 
     // semirings
     semiring::{
         BooleanWeight, DivisibleSemiring, IntegerWeight, InvertibleSemiring, LogWeight, MaxWeight,
         MinWeight, NaturallyOrderedSemiring, ProbabilityWeight, ProductWeight, RealWeight,
-        Semiring, SemiringProperties, StarSemiring, StringWeight, TropicalWeight,
+        Semiring, SemiringProperties, StarSemiring, StringWeight, TropicalWeight, UnitWeight,
     },
 
     // utilities
     utils::{FstPath, PathIterExt, SymbolTable},
-
-    // error handling
-    Error,
-    Result,
 };
 
 #[cfg(feature = "serde")]

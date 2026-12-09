@@ -78,10 +78,10 @@
 //!     Computer Science* 250, 1-2 (January 2001), 333-363.
 //!     <https://doi.org/10.1016/S0304-3975(99)00150-4>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 

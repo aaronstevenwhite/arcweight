@@ -7,7 +7,7 @@
 //! function it calls (linked from each docstring).
 
 use arcweight::algorithms::{ArcSortType, PruneConfig, RandGenConfig, ShortestPathConfig};
-use arcweight::prelude::{Fst, Result, Semiring, VectorFst};
+use arcweight::prelude::{Fst, MutableFst, Result, Semiring, VectorFst};
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -42,12 +42,14 @@ fn unary(
 /// a, b : Fst
 ///     Machines over one semiring.
 /// method : {"default", "lookahead", "parallel"}, default "default"
-///     ``"default"`` calls ``arcweight::algorithms::compose_default``; ``"lookahead"``
-///     calls ``compose_with_lookahead`` with the label lookahead filter; ``"parallel"``
-///     calls ``arcweight::algorithms::parallel::compose_parallel`` (Rayon threads).
+///     ``"default"`` calls ``arcweight::algorithms::compose_with`` with the
+///     epsilon-sequencing filter; ``"lookahead"`` wraps that filter in the label-lookahead
+///     filter (``compose::LookaheadFilter``), which prunes states that cannot reach a
+///     match; ``"parallel"`` calls ``compose_parallel`` (frontier-parallel expansion with
+///     Rayon; the result equals the serial one).
 /// max_states : int, optional
-///     With the default method, a state budget: calls ``compose_bounded`` and fails when
-///     the result would exceed it.
+///     A state budget: :class:`BudgetExceededError` when the result would have more
+///     states (``ComposeOptions.max_states``).
 ///
 /// Returns
 /// -------
@@ -60,13 +62,10 @@ fn unary(
 ///     If the semirings differ.
 /// SymbolTableError
 ///     If ``a.output_symbols`` and ``b.input_symbols`` are both set and differ.
+/// BudgetExceededError
+///     If ``max_states`` is given and exceeded.
 /// ValueError
-///     If ``method`` is unknown, or ``max_states`` is combined with another method.
-///
-/// Notes
-/// -----
-/// See KW-7 in the known failures: with epsilons on both tapes the result can contain
-/// redundant and wrong paths.
+///     If ``method`` is unknown.
 ///
 /// Examples
 /// --------
@@ -88,31 +87,29 @@ pub fn compose(
     method: &str,
     max_states: Option<usize>,
 ) -> PyResult<PyFst> {
-    use arcweight::algorithms::parallel::compose_parallel;
-    use arcweight::algorithms::{LabelLookaheadFilter, compose_bounded, compose_with_lookahead};
+    use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
+    use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
     check_compatible(
         "compose",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),
         py,
     )?;
-    if max_states.is_some() && method != "default" {
-        return Err(PyValueError::new_err(
-            "max_states applies only to method=\"default\"",
-        ));
-    }
+    let options = ComposeOptions {
+        max_states,
+        ..ComposeOptions::default()
+    };
     let (ma, mb) = (&a.machine, &b.machine);
     let all = "a semiring";
-    let result = py.detach(|| match (method, max_states) {
-        ("default", None) => map_machine2!(ma, mb, x, y => arcweight::algorithms::compose_default(x, y),
+    let seq = SequenceFilter::default();
+    let result = py.detach(|| match method {
+        "default" => map_machine2!(ma, mb, x, y => compose_with(x, y, seq, &options),
             [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        ("default", Some(n)) => map_machine2!(ma, mb, x, y => compose_bounded(x, y, n),
+        "lookahead" => map_machine2!(ma, mb, x, y => compose_with(x, y, LookaheadFilter::new(seq), &options),
             [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        ("lookahead", _) => map_machine2!(ma, mb, x, y => compose_with_lookahead(x, y, LabelLookaheadFilter),
+        "parallel" => map_machine2!(ma, mb, x, y => compose_parallel(x, y, seq, &options),
             [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        ("parallel", _) => map_machine2!(ma, mb, x, y => compose_parallel(x, y),
-            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        (other, _) => Err(PyValueError::new_err(format!(
+        other => Err(PyValueError::new_err(format!(
             "unknown composition method {other:?}; expected \"default\", \"lookahead\" or \"parallel\""
         ))),
     })?;
@@ -210,7 +207,7 @@ unary_fn!(
     "topsort",
     [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max],
     "a semiring",
-    "Returns the machine with states renumbered in topological order.\n\nCalls ``arcweight::algorithms::topsort``.\n\nRaises\n------\nAlgorithmError\n    If the machine is cyclic."
+    "Returns the machine with states renumbered in topological order.\n\nCalls ``arcweight::algorithms::topsort``.\n\nRaises\n------\nInvalidMachineError\n    If the machine is cyclic."
 );
 unary_fn!(
     synchronize,
@@ -282,9 +279,9 @@ pub fn project(py: Python<'_>, fst: &PyFst, tape: &str) -> PyResult<PyFst> {
     };
     let all = |m: &Machine| {
         if input {
-            map_machine!(m, f => arcweight::algorithms::project_input(f), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "project", "a semiring")
+            map_machine!(m, f => arcweight::algorithms::project(f, arcweight::algorithms::ProjectTape::Input), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "project", "a semiring")
         } else {
-            map_machine!(m, f => arcweight::algorithms::project_output(f), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "project", "a semiring")
+            map_machine!(m, f => arcweight::algorithms::project(f, arcweight::algorithms::ProjectTape::Output), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "project", "a semiring")
         }
     };
     let mut result = unary(py, fst, all)?;
@@ -821,14 +818,54 @@ pub fn reweight(
     Ok(fst.with_machine(py, machine))
 }
 
-/// Returns the condensation: one state per strongly connected component, with the arcs
-/// between components.
+fn condense_typed<W: Semiring>(f: &VectorFst<W>) -> Result<VectorFst<W>> {
+    use arcweight::algorithms::structure::components;
+    use std::collections::BTreeMap;
+    let comps = components(f);
+    let mut out = VectorFst::<W>::new();
+    for _ in 0..comps.num_components {
+        out.add_state();
+    }
+    if let Some(s) = f.start() {
+        out.set_start(comps.component[s as usize]);
+    }
+    // arcs between components with equal labels and endpoints are summed
+    let mut arcs: BTreeMap<(u32, u32, u32, u32), W> = BTreeMap::new();
+    for q in f.states() {
+        let c = comps.component[q as usize];
+        if let Some(w) = f.final_weight(q) {
+            let merged = match out.final_weight(c) {
+                Some(old) => old.plus(w),
+                None => w.clone(),
+            };
+            out.set_final(c, merged);
+        }
+        for a in f.arcs(q) {
+            let d = comps.component[a.nextstate as usize];
+            if c != d {
+                arcs.entry((c, a.ilabel, a.olabel, d))
+                    .and_modify(|w| *w = w.plus(&a.weight))
+                    .or_insert_with(|| a.weight.clone());
+            }
+        }
+    }
+    for ((c, i, o, d), w) in arcs {
+        out.add_arc(c, arcweight::prelude::Arc::new(i, o, w, d));
+    }
+    Ok(out)
+}
+
+/// Returns the condensation: one state per strongly connected component (numbered in a
+/// topological order of the component graph), the arcs between different components
+/// with weights of equal-labelled parallel arcs summed, and the final weights of each
+/// component's states summed.
 ///
-/// Calls ``arcweight::algorithms::condense``.
+/// Components come from ``arcweight::algorithms::structure::components``; the machine is
+/// rebuilt here because the library returns the component graph as arcs only (KW-24).
 #[pyfunction]
 pub fn condense(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
     unary(py, fst, |m| {
-        map_machine!(m, f => arcweight::algorithms::condense(f),
+        map_machine!(m, f => condense_typed(f),
         [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "condense", "a semiring")
     })
 }

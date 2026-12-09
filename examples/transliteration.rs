@@ -18,11 +18,6 @@
 //! cargo run --example transliteration
 //! ```
 
-// The `fast-alloc` feature makes this program use mimalloc.
-#[cfg(feature = "fast-alloc")]
-#[global_allocator]
-static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
-
 use arcweight::prelude::*;
 use std::collections::HashMap;
 
@@ -970,7 +965,7 @@ impl TransliterationSystem {
 
             // Sort rules by source length (longest first) to handle digraphs correctly
             let mut sorted_rules = rules.clone();
-            sorted_rules.sort_by_key(|a| std::cmp::Reverse(a.source.len()));
+            sorted_rules.sort_by_key(|r| std::cmp::Reverse(r.source.len()));
 
             for rule in &sorted_rules {
                 result = result.replace(&rule.source, &rule.target);
@@ -992,7 +987,7 @@ fn build_transliteration_fst(rules: &[TransliterationRule]) -> VectorFst<Tropica
 
     // Sort rules by source length (longest first) to handle digraphs
     let mut sorted_rules = rules.to_vec();
-    sorted_rules.sort_by_key(|a| std::cmp::Reverse(a.source.len()));
+    sorted_rules.sort_by_key(|r| std::cmp::Reverse(r.source.len()));
 
     for rule in &sorted_rules {
         let mut current = start;

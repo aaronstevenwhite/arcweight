@@ -48,9 +48,7 @@ numpy = "0.30.0"
 [package]
 name = "arcweight"
 version.workspace = true
-# Stays on 2021 until the kernel branch migrates src/, tests/, benches/ and examples/;
-# that change replaces this line with `edition.workspace = true`.
-edition = "2021"
+edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true

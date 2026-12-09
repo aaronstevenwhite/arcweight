@@ -60,10 +60,10 @@
 //!   Implementation and Application of Automata* (pp. 65-76). Springer.
 //!   <https://doi.org/10.1007/978-3-540-30500-2_7>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Label, MutableFst, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 use std::collections::HashMap;
 
 /// Arc key for grouping duplicate arcs

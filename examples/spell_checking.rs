@@ -206,7 +206,7 @@ fn find_spelling_corrections(
     let edit_fst = build_edit_distance_fst(target, max_distance);
 
     // Compose dictionary with edit distance FST
-    let composed: VectorFst<TropicalWeight> = compose_default(dict_fst, &edit_fst)?;
+    let composed: VectorFst<TropicalWeight> = compose(dict_fst, &edit_fst)?;
 
     // Find shortest paths
     let config = ShortestPathConfig {

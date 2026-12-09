@@ -80,13 +80,13 @@
 //! - Fraser, K. (2004). Practical Lock-Freedom. Ph.D. Thesis, University of Cambridge.
 //!   UCAM-CL-TR-579.
 
-use crate::arc::{Arc, ArcIterator};
-use crate::fst::{Fst, MutableFst, StateId, NO_STATE_ID};
-use crate::semiring::Semiring;
 use crate::Result;
+use crate::arc::{Arc, ArcIterator};
+use crate::fst::{Fst, MutableFst, NO_STATE_ID, StateId};
+use crate::semiring::Semiring;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Epoch-based memory reclamation for lock-free data structures
 ///
@@ -442,7 +442,7 @@ impl<W: Semiring> ConcurrentFst<W> {
     }
 
     /// Iterate over all states (returns state IDs)
-    pub fn states(&self) -> impl Iterator<Item = StateId> {
+    pub fn states(&self) -> impl Iterator<Item = StateId> + use<W> {
         let num = self.num_states.load(Ordering::Acquire);
         0..num as StateId
     }

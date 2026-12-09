@@ -115,7 +115,7 @@ fn test_integer_with_compose() {
     fst2.set_final(s1, IntegerWeight::one());
     fst2.add_arc(s0, Arc::new(2, 3, IntegerWeight::new(4), s1));
 
-    let result: VectorFst<IntegerWeight> = compose(&fst1, &fst2, DefaultComposeFilter).unwrap();
+    let result: VectorFst<IntegerWeight> = compose(&fst1, &fst2).unwrap();
 
     assert!(result.num_states() > 0);
 

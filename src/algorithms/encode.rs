@@ -76,10 +76,10 @@
 //! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
 //!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, VectorFst};
 use crate::semiring::{Semiring, TropicalWeight};
-use crate::Result;
 use num_traits::One;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -369,13 +369,16 @@ where
     // Decode arcs
     for state in fst.states() {
         for arc in fst.arcs(state) {
-            if let Some((ilabel, olabel, weight)) = table.decode(arc.ilabel) {
-                result.add_arc(state, Arc::new(ilabel, olabel, weight, arc.nextstate));
-            } else {
-                return Err(crate::Error::InvalidOperation(format!(
-                    "Failed to decode label {} at state {}",
-                    arc.ilabel, state
-                )));
+            match table.decode(arc.ilabel) {
+                Some((ilabel, olabel, weight)) => {
+                    result.add_arc(state, Arc::new(ilabel, olabel, weight, arc.nextstate));
+                }
+                _ => {
+                    return Err(crate::Error::InvalidOperation(format!(
+                        "Failed to decode label {} at state {}",
+                        arc.ilabel, state
+                    )));
+                }
             }
         }
     }

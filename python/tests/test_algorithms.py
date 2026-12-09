@@ -96,11 +96,6 @@ def epsilon_composition_case():
     return a, b
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="KW-7: compose_default double-counts epsilon interleavings and emits a pair "
-    "outside the relation; see the tooling progress log",
-)
 def test_compose_with_epsilons_on_both_sides_counts_each_path_once():
     a, b = epsilon_composition_case()
     # one path of weight 0.5^4
@@ -108,7 +103,6 @@ def test_compose_with_epsilons_on_both_sides_counts_each_path_once():
     assert_same_relation("probability", relation(aw.compose(a, b), 24), expected)
 
 
-@pytest.mark.xfail(strict=True, reason="KW-7: see test above")
 @settings(max_examples=200)
 @given(pairs())
 def test_compose_with_epsilons_matches_the_definition(pair):
@@ -188,7 +182,7 @@ def test_topsort_refuses_a_cyclic_machine():
     fst.add_states(1)
     fst.start = 0
     fst.add_arc(0, 1, 1, 1.0, 0)
-    with pytest.raises(aw.AlgorithmError):
+    with pytest.raises(aw.InvalidMachineError, match="cyclic"):
         aw.topsort(fst)
 
 
@@ -391,7 +385,6 @@ def test_prune_removes_paths_worse_than_the_threshold():
     assert relation(aw.prune(fst, 2.0)) == {((1,), (1,)): 1.0}
 
 
-@pytest.mark.xfail(strict=True, reason="KW-13: closure_plus drops the empty string")
 def test_closure_plus_keeps_the_empty_string():
     # a = {"": 1}; a+ = {"": min(1, 2, ...)} = {"": 1}
     fst = aw.Fst()
@@ -401,7 +394,6 @@ def test_closure_plus_keeps_the_empty_string():
     assert relation(aw.closure(fst, plus=True), 8) == {((), ()): 1.0}
 
 
-@pytest.mark.xfail(strict=True, reason="KW-13: closure_plus drops the empty string")
 @settings(max_examples=50)
 @given(st.sampled_from(["tropical", "boolean"]).flatmap(lambda s: machines(s, max_states=3, max_arcs=3)))
 def test_closure_contains_the_empty_string_and_the_machine(fst):

@@ -325,7 +325,7 @@ use num_traits::{One, Zero};
 ///
 /// - [Core Concepts - String Semiring](../../docs/core-concepts/semirings.md#string-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization-based string processing
-/// - [`compose()`](crate::algorithms::compose) for string-to-string transduction
+/// - [`compose()`](fn@crate::algorithms::compose) for string-to-string transduction
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StringWeight(Vec<u8>);

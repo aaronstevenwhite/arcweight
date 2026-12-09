@@ -11,7 +11,6 @@ from oracle import assert_same_relation, compose_relations, relation
 from strategies import SEMIRINGS, machines
 
 
-@pytest.mark.xfail(strict=True, reason="KW-15: LazyComposeFst::final_weight always returns None")
 @settings(max_examples=100)
 @given(st.sampled_from(SEMIRINGS).flatmap(lambda s: st.tuples(machines(s, epsilons=False), machines(s, epsilons=False))))
 def test_expansion_matches_the_definition(pair):
@@ -36,18 +35,17 @@ def test_budget_is_enforced():
     b.add_arc(0, 1, 1, 0.0, 0)
     b.set_final(0)
     lazy = aw.LazyComposition(a, b)
-    with pytest.raises(aw.BudgetExceededError, match="more than 9"):
+    with pytest.raises(aw.BudgetExceededError, match="budget of 9 states"):
         lazy.expand(max_states=9)
 
 
-def test_final_states_are_refused_while_final_weights_are_unavailable():
-    # KW-15: the binding raises instead of returning a machine without final states
+def test_final_weights_are_expanded():
     a = aw.Fst()
     a.add_state()
     a.start = 0
     a.set_final(0, 1.5)
-    with pytest.raises(aw.AlgorithmError, match="KW-15"):
-        aw.LazyComposition(a, a.copy()).expand()
+    # a = {"": 1.5}; a o a = {"": 3.0}
+    assert relation(aw.LazyComposition(a, a.copy()).expand()) == {((), ()): 3.0}
 
 
 def test_operands_are_copied():

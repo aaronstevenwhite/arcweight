@@ -22,6 +22,9 @@ pyo3::import_exception!(arcweight.errors, BudgetExceededError);
 /// | `Error::InvalidOperation` | `InvalidMachineError` (a `ValueError`) |
 /// | `Error::Algorithm` | `AlgorithmError` (a `RuntimeError`) |
 /// | `Error::Serialization` | `FormatError` (a `ValueError`) |
+/// | `Error::SemiringRequirement` | `SemiringError` (a `TypeError`) |
+/// | `Error::Precondition` | `InvalidMachineError` (a `ValueError`) |
+/// | `Error::BudgetExceeded` | `BudgetExceededError` (an `AlgorithmError`) |
 /// | `Error::Io` | the `OSError` subclass for the error kind (`FileNotFoundError`, ...) |
 pub fn to_py_err(err: arcweight::Error) -> PyErr {
     match err {
@@ -29,5 +32,11 @@ pub fn to_py_err(err: arcweight::Error) -> PyErr {
         arcweight::Error::Algorithm(msg) => AlgorithmError::new_err(msg),
         arcweight::Error::Serialization(msg) => FormatError::new_err(msg),
         arcweight::Error::Io(io) => PyErr::from(io),
+        e @ arcweight::Error::SemiringRequirement { .. } => SemiringError::new_err(e.to_string()),
+        e @ arcweight::Error::Precondition { .. } => InvalidMachineError::new_err(e.to_string()),
+        e @ arcweight::Error::BudgetExceeded { .. } => BudgetExceededError::new_err(e.to_string()),
+        // `arcweight::Error` is `#[non_exhaustive]`; a variant added later is an
+        // `ArcWeightError` until it gets its own mapping
+        e => ArcWeightError::new_err(e.to_string()),
     }
 }

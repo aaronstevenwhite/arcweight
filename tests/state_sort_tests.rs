@@ -58,10 +58,10 @@ fn test_state_sort_composition_compatibility() {
     let fst2_sorted = state_sort(&fst2, StateSortType::BreadthFirst).unwrap();
 
     // Compose sorted FSTs
-    let composed: VectorFst<TropicalWeight> = compose_default(&fst1_sorted, &fst2_sorted).unwrap();
+    let composed: VectorFst<TropicalWeight> = compose(&fst1_sorted, &fst2_sorted).unwrap();
 
     // Compose original FSTs
-    let composed_orig: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+    let composed_orig: VectorFst<TropicalWeight> = compose(&fst1, &fst2).unwrap();
 
     // Both compositions should have same number of arcs and states
     assert_eq!(composed.num_states(), composed_orig.num_states());

@@ -141,7 +141,7 @@ fn main(
     if (gid < input_size) {
         shared_data[tid] = input[gid];
     } else {
-        shared_data[tid] = 3.4028235e+38; // f32::MAX
+        shared_data[tid] = bitcast<f32>(0x7f800000u); // +inf, the tropical zero
     }
 
     workgroupBarrier();
@@ -301,7 +301,11 @@ fn main(
     workgroupBarrier();
 
     // Second pass: compute sum of exp(x - max)
-    if (gid < input_size) {
+    // Lanes holding the semiring zero (+inf weight, so val = -inf)
+    // contribute nothing; when every lane does, max_val is -inf and
+    // exp(val - max_val) would be NaN.
+    let lowest = -3.4028235e+38;
+    if (gid < input_size && val >= lowest && max_val >= lowest) {
         shared_sum[tid] = exp(val - max_val);
     } else {
         shared_sum[tid] = 0.0;
@@ -320,7 +324,12 @@ fn main(
 
     // Final result: -log(sum) + max (negated back to log semiring convention)
     if (tid == 0u) {
-        output[workgroup_id.x] = -(log(shared_sum[0]) + max_val);
+        if (shared_sum[0] > 0.0) {
+            output[workgroup_id.x] = -(log(shared_sum[0]) + max_val);
+        } else {
+            // The log-semiring zero, +inf.
+            output[workgroup_id.x] = bitcast<f32>(0x7f800000u);
+        }
     }
 }
 "#;
@@ -378,7 +387,7 @@ fn main(
 
     // Clear the last element
     if (tid == 0u) {
-        temp[n - 1u] = 3.4028235e+38;
+        temp[n - 1u] = bitcast<f32>(0x7f800000u);
     }
 
     // Traverse down tree and build scan
@@ -496,15 +505,11 @@ impl GpuContext {
             ..Default::default()
         });
 
-        // Request adapter
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: None,
-                force_fallback_adapter: false,
-            })
-            .await
-            .ok_or_else(|| Error::Algorithm("No GPU adapter found".to_string()))?;
+        let adapter = request_adapter(&instance).await.ok_or_else(|| {
+            Error::Algorithm(
+                "no GPU adapter, hardware or software fallback, could be created".to_string(),
+            )
+        })?;
 
         let adapter_info = adapter.get_info();
 
@@ -551,6 +556,16 @@ impl GpuContext {
     }
 
     /// Create a compute pipeline from WGSL shader source
+    /// Creates a context, blocking the calling thread until the device is
+    /// ready. See [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::new`].
+    pub fn new_blocking() -> Result<Self> {
+        pollster::block_on(Self::new())
+    }
+
     fn create_pipeline(
         device: &wgpu::Device,
         shader_source: &str,
@@ -1400,12 +1415,25 @@ pub fn is_gpu_available() -> bool {
         ..Default::default()
     });
 
-    pollster::block_on(async {
-        instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .is_some()
-    })
+    pollster::block_on(request_adapter(&instance)).is_some()
+}
+
+/// Requests a hardware adapter, and failing that the software fallback
+/// adapter (for example Mesa's lavapipe on Vulkan).
+async fn request_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
+    for fallback in [false, true] {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: fallback,
+            })
+            .await;
+        if adapter.is_some() {
+            return adapter;
+        }
+    }
+    None
 }
 
 #[cfg(test)]

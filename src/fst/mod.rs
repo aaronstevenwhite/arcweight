@@ -75,16 +75,6 @@
 //! - **Memory:** $`O(\text{accessed states})`$, not full FST size
 //! - **Best for:** Large composition chains, grammar intersection
 //!
-//! ## [`LazyComposeFst`] - On-the-fly Composition
-//!
-//! Specialized lazy FST for computing composition results on demand without
-//! materializing the full composed automaton.
-//!
-//! - **Use case:** Composition where only a subset of paths is needed
-//! - **Performance:** 10-100x faster than full materialization for sparse access
-//! - **Memory:** Only stores accessed state pairs
-//! - **Best for:** Shortest path through composed FSTs, beam search
-//!
 //! ## [`ConcurrentFst`] - Thread-Safe Mutable FST
 //!
 //! Lock-free concurrent FST implementation for multi-threaded construction
@@ -158,7 +148,6 @@ mod const_fst;
 mod conversion;
 mod csr_fst;
 mod failure_fst;
-mod lazy_compose_fst;
 mod lazy_fst;
 mod traits;
 mod vector_fst;
@@ -172,13 +161,12 @@ pub use compact_fst::{
 pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
 pub use const_fst::ConstFst;
 pub use conversion::{
-    auto_convert, convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
+    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst, auto_convert,
+    convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
     convert_to_evicting_cache, convert_to_lazy, convert_to_vector, estimate_conversion_metrics,
-    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst,
 };
 pub use csr_fst::CsrFst;
 pub use failure_fst::FailureFst;
-pub use lazy_compose_fst::{LazyComposeArcIterator, LazyComposeFst};
 pub use lazy_fst::{
     CacheConfig, CacheStats, EvictingCacheFst, EvictionPolicy, LazyFstImpl, LazyState,
     LazyStreamingConfig, MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,

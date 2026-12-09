@@ -32,7 +32,7 @@
 //! - **Extensible framework:** Implement custom semirings via traits
 //!
 //! ### Extensive Algorithm Library
-//! - **Core operations:** [`algorithms::compose`], [`algorithms::concat`], [`algorithms::union`], [`algorithms::closure`]
+//! - **Core operations:** [`algorithms::compose`](fn@algorithms::compose), [`algorithms::concat`], [`algorithms::union`], [`algorithms::closure`]
 //! - **Optimizations:** [`algorithms::minimize`], [`algorithms::determinize`], [`algorithms::remove_epsilons`]
 //! - **Path algorithms:** [`algorithms::shortest_path`], [`algorithms::randgen`]
 //! - **Additional transforms:** [`algorithms::synchronize`], [`algorithms::push_weights`]
@@ -101,7 +101,7 @@
 //!     let fst2 = VectorFst::<TropicalWeight>::new();  // Second transducer
 //!
 //!     // Compose: output of fst1 feeds into input of fst2
-//!     compose_default(&fst1, &fst2)
+//!     compose(&fst1, &fst2)
 //! }
 //! ```
 //!
@@ -171,10 +171,13 @@ pub mod algorithms;
 pub mod arc;
 pub mod fst;
 #[cfg(feature = "gpu")]
+#[cfg_attr(docsrs, doc(cfg(feature = "gpu")))]
 pub mod gpu;
+pub mod interchange;
 pub mod io;
 #[macro_use]
 pub mod macros;
+pub mod multitape;
 pub mod optimization;
 pub mod properties;
 pub mod semiring;
@@ -233,6 +236,7 @@ pub use semiring::{BooleanWeight, ProbabilityWeight, Semiring, TropicalWeight};
 /// }
 /// ```
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// Invalid FST operation.
     ///
@@ -263,6 +267,38 @@ pub enum Error {
     /// or minimization on a non-deterministic FST.
     #[error("Algorithm error: {0}")]
     Algorithm(String),
+
+    /// The semiring lacks a property the algorithm needs.
+    ///
+    /// For example, composition needs a commutative semiring. The semiring's
+    /// properties come from [`Semiring::properties`].
+    #[error("{algorithm} requires a {requirement} semiring")]
+    SemiringRequirement {
+        /// The algorithm that refused.
+        algorithm: &'static str,
+        /// The missing property, for example "commutative".
+        requirement: &'static str,
+    },
+
+    /// An input machine violates a precondition of the algorithm.
+    ///
+    /// The message names the state or arc that violates it.
+    #[error("{algorithm}: precondition violated: {message}")]
+    Precondition {
+        /// The algorithm that refused.
+        algorithm: &'static str,
+        /// What is violated and where.
+        message: String,
+    },
+
+    /// An on-demand expansion exceeded its state budget.
+    #[error("{algorithm} exceeded its budget of {limit} states")]
+    BudgetExceeded {
+        /// The algorithm that stopped.
+        algorithm: &'static str,
+        /// The budget that was exceeded.
+        limit: usize,
+    },
 }
 
 /// Library-wide result type for fallible FST operations.

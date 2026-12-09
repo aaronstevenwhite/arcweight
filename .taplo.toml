@@ -1,0 +1,11 @@
+# taplo (TOML formatter) configuration.
+include = ["**/*.toml"]
+exclude = ["target/**", "python/target/**", "bench-compare/target/**"]
+
+[formatting]
+align_comments = false
+array_auto_collapse = false
+array_auto_expand = false
+column_width = 100
+indent_string = "    "
+reorder_keys = false

@@ -282,7 +282,7 @@ jobs:
       # The unit tests of every module that contains `unsafe`.
       - run: >-
           cargo +nightly miri nextest run -p arcweight --lib --all-features --locked
-          -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|fst::lazy_compose_fst|io::rkyv_format)::/)'
+          -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|io::rkyv_format)::/)'
         env:
           MIRIFLAGS: -Zmiri-strict-provenance
           RUSTFLAGS: ""

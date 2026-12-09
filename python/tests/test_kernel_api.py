@@ -43,13 +43,13 @@ def check_factors(out, prov, leaves):
                 factor = arrays.arc_weights[idx[k]] if kinds[k] == 0 else arrays.final_weights[idx[k]]
                 w = ops.times(w, _value(s, factor))
         assert close(s, w, _value(s, oa.arc_weights[a])), f"arc {a}"
-    fo, fs = prov.final_offsets, prov.final_states
+    final_offs, fs = prov.final_offsets, prov.final_states
     for q in range(oa.num_states):
         if not out.is_final(q):
             continue
         w = ops.one
         for l in range(n):
-            for k in range(fo[q * n + l], fo[q * n + l + 1]):
+            for k in range(final_offs[q * n + l], final_offs[q * n + l + 1]):
                 w = ops.times(w, _value(s, leaf_arrays[l].final_weights[fs[k]]))
         assert close(s, w, out.final_weight(q)), f"final {q}"
 

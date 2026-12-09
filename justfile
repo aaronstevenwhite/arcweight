@@ -1,0 +1,123 @@
+# Developer entry point: `just <recipe>`; `just` lists the recipes.
+#
+# Every recipe runs the same command as the CI job of the same name, so a green
+# `just ci` predicts a green CI run (CI adds other platforms, MSRV toolchains and
+# services it can reach). Requires: just, cargo-nextest, cargo-hack, cargo-deny,
+# cargo-llvm-cov, typos, taplo, and uv for the Python recipes (versions in
+# CONTRIBUTING.md, "Tool versions").
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+python := "3.14"
+venv := ".venv"
+
+# List the recipes.
+default:
+    @just --list
+
+# Every check, in the order CI runs them (the 19 steps of the former scripts/ci-check.sh
+# map onto these recipes; see CONTRIBUTING.md).
+ci: fmt lint check test doc examples msrv deny python test-markers
+
+# Formatting, spelling, TOML formatting.
+fmt:
+    cargo fmt --all --check
+    typos
+    taplo fmt --check
+
+# Apply formatting.
+fmt-fix:
+    cargo fmt --all
+    taplo fmt
+
+# Clippy with all features and with no default features, warnings denied.
+lint:
+    RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --all-features --locked
+    RUSTFLAGS="-D warnings" cargo clippy -p arcweight --all-targets --no-default-features --locked
+
+# Every feature combination (without gpu), gpu alone, everything with all targets.
+check:
+    RUSTFLAGS="-D warnings" cargo hack check -p arcweight --feature-powerset --exclude-features gpu --no-dev-deps --locked
+    RUSTFLAGS="-D warnings" cargo check -p arcweight --no-default-features --features gpu --locked
+    RUSTFLAGS="-D warnings" cargo check -p arcweight --all-features --all-targets --locked
+
+# The test suite with default, all, and no default features, then the doctests.
+test:
+    cargo nextest run -p arcweight --all-targets --locked
+    cargo nextest run -p arcweight --all-targets --all-features --locked
+    cargo nextest run -p arcweight --all-targets --no-default-features --locked
+    cargo test -p arcweight --doc --all-features --locked
+
+# Tests with each feature on its own (the parallel-only and serde-only steps of 0.3.0).
+test-each-feature:
+    cargo hack nextest run -p arcweight --each-feature --exclude-features gpu --locked
+
+# Documentation with warnings denied, as docs.rs builds it, and the README check.
+doc:
+    RUSTDOCFLAGS="-D warnings --cfg docsrs" cargo +nightly doc -p arcweight --all-features --no-deps
+    cargo rdme --check
+
+# Compile the benchmarks; `just bench` runs them.
+bench-build:
+    cargo bench --bench suite --all-features --no-run --locked
+
+# Run the benchmark suite (wall clock). Pass a filter: `just bench compose/`.
+bench filter="":
+    cargo bench --bench suite --all-features --locked -- {{ filter }}
+
+# Run every example.
+examples:
+    for example in examples/*.rs; do cargo run --locked --quiet --example "$(basename "$example" .rs)" > /dev/null; done
+
+# Check the library with the minimum supported Rust version.
+msrv:
+    cargo hack check -p arcweight --rust-version --each-feature --locked
+
+# Advisories, licenses, banned and duplicate crates, sources.
+deny:
+    cargo deny check
+
+# Dependencies with newer releases (compatible and incompatible).
+outdated:
+    cargo update --dry-run --verbose
+
+# Line coverage, and the coverage floor of ci/coverage-floor.toml.
+coverage:
+    cargo llvm-cov nextest -p arcweight --all-features --locked --lcov --output-path lcov.info
+    cargo llvm-cov report -p arcweight --json --summary-only --output-path coverage-summary.json
+    python3 ci/check_coverage_floor.py coverage-summary.json
+
+# Miri over the unit tests of the modules with unsafe code.
+miri:
+    cargo +nightly miri nextest run -p arcweight --lib --all-features --locked -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|io::rkyv_format)::/)'
+
+# Mutation testing of the algorithm modules (slow; CI runs it weekly).
+mutants:
+    cargo mutants -p arcweight --in-place --no-shuffle -f 'src/algorithms/**/*.rs'
+
+# Create the Python environment, build the extension, run the Python suite, stubtest.
+python:
+    uv venv -q --allow-existing -p {{ python }} {{ venv }}
+    VIRTUAL_ENV={{ venv }} uv pip install -q maturin --group python/pyproject.toml:test
+    cd python && VIRTUAL_ENV=../{{ venv }} ../{{ venv }}/bin/maturin develop --uv
+    cd python && ../{{ venv }}/bin/python -m pytest
+    cd python && ../{{ venv }}/bin/python -m mypy.stubtest arcweight --allowlist stubtest-allowlist.txt
+
+# Build release wheels and the sdist into dist/ (what the release workflow uploads).
+wheels:
+    cd python && maturin build --release --locked --out ../dist
+    cd python && maturin sdist --out ../dist
+
+# No test is ignored or skipped without a linked reason; every 0.3.0 capability is mapped.
+test-markers:
+    python3 ci/check_test_markers.py
+    python3 ci/check_capability_map.py
+
+# Lint the workflows.
+workflows:
+    actionlint
+
+# Prepare a release: changelog draft from history, version bump, commit, tag (see PUBLISHING.md).
+release-prepare version:
+    git cliff --unreleased --tag v{{ version }} --prepend CHANGELOG.md
+    @echo "Edit CHANGELOG.md, commit it, then run: cargo release {{ version }} --execute"

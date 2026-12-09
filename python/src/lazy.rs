@@ -55,11 +55,14 @@ pub struct PyLazyComposition {
     output_symbols: Option<Py<PySymbolTable>>,
 }
 
+/// The state and work budgets of an expansion.
+type Budget = (Option<usize>, Option<usize>);
+
 fn expand_typed<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
-    max_states: Option<usize>,
+    budget: Budget,
 ) -> Result<VectorFst<W>> {
-    Ok(crate::structure::lazy_materialize(pair, max_states)?.0)
+    Ok(crate::structure::lazy_materialize(pair, budget)?.0)
 }
 
 macro_rules! expand_all {
@@ -78,10 +81,10 @@ macro_rules! expand_all {
 }
 
 impl PyLazyComposition {
-    fn expand_machine(&self, py: Python<'_>, max_states: Option<usize>) -> PyResult<PyFst> {
+    fn expand_machine(&self, py: Python<'_>, budget: Budget) -> PyResult<PyFst> {
         let ops = &self.operands;
         let machine = py
-            .detach(|| expand_all!(ops, max_states))
+            .detach(|| expand_all!(ops, budget))
             .map_err(crate::errors::to_py_err)?;
         Ok(PyFst::wrap(
             machine,
@@ -142,14 +145,23 @@ impl PyLazyComposition {
     /// ----------
     /// max_states : int, optional
     ///     The largest number of states to create; unlimited when omitted.
+    /// max_work : int, optional
+    ///     The largest number of moves to examine; unlimited when omitted.
     ///
     /// Raises
     /// ------
     /// BudgetExceededError
     ///     If more than ``max_states`` states are reachable.
-    #[pyo3(signature = (*, max_states = None))]
-    fn expand(&self, py: Python<'_>, max_states: Option<usize>) -> PyResult<PyFst> {
-        self.expand_machine(py, max_states)
+    /// WorkBudgetExceededError
+    ///     If more than ``max_work`` moves would be examined.
+    #[pyo3(signature = (*, max_states = None, max_work = None))]
+    fn expand(
+        &self,
+        py: Python<'_>,
+        max_states: Option<usize>,
+        max_work: Option<usize>,
+    ) -> PyResult<PyFst> {
+        self.expand_machine(py, (max_states, max_work))
     }
 
     /// Expands the reachable part of the composition and returns it with its provenance
@@ -159,11 +171,12 @@ impl PyLazyComposition {
     /// ------
     /// BudgetExceededError
     ///     If more than ``max_states`` states are reachable.
-    #[pyo3(signature = (*, max_states = None))]
+    #[pyo3(signature = (*, max_states = None, max_work = None))]
     fn expand_with_provenance(
         &self,
         py: Python<'_>,
         max_states: Option<usize>,
+        max_work: Option<usize>,
     ) -> PyResult<(PyFst, crate::provenance::PyProvenanceArrays)> {
         use crate::provenance::PyProvenanceArrays as P;
         use crate::structure::lazy_materialize as lm;
@@ -171,7 +184,7 @@ impl PyLazyComposition {
             ($p:expr, $v:ident) => {{
                 let pair = $p;
                 let (f, prov) = py
-                    .detach(|| lm(pair, max_states))
+                    .detach(|| lm(pair, (max_states, max_work)))
                     .map_err(crate::errors::to_py_err)?;
                 let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
                 (Machine::$v(f), arrays)
@@ -196,13 +209,14 @@ impl PyLazyComposition {
     }
 
     /// Expands the composition and exports it as :class:`MachineArrays`.
-    #[pyo3(signature = (*, max_states = None))]
+    #[pyo3(signature = (*, max_states = None, max_work = None))]
     fn to_arrays(
         &self,
         py: Python<'_>,
         max_states: Option<usize>,
+        max_work: Option<usize>,
     ) -> PyResult<crate::arrays::PyMachineArrays> {
-        let fst = self.expand_machine(py, max_states)?;
+        let fst = self.expand_machine(py, (max_states, max_work))?;
         crate::arrays::export(py, &fst)
     }
 }

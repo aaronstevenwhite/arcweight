@@ -576,11 +576,12 @@ pub fn topological_order<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'p
 /// Expands a lazy composition with provenance (used by `LazyComposition`).
 pub fn lazy_materialize<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
-    max_states: Option<usize>,
+    (max_states, max_work): (Option<usize>, Option<usize>),
 ) -> Result<WithProv<W>> {
     use arcweight::algorithms::compose::LazyCompose;
     let options = ComposeOptions {
         max_states,
+        max_work,
         ..ComposeOptions::default()
     };
     let lazy = LazyCompose::new(

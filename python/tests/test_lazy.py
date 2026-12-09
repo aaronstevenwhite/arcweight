@@ -55,3 +55,24 @@ def test_operands_are_copied():
     lazy = aw.LazyComposition(a, a)
     a.add_arc(0, 1, 1, 0.0, 0)
     assert lazy.expand().num_arcs == 0
+
+
+def test_lazy_composition_work_budget():
+    # one matching pair of arcs is one move: a budget of zero refuses, one suffices
+    a = aw.Fst()
+    a.add_states(2)
+    a.start = 0
+    a.add_arc(0, 1, 2, 1.0, 1)
+    a.set_final(1)
+    b = aw.Fst()
+    b.add_states(2)
+    b.start = 0
+    b.add_arc(0, 2, 3, 1.0, 1)
+    b.set_final(1)
+    lazy = aw.LazyComposition(a, b)
+    with pytest.raises(aw.WorkBudgetExceededError):
+        lazy.expand(max_work=0)
+    with pytest.raises(aw.WorkBudgetExceededError):
+        lazy.expand_with_provenance(max_work=0)
+    assert lazy.expand(max_work=1).num_arcs == 1
+    assert lazy.to_arrays(max_work=1).num_arcs == 1

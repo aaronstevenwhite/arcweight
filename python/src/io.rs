@@ -24,9 +24,10 @@ use pyo3::types::PyDict;
 use crate::errors::{SemiringError, to_py_err};
 use crate::fst::{PyFst, expect_kind};
 use crate::machine::Machine;
-use crate::symbols::PySymbolTable;
+use crate::symbols::{PySymbolTable, attach_opt};
 use crate::weights::{SemiringKind, semiring_arg};
 use crate::with_machine;
+use std::sync::Arc;
 
 fn kind_or_tropical(semiring: Option<&Bound<'_, PyAny>>) -> PyResult<SemiringKind> {
     semiring.map_or(Ok(SemiringKind::Tropical), semiring_arg)
@@ -70,21 +71,15 @@ pub fn read_text(
     py: Python<'_>,
     path: PathBuf,
     semiring: Option<&Bound<'_, PyAny>>,
-    input_symbols: Option<Py<PySymbolTable>>,
-    output_symbols: Option<Py<PySymbolTable>>,
+    input_symbols: Option<Bound<'_, PySymbolTable>>,
+    output_symbols: Option<Bound<'_, PySymbolTable>>,
 ) -> PyResult<PyFst> {
     let kind = kind_or_tropical(semiring)?;
-    let isyms = input_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
-    let osyms = output_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
+    let isyms = attach_opt(input_symbols.as_ref())?;
+    let osyms = attach_opt(output_symbols.as_ref())?;
     let machine = py.detach(|| -> PyResult<Machine> {
         let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
-        let (i, o) = (isyms.as_ref(), osyms.as_ref());
+        let (i, o) = (isyms.as_deref(), osyms.as_deref());
         Ok(match kind {
             SemiringKind::Tropical => {
                 Machine::Tropical(aio::read_text(&mut r, i, o).map_err(to_py_err)?)
@@ -102,7 +97,9 @@ pub fn read_text(
             other => return Err(unsupported("read_text", other)),
         })
     })?;
-    Ok(PyFst::wrap(machine, input_symbols, output_symbols))
+    let mut fst = PyFst::wrap(machine);
+    fst.set_tables(isyms, osyms);
+    Ok(fst)
 }
 
 /// Writes a machine in the AT&T text format, using the machine's symbol tables for labels
@@ -114,20 +111,11 @@ pub fn read_text(
 ///     If the file cannot be written.
 #[pyfunction]
 pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
-    let isyms = fst
-        .input_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
-    let osyms = fst
-        .output_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
+    let (isyms, osyms) = (fst.input_table(), fst.output_table());
     let machine = &fst.machine;
     py.detach(|| -> PyResult<()> {
         let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
-        with_machine!(machine, f => aio::write_text(f, &mut w, isyms.as_ref(), osyms.as_ref()))
+        with_machine!(machine, f => aio::write_text(f, &mut w, isyms.as_deref(), osyms.as_deref()))
             .map_err(to_py_err)?;
         w.flush().map_err(io_err)
     })
@@ -168,11 +156,9 @@ pub fn read_openfst(py: Python<'_>, path: PathBuf) -> PyResult<PyFst> {
             },
         )
         .map_err(to_py_err)?;
-    let wrap = |t: Option<SymbolTable>| -> PyResult<Option<Py<PySymbolTable>>> {
-        t.map(|inner| Py::new(py, PySymbolTable { inner }))
-            .transpose()
-    };
-    Ok(PyFst::wrap(machine, wrap(isyms)?, wrap(osyms)?))
+    let mut fst = PyFst::wrap(machine);
+    fst.set_tables(isyms.map(Arc::new), osyms.map(Arc::new));
+    Ok(fst)
 }
 
 /// Writes a tropical (``standard`` arcs) or log (``log64`` arcs) machine, with its symbol
@@ -184,16 +170,7 @@ pub fn read_openfst(py: Python<'_>, path: PathBuf) -> PyResult<PyFst> {
 ///     If the machine is neither tropical nor log.
 #[pyfunction]
 pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
-    let isyms = fst
-        .input_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
-    let osyms = fst
-        .output_symbols
-        .as_ref()
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
+    let (isyms, osyms) = (fst.input_table(), fst.output_table());
     let machine = &fst.machine;
     if !matches!(machine, Machine::Tropical(_) | Machine::Log(_)) {
         return Err(SemiringError::new_err(format!(
@@ -205,10 +182,10 @@ pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()>
         let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
         match machine {
             Machine::Tropical(f) => {
-                aio::write_openfst_with_symbols(f, isyms.as_ref(), osyms.as_ref(), &mut w)
+                aio::write_openfst_with_symbols(f, isyms.as_deref(), osyms.as_deref(), &mut w)
             }
             Machine::Log(f) => {
-                aio::write_openfst_with_symbols(f, isyms.as_ref(), osyms.as_ref(), &mut w)
+                aio::write_openfst_with_symbols(f, isyms.as_deref(), osyms.as_deref(), &mut w)
             }
             _ => unreachable!("checked above"),
         }
@@ -224,7 +201,8 @@ pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()>
 /// Entries are OpenFst ``vector`` or ``const`` machines, aligned or not (OpenFst's
 /// ``--fst_align``); ``standard`` arcs give tropical
 /// machines, ``log`` and ``log64`` arcs log machines (one arc type per archive, as OpenFst
-/// writes them). Symbol tables stored in the entries are not read. This is OpenFst's
+/// writes them). Each entry keeps the symbol tables stored with it, as OpenFst's
+/// ``FarReader`` returns them. This is OpenFst's
 /// container (``farcreate``, pynini's ``Far``); :func:`read_far` reads ArcWeight's own
 /// archive layout.
 ///
@@ -252,7 +230,7 @@ pub fn read_openfst_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'
         .map_err(to_py_err)?;
     let dict = PyDict::new(py);
     for (key, machine) in entries {
-        dict.set_item(key, PyFst::wrap(machine, None, None))?;
+        dict.set_item(key, PyFst::wrap(machine))?;
     }
     Ok(dict)
 }
@@ -370,7 +348,7 @@ pub fn read_binary(
         };
         m.map_err(to_py_err)
     })?;
-    Ok(PyFst::wrap(machine, None, None))
+    Ok(PyFst::wrap(machine))
 }
 
 /// Writes a machine in ArcWeight's serde binary format.
@@ -408,7 +386,7 @@ pub fn read_rkyv(
         }
         .map_err(to_py_err)
     })?;
-    Ok(PyFst::wrap(machine, None, None))
+    Ok(PyFst::wrap(machine))
 }
 
 /// Writes a tropical or log machine as an rkyv archive.
@@ -445,7 +423,7 @@ pub fn read_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDi
     })?;
     let dict = PyDict::new(py);
     for (key, fst) in entries {
-        dict.set_item(key, PyFst::wrap(Machine::Tropical(fst), None, None))?;
+        dict.set_item(key, PyFst::wrap(Machine::Tropical(fst)))?;
     }
     Ok(dict)
 }
@@ -521,7 +499,7 @@ pub fn deserialize_rkyv(
         }
         .map_err(to_py_err)
     })?;
-    Ok(PyFst::wrap(machine, None, None))
+    Ok(PyFst::wrap(machine))
 }
 
 type FileFarReader = aio::FarReader<BufReader<File>>;
@@ -554,7 +532,7 @@ impl PyFarReader {
     fn read(&mut self, py: Python<'_>, key: &str) -> PyResult<Option<PyFst>> {
         let inner = &mut self.inner;
         let fst = py.detach(|| inner.read(key)).map_err(to_py_err)?;
-        Ok(fst.map(|f| PyFst::wrap(Machine::Tropical(f), None, None)))
+        Ok(fst.map(|f| PyFst::wrap(Machine::Tropical(f))))
     }
 
     fn __len__(&self) -> usize {

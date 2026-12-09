@@ -94,8 +94,13 @@ def test_far_archives_written_by_openfst(name, tmp_path):
     assert list(got) == sorted(expected)  # pynini added the keys in sorted order
     for key, fst in got.items():
         assert _contents(fst) == _contents(expected[key]), key
-        # symbol tables inside archive entries are not read
-        assert fst.input_symbols is None and fst.output_symbols is None
+        # each entry carries the tables it was written with: openfst_far.py adds the
+        # machines of the case_N.fst files, and pywrapfst 2.1.7's FarReader returns every
+        # entry of these archives with input and output tables equal to its case file's
+        # (154 entries, no difference), so the tables read here are the case file's
+        assert _symbols(fst) == _symbols(expected[key]), key
+    # the comparison is not vacuous: some golden machines carry tables
+    assert any(f.input_symbols is not None for f in got.values())
     # written here in both layouts, the archive reads back to the same machines
     for far_type in ("sttable", "stlist"):
         out = tmp_path / f"{far_type}.far"

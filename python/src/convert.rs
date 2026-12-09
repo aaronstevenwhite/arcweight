@@ -68,7 +68,7 @@ pub fn convert_semiring(
     use SemiringKind as K;
     let target = semiring_arg(semiring)?;
     if fst.machine.kind() == target {
-        return Ok(fst.with_machine(py, fst.machine.clone()));
+        return Ok(PyFst::wrap(fst.machine.clone()));
     }
     macro_rules! conv {
         ($f:expr, $to:ident, $w:ty) => {
@@ -110,5 +110,5 @@ pub fn convert_semiring(
             )));
         }
     };
-    Ok(fst.with_machine(py, out))
+    Ok(PyFst::wrap(out))
 }

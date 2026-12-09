@@ -144,3 +144,51 @@ def test_concurrent_mutation_of_one_machine_is_refused_or_serialized():
     _run(work)
     assert f.num_states == len(added)
     assert all(f.num_arcs_of(q) == 0 for q in f.states())
+
+
+def test_one_table_changed_and_attached_from_many_threads():
+    # copy-on-write under concurrency: half the threads add symbols to one table while
+    # the others attach it to new machines; each machine holds the table as it was at
+    # one moment (labels are dense and assigned in order, so every snapshot is a prefix
+    # of the final table), and later additions never change a machine's table
+    table = aw.SymbolTable()
+    lock = threading.Lock()
+    snapshots = []
+
+    def work(k, r):
+        if k % 2 == 0:
+            assert table.add(f"s{k}-{r}") >= 1
+        else:
+            g = aw.Fst(input_symbols=table)
+            held = g.input_symbols.symbols()
+            for _ in range(3):
+                assert g.input_symbols.symbols() == held
+            with lock:
+                snapshots.append(held)
+
+    _run(work)
+    final = table.symbols()
+    assert len(final) == 1 + (THREADS // 2) * ROUNDS and len(set(final)) == len(final)
+    assert len(snapshots) == (THREADS // 2) * ROUNDS
+    assert all(final[: len(s)] == s for s in snapshots)
+
+
+def test_a_machines_table_read_from_many_threads_is_one_object():
+    # the machine's table has no Python holder (the attached object changed after
+    # attaching), so the first reads race to create one; every thread must get the same
+    # object while any of them is alive
+    table = aw.SymbolTable(["a"])
+    f = _chain([1], [0.5])
+    f.input_symbols = table
+    table.add("b")
+    lock = threading.Lock()
+    held = []
+
+    def work(k, r):
+        got = f.input_symbols
+        assert got.symbols() == ["<eps>", "a"] and got is not table
+        with lock:
+            held.append(got)
+
+    _run(work)
+    assert len(held) == THREADS * ROUNDS and len({id(t) for t in held}) == 1

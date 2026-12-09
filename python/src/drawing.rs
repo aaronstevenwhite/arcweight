@@ -91,21 +91,17 @@ pub fn draw_fst(
     py: Python<'_>,
     fst: &PyFst,
     config: Option<&PyDrawingConfig>,
-    input_symbols: Option<Py<PySymbolTable>>,
-    output_symbols: Option<Py<PySymbolTable>>,
+    input_symbols: Option<Bound<'_, PySymbolTable>>,
+    output_symbols: Option<Bound<'_, PySymbolTable>>,
 ) -> PyResult<String> {
     let config = config.map_or_else(DrawingConfig::default, |c| c.inner.clone());
     let isyms = input_symbols
-        .as_ref()
-        .or(fst.input_symbols.as_ref())
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
+        .map(|t| t.get().table())
+        .or_else(|| fst.input_table());
     let osyms = output_symbols
-        .as_ref()
-        .or(fst.output_symbols.as_ref())
-        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
-        .transpose()?;
+        .map(|t| t.get().table())
+        .or_else(|| fst.output_table());
     let m = &fst.machine;
-    py.detach(|| with_machine!(m, f => rust_draw(f, config, isyms.as_ref(), osyms.as_ref())))
+    py.detach(|| with_machine!(m, f => rust_draw(f, config, isyms.as_deref(), osyms.as_deref())))
         .map_err(|e| PyRuntimeError::new_err(format!("formatting the DOT output failed: {e}")))
 }

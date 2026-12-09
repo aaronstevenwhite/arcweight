@@ -30,12 +30,8 @@ tagged_enum!(
 #[pyclass(module = "arcweight", name = "EncodeTable")]
 #[derive(Debug)]
 pub struct PyEncodeTable {
+    /// The core table, which keeps the encoded machine's symbol tables for `decode`.
     inner: TableValue,
-    /// The encoded machine's tables, restored by :func:`decode` (OpenFst's rule).
-    symbols: (
-        Option<Py<crate::symbols::PySymbolTable>>,
-        Option<Py<crate::symbols::PySymbolTable>>,
-    ),
 }
 
 fn encode_one<W: PyWeight + std::hash::Hash + Eq>(
@@ -196,14 +192,8 @@ pub fn encode(py: Python<'_>, fst: &PyFst) -> PyResult<(PyFst, PyEncodeTable)> {
     );
     let (encoded, table) = r.map_err(to_py_err)?.ok_or_else(no_probability)?;
     Ok((
-        PyFst::wrap(Machine::Tropical(encoded), None, None),
-        PyEncodeTable {
-            inner: table,
-            symbols: (
-                fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-                fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-            ),
-        },
+        PyFst::wrap(Machine::Tropical(encoded)),
+        PyEncodeTable { inner: table },
     ))
 }
 
@@ -239,15 +229,12 @@ pub fn decode(py: Python<'_>, fst: &PyFst, table: &PyEncodeTable) -> PyResult<Py
             })
         })
         .map_err(to_py_err)?;
-    // the tables the encoded machine had, kept by the table (OpenFst's rule); the encoded
-    // machine's own tables where the table kept none
-    let pick = |kept: &Option<Py<crate::symbols::PySymbolTable>>,
-                own: &Option<Py<crate::symbols::PySymbolTable>>| {
-        kept.as_ref().or(own.as_ref()).map(|t| t.clone_ref(py))
-    };
-    Ok(PyFst::wrap(
-        machine,
-        pick(&table.symbols.0, &fst.input_symbols),
-        pick(&table.symbols.1, &fst.output_symbols),
-    ))
+    // the core crate's decode gives the result the tables the encoded machine had, kept
+    // by the table (OpenFst's rule); where the table kept none, the bindings give it the
+    // encoded machine's own table
+    let mut out = PyFst::wrap(machine);
+    let input = out.input_table().or_else(|| fst.input_table());
+    let output = out.output_table().or_else(|| fst.output_table());
+    out.set_tables(input, output);
+    Ok(out)
 }

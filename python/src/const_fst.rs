@@ -8,7 +8,7 @@ use crate::errors::{StateError, to_py_err};
 use crate::fst::{PyFst, arcs_typed, final_weight_typed};
 use crate::machine::Machine;
 use crate::properties::PyFstProperties;
-use crate::symbols::PySymbolTable;
+use crate::symbols::{PySymbolTable, handle_opt};
 use crate::{convert_tagged, tagged_enum, with_tagged};
 
 tagged_enum!(
@@ -40,9 +40,8 @@ tagged_enum!(
 #[pyclass(module = "arcweight", name = "ConstFst", frozen)]
 #[derive(Debug)]
 pub struct PyConstFst {
+    /// The machine, with its symbol tables.
     machine: ConstMachine,
-    input_symbols: Option<Py<PySymbolTable>>,
-    output_symbols: Option<Py<PySymbolTable>>,
 }
 
 impl PyConstFst {
@@ -54,8 +53,6 @@ impl PyConstFst {
         });
         Ok(PyConstFst {
             machine: machine.map_err(to_py_err)?,
-            input_symbols: fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            output_symbols: fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
         })
     }
 
@@ -73,6 +70,10 @@ impl PyConstFst {
 
 fn thaw<W: Semiring>(f: &ConstFst<W>) -> VectorFst<W> {
     let mut out = VectorFst::new();
+    // the core crate's `convert_to_vector` does not copy the tables (KW-45); OpenFst's
+    // conversion to a vector machine does
+    out.set_input_symbols(f.input_symbols().cloned());
+    out.set_output_symbols(f.output_symbols().cloned());
     out.reserve_states(f.num_states());
     for _ in 0..f.num_states() {
         out.add_state();
@@ -124,14 +125,16 @@ impl PyConstFst {
 
     /// The symbol table of the input tape, or ``None``.
     #[getter]
-    fn input_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
-        self.input_symbols.as_ref().map(|t| t.clone_ref(py))
+    fn input_symbols(&self, py: Python<'_>) -> PyResult<Option<Py<PySymbolTable>>> {
+        let table = with_tagged!(&self.machine, ConstMachine, f => f.input_symbols().cloned());
+        handle_opt(py, table.as_ref())
     }
 
     /// The symbol table of the output tape, or ``None``.
     #[getter]
-    fn output_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
-        self.output_symbols.as_ref().map(|t| t.clone_ref(py))
+    fn output_symbols(&self, py: Python<'_>) -> PyResult<Option<Py<PySymbolTable>>> {
+        let table = with_tagged!(&self.machine, ConstMachine, f => f.output_symbols().cloned());
+        handle_opt(py, table.as_ref())
     }
 
     /// Returns ``range(num_states)``.
@@ -176,13 +179,8 @@ impl PyConstFst {
     }
 
     /// Returns a mutable copy as an :class:`Fst` with the same symbol tables.
-    fn to_fst(&self, py: Python<'_>) -> PyFst {
-        let machine = convert_tagged!(&self.machine, ConstMachine, Machine, f => thaw(f));
-        PyFst::wrap(
-            machine,
-            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-        )
+    fn to_fst(&self) -> PyFst {
+        PyFst::wrap(convert_tagged!(&self.machine, ConstMachine, Machine, f => thaw(f)))
     }
 
     fn __repr__(&self) -> String {

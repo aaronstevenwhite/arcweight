@@ -12,7 +12,6 @@ use crate::errors::SemiringError;
 use crate::fst::PyFst;
 use crate::lazy_replace::{Grammar, PyLazyReplace};
 use crate::machine::Machine;
-use crate::symbols::{PySymbolTable, check_compatible_if};
 
 /// One operand of a lazy composition: a machine, or a grammar expanded on demand by
 /// ``arcweight::algorithms::LazyReplace`` with its own state budget.
@@ -57,9 +56,13 @@ macro_rules! operand_enums {
         }
 
         macro_rules! expand_all {
-            ($ops:expr, $max:expr) => {
-                match $ops { $(Operands::$v(p) => expand_typed(p, $max).map(Machine::$v)),* }
+            ($ops:expr, $max:expr, $check:expr) => {
+                match $ops { $(Operands::$v(p) => expand_typed(p, $max, $check).map(Machine::$v)),* }
             };
+        }
+
+        fn check_all(ops: &Operands, check_symbols: bool) -> Result<()> {
+            match ops { $(Operands::$v(p) => check_typed(p, check_symbols)),* }
         }
     };
 }
@@ -78,7 +81,9 @@ operand_enums!(
 /// The composition of two machines, expanded on demand.
 ///
 /// Construction copies both operands (later changes to them do not affect the
-/// composition) and computes nothing. :meth:`expand` explores the states reachable from
+/// composition) and checks them as the library's ``compose::LazyCompose`` does (one
+/// semiring; compatible tables on the identified tapes unless ``check_symbols`` is false),
+/// expanding nothing. :meth:`expand` explores the states reachable from
 /// the start state, breadth first, and stops with :class:`BudgetExceededError` when more
 /// than ``max_states`` states would be created.
 ///
@@ -107,52 +112,75 @@ operand_enums!(
 #[derive(Debug)]
 pub struct PyLazyComposition {
     operands: Operands,
-    input_symbols: Option<Py<PySymbolTable>>,
-    output_symbols: Option<Py<PySymbolTable>>,
+    /// Whether the identified tapes' tables are checked (`ComposeOptions::check_symbols`).
+    check_symbols: bool,
 }
 
 /// The state and work budgets of an expansion.
 type Budget = (Option<usize>, Option<usize>);
 
-/// The input and output symbol tables of an operand.
-type Symbols = (Option<Py<PySymbolTable>>, Option<Py<PySymbolTable>>);
+/// Builds the core crate's `LazyCompose` over a pair of operands as `$lazy` and evaluates
+/// `$body` with it, for each pair of operand kinds.
+macro_rules! on_lazy {
+    ($pair:expr, $options:expr, $lazy:ident => $body:expr) => {{
+        use arcweight::algorithms::compose::{LazyCompose, Leaf};
+        let seq = SequenceFilter::default();
+        match $pair {
+            (Operand::Machine(a), Operand::Machine(b)) => {
+                let $lazy = LazyCompose::new(Leaf(a), Leaf(b), seq, $options)?;
+                $body
+            }
+            (Operand::Machine(a), Operand::Grammar(g, n)) => {
+                let $lazy = LazyCompose::new(Leaf(a), g.lazy(*n)?, seq, $options)?;
+                $body
+            }
+            (Operand::Grammar(g, n), Operand::Machine(b)) => {
+                let $lazy = LazyCompose::new(g.lazy(*n)?, Leaf(b), seq, $options)?;
+                $body
+            }
+            (Operand::Grammar(g, n), Operand::Grammar(h, m)) => {
+                let $lazy = LazyCompose::new(g.lazy(*n)?, h.lazy(*m)?, seq, $options)?;
+                $body
+            }
+        }
+    }};
+}
+
+fn options(budget: Budget, check_symbols: bool) -> ComposeOptions {
+    ComposeOptions {
+        max_states: budget.0,
+        max_work: budget.1,
+        check_symbols,
+        ..ComposeOptions::default()
+    }
+}
 
 fn expand_typed<W: Semiring>(
     pair: &(Operand<W>, Operand<W>),
     budget: Budget,
+    check_symbols: bool,
 ) -> Result<VectorFst<W>> {
-    use arcweight::algorithms::compose::{LazyCompose, Leaf};
-    let options = ComposeOptions {
-        max_states: budget.0,
-        max_work: budget.1,
-        ..ComposeOptions::default()
-    };
-    macro_rules! go {
-        ($a:expr, $b:expr) => {
-            LazyCompose::new($a, $b, SequenceFilter::default(), &options)?
-                .materialize::<VectorFst<W>>()
-                .map(|(f, _)| f)
-        };
-    }
-    match pair {
-        (Operand::Machine(a), Operand::Machine(b)) => go!(Leaf(a), Leaf(b)),
-        (Operand::Machine(a), Operand::Grammar(g, n)) => go!(Leaf(a), g.lazy(*n)?),
-        (Operand::Grammar(g, n), Operand::Machine(b)) => go!(g.lazy(*n)?, Leaf(b)),
-        (Operand::Grammar(g, n), Operand::Grammar(h, m)) => go!(g.lazy(*n)?, h.lazy(*m)?),
-    }
+    let options = options(budget, check_symbols);
+    on_lazy!(pair, &options, lazy => lazy.materialize::<VectorFst<W>>().map(|(f, _)| f))
+}
+
+/// The constructor's check: builds the core crate's `LazyCompose` (which checks the
+/// tables of the identified tapes and the semiring) and expands nothing.
+fn check_typed<W: Semiring>(pair: &(Operand<W>, Operand<W>), check_symbols: bool) -> Result<()> {
+    let options = options((None, None), check_symbols);
+    on_lazy!(pair, &options, lazy => {
+        drop(lazy);
+        Ok(())
+    })
 }
 
 impl PyLazyComposition {
     fn expand_machine(&self, py: Python<'_>, budget: Budget) -> PyResult<PyFst> {
         let ops = &self.operands;
         let machine = py
-            .detach(|| expand_all!(ops, budget))
+            .detach(|| expand_all!(ops, budget, self.check_symbols))
             .map_err(crate::errors::to_py_err)?;
-        Ok(PyFst::wrap(
-            machine,
-            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-        ))
+        Ok(PyFst::wrap(machine))
     }
 }
 
@@ -166,37 +194,23 @@ impl PyLazyComposition {
         b: &Bound<'_, PyAny>,
         check_symbols: bool,
     ) -> PyResult<Self> {
-        let operand = |x: &Bound<'_, PyAny>| -> PyResult<(AnyOperand, Symbols)> {
+        let operand = |x: &Bound<'_, PyAny>| -> PyResult<AnyOperand> {
             if let Ok(f) = x.cast::<PyFst>() {
-                let f = f.try_borrow()?;
-                Ok((
-                    machine_operand(&f.machine),
-                    (
-                        f.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-                        f.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-                    ),
-                ))
+                Ok(machine_operand(&f.try_borrow()?.machine))
             } else if let Ok(g) = x.cast::<PyLazyReplace>() {
-                Ok((grammar_operand(g.get()), (None, None)))
+                Ok(grammar_operand(g.get()))
             } else {
                 Err(pyo3::exceptions::PyTypeError::new_err(
                     "LazyComposition operands must be Fst or LazyReplace",
                 ))
             }
         };
-        let (x, (a_in, a_out)) = operand(a)?;
-        let (y, (b_in, b_out)) = operand(b)?;
-        check_compatible_if(
-            check_symbols,
-            "LazyComposition",
-            a_out.as_ref(),
-            b_in.as_ref(),
-            py,
-        )?;
+        let operands = pair(operand(a)?, operand(b)?)?;
+        py.detach(|| check_all(&operands, check_symbols))
+            .map_err(crate::errors::to_py_err)?;
         Ok(PyLazyComposition {
-            operands: pair(x, y)?,
-            input_symbols: a_in,
-            output_symbols: b_out,
+            operands,
+            check_symbols,
         })
     }
 
@@ -253,7 +267,7 @@ impl PyLazyComposition {
                 };
                 let pair = (a.clone(), b.clone());
                 let (f, prov) = py
-                    .detach(|| lm(&pair, (max_states, max_work)))
+                    .detach(|| lm(&pair, (max_states, max_work), self.check_symbols))
                     .map_err(crate::errors::to_py_err)?;
                 let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
                 (Machine::$v(f), arrays)
@@ -269,12 +283,7 @@ impl PyLazyComposition {
             Operands::Min(p) => arm!(p.as_ref(), Min),
             Operands::Max(p) => arm!(p.as_ref(), Max),
         };
-        let fst = PyFst::wrap(
-            machine,
-            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-        );
-        Ok((fst, arrays))
+        Ok((PyFst::wrap(machine), arrays))
     }
 
     /// Expands the composition and exports it as :class:`MachineArrays`.

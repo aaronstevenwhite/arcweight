@@ -21,7 +21,6 @@ use crate::errors::{SemiringError, to_py_err};
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::provenance::{PyComponents, PyProvenanceArrays, PyStateMap};
-use crate::symbols::check_compatible_if;
 
 type WithProv<W> = (VectorFst<W>, Provenance);
 
@@ -134,16 +133,10 @@ pub fn compose_with_provenance(
     max_work: Option<usize>,
     check_symbols: bool,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
-    check_compatible_if(
-        check_symbols,
-        "compose_with_provenance",
-        a.output_symbols.as_ref(),
-        b.input_symbols.as_ref(),
-        py,
-    )?;
     let options = ComposeOptions {
         max_states,
         max_work,
+        check_symbols,
         ..ComposeOptions::default()
     };
     let seq = SequenceFilter::default();
@@ -160,11 +153,7 @@ pub fn compose_with_provenance(
             )));
         }
     };
-    let out = PyFst::wrap(
-        machine,
-        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    );
+    let out = PyFst::wrap(machine);
     Ok((out, arrays))
 }
 
@@ -246,16 +235,10 @@ pub fn compose_with_provenance_stats(
     max_work: Option<usize>,
     check_symbols: bool,
 ) -> PyResult<(PyFst, PyProvenanceArrays, PyComposeStats)> {
-    check_compatible_if(
-        check_symbols,
-        "compose_with_provenance_stats",
-        a.output_symbols.as_ref(),
-        b.input_symbols.as_ref(),
-        py,
-    )?;
     let options = ComposeOptions {
         max_states,
         max_work,
+        check_symbols,
         ..ComposeOptions::default()
     };
     let mut stats = ComposeStats::default();
@@ -265,11 +248,7 @@ pub fn compose_with_provenance_stats(
             (m, p)
         })
     });
-    let out = PyFst::wrap(
-        machine,
-        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    );
+    let out = PyFst::wrap(machine);
     Ok((out, arrays, stats.into()))
 }
 
@@ -324,18 +303,10 @@ pub fn compose_chain(
             "compose_chain needs at least one machine",
         ));
     };
-    for pair in machines.windows(2) {
-        check_compatible_if(
-            check_symbols,
-            "compose_chain",
-            pair[0].output_symbols.as_ref(),
-            pair[1].input_symbols.as_ref(),
-            py,
-        )?;
-    }
     let options = ComposeOptions {
         max_states,
         max_work,
+        check_symbols,
         ..ComposeOptions::default()
     };
     use crate::weights::SemiringKind as K;
@@ -349,12 +320,7 @@ pub fn compose_chain(
         K::Min => chain_arm!(py, machines, Min, &options),
         K::Max => chain_arm!(py, machines, Max, &options),
     };
-    let last = machines.last().expect("non-empty");
-    let out = PyFst::wrap(
-        machine,
-        first.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        last.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    );
+    let out = PyFst::wrap(machine);
     Ok((out, arrays))
 }
 
@@ -366,8 +332,7 @@ pub fn union_with_provenance(
     b: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p) = binary_prov!(py, a, b, "union_with_provenance", x, y => rational::union_with_provenance(x, y));
-    let (i, o) = crate::algorithms::binary_tables(py, "union", a, b);
-    Ok((PyFst::wrap(m, i, o), p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Returns the concatenation of two machines with its provenance (leaves ``a``, ``b``).
@@ -378,8 +343,7 @@ pub fn concat_with_provenance(
     b: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p) = binary_prov!(py, a, b, "concat_with_provenance", x, y => rational::concat_with_provenance(x, y));
-    let (i, o) = crate::algorithms::binary_tables(py, "concat", a, b);
-    Ok((PyFst::wrap(m, i, o), p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Returns the closure (``plus=False``: star; ``plus=True``: plus) with its provenance.
@@ -395,7 +359,7 @@ pub fn closure_with_provenance(
     } else {
         unary_prov!(py, fst, f => rational::closure_with_provenance(f))
     };
-    Ok((fst.with_machine(py, m), p))
+    Ok((PyFst::wrap(m), p))
 }
 
 fn tape_of(tape: &str) -> PyResult<ProjectTape> {
@@ -418,17 +382,7 @@ pub fn project_with_provenance(
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let t = tape_of(tape)?;
     let (m, p, _) = unary_prov!(py, fst, f => rational::project_with_provenance(f, t));
-    let kept = if tape == "input" {
-        &fst.input_symbols
-    } else {
-        &fst.output_symbols
-    };
-    let out = PyFst::wrap(
-        m,
-        kept.as_ref().map(|t| t.clone_ref(py)),
-        kept.as_ref().map(|t| t.clone_ref(py)),
-    );
-    Ok((out, p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Returns the inversion: the result maps ``y`` to ``x`` whenever the input maps ``x`` to
@@ -448,12 +402,7 @@ pub fn invert_with_provenance(
     fst: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p, _) = unary_prov!(py, fst, f => rational::invert_with_provenance(f));
-    let out = PyFst::wrap(
-        m,
-        fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-        fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-    );
-    Ok((out, p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Returns the reversal with its provenance.
@@ -463,7 +412,7 @@ pub fn reverse_with_provenance(
     fst: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p, _) = unary_prov!(py, fst, f => rational::reverse_with_provenance(f));
-    Ok((fst.with_machine(py, m), p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Returns the topologically sorted machine with its provenance.
@@ -473,7 +422,7 @@ pub fn topsort_with_provenance(
     fst: &PyFst,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let (m, p, _) = unary_prov!(py, fst, f => structure::topsort_with_provenance(f));
-    Ok((fst.with_machine(py, m), p))
+    Ok((PyFst::wrap(m), p))
 }
 
 /// Trims a machine to the states that are accessible and coaccessible, and returns the
@@ -508,7 +457,7 @@ pub fn connect_with_provenance(
     let n = fst.num_states_internal();
     let (m, p, prov) = unary_prov!(py, fst, f => structure::connect_with_provenance(f));
     let map = StateMap::from_provenance(&prov, n);
-    Ok((fst.with_machine(py, m), p, PyStateMap::from_core(py, map)))
+    Ok((PyFst::wrap(m), p, PyStateMap::from_core(py, map)))
 }
 
 /// Returns the strongly connected components of a machine (see :class:`Components`).
@@ -585,11 +534,13 @@ pub fn topological_order<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'p
 pub fn lazy_materialize<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
     (max_states, max_work): (Option<usize>, Option<usize>),
+    check_symbols: bool,
 ) -> Result<WithProv<W>> {
     use arcweight::algorithms::compose::LazyCompose;
     let options = ComposeOptions {
         max_states,
         max_work,
+        check_symbols,
         ..ComposeOptions::default()
     };
     let lazy = LazyCompose::new(
@@ -642,17 +593,29 @@ pub fn compose_bounded(
     check_symbols: bool,
 ) -> PyResult<(PyFst, bool, PyComposeStats)> {
     use arcweight::algorithms::compose_bounded_with;
-    check_compatible_if(
-        check_symbols,
-        "compose_bounded",
-        a.output_symbols.as_ref(),
-        b.input_symbols.as_ref(),
-        py,
-    )?;
+    // `compose_bounded_with` takes no `ComposeOptions`: it checks the middle tables
+    // whenever it expands a state and not at all when `max_states` is 0. The bindings
+    // apply `check_symbols` to every call with the core crate's compatibility rule, and
+    // pass views that hide the middle tables so the call does not check them again
+    if check_symbols
+        && !arcweight::utils::symbols_compatible(
+            a.output_table().as_deref(),
+            b.input_table().as_deref(),
+        )
+    {
+        return Err(to_py_err(arcweight::Error::IncompatibleSymbols {
+            algorithm: "bounded composition",
+            detail: "the output symbol table of the left operand differs from the input \
+                     symbol table of the right operand (pass check_symbols=False to compose \
+                     anyway)"
+                .into(),
+        }));
+    }
     macro_rules! arm {
         ($variant:ident, $x:expr, $y:expr) => {{
+            let (x, y) = (HiddenTables::output($x), HiddenTables::input($y));
             let (m, complete, stats): (VectorFst<_>, bool, ComposeStats) = py
-                .detach(|| compose_bounded_with($x, $y, max_states, max_work))
+                .detach(|| compose_bounded_with(&x, &y, max_states, max_work))
                 .map_err(to_py_err)?;
             (Machine::$variant(m), complete, stats)
         }};
@@ -675,10 +638,95 @@ pub fn compose_bounded(
             )));
         }
     };
-    let out = PyFst::wrap(
-        machine,
-        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    );
+    let out = PyFst::wrap(machine);
     Ok((out, complete, stats.into()))
+}
+
+/// A machine with the table of one tape hidden: [`compose_bounded`] passes its operands
+/// through it so that the core crate's bounded composition, which has no
+/// `ComposeOptions::check_symbols`, does not check the tables the bindings checked (or
+/// were told not to check). Every other method delegates to the machine.
+#[derive(Debug)]
+struct HiddenTables<'a, F> {
+    fst: &'a F,
+    hide_input: bool,
+}
+
+impl<'a, F> HiddenTables<'a, F> {
+    /// The machine with its input table hidden.
+    fn input(fst: &'a F) -> Self {
+        HiddenTables {
+            fst,
+            hide_input: true,
+        }
+    }
+
+    /// The machine with its output table hidden.
+    fn output(fst: &'a F) -> Self {
+        HiddenTables {
+            fst,
+            hide_input: false,
+        }
+    }
+}
+
+impl<W: Semiring, F: ExpandedFst<W>> Fst<W> for HiddenTables<'_, F> {
+    type ArcIter<'b>
+        = F::ArcIter<'b>
+    where
+        Self: 'b;
+
+    fn start(&self) -> Option<StateId> {
+        self.fst.start()
+    }
+
+    fn final_weight(&self, state: StateId) -> Option<&W> {
+        self.fst.final_weight(state)
+    }
+
+    fn is_final(&self, state: StateId) -> bool {
+        self.fst.is_final(state)
+    }
+
+    fn num_arcs(&self, state: StateId) -> usize {
+        self.fst.num_arcs(state)
+    }
+
+    fn num_states(&self) -> usize {
+        self.fst.num_states()
+    }
+
+    fn properties(&self) -> FstProperties {
+        self.fst.properties()
+    }
+
+    fn arcs(&self, state: StateId) -> Self::ArcIter<'_> {
+        self.fst.arcs(state)
+    }
+
+    fn num_arcs_total(&self) -> usize {
+        self.fst.num_arcs_total()
+    }
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<arcweight::utils::SymbolTable>> {
+        if self.hide_input {
+            None
+        } else {
+            self.fst.input_symbols()
+        }
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<arcweight::utils::SymbolTable>> {
+        if self.hide_input {
+            self.fst.output_symbols()
+        } else {
+            None
+        }
+    }
+}
+
+impl<W: Semiring, F: ExpandedFst<W>> ExpandedFst<W> for HiddenTables<'_, F> {
+    fn arcs_slice(&self, state: StateId) -> &[Arc<W>] {
+        self.fst.arcs_slice(state)
+    }
 }

@@ -370,11 +370,7 @@ fn wrap_plan<W: Semiring + arcweight::interchange::ArrayWeight + 'static>(
     let evaluator: EvaluatorFactory =
         Arc::new(move |options| PlanEvaluator::new(&core, &core_inputs, options));
     let input_weights = input_weights_of(weight_inputs);
-    let num_tapes = plan.machine.num_tapes();
-    let machine = Py::new(
-        py,
-        PyMultiTapeFst::wrap(wrap(plan.machine), (0..num_tapes).map(|_| None).collect()),
-    )?;
+    let machine = Py::new(py, PyMultiTapeFst::wrap(wrap(plan.machine)))?;
     let acceptors: Vec<Bound<'_, PyTuple>> = plan
         .acceptors
         .iter()
@@ -493,7 +489,7 @@ pub fn compile_plan(
             machines.push(m.try_borrow()?.machine_pub().clone());
         } else if let Ok(f) = item.cast::<crate::fst::PyFst>() {
             machines.push(
-                PyMultiTapeFst::from_fst_pub(py, &*f.try_borrow()?)
+                PyMultiTapeFst::from_fst_pub(&*f.try_borrow()?)
                     .machine_pub()
                     .clone(),
             );
@@ -1179,14 +1175,14 @@ pub fn evaluate_batch(
         .collect()
 }
 
-fn to_machines(py: Python<'_>, inputs: &[Bound<'_, PyAny>]) -> PyResult<Vec<MultiMachine>> {
+fn to_machines(inputs: &[Bound<'_, PyAny>]) -> PyResult<Vec<MultiMachine>> {
     let mut machines = Vec::with_capacity(inputs.len());
     for item in inputs {
         if let Ok(m) = item.cast::<PyMultiTapeFst>() {
             machines.push(m.try_borrow()?.machine_pub().clone());
         } else if let Ok(f) = item.cast::<crate::fst::PyFst>() {
             machines.push(
-                PyMultiTapeFst::from_fst_pub(py, &*f.try_borrow()?)
+                PyMultiTapeFst::from_fst_pub(&*f.try_borrow()?)
                     .machine_pub()
                     .clone(),
             );
@@ -1231,7 +1227,7 @@ pub fn compile_plan_batch(
     let options = plan_options(max_states, max_work, max_delay, filter)?;
     let mut all = Vec::with_capacity(jobs.len());
     for (inputs, _, _) in &jobs {
-        all.push(to_machines(py, inputs)?);
+        all.push(to_machines(inputs)?);
     }
     let recipes: Vec<Recipe> = jobs.iter().map(|(_, r, _)| r.inner.clone()).collect();
     let observations: Vec<Vec<Option<Vec<u32>>>> = jobs
@@ -1402,7 +1398,7 @@ fn build_observed(
     options: EvalOptions,
     pushed: bool,
 ) -> PyResult<PyObservedEvaluator> {
-    let machines = to_machines(py, inputs)?;
+    let machines = to_machines(inputs)?;
     macro_rules! typed {
         ($variant:ident) => {{
             let mut typed = Vec::with_capacity(machines.len());

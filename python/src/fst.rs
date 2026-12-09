@@ -6,9 +6,10 @@ use pyo3::types::PyTuple;
 
 use crate::errors::{SemiringError, StateError};
 use crate::machine::Machine;
-use crate::symbols::PySymbolTable;
+use crate::symbols::{PySymbolTable, attach_opt, handle_opt};
 use crate::weights::{PyWeight, SemiringKind, semiring_arg};
 use crate::with_machine;
+use arcweight::utils::SymbolTable;
 
 /// A mutable weighted finite-state machine with two tapes over one semiring.
 ///
@@ -20,7 +21,9 @@ use crate::with_machine;
 ///
 /// The semiring is fixed at construction. Weights are Python scalars whose meaning is the
 /// semiring's value convention (see :class:`arcweight.Semiring`). Each tape may carry a
-/// :class:`SymbolTable`; algorithms pass the tables to their results.
+/// :class:`SymbolTable`, kept as it was when attached (see :class:`SymbolTable`);
+/// algorithms pass the tables to their results and refuse operands whose identified
+/// tapes carry incompatible tables, by OpenFst's rules.
 ///
 /// The machine is the Rust ``arcweight::fst::VectorFst``: per-state arc vectors, with
 /// amortized constant-time state and arc insertion.
@@ -53,29 +56,36 @@ use crate::with_machine;
 #[pyclass(module = "arcweight", name = "Fst")]
 #[derive(Debug)]
 pub struct PyFst {
+    /// The machine, with its symbol tables (the core crate's `TapeSymbols`).
     pub(crate) machine: Machine,
-    pub(crate) input_symbols: Option<Py<PySymbolTable>>,
-    pub(crate) output_symbols: Option<Py<PySymbolTable>>,
 }
 
 impl PyFst {
-    /// Wraps a machine with the given symbol tables.
-    ///
-    /// The Python tables are the machine's tables (they are mutable and shared by
-    /// reference); the core machine's own tape tables are cleared, so the core crate's
-    /// symbol checks never see a stale snapshot. The binding checks and carries the Python
-    /// tables itself (`symbols::check_compatible`).
-    pub fn wrap(
-        mut machine: Machine,
-        input_symbols: Option<Py<PySymbolTable>>,
-        output_symbols: Option<Py<PySymbolTable>>,
-    ) -> Self {
-        crate::with_machine!(&mut machine, f => crate::symbols::clear_tape_symbols(f));
-        PyFst {
-            machine,
-            input_symbols,
-            output_symbols,
-        }
+    /// Wraps a machine; its symbol tables are the core machine's.
+    pub fn wrap(machine: Machine) -> Self {
+        PyFst { machine }
+    }
+
+    /// The snapshot of the input tape's table.
+    pub(crate) fn input_table(&self) -> Option<std::sync::Arc<SymbolTable>> {
+        with_machine!(&self.machine, f => f.input_symbols().cloned())
+    }
+
+    /// The snapshot of the output tape's table.
+    pub(crate) fn output_table(&self) -> Option<std::sync::Arc<SymbolTable>> {
+        with_machine!(&self.machine, f => f.output_symbols().cloned())
+    }
+
+    /// Sets the snapshots of both tapes' tables.
+    pub(crate) fn set_tables(
+        &mut self,
+        input: Option<std::sync::Arc<SymbolTable>>,
+        output: Option<std::sync::Arc<SymbolTable>>,
+    ) {
+        with_machine!(&mut self.machine, f => {
+            f.set_input_symbols(input);
+            f.set_output_symbols(output);
+        });
     }
 
     /// Returns `StateError` unless `state` names an existing state.
@@ -90,16 +100,6 @@ impl PyFst {
         }
     }
 
-    fn clone_symbols(
-        &self,
-        py: Python<'_>,
-    ) -> (Option<Py<PySymbolTable>>, Option<Py<PySymbolTable>>) {
-        (
-            self.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            self.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-        )
-    }
-
     /// Returns the number of arcs.
     pub fn num_arcs_internal(&self) -> usize {
         with_machine!(&self.machine, f => f.num_arcs_total())
@@ -108,12 +108,6 @@ impl PyFst {
     /// Returns the number of states.
     pub fn num_states_internal(&self) -> usize {
         with_machine!(&self.machine, f => f.num_states())
-    }
-
-    /// Returns a machine that shares this machine's symbol tables.
-    pub fn with_machine(&self, py: Python<'_>, machine: Machine) -> Self {
-        let (i, o) = self.clone_symbols(py);
-        PyFst::wrap(machine, i, o)
     }
 }
 
@@ -186,18 +180,19 @@ impl PyFst {
     #[pyo3(signature = (semiring = None, *, input_symbols = None, output_symbols = None))]
     fn new(
         semiring: Option<&Bound<'_, PyAny>>,
-        input_symbols: Option<Py<PySymbolTable>>,
-        output_symbols: Option<Py<PySymbolTable>>,
+        input_symbols: Option<Bound<'_, PySymbolTable>>,
+        output_symbols: Option<Bound<'_, PySymbolTable>>,
     ) -> PyResult<Self> {
         let kind = match semiring {
             Some(s) => semiring_arg(s)?,
             None => SemiringKind::Tropical,
         };
-        Ok(PyFst::wrap(
-            Machine::new(kind),
-            input_symbols,
-            output_symbols,
-        ))
+        let mut fst = PyFst::wrap(Machine::new(kind));
+        fst.set_tables(
+            attach_opt(input_symbols.as_ref())?,
+            attach_opt(output_symbols.as_ref())?,
+        );
+        Ok(fst)
     }
 
     /// The semiring of the machine's weights, as its name.
@@ -234,25 +229,34 @@ impl PyFst {
     }
 
     /// The symbol table of the input tape, or ``None``.
+    ///
+    /// Assigning a table attaches it as it is now; a later change to the assigned table
+    /// does not change the machine's table (see :class:`SymbolTable`).
     #[getter]
-    fn get_input_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
-        self.input_symbols.as_ref().map(|t| t.clone_ref(py))
+    fn get_input_symbols(&self, py: Python<'_>) -> PyResult<Option<Py<PySymbolTable>>> {
+        handle_opt(py, self.input_table().as_ref())
     }
 
     #[setter]
-    fn set_input_symbols(&mut self, table: Option<Py<PySymbolTable>>) {
-        self.input_symbols = table;
+    fn set_input_symbols(&mut self, table: Option<Bound<'_, PySymbolTable>>) -> PyResult<()> {
+        let table = attach_opt(table.as_ref())?;
+        with_machine!(&mut self.machine, f => f.set_input_symbols(table));
+        Ok(())
     }
 
     /// The symbol table of the output tape, or ``None``.
+    ///
+    /// Assigning a table attaches it as it is now (see :attr:`input_symbols`).
     #[getter]
-    fn get_output_symbols(&self, py: Python<'_>) -> Option<Py<PySymbolTable>> {
-        self.output_symbols.as_ref().map(|t| t.clone_ref(py))
+    fn get_output_symbols(&self, py: Python<'_>) -> PyResult<Option<Py<PySymbolTable>>> {
+        handle_opt(py, self.output_table().as_ref())
     }
 
     #[setter]
-    fn set_output_symbols(&mut self, table: Option<Py<PySymbolTable>>) {
-        self.output_symbols = table;
+    fn set_output_symbols(&mut self, table: Option<Bound<'_, PySymbolTable>>) -> PyResult<()> {
+        let table = attach_opt(table.as_ref())?;
+        with_machine!(&mut self.machine, f => f.set_output_symbols(table));
+        Ok(())
     }
 
     /// Adds a state and returns its number.
@@ -448,13 +452,13 @@ impl PyFst {
         crate::paths::paths(py, self, max_paths)
     }
 
-    /// Returns a copy of the machine that shares its symbol tables.
-    fn copy(&self, py: Python<'_>) -> Self {
-        self.with_machine(py, self.machine.clone())
+    /// Returns a copy of the machine with the same symbol tables.
+    fn copy(&self) -> Self {
+        PyFst::wrap(self.machine.clone())
     }
 
-    fn __copy__(&self, py: Python<'_>) -> Self {
-        self.copy(py)
+    fn __copy__(&self) -> Self {
+        self.copy()
     }
 
     /// Exports the machine as NumPy arrays (see :class:`MachineArrays`).
@@ -478,11 +482,7 @@ impl PyFst {
     ///     exactly.
     #[staticmethod]
     fn from_arrays(py: Python<'_>, arrays: &crate::arrays::PyMachineArrays) -> PyResult<Self> {
-        let machine = crate::arrays::import(py, arrays)?;
-        let mut tables = arrays.symbol_tables(py).into_iter();
-        let input = tables.next().flatten();
-        let output = tables.next().flatten();
-        Ok(PyFst::wrap(machine, input, output))
+        Ok(PyFst::wrap(crate::arrays::import(py, arrays)?))
     }
 
     /// Structural equality: same semiring, states, start state, final weights, and arcs in

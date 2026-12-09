@@ -11,9 +11,11 @@ use crate::errors::{SemiringError, StateError, to_py_err};
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::provenance::PyProvenanceArrays;
-use crate::symbols::PySymbolTable;
+use crate::symbols::{PySymbolTable, attach_opt, handle_opt};
 use crate::weights::{PyWeight, SemiringKind, semiring_arg};
 use crate::{convert_tagged, tagged_enum, with_tagged};
+use arcweight::utils::{SymbolTable, TapeSymbols};
+use std::sync::Arc;
 
 tagged_enum!(
     /// A `MultiTapeFst` over one of the selectable semirings.
@@ -56,17 +58,31 @@ impl Clone for MultiMachine {
 #[pyclass(module = "arcweight", name = "MultiTapeFst")]
 #[derive(Debug)]
 pub struct PyMultiTapeFst {
+    /// The machine, with its symbol tables (the core crate's `TapeSymbols`).
     machine: MultiMachine,
-    symbols: Vec<Option<Py<PySymbolTable>>>,
 }
 
 impl PyMultiTapeFst {
-    /// Wraps a machine with one symbol table (or `None`) per tape.
-    /// Wraps a machine with the given symbol tables; the core machine's own tape tables
-    /// are cleared (see `PyFst::wrap`).
-    pub fn wrap(mut machine: MultiMachine, symbols: Vec<Option<Py<PySymbolTable>>>) -> Self {
-        with_tagged!(&mut machine, MultiMachine, f => crate::symbols::clear_tape_symbols(f));
-        PyMultiTapeFst { machine, symbols }
+    /// Wraps a machine; its symbol tables are the core machine's.
+    pub fn wrap(machine: MultiMachine) -> Self {
+        PyMultiTapeFst { machine }
+    }
+
+    /// The table snapshots, one per tape.
+    fn tables(&self) -> Vec<Option<Arc<SymbolTable>>> {
+        with_tagged!(&self.machine, MultiMachine, f => (0..f.num_tapes())
+            .map(|t| f.tape_symbols(t).cloned())
+            .collect())
+    }
+
+    /// Sets the table snapshots, one per tape (`tables` has one entry per tape).
+    fn set_tables(&mut self, tables: Vec<Option<Arc<SymbolTable>>>) -> PyResult<()> {
+        with_tagged!(&mut self.machine, MultiMachine, f => {
+            for (tape, table) in tables.into_iter().enumerate() {
+                f.set_tape_symbols(tape, table).map_err(to_py_err)?;
+            }
+        });
+        Ok(())
     }
 
     /// The wrapped machine.
@@ -85,8 +101,8 @@ impl PyMultiTapeFst {
     }
 
     /// Converts a two-tape `Fst`.
-    pub fn from_fst_pub(py: Python<'_>, fst: &PyFst) -> Self {
-        Self::from_fst(py, fst)
+    pub fn from_fst_pub(fst: &PyFst) -> Self {
+        Self::from_fst(fst)
     }
 
     fn check_state(&self, state: u32) -> PyResult<()> {
@@ -102,21 +118,6 @@ impl PyMultiTapeFst {
 
     fn tapes(&self) -> usize {
         with_tagged!(&self.machine, MultiMachine, f => f.num_tapes())
-    }
-
-    fn with(
-        &self,
-        py: Python<'_>,
-        machine: MultiMachine,
-        symbols: Option<Vec<Option<Py<PySymbolTable>>>>,
-    ) -> Self {
-        let symbols = symbols.unwrap_or_else(|| {
-            self.symbols
-                .iter()
-                .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
-                .collect()
-        });
-        PyMultiTapeFst { machine, symbols }
     }
 }
 
@@ -197,34 +198,33 @@ impl PyMultiTapeFst {
     fn new(
         num_tapes: usize,
         semiring: Option<&Bound<'_, PyAny>>,
-        symbols: Option<Vec<Option<Py<PySymbolTable>>>>,
+        symbols: Option<Vec<Option<Bound<'_, PySymbolTable>>>>,
     ) -> PyResult<Self> {
         let kind = semiring.map_or(Ok(SemiringKind::Tropical), semiring_arg)?;
-        let symbols = symbols.unwrap_or_else(|| (0..num_tapes).map(|_| None).collect());
-        if symbols.len() != num_tapes {
+        let tables: Vec<_> = match symbols {
+            Some(tables) => tables
+                .iter()
+                .map(|t| attach_opt(t.as_ref()))
+                .collect::<PyResult<_>>()?,
+            None => vec![None; num_tapes],
+        };
+        if tables.len() != num_tapes {
             return Err(PyValueError::new_err(format!(
                 "{} symbol tables for {num_tapes} tapes",
-                symbols.len()
+                tables.len()
             )));
         }
-        Ok(PyMultiTapeFst {
-            machine: new_multi(kind, num_tapes),
-            symbols,
-        })
+        let mut m = PyMultiTapeFst::wrap(new_multi(kind, num_tapes));
+        m.set_tables(tables)?;
+        Ok(m)
     }
 
     /// Converts a two-tape :class:`Fst` (tape 0 is its input tape, tape 1 its output tape).
     #[staticmethod]
-    fn from_fst(py: Python<'_>, fst: &PyFst) -> Self {
-        let machine =
-            convert_tagged!(&fst.machine, Machine, MultiMachine, f => MultiTapeFst::from_fst(f));
-        PyMultiTapeFst {
-            machine,
-            symbols: vec![
-                fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-                fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-            ],
-        }
+    fn from_fst(fst: &PyFst) -> Self {
+        PyMultiTapeFst::wrap(
+            convert_tagged!(&fst.machine, Machine, MultiMachine, f => MultiTapeFst::from_fst(f)),
+        )
     }
 
     /// Converts a machine of one or two tapes to an :class:`Fst` (one tape becomes an
@@ -241,17 +241,7 @@ impl PyMultiTapeFst {
                 Ok(convert_tagged!(m, MultiMachine, Machine, f => f.to_fst()?))
             })
             .map_err(to_py_err)?;
-        let first = self
-            .symbols
-            .first()
-            .and_then(|t| t.as_ref())
-            .map(|t| t.clone_ref(py));
-        let last = self
-            .symbols
-            .last()
-            .and_then(|t| t.as_ref())
-            .map(|t| t.clone_ref(py));
-        Ok(PyFst::wrap(machine, first, last))
+        Ok(PyFst::wrap(machine))
     }
 
     /// The semiring of the weights, as its name.
@@ -281,12 +271,12 @@ impl PyMultiTapeFst {
     /// The symbol tables, one per tape.
     #[getter]
     fn symbols<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(
-            py,
-            self.symbols
-                .iter()
-                .map(|t| t.as_ref().map(|t| t.clone_ref(py))),
-        )
+        let tables = self
+            .tables()
+            .iter()
+            .map(|t| handle_opt(py, t.as_ref()))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, tables)
     }
 
     /// The start state, or ``None``; assigning a state that does not exist raises
@@ -360,25 +350,15 @@ impl PyMultiTapeFst {
                 Ok(convert_tagged!(m, MultiMachine, MultiMachine, f => f.select_tapes(&tapes)?))
             })
             .map_err(to_py_err)?;
-        let symbols = tapes
-            .iter()
-            .map(|&t| self.symbols[t].as_ref().map(|s| s.clone_ref(py)))
-            .collect();
-        Ok(self.with(py, out, Some(symbols)))
+        Ok(PyMultiTapeFst::wrap(out))
     }
 
     /// Exports the machine as :class:`MachineArrays` with ``num_tapes`` label rows.
     fn to_arrays(&self, py: Python<'_>) -> PyResult<PyMachineArrays> {
-        let handles: Vec<_> = self
-            .symbols
-            .iter()
-            .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
-            .collect();
+        let tables = self.tables();
         let m = &self.machine;
-        let mut core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
-        // the Python tables are the source of truth (see `arrays::export`)
-        core.symbols = crate::symbols::snapshot(py, &handles)?;
-        PyMachineArrays::from_core(py, core, handles)
+        let core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
+        PyMachineArrays::from_core(py, core, tables)
     }
 
     /// Builds a machine from :class:`MachineArrays` with any number of tapes.
@@ -403,7 +383,10 @@ impl PyMultiTapeFst {
             })
             .map_err(to_py_err)
         })?;
-        Ok(PyMultiTapeFst::wrap(machine, arrays.symbol_tables(py)))
+        // the arrays' snapshots, not the core crate's copies of them, so identity is kept
+        let mut m = PyMultiTapeFst::wrap(machine);
+        m.set_tables(arrays.tables().to_vec())?;
+        Ok(m)
     }
 
     fn __repr__(&self) -> String {
@@ -483,28 +466,14 @@ pub fn join(
     };
     let (oa, ob) = (offsets(&a.machine), offsets(&b.machine));
     let arrays = prov.to_arrays(&[&oa, &ob]).map_err(to_py_err)?;
-    let mut symbols: Vec<Option<Py<PySymbolTable>>> = a
-        .symbols
-        .iter()
-        .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
-        .collect();
-    symbols.extend(
-        b.symbols
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != tape_b)
-            .map(|(_, t)| t.as_ref().map(|t| t.clone_ref(py))),
-    );
-    let tapes = with_tagged!(&machine, MultiMachine, f => f.num_tapes());
-    symbols.resize_with(tapes, || None);
     Ok((
-        PyMultiTapeFst { machine, symbols },
+        PyMultiTapeFst::wrap(machine),
         PyProvenanceArrays::from_core_pub(py, arrays)?,
     ))
 }
 
 /// Returns the auto-intersection of tapes ``tape_a`` and ``tape_b``: the tuples whose two
-/// tapes carry equal strings, with tape ``tape_b`` removed.
+/// tapes carry equal strings, with their weights; the result keeps every tape of ``m``.
 ///
 /// Auto-intersection is not rational in general (Kempe, Champarnaud and Eisner 2004);
 /// this form is exact when the delay between the two tapes on every reachable path is at
@@ -527,17 +496,7 @@ pub fn auto_intersect(
     let out = py
         .detach(|| -> Result<MultiMachine> { Ok(convert_tagged!(inner, MultiMachine, MultiMachine, f => multitape::auto_intersect(f, tape_a, tape_b, max_delay)?)) })
         .map_err(to_py_err)?;
-    let symbols = m
-        .symbols
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != tape_b)
-        .map(|(_, t)| t.as_ref().map(|t| t.clone_ref(py)))
-        .collect();
-    Ok(PyMultiTapeFst {
-        machine: out,
-        symbols,
-    })
+    Ok(PyMultiTapeFst::wrap(out))
 }
 
 /// Joins two multi-tape machines on several tape pairs, within a delay bound (see
@@ -560,9 +519,5 @@ pub fn join_on(
     let r: PyResult<(MultiMachine, ())> =
         py.detach(|| pair!(a, b, "join_on", x, y => multitape::join_on(x, y, &pairs, max_delay).map(|m| (m, ()))));
     let (machine, ()) = r?;
-    let tapes = with_tagged!(&machine, MultiMachine, f => f.num_tapes());
-    Ok(PyMultiTapeFst {
-        machine,
-        symbols: (0..tapes).map(|_| None).collect(),
-    })
+    Ok(PyMultiTapeFst::wrap(machine))
 }

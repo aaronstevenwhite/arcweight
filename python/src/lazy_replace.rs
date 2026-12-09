@@ -170,7 +170,7 @@ impl PyLazyReplace {
     fn materialize(&self, py: Python<'_>) -> PyResult<PyFst> {
         let (g, n) = (&self.grammar, self.max_states);
         let machine = py.detach(|| g.materialize(n)).map_err(to_py_err)?;
-        Ok(PyFst::wrap(machine, None, None))
+        Ok(PyFst::wrap(machine))
     }
 
     fn __repr__(&self) -> String {

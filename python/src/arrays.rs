@@ -25,8 +25,9 @@ use pyo3::types::PyTuple;
 use crate::errors::to_py_err;
 use crate::fst::PyFst;
 use crate::machine::Machine;
-use crate::symbols::PySymbolTable;
+use crate::symbols::{PySymbolTable, attach_opt, handle_opt};
 use crate::weights::SemiringKind;
+use std::sync::Arc;
 
 /// The name of an encoding in Python.
 pub fn encoding_name(e: WeightEncoding) -> &'static str {
@@ -138,7 +139,8 @@ pub struct PyMachineArrays {
     arc_labels: Py<PyAny>,
     #[pyo3(get)]
     arc_weights: Py<PyAny>,
-    symbols: Vec<Option<Py<PySymbolTable>>>,
+    /// The tapes' table snapshots.
+    symbols: Vec<Option<Arc<SymbolTable>>>,
 }
 
 fn read1<'py, T: numpy::Element>(
@@ -201,7 +203,7 @@ impl PyMachineArrays {
             slice1(&targets),
             slice1(&weights),
         );
-        let symbols: Vec<Option<SymbolTable>> = crate::symbols::snapshot(py, &self.symbols)?;
+        let symbols: Vec<Option<SymbolTable>> = crate::symbols::owned(&self.symbols);
         let view = MachineArraysRef {
             schema_version: SCHEMA_VERSION,
             encoding: self.encoding,
@@ -218,13 +220,13 @@ impl PyMachineArrays {
         f(view)
     }
 
-    /// Wraps core arrays, moving each vector into NumPy. `symbols` are the Python tables
-    /// of the tapes (the objects the machine holds, so identity is kept); a tape without
-    /// one takes a new Python table holding the core arrays' table, if any.
+    /// Wraps core arrays, moving each vector into NumPy. `symbols` are the snapshots the
+    /// machine holds (so a table read back is the attached object); a tape without one
+    /// takes the core arrays' table, if any.
     pub fn from_core(
         py: Python<'_>,
         core: MachineArrays,
-        symbols: Vec<Option<Py<PySymbolTable>>>,
+        symbols: Vec<Option<Arc<SymbolTable>>>,
     ) -> PyResult<Self> {
         let MachineArrays {
             encoding,
@@ -240,11 +242,9 @@ impl PyMachineArrays {
         } = core;
         let mut symbols = symbols;
         symbols.resize_with(num_tapes, || None);
-        for (handle, table) in symbols.iter_mut().zip(core_symbols) {
-            if handle.is_none()
-                && let Some(inner) = table
-            {
-                *handle = Some(Py::new(py, PySymbolTable { inner })?);
+        for (snapshot, table) in symbols.iter_mut().zip(core_symbols) {
+            if snapshot.is_none() {
+                *snapshot = table.map(Arc::new);
             }
         }
         let num_arcs = arc_targets.len();
@@ -267,12 +267,9 @@ impl PyMachineArrays {
         kind_of(self.encoding)
     }
 
-    /// The symbol tables, one per tape.
-    pub fn symbol_tables(&self, py: Python<'_>) -> Vec<Option<Py<PySymbolTable>>> {
-        self.symbols
-            .iter()
-            .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
-            .collect()
+    /// The table snapshots, one per tape.
+    pub fn tables(&self) -> &[Option<Arc<SymbolTable>>] {
+        &self.symbols
     }
 }
 
@@ -311,7 +308,7 @@ impl PyMachineArrays {
         arc_targets: &Bound<'_, PyAny>,
         arc_labels: &Bound<'_, PyAny>,
         arc_weights: &Bound<'_, PyAny>,
-        symbols: Option<Vec<Option<Py<PySymbolTable>>>>,
+        symbols: Option<Vec<Option<Bound<'_, PySymbolTable>>>>,
     ) -> PyResult<Self> {
         let encoding = if encoding == "log" {
             WeightEncoding::NegativeLog
@@ -322,7 +319,13 @@ impl PyMachineArrays {
             PyTypeError::new_err("arc_labels must be a two-dimensional numpy array of dtype int64")
         })?;
         let num_tapes = labels.shape()[0];
-        let symbols = symbols.unwrap_or_else(|| (0..num_tapes).map(|_| None).collect());
+        let symbols = match symbols {
+            Some(tables) => tables
+                .iter()
+                .map(|t| attach_opt(t.as_ref()))
+                .collect::<PyResult<_>>()?,
+            None => vec![None; num_tapes],
+        };
         let arrays = PyMachineArrays {
             start,
             num_tapes,
@@ -359,7 +362,12 @@ impl PyMachineArrays {
     /// The symbol tables, one per tape (``None`` where a tape has none).
     #[getter]
     fn symbols<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        PyTuple::new(py, self.symbol_tables(py))
+        let tables = self
+            .symbols
+            .iter()
+            .map(|t| handle_opt(py, t.as_ref()))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, tables)
     }
 
     /// The number of states.
@@ -386,21 +394,13 @@ impl PyMachineArrays {
     }
 }
 
-/// Exports a two-tape machine with `interchange::to_arrays`; the arrays' tables are the
-/// machine's Python tables, which are the source of truth for its symbols (a Python
-/// [`PySymbolTable`] is mutable and shared by reference, so the machine's core tape tables,
-/// immutable snapshots, can be stale; refreshing them here would need a mutable borrow of
-/// the machine held across the GIL release, which would make other threads' reads of the
-/// same machine fail).
+/// Exports a two-tape machine with `interchange::to_arrays`; the arrays keep the machine's
+/// table snapshots.
 pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
-    let handles = vec![
-        fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    ];
+    let tables = vec![fst.input_table(), fst.output_table()];
     let m = &fst.machine;
-    let mut core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
-    core.symbols = crate::symbols::snapshot(py, &handles)?;
-    PyMachineArrays::from_core(py, core, handles)
+    let core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
+    PyMachineArrays::from_core(py, core, tables)
 }
 
 /// Runs `f` without releasing the GIL. Used while reading borrowed NumPy buffers: with the
@@ -413,7 +413,7 @@ pub fn holding_gil<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Imports a two-tape machine (one copy: from the NumPy buffers into the machine, made
-/// holding the GIL; see [`holding_gil`]). The caller attaches the arrays' Python tables.
+/// holding the GIL; see [`holding_gil`]). The machine's tables are the arrays' snapshots.
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
     use interchange::from_arrays_ref as build;
     let kind = a.kind()?;
@@ -432,5 +432,8 @@ pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
         })
         .map_err(to_py_err)
     })?;
-    Ok(machine)
+    let mut fst = PyFst::wrap(machine);
+    let mut tables = a.symbols.iter().cloned();
+    fst.set_tables(tables.next().flatten(), tables.next().flatten());
+    Ok(fst.machine)
 }

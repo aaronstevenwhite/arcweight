@@ -15,7 +15,6 @@ use pyo3::prelude::*;
 use crate::errors::to_py_err;
 use crate::fst::PyFst;
 use crate::machine::Machine;
-use crate::symbols::{check_compatible, check_compatible_if};
 use crate::weights::PyWeight;
 use crate::{map_machine, map_machine2, with_machine};
 
@@ -28,7 +27,7 @@ fn unary(
 ) -> PyResult<PyFst> {
     let machine = &fst.machine;
     let result = py.detach(|| f(machine))?;
-    Ok(fst.with_machine(py, result))
+    Ok(PyFst::wrap(result))
 }
 
 /// Composes two machines: the result maps ``x`` to ``z`` with weight
@@ -101,16 +100,10 @@ pub fn compose(
 ) -> PyResult<PyFst> {
     use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
     use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
-    check_compatible_if(
-        check_symbols,
-        "compose",
-        a.output_symbols.as_ref(),
-        b.input_symbols.as_ref(),
-        py,
-    )?;
     let options = ComposeOptions {
         max_states,
         max_work,
+        check_symbols,
         ..ComposeOptions::default()
     };
     let (ma, mb) = (&a.machine, &b.machine);
@@ -127,37 +120,7 @@ pub fn compose(
             "unknown composition method {other:?}; expected \"default\", \"lookahead\" or \"parallel\""
         ))),
     })?;
-    Ok(PyFst::wrap(
-        result,
-        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
-    ))
-}
-
-/// The tables of a binary operation's result, by the core crate's (OpenFst's) rules:
-/// union and concatenation take, per tape, the first operand's table or else the
-/// second's; intersection and difference take the first operand's input table and the
-/// second operand's output table.
-pub(crate) fn binary_tables(
-    py: Python<'_>,
-    op: &str,
-    a: &PyFst,
-    b: &PyFst,
-) -> (
-    Option<Py<crate::symbols::PySymbolTable>>,
-    Option<Py<crate::symbols::PySymbolTable>>,
-) {
-    let clone = |t: Option<&Py<crate::symbols::PySymbolTable>>| t.map(|t| t.clone_ref(py));
-    match op {
-        "intersect" | "difference" => (
-            clone(a.input_symbols.as_ref()),
-            clone(b.output_symbols.as_ref()),
-        ),
-        _ => (
-            clone(a.input_symbols.as_ref().or(b.input_symbols.as_ref())),
-            clone(a.output_symbols.as_ref().or(b.output_symbols.as_ref())),
-        ),
-    }
+    Ok(PyFst::wrap(result))
 }
 
 macro_rules! binary_same_tapes {
@@ -165,12 +128,9 @@ macro_rules! binary_same_tapes {
         #[doc = $doc]
         #[pyfunction]
         pub fn $name(py: Python<'_>, a: &PyFst, b: &PyFst) -> PyResult<PyFst> {
-            check_compatible($op, a.input_symbols.as_ref(), b.input_symbols.as_ref(), py)?;
-            check_compatible($op, a.output_symbols.as_ref(), b.output_symbols.as_ref(), py)?;
             let (ma, mb) = (&a.machine, &b.machine);
             let result = py.detach(|| map_machine2!(ma, mb, x, y => $rust(x, y), [$($v),+], $op, $req))?;
-            let (i, o) = binary_tables(py, $op, a, b);
-            Ok(PyFst::wrap(result, i, o))
+            Ok(PyFst::wrap(result))
         }
     };
 }
@@ -325,15 +285,7 @@ pub fn project(py: Python<'_>, fst: &PyFst, tape: &str) -> PyResult<PyFst> {
             map_machine!(m, f => arcweight::algorithms::project(f, arcweight::algorithms::ProjectTape::Output), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "project", "a semiring")
         }
     };
-    let mut result = unary(py, fst, all)?;
-    let kept = if input {
-        &fst.input_symbols
-    } else {
-        &fst.output_symbols
-    };
-    result.input_symbols = kept.as_ref().map(|t| t.clone_ref(py));
-    result.output_symbols = kept.as_ref().map(|t| t.clone_ref(py));
-    Ok(result)
+    unary(py, fst, all)
 }
 
 /// Returns a copy with the arcs of every state sorted by label.
@@ -355,7 +307,7 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
     let mut machine = fst.machine.clone();
     py.detach(|| with_machine!(&mut machine, f => arcweight::algorithms::arc_sort(f, kind)))
         .map_err(to_py_err)?;
-    Ok(fst.with_machine(py, machine))
+    Ok(PyFst::wrap(machine))
 }
 
 /// Returns a machine whose paths are the ``n`` best paths of the input.
@@ -914,7 +866,7 @@ pub fn arc_sum(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
     let mut machine = fst.machine.clone();
     py.detach(|| with_machine!(&mut machine, f => arcweight::algorithms::arc_sum(f)))
         .map_err(to_py_err)?;
-    Ok(fst.with_machine(py, machine))
+    Ok(PyFst::wrap(machine))
 }
 
 /// Returns a copy in which duplicate arcs of a state (equal labels, weight and next state)
@@ -946,7 +898,7 @@ pub fn arc_unique(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
         }
         .map_err(to_py_err)
     })?;
-    Ok(fst.with_machine(py, machine))
+    Ok(PyFst::wrap(machine))
 }
 
 fn potentials_typed<W: PyWeight>(values: &Bound<'_, PyAny>) -> PyResult<Vec<W>> {
@@ -1015,7 +967,7 @@ pub fn reweight(
         }
     }
     .map_err(to_py_err)?;
-    Ok(fst.with_machine(py, machine))
+    Ok(PyFst::wrap(machine))
 }
 
 /// Returns the condensation: one state per strongly connected component (numbered in a
@@ -1135,5 +1087,5 @@ pub fn replace(
         K::Min => collect!(Min),
         K::Max => collect!(Max),
     };
-    Ok(PyFst::wrap(machine, None, None))
+    Ok(PyFst::wrap(machine))
 }

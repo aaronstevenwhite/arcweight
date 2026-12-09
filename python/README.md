@@ -157,6 +157,32 @@ and variance of a quantity that adds one value per arc:
 
 ```
 
+## Plans and their evaluation
+
+A plan is a recipe over input machines (composition, intersection, join, union,
+concatenation, closure, projection, inversion, conditioning on a word) compiled into one
+trimmed machine whose provenance names the input arcs behind every arc. An evaluator built
+once from the plan returns the path sum and its gradient with respect to the inputs' weights,
+for weights given per call: as one flat vector (`evaluate`) or as one `(arcs, finals)` pair
+per input machine (`evaluate_inputs`), with the gradient in the same layout. The pair below
+is a one-arc machine reading `1:1` with weight `a` into a state of final weight `f`, so
+`Z = a f`, `d ln Z / d a = 1 / a` and `d ln Z / d f = 1 / f`:
+
+```python
+>>> m = aw.MultiTapeFst(2, "real"); s, t = m.add_state(), m.add_state(); m.start = s
+>>> m.set_final(t, 1.0); m.add_arc(s, [1, 1], 1.0, t)
+>>> plan = aw.compile_plan([m], aw.Recipe.leaf(0))
+>>> ev = plan.evaluator(semiring="real")
+>>> r = ev.evaluate_inputs([(np.array([0.5]), np.array([0.0, 2.0]))])
+>>> r.total, r.gradient[0][0].tolist(), r.gradient[0][1].tolist()
+(1.0, [2.0], [0.0, 0.5])
+
+```
+
+`ObservedEvaluator` evaluates a recipe with every tape observed without building a plan per
+observation; `evaluate_many`, `evaluate_inputs_many` and `evaluate_batch` evaluate batches
+with the GIL released once.
+
 ## Algorithms and files
 
 | task | functions |
@@ -164,13 +190,16 @@ and variance of a quantity that adds one value per arc:
 | rational operations | `union`, `concat`, `closure`, `compose`, `intersect`, `difference` |
 | optimization | `determinize`, `minimize`, `remove_epsilons`, `push_weights`, `connect`, `prune` |
 | structure | `reverse`, `project`, `arc_sort`, `topsort`, `synchronize`, `isomorphic` |
-| search | `shortest_distance` (generic, acyclic, auto, parallel; forward or reverse), `shortest_distance_f64`, `shortest_path`, `randgen` |
+| search | `shortest_distance` (generic, acyclic, auto, parallel; forward or reverse), `shortest_distance_f64`, `shortest_path`, `most_probable_path`, `randgen` |
 | provenance | `compose_with_provenance`, `compose_chain`, `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`, `project_with_provenance`, `invert_with_provenance`, `connect_with_provenance` (with `StateMap`) |
 | graph structure | `components`, `epsilon_components`, `topological_order` |
 | path distribution | `total_weight`, `arc_posteriors`, `entropy`, `expectation`, `variance` |
 | multi-tape machines | `MultiTapeFst`, `join`, `join_on`, `auto_intersect` |
-| lazy evaluation | `LazyComposition` |
-| files | `read_text`/`write_text`, `read_openfst`/`write_openfst`, `read_binary`/`write_binary`, `read_rkyv`/`write_rkyv`, `read_far`/`write_far` |
+| lazy evaluation | `LazyComposition`, `LazyReplace` (a grammar expanded on demand, an operand of `LazyComposition`) |
+| grammars | `replace` |
+| plans | `compile_plan`, `compile_plan_batch`, `Recipe`, `Plan`, `PlanEvaluator`, `ObservedEvaluator`, `evaluate_batch` |
+| conversion | `weight_convert` (any callable), `convert_semiring` (same value, refusing what the target cannot hold) |
+| files | `read_text`/`write_text`, `read_openfst`/`write_openfst`, `read_binary`/`write_binary`, `read_rkyv`/`write_rkyv`, `read_far`/`write_far`, OpenFst FAR archives `read_openfst_far`/`write_openfst_far` |
 
 Each function's docstring names the Rust function it calls; the definitions, preconditions
 and complexity are documented there. The GIL is released while an algorithm runs and while

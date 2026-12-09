@@ -189,7 +189,7 @@ where
     let mass = |w: &W| {
         w.sampling_mass().ok_or(Error::SemiringRequirement {
             algorithm: "randgen",
-            requirement: "a sampling mass for every weight (weighted sampling)",
+            requirement: "probability-valued (for weighted sampling)",
         })
     };
 
@@ -274,7 +274,7 @@ where
 fn backward_masses<W: Semiring, F: Fst<W>>(fst: &F, live: &[bool]) -> Result<Vec<f64>> {
     let missing = || Error::SemiringRequirement {
         algorithm: "randgen",
-        requirement: "a sampling mass for every weight (weighted sampling)",
+        requirement: "probability-valued (for weighted sampling)",
     };
     let mut p = VectorFst::<ProbabilityWeight>::new();
     for _ in 0..fst.num_states() {

@@ -1300,7 +1300,7 @@ fn d16_gallic_value_does_not_panic() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     // the parallel partition refinement agrees with the sequential one
     // (state count) and keeps the relation, with and without the feature.
@@ -1337,4 +1337,41 @@ proptest! {
         same::<oracle::MinPlus>("minimize_parallel", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
             &rel::<TropicalWeight, _>(&p).map_err(|e| TestCaseError::fail(format!("parallel: {e} {d:?} {p:?}")))?).map_err(TestCaseError::fail)?;
     }
+}
+
+#[test]
+fn kw34_hopcroft_keeps_the_relation_with_a_dead_state() {
+    // 0 -3-> 3, 0 -1-> 1 (three copies), 0 -2-> 2, 1 -3-> 3; 1 and 2 final
+    // (weight 0); 3 dead. Relation {"1": 0, "2": 0}.
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..4 {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.set_final(1, TropicalWeight::one());
+    f.set_final(2, TropicalWeight::one());
+    f.add_arc(0, Arc::new(3, 3, TropicalWeight::one(), 3));
+    for _ in 0..3 {
+        f.add_arc(0, Arc::new(1, 1, TropicalWeight::one(), 1));
+    }
+    f.add_arc(0, Arc::new(2, 2, TropicalWeight::one(), 2));
+    f.add_arc(1, Arc::new(3, 3, TropicalWeight::one(), 3));
+    let d: VectorFst<TropicalWeight> = determinize(&f).unwrap();
+    let expected = rel::<TropicalWeight, _>(&d).unwrap();
+    assert_eq!(expected.len(), 2);
+    let h: VectorFst<TropicalWeight> = minimize_hopcroft(&d).unwrap();
+    assert_eq!(
+        rel::<TropicalWeight, _>(&h).unwrap(),
+        expected,
+        "hopcroft {h:?} from {d:?}"
+    );
+    let p: VectorFst<TropicalWeight> =
+        arcweight::algorithms::parallel::minimize_parallel(&d).unwrap();
+    assert_eq!(rel::<TropicalWeight, _>(&p).unwrap(), expected, "parallel");
+    let m: VectorFst<TropicalWeight> = minimize(&d).unwrap();
+    assert_eq!(
+        rel::<TropicalWeight, _>(&m).unwrap(),
+        expected,
+        "brzozowski"
+    );
 }

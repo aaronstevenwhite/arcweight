@@ -1127,10 +1127,11 @@ where
 ///
 /// # Errors
 ///
-/// - [`Error::SemiringRequirement`] when a weight has no probability mass
-///   (for example a negative real weight).
-/// - [`Error::Precondition`] when a weight has a mass greater than one (its
-///   cost would be negative, and the search assumes non-negative costs).
+/// - [`Error::SemiringRequirement`] when the semiring's weights are not
+///   probabilities at all (no weight has a probability mass).
+/// - [`Error::Precondition`] when a weight has no probability mass (for
+///   example a negative real weight) or a mass greater than one (its cost
+///   would be negative, and the search assumes non-negative costs).
 /// - The errors of [`shortest_path`].
 pub fn most_probable_path<W, F, M>(fst: &F, config: ShortestPathConfig) -> Result<M>
 where
@@ -1146,9 +1147,13 @@ where
     }
     let cost = |w: &W| -> Result<Option<f32>> {
         match w.sampling_mass() {
-            None => Err(Error::SemiringRequirement {
+            None if W::one().sampling_mass().is_none() => Err(Error::SemiringRequirement {
                 algorithm: "most_probable_path",
-                requirement: "every weight has a probability mass",
+                requirement: "probability-valued",
+            }),
+            None => Err(Error::Precondition {
+                algorithm: "most_probable_path",
+                message: format!("weight {w} is not a probability (it has no probability mass)"),
             }),
             Some(m) if m.is_nan() || m > 1.0 => Err(Error::Precondition {
                 algorithm: "most_probable_path",

@@ -220,7 +220,6 @@ where
         }
 
         // Try to split each block
-        let mut new_blocks: Vec<FxHashSet<StateId>> = Vec::new();
         let mut blocks_to_split: Vec<(usize, FxHashSet<StateId>, FxHashSet<StateId>)> = Vec::new();
 
         // Group predecessors by their current block
@@ -270,17 +269,15 @@ where
                 state_to_block[state as usize] = new_block_idx;
             }
 
-            new_blocks.push(move_out);
+            // the new block takes its index now: when several blocks split
+            // in one round, each needs its own index (pushing them after the
+            // loop gave them all the same one, KW-34).
+            partition.push(move_out);
 
             // Add new block to worklist for all labels
             for &l in &all_labels {
                 worklist.push_back((new_block_idx, l));
             }
-        }
-
-        // Add new blocks to partition
-        for block in new_blocks {
-            partition.push(block);
         }
     }
 

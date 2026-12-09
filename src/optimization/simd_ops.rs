@@ -575,7 +575,7 @@ mod simd_features {
     static DETECTED_LEVEL: AtomicU8 = AtomicU8::new(UNKNOWN);
 
     /// Get the best available SIMD level
-    pub fn get_simd_level() -> u8 {
+    pub(super) fn get_simd_level() -> u8 {
         let cached = DETECTED_LEVEL.load(Ordering::Relaxed);
         if cached != UNKNOWN {
             return cached;
@@ -597,13 +597,13 @@ mod simd_features {
     }
 
     #[allow(dead_code)]
-    pub const fn sse_only() -> u8 {
+    pub(super) const fn sse_only() -> u8 {
         SSE_ONLY
     }
-    pub const fn avx2() -> u8 {
+    pub(super) const fn avx2() -> u8 {
         AVX2
     }
-    pub const fn avx512() -> u8 {
+    pub(super) const fn avx512() -> u8 {
         AVX512
     }
 }

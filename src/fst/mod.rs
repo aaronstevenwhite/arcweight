@@ -153,7 +153,7 @@ mod lazy_fst;
 mod traits;
 mod vector_fst;
 
-pub use cache_fst::CacheFst;
+pub use cache_fst::{CacheArcIterator, CacheFst};
 pub use compact_fst::{
     AdaptiveConfig, BitPackCompactor, CacheStats as CompactCacheStats, CompactArcIterator,
     CompactElement, CompactFst, Compactor, CompressionAnalysis, CompressionMode,
@@ -163,18 +163,19 @@ pub use compact_fst::{
     RunLengthElement, StreamedArc, StreamingConfig, VarIntCompactor, VarIntElement,
     WeightConverter,
 };
-pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
-pub use const_fst::ConstFst;
+pub use concurrent_fst::{ConcurrentArcIterator, ConcurrentFst, ConcurrentFstSnapshot};
+pub use const_fst::{ConstArcIterator, ConstFst};
 pub use conversion::{
-    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst, auto_convert,
-    convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
+    BatchConverter, BoxedArcIterator, ConversionMetrics, ConversionStrategy, ConvertedFst,
+    auto_convert, convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
     convert_to_evicting_cache, convert_to_lazy, convert_to_vector, estimate_conversion_metrics,
 };
-pub use csr_fst::CsrFst;
-pub use failure_fst::FailureFst;
+pub use csr_fst::{CsrArcIterator, CsrFst};
+pub use failure_fst::{FailureArcIterator, FailureFst, FailureMatchingArcIterator};
 pub use lazy_fst::{
-    CacheConfig, CacheStats, EvictingCacheFst, EvictionPolicy, LazyFstImpl, LazyState,
-    LazyStreamingConfig, MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,
+    CacheConfig, CachePerformanceStats, CacheStats, EvictingCacheArcIterator, EvictingCacheFst,
+    EvictionPolicy, LazyArcIterator, LazyFstImpl, LazyState, LazyStreamingConfig,
+    MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,
 };
 pub use traits::*;
-pub use vector_fst::VectorFst;
+pub use vector_fst::{VectorArcIterator, VectorFst};

@@ -596,6 +596,23 @@ proptest! {
             prop_assert_eq!(part.arcs(s).collect::<Vec<_>>(), kept);
         }
         prop_assert_eq!(complete, !dropped && n == full.num_states());
+
+        // the work budget: the reported work suffices and one less refuses.
+        use arcweight::algorithms::compose_bounded_with;
+        let (p2, c2, stats): (VectorFst<IntegerWeight>, bool, _) =
+            compose_bounded_with(&f1, &f2, k, None).unwrap();
+        let same_as_part = |m: &VectorFst<IntegerWeight>| m.num_states() == part.num_states()
+            && (0..m.num_states() as u32).all(|q| m.final_weight(q) == part.final_weight(q)
+                && m.arcs(q).collect::<Vec<_>>() == part.arcs(q).collect::<Vec<_>>());
+        prop_assert!(same_as_part(&p2) && c2 == complete);
+        let w = stats.examined_arcs;
+        let (p3, _, _): (VectorFst<IntegerWeight>, bool, _) =
+            compose_bounded_with(&f1, &f2, k, Some(w)).unwrap();
+        prop_assert!(same_as_part(&p3));
+        if w > 0 {
+            let r = compose_bounded_with::<_, _, _, VectorFst<IntegerWeight>>(&f1, &f2, k, Some(w - 1));
+            prop_assert!(matches!(r, Err(Error::WorkBudgetExceeded { .. })), "{:?}", r.map(|x| x.1));
+        }
     }
 }
 

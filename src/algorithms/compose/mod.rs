@@ -605,11 +605,64 @@ where
     F2: ExpandedFst<W>,
     M: MutableFst<W> + Default,
 {
+    compose_bounded_with(left, right, max_states, None).map(|(m, complete, _)| (m, complete))
+}
+
+/// Returns [`compose_bounded`]'s result under a work budget, with the work
+/// done.
+///
+/// `max_states` truncates as in [`compose_bounded`]. `max_work` is the work
+/// budget of [`ComposeOptions::max_work`]: the moves offered to the
+/// composition filter, counted per expanded state before its targets are
+/// numbered; when the count would exceed it, the call fails with
+/// [`Error::WorkBudgetExceeded`] (the other composition forms fail the same
+/// way). The returned [`ComposeStats`] counts the states expanded and the
+/// moves examined.
+///
+/// # Errors
+///
+/// [`Error::SemiringRequirement`] when the semiring is not commutative;
+/// [`Error::WorkBudgetExceeded`] when the work exceeds `max_work`.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose::compose_bounded_with;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut t = VectorFst::<LogWeight>::new();
+/// let (s0, s1) = (t.add_state(), t.add_state());
+/// t.set_start(s0);
+/// t.set_final(s1, LogWeight::one());
+/// t.add_arc(s0, Arc::new(1, 1, LogWeight::one(), s1));
+///
+/// let (c, complete, stats): (VectorFst<LogWeight>, _, _) =
+///     compose_bounded_with(&t, &t, 10, Some(10))?;
+/// assert_eq!((c.num_states(), complete), (2, true));
+/// assert_eq!(stats.examined_arcs, 1);
+/// let refused = compose_bounded_with::<_, _, _, VectorFst<LogWeight>>(&t, &t, 10, Some(0));
+/// assert!(matches!(refused, Err(Error::WorkBudgetExceeded { .. })));
+/// # Ok(())
+/// # }
+/// ```
+pub fn compose_bounded_with<W, F1, F2, M>(
+    left: &F1,
+    right: &F2,
+    max_states: usize,
+    max_work: Option<usize>,
+) -> Result<(M, bool, ComposeStats)>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+{
     if max_states == 0 {
         // No room for the start state.
         engine::require_commutative::<W>("bounded composition")?;
         let empty = left.start().is_none() || right.start().is_none();
-        return Ok((M::default(), empty));
+        return Ok((M::default(), empty, ComposeStats::default()));
     }
     let mut engine = Engine::new(
         Leaf(left),
@@ -618,11 +671,12 @@ where
         MatcherKind::Auto,
         Some(max_states),
         "bounded composition",
-    )?;
+    )?
+    .with_max_work(max_work);
     let mut out = M::default();
     let mut complete = true;
     let Some(start) = engine.start() else {
-        return Ok((out, true));
+        return Ok((out, true, engine.stats()));
     };
     let mut s = 0usize;
     while s < engine.num_states() {
@@ -641,5 +695,6 @@ where
         s += 1;
     }
     out.set_start(start);
-    Ok((out, complete))
+    let stats = engine.stats();
+    Ok((out, complete, stats))
 }

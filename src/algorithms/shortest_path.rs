@@ -102,7 +102,7 @@ use crate::properties::PropertyFlags;
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
 use crate::{Error, Result};
 use core::cmp::Ordering;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use std::collections::BinaryHeap;
 
 /// Configuration for k-shortest path computation.
@@ -130,11 +130,11 @@ pub struct ShortestPathConfig {
     /// Setting `nshortest = 0` returns an empty FST.
     pub nshortest: usize,
 
-    /// Only include paths with unique input/output label sequences.
+    /// Only include paths with distinct strings.
     ///
-    /// When `true`, paths are filtered so that no two paths have identical
-    /// `(ilabel, olabel)` sequences, even if they traverse different states.
-    /// The shortest path for each unique sequence is kept.
+    /// When `true`, no two paths returned have the same input string and the
+    /// same output string (epsilon is the empty string, not a symbol), and
+    /// each path returned is a best path among those with its strings.
     pub unique: bool,
 }
 
@@ -447,112 +447,216 @@ where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    // Find first shortest path
-    let first_path = match dijkstra_shortest_path(fst, start, &FxHashSet::default())? {
-        Some(path) => path,
-        None => return Ok(Vec::new()), // No path to any final state
+    // arcs are identified by their index in state-major order, so parallel
+    // arcs with equal labels are distinct edges; stopping at a final state
+    // is an edge too (`STOP`), so a path that ends at a state and one that
+    // continues through it are told apart.
+    let n = fst.num_states();
+    let mut out: Vec<Vec<(usize, Arc<W>)>> = vec![Vec::new(); n];
+    let mut next_id = 0usize;
+    for s in 0..n as StateId {
+        for a in fst.arcs(s) {
+            out[s as usize].push((next_id, a));
+            next_id += 1;
+        }
+    }
+    let arc_of = |id: usize, s: StateId| -> &Arc<W> {
+        &out[s as usize]
+            .iter()
+            .find(|(i, _)| *i == id)
+            .expect("arc id")
+            .1
+    };
+    // budget for the label-correcting search: it only re-relaxes on strict
+    // improvement, which without improving cycles happens finitely often.
+    let budget = (n + 1).saturating_mul(next_id + n + 1).max(1024);
+
+    // best path from `spur` to a stop, avoiding `blocked` states as targets
+    // and the excluded arcs (and the stop at `spur` when `stop_excluded`).
+    let search = |spur: StateId,
+                  blocked: &[bool],
+                  excluded: &FxHashSet<usize>,
+                  stop_excluded: bool|
+     -> Result<Option<(Vec<StateId>, Vec<usize>)>> {
+        let mut dist: Vec<Option<W>> = vec![None; n];
+        let mut parent: Vec<Option<(StateId, usize)>> = vec![None; n];
+        dist[spur as usize] = Some(W::one());
+        let mut heap = BinaryHeap::new();
+        heap.push(PathState {
+            state: spur,
+            weight: W::one(),
+        });
+        let mut best: Option<(StateId, W)> = None;
+        let mut pops = 0usize;
+        while let Some(PathState { state, weight }) = heap.pop() {
+            pops += 1;
+            if pops > budget {
+                return Err(Error::Precondition {
+                    algorithm: "shortest_path",
+                    message: "a cycle improves path weights without bound".into(),
+                });
+            }
+            if dist[state as usize]
+                .as_ref()
+                .is_some_and(|d| d.natural_less(&weight))
+            {
+                continue;
+            }
+            if !(state == spur && stop_excluded) {
+                if let Some(rho) = fst.final_weight(state) {
+                    let total = weight.times(rho);
+                    if !Semiring::is_zero(&total)
+                        && best.as_ref().is_none_or(|(_, b)| total.natural_less(b))
+                    {
+                        best = Some((state, total));
+                    }
+                }
+            }
+            for (id, arc) in &out[state as usize] {
+                let t = arc.nextstate;
+                if t == spur || blocked[t as usize] || excluded.contains(id) {
+                    continue;
+                }
+                let w = weight.times(&arc.weight);
+                if Semiring::is_zero(&w) {
+                    continue;
+                }
+                if dist[t as usize].as_ref().is_none_or(|d| w.natural_less(d)) {
+                    dist[t as usize] = Some(w.clone());
+                    parent[t as usize] = Some((state, *id));
+                    heap.push(PathState {
+                        state: t,
+                        weight: w,
+                    });
+                }
+            }
+        }
+        Ok(best.map(|(end, _)| {
+            let (mut states, mut ids) = (vec![end], Vec::new());
+            let mut q = end;
+            while q != spur {
+                let (p, id) = parent[q as usize].expect("parent on a found path");
+                states.push(p);
+                ids.push(id);
+                q = p;
+            }
+            states.reverse();
+            ids.reverse();
+            (states, ids)
+        }))
     };
 
-    let mut result_paths = vec![first_path];
-    let mut candidate_paths = BinaryHeap::<Path<W>>::new();
+    // a found path: its states, its arc ids, and its weight.
+    type Found<W> = (Vec<StateId>, Vec<usize>, W);
+    let weigh = |states: &[StateId], ids: &[usize]| -> W {
+        let mut w = W::one();
+        for (i, id) in ids.iter().enumerate() {
+            w = w.times(&arc_of(*id, states[i]).weight);
+        }
+        let last = *states.last().expect("non-empty path");
+        w.times(fst.final_weight(last).expect("path ends at a final state"))
+    };
 
-    // Track seen input/output sequences for uniqueness
-    let mut seen_sequences = FxHashSet::default();
-    if unique {
-        let seq = extract_io_sequence(&result_paths[0]);
-        seen_sequences.insert(seq);
+    let mut accepted: Vec<Found<W>> = Vec::new();
+    let mut result: Vec<Found<W>> = Vec::new();
+    let mut seen_paths: FxHashSet<Vec<usize>> = FxHashSet::default();
+    let mut seen_sequences: FxHashSet<(Vec<Label>, Vec<Label>)> = FxHashSet::default();
+    // candidates ordered by weight, then by arc ids for determinism.
+    let mut candidates: Vec<Found<W>> = Vec::new();
+    // a path's key: its arc ids followed by its final state's marker.
+    let key = |states: &[StateId], ids: &[usize]| -> Vec<usize> {
+        let mut k = ids.to_vec();
+        k.push(usize::MAX - *states.last().expect("non-empty") as usize);
+        k
+    };
+
+    let blocked_none = vec![false; n];
+    if let Some((st, ids)) = search(start, &blocked_none, &FxHashSet::default(), false)? {
+        let w = weigh(&st, &ids);
+        seen_paths.insert(key(&st, &ids));
+        candidates.push((st, ids, w));
     }
 
-    // Find k-1 more paths
-    for _ in 1..k {
-        let prev_path = &result_paths[result_paths.len() - 1];
+    while result.len() < k {
+        // take the best candidate.
+        let Some(best_i) = (0..candidates.len()).min_by(|&a, &b| {
+            candidates[a]
+                .2
+                .natural_cmp(&candidates[b].2)
+                .then_with(|| candidates[a].1.cmp(&candidates[b].1))
+        }) else {
+            break;
+        };
+        let path = candidates.swap_remove(best_i);
+        accepted.push(path.clone());
+        let keep = if unique {
+            let arcs = path
+                .1
+                .iter()
+                .enumerate()
+                .map(|(i, id)| arc_of(*id, path.0[i]));
+            seen_sequences.insert(string_pair(arcs))
+        } else {
+            true
+        };
+        if keep {
+            result.push(path.clone());
+            if result.len() == k {
+                break;
+            }
+        }
 
-        // For each node in the previous path
-        for spur_index in 0..prev_path.states.len() {
-            let spur_node = prev_path.states[spur_index];
-
-            // Root path is the prefix up to spur node
-            let root_path_states = &prev_path.states[0..=spur_index];
-
-            // Find edges to exclude (edges that would recreate previous paths)
-            let mut excluded_edges = FxHashSet::default();
-
-            for existing_path in &result_paths {
-                // If existing path shares the same root
-                if existing_path.states.len() > spur_index
-                    && existing_path.states[0..=spur_index] == root_path_states[..]
+        // spur from every state of the accepted path.
+        let (pst, pids, _) = &path;
+        for i in 0..pst.len() {
+            let spur = pst[i];
+            let mut blocked = vec![false; n];
+            for &q in &pst[..i] {
+                blocked[q as usize] = true;
+            }
+            let mut excluded = FxHashSet::default();
+            let mut stop_excluded = false;
+            for (ast, aids, _) in &accepted {
+                if ast.len() > i
+                    && aids.len() >= i
+                    && ast[..=i] == pst[..=i]
+                    && aids[..i] == pids[..i]
                 {
-                    // Exclude the edge taken from spur node in that path
-                    if existing_path.arcs.len() > spur_index {
-                        let arc = &existing_path.arcs[spur_index];
-                        excluded_edges.insert((spur_node, arc.ilabel, arc.olabel, arc.nextstate));
+                    if aids.len() > i {
+                        excluded.insert(aids[i]);
+                    } else {
+                        stop_excluded = true;
                     }
                 }
             }
-
-            // Also exclude nodes in root path to prevent cycles
-            let excluded_nodes: FxHashSet<StateId> = root_path_states.iter().copied().collect();
-
-            // Find shortest path from spur node to any final, excluding certain edges
-            if let Some(spur_path) =
-                dijkstra_shortest_path_from_node(fst, spur_node, &excluded_edges, &excluded_nodes)?
-            {
-                // Construct candidate path: root + spur
-                let candidate = if spur_index == 0 {
-                    // No root, just use spur path
-                    spur_path
-                } else {
-                    // Combine root and spur
-                    let root_weight = prev_path.states[0..spur_index]
-                        .iter()
-                        .zip(&prev_path.arcs[0..spur_index])
-                        .fold(W::one(), |w, (_, arc)| w.times(&arc.weight));
-
-                    Path {
-                        states: [&prev_path.states[0..spur_index], &spur_path.states[..]].concat(),
-                        arcs: [&prev_path.arcs[0..spur_index], &spur_path.arcs[..]].concat(),
-                        weight: root_weight.times(&spur_path.weight),
-                        final_state: spur_path.final_state,
-                    }
-                };
-
-                // Check uniqueness if required
-                if unique {
-                    let seq = extract_io_sequence(&candidate);
-                    if seen_sequences.contains(&seq) {
-                        continue;
-                    }
-                }
-
-                // Check if this candidate already exists
-                let mut is_duplicate = false;
-                for existing in &result_paths {
-                    if paths_equal(&candidate, existing) {
-                        is_duplicate = true;
-                        break;
-                    }
-                }
-
-                if !is_duplicate {
-                    candidate_paths.push(candidate);
+            if let Some((sst, sids)) = search(spur, &blocked, &excluded, stop_excluded)? {
+                let states = [&pst[..i], &sst[..]].concat();
+                let ids = [&pids[..i], &sids[..]].concat();
+                if seen_paths.insert(key(&states, &ids)) {
+                    let w = weigh(&states, &ids);
+                    candidates.push((states, ids, w));
                 }
             }
-        }
-
-        // Get best candidate
-        match candidate_paths.pop() {
-            Some(best) => {
-                if unique {
-                    let seq = extract_io_sequence(&best);
-                    seen_sequences.insert(seq);
-                }
-                result_paths.push(best);
-            }
-            None => break, // No more paths available
         }
     }
 
-    Ok(result_paths)
+    Ok(result
+        .into_iter()
+        .map(|(states, ids, weight)| {
+            let arcs = ids
+                .iter()
+                .enumerate()
+                .map(|(i, id)| arc_of(*id, states[i]).clone())
+                .collect();
+            let final_state = *states.last().expect("non-empty path");
+            Path {
+                states,
+                arcs,
+                weight,
+                final_state,
+            }
+        })
+        .collect())
 }
 
 /// Dijkstra's shortest path with edge exclusion
@@ -869,92 +973,73 @@ where
         return Ok(result);
     }
 
-    // Use a map to track which states have been created in the result FST
-    let mut state_map: FxHashMap<StateId, StateId> = FxHashMap::default();
+    // the paths are stored as a prefix tree: two paths share a result state
+    // exactly when they share the prefix leading to it. merging them by
+    // input state instead would create paths that are not among those found
+    // and add a shared arc twice.
+    let root = result.add_state();
+    result.set_start(root);
+    // children[node] = (input target state, ilabel, olabel, weight, node)
+    let mut children: Vec<Vec<(StateId, Label, Label, W, StateId)>> = vec![Vec::new()];
 
-    // Helper function to get or create state
-    fn get_or_create_state<W2: Semiring, M2: MutableFst<W2>>(
-        result: &mut M2,
-        s: StateId,
-        map: &mut FxHashMap<StateId, StateId>,
-    ) -> StateId {
-        if let Some(&new_s) = map.get(&s) {
-            new_s
-        } else {
-            let new_s = result.add_state();
-            map.insert(s, new_s);
-            new_s
-        }
-    }
-
-    // Set start state
-    let start = paths[0].states[0];
-    let new_start = get_or_create_state(&mut result, start, &mut state_map);
-    result.set_start(new_start);
-
-    // Add all paths
     for path in paths {
-        for i in 0..path.arcs.len() {
-            let from_state = path.states[i];
+        // a path equal in content to an earlier one (through parallel equal
+        // arcs) ends where that one ends; it gets its own branch instead.
+        let shares_end = {
+            let mut node = Some(root);
+            for (i, arc) in path.arcs.iter().enumerate() {
+                let to_state = path.states[i + 1];
+                node = node.and_then(|n| {
+                    children[n as usize]
+                        .iter()
+                        .find(|c| {
+                            c.0 == to_state
+                                && c.1 == arc.ilabel
+                                && c.2 == arc.olabel
+                                && c.3 == arc.weight
+                        })
+                        .map(|c| c.4)
+                });
+            }
+            node.is_some_and(|n| result.final_weight(n).is_some())
+        };
+        let mut node = root;
+        for (i, arc) in path.arcs.iter().enumerate() {
             let to_state = path.states[i + 1];
-            let arc = &path.arcs[i];
-
-            let new_from = get_or_create_state(&mut result, from_state, &mut state_map);
-            let new_to = get_or_create_state(&mut result, to_state, &mut state_map);
-
-            result.add_arc(
-                new_from,
-                Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_to),
-            );
+            let existing = children[node as usize].iter().find(|c| {
+                !shares_end
+                    && c.0 == to_state
+                    && c.1 == arc.ilabel
+                    && c.2 == arc.olabel
+                    && c.3 == arc.weight
+            });
+            node = match existing {
+                Some(c) => c.4,
+                None => {
+                    let next = result.add_state();
+                    children.push(Vec::new());
+                    children[node as usize].push((
+                        to_state,
+                        arc.ilabel,
+                        arc.olabel,
+                        arc.weight.clone(),
+                        next,
+                    ));
+                    result.add_arc(
+                        node,
+                        Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), next),
+                    );
+                    next
+                }
+            };
         }
 
-        // Set final weight
         if let Some(final_weight) = fst.final_weight(path.final_state) {
-            let new_final = get_or_create_state(&mut result, path.final_state, &mut state_map);
-            result.set_final(new_final, final_weight.clone());
+            result.set_final(node, final_weight.clone());
         }
     }
 
     Ok(result)
-}
-
-/// Check if two paths are equal (same states AND same arcs including weights)
-fn paths_equal<W: Semiring + PartialEq>(p1: &Path<W>, p2: &Path<W>) -> bool {
-    if p1.states.len() != p2.states.len() {
-        return false;
-    }
-
-    if p1.arcs.len() != p2.arcs.len() {
-        return false;
-    }
-
-    // Check states
-    for i in 0..p1.states.len() {
-        if p1.states[i] != p2.states[i] {
-            return false;
-        }
-    }
-
-    // Check arcs (labels AND weights must match for paths to be truly equal)
-    for i in 0..p1.arcs.len() {
-        if p1.arcs[i].ilabel != p2.arcs[i].ilabel
-            || p1.arcs[i].olabel != p2.arcs[i].olabel
-            || p1.arcs[i].nextstate != p2.arcs[i].nextstate
-            || p1.arcs[i].weight != p2.arcs[i].weight
-        {
-            return false;
-        }
-    }
-
-    true
-}
-
-/// Extract input/output label sequence from path
-fn extract_io_sequence<W: Semiring>(path: &Path<W>) -> Vec<(Label, Label)> {
-    path.arcs
-        .iter()
-        .map(|arc| (arc.ilabel, arc.olabel))
-        .collect()
 }
 
 /// Convenience function for single shortest path
@@ -974,6 +1059,332 @@ where
     M: MutableFst<W> + Default,
 {
     shortest_path(fst, ShortestPathConfig::default())
+}
+
+/// Returns the `n` most probable paths of a machine whose weights are
+/// probabilities, as a machine over the input's own weight type.
+///
+/// Each weight `w` is read as the probability mass
+/// [`Semiring::sampling_mass`] gives it: the value itself for
+/// [`ProbabilityWeight`](crate::semiring::ProbabilityWeight) and for
+/// non-negative [`RealWeight`](crate::semiring::RealWeight), and
+/// $`e^{-v}`$ for [`LogWeight`](crate::semiring::LogWeight) and
+/// [`TropicalWeight`](crate::semiring::TropicalWeight), whose values are
+/// negated logarithms. The search runs [`shortest_path`] over the tropical
+/// semiring with costs $`-\ln m(w)`$, so a path of least cost is a path of
+/// greatest probability $`\prod m(w_i) \cdot m(\rho)`$, and the paths found
+/// are copied from the input with their original weights, labels, and final
+/// weights (no value passes through the conversion and back). The result is
+/// a tree: paths share a state only where they share a prefix.
+///
+/// The probability semiring, the real semiring, and the log semiring have no
+/// [natural order](NaturallyOrderedSemiring) (their sum is not selective),
+/// so [`shortest_path`] does not accept them directly; this is the
+/// supported way to ask them for their best paths. For a
+/// [`ProductWeight`](crate::semiring::ProductWeight) use
+/// [`lexicographic_shortest_path`].
+///
+/// With `config.unique`, the paths returned have pairwise distinct label
+/// sequences (input and output), and each is the most probable path with
+/// its label sequence.
+///
+/// # Semiring requirements
+///
+/// Every arc and final weight has a probability mass: `sampling_mass`
+/// returns `Some(m)` with `m` at most one. A mass of zero marks an absent
+/// arc or a non-final state.
+///
+/// # Complexity
+///
+/// One pass over the machine to build the costs, then the cost of
+/// [`shortest_path`] on a machine with one more state and one more arc
+/// per final state. With `unique`, the search is repeated with doubled `n`
+/// until `n` distinct label sequences are found or the paths run out.
+/// Costs are computed in single precision (the tropical semiring's value
+/// type), so paths whose probabilities agree to about seven significant
+/// digits may be ranked in either order.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+///
+/// let mut fst = VectorFst::<ProbabilityWeight>::new();
+/// let (s0, s1) = (fst.add_state(), fst.add_state());
+/// fst.set_start(s0);
+/// fst.set_final(s1, ProbabilityWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, ProbabilityWeight::new(0.3), s1));
+/// fst.add_arc(s0, Arc::new(2, 2, ProbabilityWeight::new(0.7), s1));
+///
+/// let best: VectorFst<ProbabilityWeight> =
+///     most_probable_path(&fst, ShortestPathConfig::default())?;
+/// let arcs: Vec<_> = best.arcs(best.start().unwrap()).collect();
+/// assert_eq!(arcs.len(), 1);
+/// assert_eq!(arcs[0].ilabel, 2);
+/// assert_eq!(arcs[0].weight, ProbabilityWeight::new(0.7));
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// - [`Error::SemiringRequirement`] when a weight has no probability mass
+///   (for example a negative real weight).
+/// - [`Error::Precondition`] when a weight has a mass greater than one (its
+///   cost would be negative, and the search assumes non-negative costs).
+/// - The errors of [`shortest_path`].
+pub fn most_probable_path<W, F, M>(fst: &F, config: ShortestPathConfig) -> Result<M>
+where
+    W: Semiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    use crate::fst::VectorFst;
+    use crate::semiring::TropicalWeight;
+
+    if config.nshortest == 0 || fst.start().is_none() {
+        return Ok(M::default());
+    }
+    let cost = |w: &W| -> Result<Option<f32>> {
+        match w.sampling_mass() {
+            None => Err(Error::SemiringRequirement {
+                algorithm: "most_probable_path",
+                requirement: "every weight has a probability mass",
+            }),
+            Some(m) if m.is_nan() || m > 1.0 => Err(Error::Precondition {
+                algorithm: "most_probable_path",
+                message: format!("weight {w} has probability mass {m}, greater than one"),
+            }),
+            Some(0.0) => Ok(None),
+            Some(m) => Ok(Some(-(m.ln()) as f32)),
+        }
+    };
+
+    // the tropical search machine: every arc labelled by its own index + 1,
+    // every final weight moved onto an arc to a super-final state labelled
+    // by the number of arcs + 1 + its state, so the found paths name the
+    // input's arcs and final states exactly.
+    let n = fst.num_states();
+    let mut arcs: Vec<(StateId, Arc<W>)> = Vec::new();
+    for s in fst.states() {
+        for a in fst.arcs(s) {
+            arcs.push((s, a));
+        }
+    }
+    let marker_base = arcs.len() as Label + 1;
+    let mut search = VectorFst::<TropicalWeight>::new();
+    for _ in 0..=n {
+        search.add_state();
+    }
+    let superfinal = n as StateId;
+    search.set_start(fst.start().unwrap_or(0));
+    search.set_final(superfinal, TropicalWeight::new(0.0));
+    for (i, (s, a)) in arcs.iter().enumerate() {
+        if let Some(c) = cost(&a.weight)? {
+            let l = i as Label + 1;
+            search.add_arc(*s, Arc::new(l, l, TropicalWeight::new(c), a.nextstate));
+        }
+    }
+    for s in fst.states() {
+        if let Some(rho) = fst.final_weight(s) {
+            if let Some(c) = cost(rho)? {
+                let l = marker_base + s as Label;
+                search.add_arc(s, Arc::new(l, l, TropicalWeight::new(c), superfinal));
+            }
+        }
+    }
+
+    // rebuild a found tree over the input's weights.
+    let rebuild = |tree: &VectorFst<TropicalWeight>| -> M {
+        let mut out = M::default();
+        let Some(root) = tree.start() else {
+            return out;
+        };
+        let mut map = vec![NO_STATE; tree.num_states()];
+        map[root as usize] = out.add_state();
+        out.set_start(map[root as usize]);
+        let mut stack = vec![root];
+        while let Some(t) = stack.pop() {
+            let from = map[t as usize];
+            for a in tree.arcs(t) {
+                if a.ilabel >= marker_base {
+                    let q = (a.ilabel - marker_base) as StateId;
+                    if let Some(rho) = fst.final_weight(q) {
+                        out.set_final(from, rho.clone());
+                    }
+                } else {
+                    let orig = &arcs[(a.ilabel - 1) as usize].1;
+                    let to = out.add_state();
+                    map[a.nextstate as usize] = to;
+                    out.add_arc(
+                        from,
+                        Arc::new(orig.ilabel, orig.olabel, orig.weight.clone(), to),
+                    );
+                    stack.push(a.nextstate);
+                }
+            }
+        }
+        out
+    };
+
+    if !config.unique {
+        let tree: VectorFst<TropicalWeight> = shortest_path(&search, config)?;
+        return Ok(rebuild(&tree));
+    }
+
+    // unique label sequences: search more paths until enough distinct
+    // sequences are found, keeping the first (best) path of each sequence.
+    let wanted = config.nshortest;
+    let mut k = wanted;
+    loop {
+        let paths = collect_tree_paths(&shortest_path::<TropicalWeight, _, VectorFst<_>>(
+            &search,
+            ShortestPathConfig {
+                nshortest: k,
+                unique: false,
+            },
+        )?);
+        // the tree lists paths in no particular order: rank them by cost so
+        // that the first path of each string is its best.
+        let mut paths = paths;
+        paths.sort_by(|a, b| {
+            let cost = |p: &Vec<(Label, Label, TropicalWeight)>| -> f64 {
+                p.iter().map(|x| *x.2.value() as f64).sum()
+            };
+            cost(a).total_cmp(&cost(b))
+        });
+        let found = paths.len();
+        let mut seen = FxHashSet::default();
+        let mut kept: Vec<Vec<(Label, Label, TropicalWeight)>> = Vec::new();
+        for p in paths {
+            let seq = string_pair(
+                p.iter()
+                    .filter(|(l, _, _)| *l < marker_base)
+                    .map(|(l, _, _)| &arcs[(*l - 1) as usize].1),
+            );
+            if seen.insert(seq) {
+                kept.push(p);
+                if kept.len() == wanted {
+                    break;
+                }
+            }
+        }
+        if kept.len() == wanted || found < k {
+            let mut tree = VectorFst::<TropicalWeight>::new();
+            let root = tree.add_state();
+            tree.set_start(root);
+            for p in kept {
+                let mut node = root;
+                for (l, _, w) in p {
+                    let next = tree.add_state();
+                    tree.add_arc(node, Arc::new(l, l, w, next));
+                    node = next;
+                }
+            }
+            return Ok(rebuild(&tree));
+        }
+        k *= 2;
+    }
+}
+
+const NO_STATE: StateId = StateId::MAX;
+
+/// The input and output strings of a sequence of arcs (epsilons dropped).
+fn string_pair<'a, W: Semiring + 'a>(
+    arcs: impl Iterator<Item = &'a Arc<W>>,
+) -> (Vec<Label>, Vec<Label>) {
+    let (mut i, mut o) = (Vec::new(), Vec::new());
+    for a in arcs {
+        if a.ilabel != 0 {
+            i.push(a.ilabel);
+        }
+        if a.olabel != 0 {
+            o.push(a.olabel);
+        }
+    }
+    (i, o)
+}
+
+/// Lists the label paths of a tree from its root to its final states.
+fn collect_tree_paths<W: Semiring>(tree: &crate::fst::VectorFst<W>) -> Vec<Vec<(Label, Label, W)>> {
+    let mut out = Vec::new();
+    let Some(root) = tree.start() else {
+        return out;
+    };
+    let mut stack = vec![(root, Vec::new())];
+    while let Some((s, prefix)) = stack.pop() {
+        if tree.final_weight(s).is_some() {
+            out.push(prefix.clone());
+        }
+        for a in tree.arcs(s) {
+            let mut p = prefix.clone();
+            p.push((a.ilabel, a.olabel, a.weight.clone()));
+            stack.push((a.nextstate, p));
+        }
+    }
+    out
+}
+
+/// Returns the `n` best paths of a machine over a
+/// [`ProductWeight`](crate::semiring::ProductWeight) in the lexicographic
+/// order of its components.
+///
+/// A product weight's sum is componentwise, which is not selective, so the
+/// product semiring has no total [natural order](NaturallyOrderedSemiring)
+/// and [`shortest_path`] does not accept it. This function converts every
+/// weight to a [`LexicographicWeight`](crate::semiring::LexicographicWeight)
+/// (the same pair; the conversion is lossless), runs [`shortest_path`], and
+/// converts the result back: the paths returned are those whose weight is
+/// least in the first component's natural order and, among those, least in
+/// the second's.
+///
+/// # Semiring requirements
+///
+/// Both components are [naturally ordered](NaturallyOrderedSemiring).
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+///
+/// type W = ProductWeight<TropicalWeight, TropicalWeight>;
+/// let w = |a: f32, b: f32| W::new(TropicalWeight::new(a), TropicalWeight::new(b));
+/// let mut fst = VectorFst::<W>::new();
+/// let (s0, s1) = (fst.add_state(), fst.add_state());
+/// fst.set_start(s0);
+/// fst.set_final(s1, W::one());
+/// fst.add_arc(s0, Arc::new(1, 1, w(1.0, 5.0), s1));
+/// fst.add_arc(s0, Arc::new(2, 2, w(1.0, 2.0), s1));
+/// fst.add_arc(s0, Arc::new(3, 3, w(2.0, 0.0), s1));
+///
+/// let best: VectorFst<W> = lexicographic_shortest_path(&fst, ShortestPathConfig::default())?;
+/// let arcs: Vec<_> = best.arcs(best.start().unwrap()).collect();
+/// assert_eq!(arcs.len(), 1);
+/// assert_eq!(arcs[0].ilabel, 2);
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// The errors of [`shortest_path`].
+pub fn lexicographic_shortest_path<W1, W2, F, M>(fst: &F, config: ShortestPathConfig) -> Result<M>
+where
+    W1: NaturallyOrderedSemiring,
+    W2: NaturallyOrderedSemiring,
+    W1::Value: Send + Sync,
+    W2::Value: Send + Sync,
+    F: Fst<crate::semiring::ProductWeight<W1, W2>>,
+    M: MutableFst<crate::semiring::ProductWeight<W1, W2>> + Default,
+{
+    use crate::fst::VectorFst;
+    use crate::semiring::{LexicographicWeight, ProductWeight};
+    let lex: VectorFst<LexicographicWeight<W1, W2>> =
+        crate::algorithms::weight_convert(fst, |w: &ProductWeight<W1, W2>| {
+            LexicographicWeight::from(w.clone())
+        })?;
+    let best: VectorFst<LexicographicWeight<W1, W2>> = shortest_path(&lex, config)?;
+    crate::algorithms::weight_convert(&best, |w: &LexicographicWeight<W1, W2>| {
+        ProductWeight::from(w.clone())
+    })
 }
 
 #[cfg(test)]

@@ -20,4 +20,5 @@ mod gpu;
 mod interchange;
 mod multitape;
 mod plan;
+mod search;
 mod structure;

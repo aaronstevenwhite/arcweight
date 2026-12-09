@@ -39,6 +39,7 @@
 //! | Compile many plans | [`compile_plan_batch`] |
 //! | Total weight and gradient for given leaf weights | [`PlanEvaluator`], [`evaluate_batch`] |
 //! | The same with every tape observed, without building the plan | [`ObservedEvaluator`] |
+//! | Leaf weights in one buffer per input machine | [`InputWeights`], [`PlanEvaluator::evaluate_inputs_into`], [`ObservedEvaluator::evaluate_inputs_into`] |
 //!
 //! # Examples
 //!
@@ -79,8 +80,8 @@ mod evaluate;
 
 pub use direct::{ObservedEvaluator, ObservedWorkspace};
 pub use evaluate::{
-    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Evaluation, ParamLayout, PlanEvaluator,
-    evaluate_batch, flatten_leaf_weights,
+    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Evaluation, InputGradients, InputWeights,
+    ParamLayout, PlanEvaluator, evaluate_batch, flatten_leaf_weights,
 };
 
 use crate::algorithms::compose::{
@@ -270,8 +271,9 @@ pub struct Plan<W: Semiring> {
     pub num_components: usize,
     /// For each component, whether it contains a cycle.
     pub component_cyclic: Vec<bool>,
-    /// The states created and moves examined by every expansion, before
-    /// trimming.
+    /// The states created and moves examined by every expansion of the form
+    /// [`compile_plan`] built, before trimming (an abandoned probe of the
+    /// unobserved expansion is not counted).
     pub stats: ComposeStats,
 }
 

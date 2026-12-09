@@ -6,7 +6,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::PlanEvaluator;
-use super::evaluate::{diverges, lse, param_layout};
+use super::evaluate::{FlatBuffers, InputGradients, InputWeights, diverges, lse, param_layout};
 use super::{Ctx, EvalOptions, EvalSemiring, EvalTotals, Evaluation, ParamLayout, PlanOptions};
 use super::{Recipe, eval};
 use crate::algorithms::compose::{ComposeStats, WeightSource};
@@ -181,6 +181,7 @@ impl PushedCompiler {
 /// evaluations allocates only when a larger observation arrives.
 #[derive(Debug, Clone, Default)]
 pub struct ObservedWorkspace {
+    flat: FlatBuffers,
     w: Vec<f64>,
     rho: Vec<f64>,
     alpha: Vec<f64>,
@@ -654,6 +655,51 @@ impl ObservedEvaluator {
             let mut ws = ObservedWorkspace::default();
             jobs.iter().map(|j| run(&mut ws, j)).collect()
         }
+    }
+
+    /// Evaluates the observation `words` with the leaf weights given per
+    /// input machine (see [`InputWeights`]), writing the gradient, and the
+    /// counts when requested, per input in the same layout. The result
+    /// equals [`Self::evaluate_into`] on the concatenated vector.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`] when the number of inputs or a buffer's
+    /// length differs from the layout; otherwise as
+    /// [`Self::evaluate_into`].
+    pub fn evaluate_inputs_into(
+        &self,
+        ws: &mut ObservedWorkspace,
+        words: &[&[Label]],
+        weights: &[InputWeights<'_>],
+        gradient: &mut [InputGradients<'_>],
+        counts: Option<&mut [InputGradients<'_>]>,
+    ) -> Result<EvalTotals> {
+        let mut flat = std::mem::take(&mut ws.flat);
+        let out = (|| {
+            self.layout.gather(weights, &mut flat.theta)?;
+            self.layout.check_outputs(gradient)?;
+            if let Some(c) = counts.as_deref() {
+                self.layout.check_outputs(c)?;
+            }
+            flat.gradient.resize(self.layout.len, 0.0);
+            flat.counts.resize(self.layout.len, 0.0);
+            let want_counts = counts.is_some();
+            let totals = self.evaluate_into(
+                ws,
+                words,
+                &flat.theta,
+                &mut flat.gradient,
+                want_counts.then_some(&mut flat.counts[..]),
+            )?;
+            self.layout.scatter(&flat.gradient, gradient);
+            if let Some(c) = counts {
+                self.layout.scatter(&flat.counts, c);
+            }
+            Ok(totals)
+        })();
+        ws.flat = flat;
+        out
     }
 
     /// Evaluates the recipe on the observation `words` at `theta` into

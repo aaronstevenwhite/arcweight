@@ -618,3 +618,118 @@ fn a_three_machine_channel_is_expanded_from_its_observation() {
     };
     pushed_equals_expanding_first(&inputs, &r, &observation, real).unwrap();
 }
+
+/// Splits a flat parameter vector into per-input arc and final slices.
+fn split<'a>(
+    layout: &arcweight::plan::ParamLayout,
+    flat: &'a [f64],
+) -> Vec<(&'a [f64], &'a [f64])> {
+    (0..layout.arcs.len())
+        .map(|i| {
+            let next = layout.arcs.get(i + 1).copied().unwrap_or(layout.len);
+            (
+                &flat[layout.arcs[i]..layout.finals[i]],
+                &flat[layout.finals[i]..next],
+            )
+        })
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn weights_per_input_equal_the_flat_vector(
+        l0 in cyclic_spec(small()),
+        l1 in cyclic_spec(small()),
+        r in recipe(2, 2, 2),
+        seed in any::<u64>(),
+        w0 in word(),
+        w1 in word(),
+    ) {
+        use arcweight::plan::{InputGradients, InputWeights};
+        let inputs = [damped(&leaf::<RealWeight>(&l0)), damped(&leaf::<RealWeight>(&l1))];
+        // inputs may occur several times in r: the occurrences share weights
+        let words = path_words(&inputs, &r, seed).unwrap_or(vec![w0, w1]);
+        let observation: Vec<Option<Vec<u32>>> = words.iter().cloned().map(Some).collect();
+        let Ok(plan) = compile_plan(&inputs, &r, &observation, &budget()) else {
+            return Ok(());
+        };
+        let real = EvalOptions { semiring: EvalSemiring::Real, ..EvalOptions::default() };
+        let arrays: Vec<_> = inputs.iter().map(|m| m.to_arrays()).collect();
+        let theta = flatten_leaf_weights(&arrays.iter().collect::<Vec<_>>());
+        let pe = PlanEvaluator::new(&plan, &inputs, real).unwrap();
+        let layout = pe.layout().clone();
+        let parts = split(&layout, &theta);
+        let weights: Vec<InputWeights<'_>> =
+            parts.iter().map(|&(arcs, finals)| InputWeights { arcs, finals }).collect();
+        let n = layout.len;
+        let check = |flat: Result<(arcweight::plan::EvalTotals, Vec<f64>, Vec<f64>)>,
+                     split_out: Result<(arcweight::plan::EvalTotals, Vec<f64>, Vec<f64>)>|
+         -> std::result::Result<(), TestCaseError> {
+            match (flat, split_out) {
+                (Ok(a), Ok(b)) => {
+                    prop_assert_eq!(a.0, b.0);
+                    prop_assert_eq!(a.1, b.1);
+                    prop_assert_eq!(a.2, b.2);
+                }
+                (Err(_), Err(_)) => {}
+                (a, b) => prop_assert!(false, "{:?} vs {:?}", a.map(|x| x.0), b.map(|x| x.0)),
+            }
+            Ok(())
+        };
+        // runs the per-input form and concatenates its outputs back
+        let run_split = |f: &mut dyn FnMut(&mut [InputGradients<'_>], &mut [InputGradients<'_>]) -> Result<arcweight::plan::EvalTotals>| {
+            let mut g = vec![0.0; n];
+            let mut c = vec![0.0; n];
+            let totals = {
+                let mut gs = split_mut(&layout, &mut g);
+                let mut cs = split_mut(&layout, &mut c);
+                f(&mut gs, &mut cs)?
+            };
+            Ok((totals, g, c))
+        };
+        let mut ws = pe.workspace();
+        let flat = {
+            let (mut g, mut c) = (vec![0.0; n], vec![0.0; n]);
+            pe.evaluate_into(&mut ws, &theta, &mut g, Some(&mut c)).map(|t| (t, g, c))
+        };
+        let got = run_split(&mut |g, c| pe.evaluate_inputs_into(&mut ws, &weights, g, Some(c)));
+        check(flat, got)?;
+        let oe = ObservedEvaluator::new(&inputs, &r, &budget(), real).unwrap();
+        let mut ows = oe.workspace();
+        let refs: Vec<&[u32]> = words.iter().map(Vec::as_slice).collect();
+        let flat = {
+            let (mut g, mut c) = (vec![0.0; n], vec![0.0; n]);
+            oe.evaluate_into(&mut ows, &refs, &theta, &mut g, Some(&mut c)).map(|t| (t, g, c))
+        };
+        let got = run_split(&mut |g, c| oe.evaluate_inputs_into(&mut ows, &refs, &weights, g, Some(c)));
+        check(flat, got)?;
+        // a missing input or a short buffer is refused
+        let mut g = vec![0.0; n];
+        let mut gs = split_mut(&layout, &mut g);
+        prop_assert!(pe.evaluate_inputs_into(&mut ws, &weights[..1], &mut gs, None).is_err());
+        prop_assert!(pe.evaluate_inputs_into(&mut ws, &weights, &mut gs[..1], None).is_err());
+        let mut short = weights.clone();
+        if !short[0].finals.is_empty() {
+            short[0].finals = &short[0].finals[1..];
+            prop_assert!(pe.evaluate_inputs_into(&mut ws, &short, &mut gs, None).is_err());
+        }
+    }
+}
+
+fn split_mut<'a>(
+    layout: &arcweight::plan::ParamLayout,
+    flat: &'a mut [f64],
+) -> Vec<arcweight::plan::InputGradients<'a>> {
+    let mut out = Vec::new();
+    let mut rest = flat;
+    for i in 0..layout.arcs.len() {
+        let next = layout.arcs.get(i + 1).copied().unwrap_or(layout.len);
+        let (a, r) = rest.split_at_mut(layout.finals[i] - layout.arcs[i]);
+        let (f, r) = r.split_at_mut(next - layout.finals[i]);
+        out.push(arcweight::plan::InputGradients { arcs: a, finals: f });
+        rest = r;
+    }
+    out
+}

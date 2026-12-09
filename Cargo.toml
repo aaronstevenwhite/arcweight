@@ -78,37 +78,33 @@ cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
 targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
-# core dependencies
-thiserror = "2.0"
-num-traits = "0.2"
-ordered-float = { version = "5.1", features = ["std"] }
-rayon = { version = "1.11", optional = true }
-serde = { version = "1.0", features = ["derive"], optional = true }
-bincode = { version = "2.0", optional = true, features = ["serde"] }
-byteorder = "1.5"
-bitflags = "2.10"
-rand = "0.9"
+thiserror = "2.0.21"
+num-traits = "0.2.19"
+ordered-float = { version = "5.4", features = ["std"] }
+rayon = { version = "1.12", optional = true }
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+bincode = { version = "2.0.1", optional = true, features = ["serde"] }
+byteorder = "1.5.1"
+bitflags = "2.13"
+rand = "0.9.5"
 
 # performance optimizations
-smallvec = "1.15"
-rustc-hash = "2.1"
+smallvec = "1.16"
+rustc-hash = "2.1.4"
 
 # zero-copy serialization
-rkyv = { version = "0.8", optional = true }
-memmap2 = { version = "0.9", optional = true }
+rkyv = { version = "0.8.18", optional = true }
+memmap2 = { version = "0.9.12", optional = true }
 
 # GPU acceleration
-wgpu = { version = "24.0", optional = true }
-pollster = { version = "0.4", optional = true }
-bytemuck = { version = "1.25", features = ["derive"], optional = true }
+wgpu = { version = "24.0.5", optional = true }
+pollster = { version = "1.0.3", optional = true }
+bytemuck = { version = "1.25.2", features = ["derive"], optional = true }
 
-# development dependencies
 [dev-dependencies]
 anyhow = "1.0.105"
-criterion = { version = "0.8.1", features = ["html_reports"] }
-proptest = "1.9"
-pretty_assertions = "1.4"
-approx = "0.5"
+criterion = { version = "0.8.2", features = ["html_reports"] }
+proptest = "1.11"
 
 # Features. Each one is checked alone and in combination with the others in CI
 # (`cargo hack --feature-powerset`).

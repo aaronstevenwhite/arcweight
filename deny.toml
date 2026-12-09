@@ -9,7 +9,13 @@ all-features = true
 # unless listed here with a reason and a tracking issue.
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # bincode (serde binary format behind the `serde` feature) is unmaintained and has no
+    # successor release. Replacing it changes src/io/binary_format.rs, which the kernel
+    # workstream owns: tracked as KW-2 in the tooling progress log. Remove this entry
+    # when that lands.
+    { id = "RUSTSEC-2025-0141", reason = "bincode replacement tracked as KW-2" },
+]
 
 [licenses]
 version = 2

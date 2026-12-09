@@ -2051,3 +2051,55 @@ proptest! {
         check_synchronize_cyclic::<TropicalWeight>(&spec).map_err(TestCaseError::fail)?;
     }
 }
+
+// ---------------------------------------------------------------- KW-40
+
+/// Every public type that a public signature exposes, and every public
+/// function, has a path outside the crate: this compiles only if each is
+/// nameable.
+#[test]
+fn kw40_exposed_items_are_nameable() {
+    use arcweight::algorithms::{from_string_rules, validate_grammar};
+    use arcweight::fst::{
+        BoxedArcIterator, CacheArcIterator, CacheFst, CachePerformanceStats, ConcurrentArcIterator,
+        ConcurrentFst, ConstArcIterator, ConstFst, CsrArcIterator, CsrFst,
+        EvictingCacheArcIterator, EvictingCacheFst, FailureArcIterator, FailureFst,
+        FailureMatchingArcIterator, LazyArcIterator, VectorArcIterator,
+    };
+    type T = TropicalWeight;
+    let f = {
+        let mut f = VectorFst::<T>::new();
+        let s = f.add_state();
+        f.set_start(s);
+        f.set_final(s, T::one());
+        f.add_arc(s, Arc::new(1, 1, T::one(), s));
+        f
+    };
+    // each machine's arc iterator is its named type
+    let _: VectorArcIterator<'_, T> = f.arcs(0);
+    let c = ConstFst::from_fst(&f).unwrap();
+    let _: ConstArcIterator<'_, T> = c.arcs(0);
+    let r = CsrFst::from_fst(&f).unwrap();
+    let _: CsrArcIterator<'_, T> = r.arcs(0);
+    let k = CacheFst::new(f.clone());
+    let _: CacheArcIterator<T> = k.arcs(0);
+    let x = ConcurrentFst::from_fst(&f).unwrap();
+    let _: ConcurrentArcIterator<T> = x.arcs(0);
+    let e = EvictingCacheFst::new(f.clone(), arcweight::fst::CacheConfig::default());
+    let _: EvictingCacheArcIterator<T> = e.arcs(0);
+    let _: CachePerformanceStats = e.performance_stats();
+    let fl = FailureFst::new(f.clone());
+    let _: FailureArcIterator<'_, T, VectorFst<T>> = fl.arcs(0);
+    let _: FailureMatchingArcIterator<'_, T, VectorFst<T>> = fl.arcs_matching(0, 1);
+    let l = arcweight::fst::convert_to_lazy(&f).unwrap();
+    let _: LazyArcIterator<T> = l.arcs(0);
+    let v = arcweight::fst::ConvertedFst::Vector(f.clone());
+    let _: BoxedArcIterator<'_, T> = v.arcs(0);
+    // the grammar helpers
+    let g = from_string_rules::<T>(
+        1000,
+        std::collections::HashMap::from([(1000, "ab".to_string())]),
+    )
+    .unwrap();
+    assert!(validate_grammar(&g.rules).is_ok());
+}

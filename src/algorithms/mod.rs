@@ -241,7 +241,8 @@ pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
 pub use replace::{
-    LazyReplace, ReplaceConfig, ReplaceFst, ReturnArcType, replace, replace_bounded,
+    LazyReplace, ReplaceConfig, ReplaceFst, ReturnArcType, from_string_rules, replace,
+    replace_bounded, validate_grammar,
 };
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::{

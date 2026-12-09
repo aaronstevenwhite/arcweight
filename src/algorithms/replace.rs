@@ -676,8 +676,36 @@ where
     Ok(map)
 }
 
-/// Validate grammar for consistency and detect obvious problems
-#[allow(dead_code)]
+/// Checks that every rule of a grammar is a usable machine.
+///
+/// Each rule must have at least one state, a start state, and every state
+/// reachable from its start. An empty grammar passes.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`](crate::Error::Algorithm) naming the first
+/// rule found with no states, no start state, or a state unreachable from
+/// its start.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::validate_grammar;
+/// use std::collections::HashMap;
+///
+/// let mut rule = VectorFst::<TropicalWeight>::new();
+/// let s = rule.add_state();
+/// rule.set_start(s);
+/// rule.set_final(s, TropicalWeight::one());
+/// let mut rules = HashMap::new();
+/// rules.insert(100, rule);
+/// assert!(validate_grammar(&rules).is_ok());
+///
+/// // a rule with a state its start cannot reach
+/// rules.get_mut(&100).unwrap().add_state();
+/// assert!(validate_grammar(&rules).is_err());
+/// ```
 pub fn validate_grammar<W>(rules: &HashMap<Label, VectorFst<W>>) -> Result<()>
 where
     W: Semiring,
@@ -718,7 +746,6 @@ where
 }
 
 /// Compute reachable states from a start state
-#[allow(dead_code)]
 fn compute_reachable_states<W, F>(fst: &F, start: StateId, reachable: &mut HashSet<StateId>)
 where
     W: Semiring,
@@ -735,8 +762,48 @@ where
     }
 }
 
-/// Create a replacement FST from a simple string mapping
-#[allow(dead_code)]
+/// Returns the grammar whose rule for each label accepts one string.
+///
+/// The rule for `label` is the string acceptor of `string_rules[label]`:
+/// one arc per character, labelled on both tapes by the character's
+/// Unicode scalar value, weight one, ending in a final state of weight one
+/// (the empty string gives a single final start state). A character whose
+/// value is itself a rule label is a call to that rule when the grammar is
+/// expanded, so `root` and the other rule labels should lie outside the
+/// characters used, or be chosen to be called.
+///
+/// # Errors
+///
+/// This function does not fail; it returns `Result` as the other grammar
+/// constructors do.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{from_string_rules, replace};
+/// use std::collections::HashMap;
+///
+/// // rule 1000 reads "ab", then calls rule 1001, which reads "c"
+/// let mut rules = HashMap::new();
+/// rules.insert(1000, format!("ab{}", char::from_u32(1001).unwrap()));
+/// rules.insert(1001, "c".to_string());
+/// let grammar = from_string_rules::<TropicalWeight>(1000, rules)?;
+/// let expanded: VectorFst<TropicalWeight> = replace(&grammar)?;
+/// // the expansion is one path; read its symbols, skipping the epsilon
+/// // arcs of the call and the return
+/// let mut q = expanded.start().unwrap();
+/// let mut read = Vec::new();
+/// while let Some(a) = expanded.arcs(q).next() {
+///     if a.ilabel != 0 {
+///         read.push(char::from_u32(a.ilabel).unwrap());
+///     }
+///     q = a.nextstate;
+/// }
+/// assert_eq!(read, vec!['a', 'b', 'c']);
+/// assert!(expanded.is_final(q));
+/// # Ok::<(), arcweight::Error>(())
+/// ```
 pub fn from_string_rules<W>(
     root: Label,
     string_rules: HashMap<Label, String>,
@@ -755,7 +822,6 @@ where
 }
 
 /// Create an FST from a string
-#[allow(dead_code)]
 fn create_string_fst<W>(string: &str) -> Result<VectorFst<W>>
 where
     W: Semiring + Clone,

@@ -577,7 +577,7 @@ impl<W: Semiring> Fst<W> for CsrFst<W> {
 
 /// SIMD-accelerated operations for CSR FSTs
 #[cfg(target_arch = "x86_64")]
-pub mod simd {
+pub(crate) mod simd {
     use super::*;
 
     /// Find all arcs with a specific input label using SIMD
@@ -585,7 +585,10 @@ pub mod simd {
     /// Returns indices of matching arcs within the state's arc range
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target_label: Label) -> Vec<usize> {
+    pub(crate) unsafe fn find_arcs_by_ilabel_avx2(
+        ilabels: &[Label],
+        target_label: Label,
+    ) -> Vec<usize> {
         unsafe {
             use std::arch::x86_64::*;
 
@@ -626,7 +629,7 @@ pub mod simd {
     /// Compute minimum weight across all arcs using SIMD (for TropicalWeight)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn min_weight_avx2(weights: &[f32]) -> f32 {
+    pub(crate) unsafe fn min_weight_avx2(weights: &[f32]) -> f32 {
         unsafe {
             use std::arch::x86_64::*;
 
@@ -666,7 +669,7 @@ pub mod simd {
     /// Sum weights using SIMD (for probability computations)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 {
+    pub(crate) unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 {
         unsafe {
             use std::arch::x86_64::*;
 

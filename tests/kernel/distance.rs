@@ -138,6 +138,7 @@ proptest! {
         check_acyclic::<IntegerWeight>(&s).map_err(TestCaseError::fail)?;
         check_acyclic::<LogWeight>(&s).map_err(TestCaseError::fail)?;
         check_acyclic::<TropicalWeight>(&s).map_err(TestCaseError::fail)?;
+        check_acyclic::<Tropical64Weight>(&s).map_err(TestCaseError::fail)?;
         check_acyclic::<ProbabilityWeight>(&s).map_err(TestCaseError::fail)?;
         check_acyclic::<BooleanWeight>(&s).map_err(TestCaseError::fail)?;
     }
@@ -171,6 +172,14 @@ proptest! {
             let d = shortest_distance_with(&f, &o).map_err(|e| TestCaseError::fail(e.to_string()))?;
             for q in 0..s.num_states {
                 prop_assert!(expected[q].close(&d[q].to_oracle()), "{:?} state {}", o, q);
+            }
+        }
+        // the same in 64 bits
+        let f = machines::build::<Tropical64Weight>(&s);
+        for o in all_options().into_iter().filter(|o| o.direction == Direction::Forward) {
+            let d = shortest_distance_with(&f, &o).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            for q in 0..s.num_states {
+                prop_assert!(expected[q].close(&d[q].to_oracle()), "{:?} state {} (64-bit)", o, q);
             }
         }
     }

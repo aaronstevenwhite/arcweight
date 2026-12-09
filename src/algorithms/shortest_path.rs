@@ -1152,8 +1152,9 @@ where
 /// [`Semiring::sampling_mass`] gives it: the value itself for
 /// [`ProbabilityWeight`](crate::semiring::ProbabilityWeight) and for
 /// non-negative [`RealWeight`](crate::semiring::RealWeight), and
-/// $`e^{-v}`$ for [`LogWeight`](crate::semiring::LogWeight) and
-/// [`TropicalWeight`](crate::semiring::TropicalWeight), whose values are
+/// $`e^{-v}`$ for [`LogWeight`](crate::semiring::LogWeight),
+/// [`TropicalWeight`](crate::semiring::TropicalWeight) and
+/// [`Tropical64Weight`](crate::semiring::Tropical64Weight), whose values are
 /// negated logarithms. The search runs [`shortest_path`] over the tropical
 /// semiring with costs $`-\ln m(w)`$, so a path of least cost is a path of
 /// greatest probability $`\prod m(w_i) \cdot m(\rho)`$, and the paths found
@@ -1184,9 +1185,10 @@ where
 /// [`shortest_path`] on a machine with one more state and one more arc
 /// per final state. With `unique`, the search is repeated with doubled `n`
 /// until `n` distinct label sequences are found or the paths run out.
-/// Costs are computed in single precision (the tropical semiring's value
-/// type), so paths whose probabilities agree to about seven significant
-/// digits may be ranked in either order.
+/// Costs are computed in double precision (the search machine's weight is
+/// [`Tropical64Weight`](crate::semiring::Tropical64Weight)), so paths whose
+/// probabilities agree to about fifteen significant digits may be ranked in
+/// either order.
 ///
 /// # Examples
 ///
@@ -1229,12 +1231,12 @@ where
     )]
     let result = (|| -> Result<M> {
         use crate::fst::VectorFst;
-        use crate::semiring::TropicalWeight;
+        use crate::semiring::Tropical64Weight;
 
         if config.nshortest == 0 || fst.start().is_none() {
             return Ok(M::default());
         }
-        let cost = |w: &W| -> Result<Option<f32>> {
+        let cost = |w: &W| -> Result<Option<f64>> {
             match w.sampling_mass() {
                 None if W::one().sampling_mass().is_none() => Err(Error::SemiringRequirement {
                     algorithm: "most_probable_path",
@@ -1251,7 +1253,7 @@ where
                     message: format!("weight {w} has probability mass {m}, greater than one"),
                 }),
                 Some(0.0) => Ok(None),
-                Some(m) => Ok(Some(-(m.ln()) as f32)),
+                Some(m) => Ok(Some(-(m.ln()))),
             }
         };
 
@@ -1267,30 +1269,30 @@ where
             }
         }
         let marker_base = arcs.len() as Label + 1;
-        let mut search = VectorFst::<TropicalWeight>::new();
+        let mut search = VectorFst::<Tropical64Weight>::new();
         for _ in 0..=n {
             search.add_state();
         }
         let superfinal = n as StateId;
         search.set_start(fst.start().unwrap_or(0));
-        search.set_final(superfinal, TropicalWeight::new(0.0));
+        search.set_final(superfinal, Tropical64Weight::new(0.0));
         for (i, (s, a)) in arcs.iter().enumerate() {
             if let Some(c) = cost(&a.weight)? {
                 let l = i as Label + 1;
-                search.add_arc(*s, Arc::new(l, l, TropicalWeight::new(c), a.nextstate));
+                search.add_arc(*s, Arc::new(l, l, Tropical64Weight::new(c), a.nextstate));
             }
         }
         for s in fst.states() {
             if let Some(rho) = fst.final_weight(s) {
                 if let Some(c) = cost(rho)? {
                     let l = marker_base + s as Label;
-                    search.add_arc(s, Arc::new(l, l, TropicalWeight::new(c), superfinal));
+                    search.add_arc(s, Arc::new(l, l, Tropical64Weight::new(c), superfinal));
                 }
             }
         }
 
         // rebuild a found tree over the input's weights.
-        let rebuild = |tree: &VectorFst<TropicalWeight>| -> M {
+        let rebuild = |tree: &VectorFst<Tropical64Weight>| -> M {
             let mut out = M::default();
             let Some(root) = tree.start() else {
                 return out;
@@ -1323,7 +1325,7 @@ where
         };
 
         if !config.unique {
-            let tree: VectorFst<TropicalWeight> = shortest_path(&search, config)?;
+            let tree: VectorFst<Tropical64Weight> = shortest_path(&search, config)?;
             return Ok(rebuild(&tree));
         }
 
@@ -1332,7 +1334,7 @@ where
         let wanted = config.nshortest;
         let mut k = wanted;
         loop {
-            let paths = collect_tree_paths(&shortest_path::<TropicalWeight, _, VectorFst<_>>(
+            let paths = collect_tree_paths(&shortest_path::<Tropical64Weight, _, VectorFst<_>>(
                 &search,
                 ShortestPathConfig {
                     nshortest: k,
@@ -1343,14 +1345,14 @@ where
             // that the first path of each string is its best.
             let mut paths = paths;
             paths.sort_by(|a, b| {
-                let cost = |p: &Vec<(Label, Label, TropicalWeight)>| -> f64 {
-                    p.iter().map(|x| *x.2.value() as f64).sum()
+                let cost = |p: &Vec<(Label, Label, Tropical64Weight)>| -> f64 {
+                    p.iter().map(|x| *x.2.value()).sum()
                 };
                 cost(a).total_cmp(&cost(b))
             });
             let found = paths.len();
             let mut seen = FxHashSet::default();
-            let mut kept: Vec<Vec<(Label, Label, TropicalWeight)>> = Vec::new();
+            let mut kept: Vec<Vec<(Label, Label, Tropical64Weight)>> = Vec::new();
             for p in paths {
                 let seq = string_pair(
                     p.iter()
@@ -1365,7 +1367,7 @@ where
                 }
             }
             if kept.len() == wanted || found < k {
-                let mut tree = VectorFst::<TropicalWeight>::new();
+                let mut tree = VectorFst::<Tropical64Weight>::new();
                 let root = tree.add_state();
                 tree.set_start(root);
                 for p in kept {

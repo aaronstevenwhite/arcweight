@@ -381,6 +381,7 @@ oracle_props! {
     compose_matches_oracle_real: RealWeight;
     compose_matches_oracle_log: LogWeight;
     compose_matches_oracle_tropical: TropicalWeight;
+    compose_matches_oracle_tropical64: Tropical64Weight;
     compose_matches_oracle_boolean: BooleanWeight;
 }
 
@@ -396,6 +397,7 @@ proptest! {
     ) {
         check_push::<LogWeight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
         check_push::<TropicalWeight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
+        check_push::<Tropical64Weight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
         check_push::<RealWeight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
         check_push::<LogWeight>(&c1, &c2, true).map_err(TestCaseError::fail)?;
         check_push::<TropicalWeight>(&c1, &c2, true).map_err(TestCaseError::fail)?;

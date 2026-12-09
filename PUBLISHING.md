@@ -1,7 +1,7 @@
 # Publishing a release
 
 A release publishes one version of the `arcweight` crate to crates.io and of the
-`arcweight` Python package (seven wheels and an sdist) to PyPI. It is driven by a tag:
+`arcweight` Python package (fourteen wheels and an sdist) to PyPI. It is driven by a tag:
 pushing `vX.Y.Z` runs `.github/workflows/release.yml`, which verifies, builds, tests and
 publishes. No registry token is stored anywhere: both registries trust the workflow
 through OpenID Connect (trusted publishing).

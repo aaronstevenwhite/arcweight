@@ -128,6 +128,20 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        with:
+          python-version: "3.14"
+      - name: Install OpenFst (pynini) for the differential tests
+        # OpenFst reads the files and archives the crate writes (tests/kernel/formats.rs);
+        # the test skips elsewhere and fails here if pynini is missing
+        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/openfst"
+          "$RUNNER_TEMP/openfst/bin/python" -m pip install --quiet "pynini==2.1.7"
+          echo "ARCWEIGHT_PYNINI_PYTHON=$RUNNER_TEMP/openfst/bin/python" >> "$GITHUB_ENV"
+          echo "ARCWEIGHT_REQUIRE_OPENFST=1" >> "$GITHUB_ENV"
       - name: Select features
         shell: bash
         run: |
@@ -137,11 +151,11 @@ jobs:
             none) echo "FEATURE_ARGS=--no-default-features" >> "$GITHUB_ENV" ;;
           esac
       - shell: bash
-        run: cargo nextest run -p arcweight --all-targets $FEATURE_ARGS --locked --profile ci -E 'not kind(bench)'
+        run: cargo nextest run -p arcweight --all-targets ${FEATURE_ARGS:+"$FEATURE_ARGS"} --locked --profile ci -E 'not kind(bench)'
       - name: Doctests
         if: matrix.features != 'none'
         shell: bash
-        run: cargo test -p arcweight --doc $FEATURE_ARGS --locked
+        run: cargo test -p arcweight --doc ${FEATURE_ARGS:+"$FEATURE_ARGS"} --locked
       - name: Examples
         if: matrix.features == 'default'
         shell: bash

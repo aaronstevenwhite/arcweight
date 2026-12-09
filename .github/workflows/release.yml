@@ -213,11 +213,14 @@ jobs:
           pattern: "{wheel-*,sdist}"
           merge-multiple: true
           path: dist
-      - name: Expect seven wheels and one sdist
+      # Each of the seven wheel jobs uploads an abi3 wheel and a free-threaded cp314t wheel.
+      - name: Expect seven abi3 wheels, seven cp314t wheels and one sdist
         run: |
           ls -l dist
-          test "$(ls dist/*.whl | wc -l)" -eq 7
-          test "$(ls dist/*.tar.gz | wc -l)" -eq 1
+          test "$(find dist -maxdepth 1 -name '*-abi3-*.whl' | wc -l)" -eq 7
+          test "$(find dist -maxdepth 1 -name '*-cp314t-*.whl' | wc -l)" -eq 7
+          test "$(find dist -maxdepth 1 -name '*.whl' | wc -l)" -eq 14
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 1
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/

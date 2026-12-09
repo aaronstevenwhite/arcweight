@@ -2,7 +2,7 @@
 //! epsilons on both sides, composition must count each pair of matched paths
 //! exactly once (Mohri, Pereira, and Riley's epsilon filter).
 
-use crate::gen::{self, acyclic_spec, Bridge, GenParams, Spec};
+use crate::machines::{self, acyclic_spec, Bridge, GenParams, Spec};
 use crate::oracle::{self, diff_relations};
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -30,12 +30,12 @@ pub fn mpr_example() -> (Spec, Spec) {
 }
 
 fn check_compose<W: Bridge>(t1: &Spec, t2: &Spec) -> std::result::Result<(), String> {
-    let f1 = gen::build::<W>(t1);
-    let f2 = gen::build::<W>(t2);
+    let f1 = machines::build::<W>(t1);
+    let f2 = machines::build::<W>(t2);
     let expected =
-        oracle::compose_relations(&gen::spec_relation::<W>(t1), &gen::spec_relation::<W>(t2));
+        oracle::compose_relations(&machines::spec_relation::<W>(t1), &machines::spec_relation::<W>(t2));
     let c: VectorFst<W> = compose_default(&f1, &f2).map_err(|e| e.to_string())?;
-    let actual = gen::fst_relation::<W, _>(&c);
+    let actual = machines::fst_relation::<W, _>(&c);
     match diff_relations(&expected, &actual) {
         None => Ok(()),
         Some(d) => Err(d),
@@ -48,10 +48,10 @@ fn mpr_example_counts_one_path() {
     let (t1, t2) = mpr_example();
     // abcd -> dea with exactly one path in the counting semiring.
     check_compose::<IntegerWeight>(&t1, &t2).unwrap();
-    let f1 = gen::build::<IntegerWeight>(&t1);
-    let f2 = gen::build::<IntegerWeight>(&t2);
+    let f1 = machines::build::<IntegerWeight>(&t1);
+    let f2 = machines::build::<IntegerWeight>(&t2);
     let c: VectorFst<IntegerWeight> = compose_default(&f1, &f2).unwrap();
-    let m = gen::to_oracle::<IntegerWeight, _>(&c);
+    let m = machines::to_oracle::<IntegerWeight, _>(&c);
     assert_eq!(oracle::path_count(&m, m.num_states), 1);
 }
 
@@ -65,8 +65,8 @@ fn mpr_example_state_count() {
     // the sequencing filter allows T1's output-epsilons first, then T2's
     // input-epsilon), then d:d/d:a.
     let (t1, t2) = mpr_example();
-    let f1 = gen::build::<IntegerWeight>(&t1);
-    let f2 = gen::build::<IntegerWeight>(&t2);
+    let f1 = machines::build::<IntegerWeight>(&t1);
+    let f2 = machines::build::<IntegerWeight>(&t2);
     let c: VectorFst<IntegerWeight> = compose_default(&f1, &f2).unwrap();
     let c: VectorFst<IntegerWeight> = connect(&c).unwrap();
     assert_eq!(c.num_states(), 5 + 1, "states: {}", c.num_states());

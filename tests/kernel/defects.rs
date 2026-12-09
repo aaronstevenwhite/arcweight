@@ -1596,3 +1596,223 @@ fn d21_an_input_epsilon_arc_is_not_reported_functional() {
     f.add_arc(0, Arc::new(0, 5, TropicalWeight::one(), 1));
     assert!(!f.properties().has_property(PropertyFlags::FUNCTIONAL));
 }
+
+// ------------------------------------------------- on-demand replacement
+
+/// The relation of an arc source, over paths whose input has at most `l`
+/// symbols, by depth-first enumeration (counting weights).
+fn source_relation<S: arcweight::algorithms::compose::ArcSource<IntegerWeight>>(
+    src: &S,
+    l: usize,
+) -> std::result::Result<Relation<oracle::Count>, String> {
+    let mut out: Relation<oracle::Count> = Relation::new();
+    let Some(start) = src.start().map_err(|e| e.to_string())? else {
+        return Ok(out);
+    };
+    let mut stack = vec![(start, vec![], vec![], 1i128, 0usize)];
+    while let Some((q, i, o, w, steps)) = stack.pop() {
+        if steps > 200 {
+            return Err("a path of more than 200 arcs within the input bound".into());
+        }
+        if let Some(f) = src.final_weight(q).map_err(|e| e.to_string())? {
+            out.entry((i.clone(), o.clone()))
+                .or_insert(oracle::Count(0))
+                .0 += w * *f.value() as i128;
+        }
+        for a in src.arcs(q).map_err(|e| e.to_string())?.iter() {
+            let mut ni: Vec<u32> = i.clone();
+            let mut no: Vec<u32> = o.clone();
+            if a.ilabel != 0 {
+                ni.push(a.ilabel);
+            }
+            if a.olabel != 0 {
+                no.push(a.olabel);
+            }
+            if ni.len() <= l {
+                stack.push((
+                    a.nextstate,
+                    ni,
+                    no,
+                    w * *a.weight.value() as i128,
+                    steps + 1,
+                ));
+            }
+        }
+    }
+    out.retain(|_, w| w.0 != 0);
+    Ok(out)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn lazy_replace_is_context_free_substitution(
+        root in acyclic_spec(GenParams { max_label: 4, ..GenParams::default() }),
+        sub in acyclic_spec(GenParams { max_label: 4, max_states: 5, max_arcs: 5, ..GenParams::default() }),
+        explicit in any::<bool>(),
+        extra in prop::collection::vec((0usize..4, 1usize..4, 1u8..=3), 1..=3),
+    ) {
+        use arcweight::algorithms::{LazyReplace, ReplaceFst, ReturnArcType, replace};
+        // the root calls the rule, and the rule calls itself on forward arcs
+        // (a recursion that is not right-linear in general)
+        let mut root = root;
+        root.arcs.push((root.start, 4, 0, 1, root.num_states - 1));
+        let mut sub = sub;
+        for &(src, step, c) in &extra {
+            // a state after the start, and a later state
+            let src = 1 + src % (sub.num_states - 1);
+            let dst = (src + step).min(sub.num_states - 1);
+            if dst > src {
+                sub.arcs.push((src, 4, 0, c, dst));
+            }
+        }
+        // the rule `sub` (non-terminal 4) may call itself anywhere; arcs out
+        // of its start read a symbol, so every level of recursion reads an
+        // input symbol and inputs of length at most L come from derivations
+        // at most L deep.
+        for a in &mut sub.arcs {
+            if a.0 == sub.start && (a.1 == 0 || a.1 == 4) {
+                a.1 = 1;
+            }
+        }
+        let mut rules = std::collections::HashMap::new();
+        rules.insert(100, machines::build::<IntegerWeight>(&root));
+        rules.insert(4, machines::build::<IntegerWeight>(&sub));
+        let mut grammar = ReplaceFst::new(100, rules);
+        if explicit {
+            grammar.config.return_arc_type = ReturnArcType::Explicit;
+        }
+        let lazy = LazyReplace::new(&grammar, 100_000).unwrap();
+        const L: usize = 4;
+        let got = source_relation(&lazy, L).map_err(TestCaseError::fail)?;
+        if !explicit {
+            // the oracle: iterated substitution past depth L, restricted
+            let mut inner: Relation<oracle::Count> = Relation::new();
+            for _ in 0..=L + 1 {
+                inner = oracle::restrict(&substitute(&sub, 4, &inner), L, 64);
+            }
+            let expected = oracle::restrict(&substitute(&root, 4, &inner), L, 64);
+            same::<oracle::Count>("lazy replace", &expected, &oracle::restrict(&got, L, 64))
+                .map_err(TestCaseError::fail)?;
+        }
+        // wherever the eager form expands the grammar, the lazy relation is
+        // its relation, for both return types (explicit labels included)
+        if let Ok(e) = replace::<IntegerWeight, VectorFst<_>>(&grammar) {
+            let eager = oracle::restrict(
+                &oracle::relation_bounded(&machines::to_oracle::<IntegerWeight, _>(&e), L, 64, 400),
+                L,
+                64,
+            );
+            same::<oracle::Count>("lazy vs eager replace", &eager, &oracle::restrict(&got, L, 64))
+                .map_err(TestCaseError::fail)?;
+            // a finite expansion materializes, with the same relation
+            if grammar.cyclic_dependencies().is_none() {
+                let m: VectorFst<IntegerWeight> = lazy.materialize().unwrap();
+                same::<oracle::Count>("materialized", &rel::<IntegerWeight, _>(&e).map_err(TestCaseError::fail)?,
+                    &rel::<IntegerWeight, _>(&m).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+            }
+        }
+    }
+}
+
+#[test]
+fn lazy_replace_of_a_non_right_linear_grammar_is_read_on_demand() {
+    use arcweight::algorithms::compose::{ComposeOptions, LazyCompose, Leaf, SequenceFilter};
+    use arcweight::algorithms::{LazyReplace, ReplaceFst};
+    // S -> 1 S 2 | (empty): the language 1^n 2^n, refused by replace.
+    let mut s = VectorFst::<IntegerWeight>::new();
+    let q: Vec<_> = (0..4).map(|_| s.add_state()).collect();
+    s.set_start(q[0]);
+    s.set_final(q[0], IntegerWeight::one());
+    s.set_final(q[3], IntegerWeight::one());
+    s.add_arc(q[0], Arc::new(1, 1, IntegerWeight::one(), q[1]));
+    s.add_arc(q[1], Arc::new(100, 100, IntegerWeight::one(), q[2]));
+    s.add_arc(q[2], Arc::new(2, 2, IntegerWeight::one(), q[3]));
+    let grammar = ReplaceFst::new(100, std::collections::HashMap::from([(100, s)]));
+    let lazy = LazyReplace::new(&grammar, 10_000).unwrap();
+    let acceptor = |w: &[u32]| {
+        let mut f = VectorFst::<IntegerWeight>::new();
+        let mut q = f.add_state();
+        f.set_start(q);
+        for &l in w {
+            let n = f.add_state();
+            f.add_arc(q, Arc::new(l, l, IntegerWeight::one(), n));
+            q = n;
+        }
+        f.set_final(q, IntegerWeight::one());
+        f
+    };
+    // composing with an acceptor reads a finite part: 1^k 2^k is accepted
+    // once, 1^k 2^(k+1) not at all.
+    for k in 0..4usize {
+        for extra in 0..2usize {
+            let w: Vec<u32> = std::iter::repeat_n(1, k)
+                .chain(std::iter::repeat_n(2, k + extra))
+                .collect();
+            let a = acceptor(&w);
+            let c = LazyCompose::new(
+                Leaf(&a),
+                &lazy,
+                SequenceFilter::default(),
+                &ComposeOptions::default(),
+            )
+            .unwrap();
+            let (m, _) = c.materialize::<VectorFst<IntegerWeight>>().unwrap();
+            let r = rel::<IntegerWeight, _>(&m).unwrap();
+            let count = r.get(&(w.clone(), w.clone())).map_or(0, |c| c.0);
+            assert_eq!(count, i128::from(extra == 0), "k {k} extra {extra}");
+            assert_eq!(r.len(), usize::from(extra == 0));
+        }
+    }
+    // the start state is the root's start with an empty stack
+    let st = lazy.call_stack(0).unwrap();
+    assert_eq!(st, (vec![], 100, 0));
+    // the whole machine is infinite: materializing it is refused
+    assert!(matches!(
+        lazy.materialize::<VectorFst<IntegerWeight>>(),
+        Err(Error::BudgetExceeded { .. })
+    ));
+}
+
+#[test]
+fn lazy_replace_honours_its_state_budget_at_every_limit() {
+    use arcweight::algorithms::{LazyReplace, ReplaceFst, replace};
+    // S -> 1 A 2, A -> 3: 5 states in the lazy expansion (S's 4 states and
+    // A's 2, minus none shared... counted below from an unlimited run)
+    let chain = |labels: &[u32]| {
+        let mut f = VectorFst::<IntegerWeight>::new();
+        let mut q = f.add_state();
+        f.set_start(q);
+        for &l in labels {
+            let n = f.add_state();
+            f.add_arc(q, Arc::new(l, l, IntegerWeight::one(), n));
+            q = n;
+        }
+        f.set_final(q, IntegerWeight::one());
+        f
+    };
+    let grammar = ReplaceFst::new(
+        100,
+        std::collections::HashMap::from([(100, chain(&[1, 200, 2])), (200, chain(&[3]))]),
+    );
+    let full: VectorFst<IntegerWeight> = LazyReplace::new(&grammar, usize::MAX)
+        .unwrap()
+        .materialize()
+        .unwrap();
+    // S has 4 states, A has 2: 6 states, the same relation as replace
+    assert_eq!(full.num_states(), 6);
+    let eager: VectorFst<IntegerWeight> = replace(&grammar).unwrap();
+    assert_eq!(
+        rel::<IntegerWeight, _>(&full).unwrap(),
+        rel::<IntegerWeight, _>(&eager).unwrap()
+    );
+    for limit in 0..6 {
+        let r = LazyReplace::new(&grammar, limit)
+            .and_then(|l| l.materialize::<VectorFst<IntegerWeight>>());
+        assert!(
+            matches!(r, Err(Error::BudgetExceeded { limit: l, .. }) if l == limit),
+            "limit {limit}"
+        );
+    }
+}

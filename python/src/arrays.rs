@@ -222,7 +222,9 @@ impl PyMachineArrays {
         f(view)
     }
 
-    /// Wraps core arrays, moving each vector into NumPy.
+    /// Wraps core arrays, moving each vector into NumPy. `symbols` are the Python tables
+    /// of the tapes (the objects the machine holds, so identity is kept); a tape without
+    /// one takes a new Python table holding the core arrays' table, if any.
     pub fn from_core(
         py: Python<'_>,
         core: MachineArrays,
@@ -237,8 +239,18 @@ impl PyMachineArrays {
             arc_targets,
             arc_labels,
             arc_weights,
+            symbols: core_symbols,
             ..
         } = core;
+        let mut symbols = symbols;
+        symbols.resize_with(num_tapes, || None);
+        for (handle, table) in symbols.iter_mut().zip(core_symbols) {
+            if handle.is_none()
+                && let Some(inner) = table
+            {
+                *handle = Some(Py::new(py, PySymbolTable { inner })?);
+            }
+        }
         let num_arcs = arc_targets.len();
         let labels = PyArray1::from_vec(py, arc_labels).reshape([num_tapes, num_arcs])?;
         Ok(PyMachineArrays {
@@ -378,15 +390,17 @@ impl PyMachineArrays {
     }
 }
 
-/// Exports a two-tape machine.
-pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
-    let m = &fst.machine;
-    let core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
-    let symbols = vec![
+/// Exports a two-tape machine: its tape tables are set from the Python tables, and
+/// `interchange::to_arrays_with_symbols` exports the machine with them.
+pub fn export(py: Python<'_>, fst: &mut PyFst) -> PyResult<PyMachineArrays> {
+    let handles = vec![
         fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
         fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
     ];
-    PyMachineArrays::from_core(py, core, symbols)
+    crate::with_machine!(&mut fst.machine, f => crate::symbols::set_tape_symbols(py, f, &handles))?;
+    let m = &fst.machine;
+    let core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays_with_symbols(f)));
+    PyMachineArrays::from_core(py, core, handles)
 }
 
 /// Runs `f` without releasing the GIL. Used while reading borrowed NumPy buffers: with the
@@ -399,11 +413,11 @@ pub fn holding_gil<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Imports a two-tape machine (one copy: from the NumPy buffers into the machine, made
-/// holding the GIL; see [`holding_gil`]).
+/// holding the GIL; see [`holding_gil`]), with the arrays' tables set as its tape tables.
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
     use interchange::from_arrays_ref as build;
     let kind = a.kind()?;
-    a.with_view(py, |view| {
+    let mut machine = a.with_view(py, |view| {
         holding_gil(|| {
             Ok(match kind {
                 SemiringKind::Tropical => Machine::Tropical(build(view)?),
@@ -417,5 +431,8 @@ pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
             })
         })
         .map_err(to_py_err)
-    })
+    })?;
+    let handles = a.symbol_tables(py);
+    crate::with_machine!(&mut machine, f => crate::symbols::set_tape_symbols(py, f, &handles))?;
+    Ok(machine)
 }

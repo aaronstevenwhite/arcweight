@@ -273,3 +273,30 @@ def test_randgen_with_a_seed_is_reproducible():
     a = relation(aw.randgen(f, 20, seed=11), 4)
     b = relation(aw.randgen(f, 20, seed=11), 4)
     assert a == b and set(a) <= {((1,), (1,)), ((2,), (2,))}
+
+
+# --- symbol tables through the core crate's interchange ---------------------------------
+
+
+def test_exported_tables_are_the_machine_tables_at_export_time():
+    # the machine's tape tables are set from the Python tables when it is exported, so a
+    # symbol added after the table was attached is in the export, and the exported
+    # arrays hold the same table objects
+    table = aw.SymbolTable(["a"])
+    f = aw.Fst("tropical")
+    f.add_states(2)
+    f.start = 0
+    f.add_arc(0, 1, 1, 0.5, 1)
+    f.set_final(1, 0.0)
+    f.input_symbols = table
+    table.add("b")
+    arrays = f.to_arrays()
+    assert arrays.symbols[0] is table and arrays.symbols[1] is None
+    assert arrays.symbols[0].symbols() == ["<eps>", "a", "b"]
+    back = aw.Fst.from_arrays(arrays)
+    assert back.input_symbols is table and back.output_symbols is None
+    m = aw.MultiTapeFst(3, "log", symbols=[None, table, aw.SymbolTable(["x"])])
+    out = m.to_arrays()
+    assert out.symbols[1] is table and out.symbols[2].symbols() == ["<eps>", "x"]
+    again = aw.MultiTapeFst.from_arrays(out)
+    assert [t is None or t.symbols() for t in again.symbols] == [True, ["<eps>", "a", "b"], ["<eps>", "x"]]

@@ -171,3 +171,35 @@ pub fn check_compatible(
     }
     Ok(())
 }
+
+/// The tables behind `handles`, one per tape, as the core crate stores them on a machine
+/// (`arcweight::utils::TapeSymbols`). A Python [`PySymbolTable`] is shared by reference and
+/// mutable, so the Python handles stay the API's tables; the machine's own tape tables
+/// are set from them wherever the core crate reads or writes tables (array export and
+/// import), so the core crate's conversions carry them.
+pub fn core_tables(
+    py: Python<'_>,
+    handles: &[Option<Py<PySymbolTable>>],
+) -> Vec<Option<std::sync::Arc<SymbolTable>>> {
+    handles
+        .iter()
+        .map(|h| {
+            h.as_ref()
+                .map(|t| std::sync::Arc::new(t.borrow(py).inner.clone()))
+        })
+        .collect()
+}
+
+/// Sets every tape table of `machine` from `handles` (see [`core_tables`]).
+pub fn set_tape_symbols<M: arcweight::utils::TapeSymbols>(
+    py: Python<'_>,
+    machine: &mut M,
+    handles: &[Option<Py<PySymbolTable>>],
+) -> PyResult<()> {
+    for (tape, table) in core_tables(py, handles).into_iter().enumerate() {
+        machine
+            .set_tape_symbols(tape, table)
+            .map_err(crate::errors::to_py_err)?;
+    }
+    Ok(())
+}

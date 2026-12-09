@@ -456,7 +456,8 @@ impl PyFst {
     /// The arrays are filled in one pass over the machine (``interchange::to_arrays``) and
     /// moved into NumPy without a further copy; they do not alias the machine. The input
     /// and output symbol tables become the tables of tapes 0 and 1.
-    fn to_arrays(&self, py: Python<'_>) -> PyResult<crate::arrays::PyMachineArrays> {
+    #[pyo3(name = "to_arrays")]
+    fn export_arrays(&mut self, py: Python<'_>) -> PyResult<crate::arrays::PyMachineArrays> {
         crate::arrays::export(py, self)
     }
 

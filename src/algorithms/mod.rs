@@ -87,6 +87,38 @@
 //! - [`weight_convert()`] - Convert between semiring types
 //! - [`isomorphic()`] - Test FST structural equivalence
 //!
+//! # Symbol tables
+//!
+//! A machine may carry an input and an output
+//! [`SymbolTable`](crate::utils::SymbolTable)
+//! ([`Fst::input_symbols`](crate::fst::Fst::input_symbols),
+//! [`Fst::output_symbols`](crate::fst::Fst::output_symbols)). Every
+//! operation gives its result the tables the following rules name (OpenFst's
+//! conventions). Two tables are *compatible* when either is absent or both
+//! map the same keys to the same symbols
+//! ([`symbols_compatible`](crate::utils::symbols_compatible)); an operation
+//! that identifies two tapes refuses incompatible tables with
+//! [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols).
+//!
+//! | Operation | Result's input table | Result's output table | Refuses |
+//! |-----------|----------------------|-----------------------|---------|
+//! | [`compose()`], [`compose_with()`], [`compose_with_provenance()`], [`compose::compose_parallel`], [`compose_bounded()`], [`compose::LazyCompose`], [`compose::compose_chain`] | left's input | right's output | left's output incompatible with right's input, unless [`ComposeOptions::check_symbols`] is `false` |
+//! | [`intersect()`], [`difference()`] | left's input | right's output (as composition) | as composition |
+//! | [`union()`], [`concat()`] | first operand's input, else second's | first operand's output, else second's | incompatible tables on either tape |
+//! | [`invert()`] | the operand's output | the operand's input | |
+//! | [`project()`] | the projected tape's | the projected tape's | |
+//! | [`encode()`] | none (labels are codes) | none | |
+//! | [`decode()`] | the encoded machine's input | the encoded machine's output | |
+//! | [`replace()`], [`replace_bounded()`], [`LazyReplace`] | the root rule's input | the root rule's output | a rule's tables incompatible with the root rule's |
+//! | every other operation that returns a machine (closure, reversal, trimming, sorting, condensation, determinization, minimization, epsilon removal, pushing, reweighting, pruning, synchronization, shortest paths, random generation, weight conversion, and their parallel forms) | the operand's input | the operand's output | |
+//!
+//! Multi-tape machines keep a table per tape: [`join`](crate::multitape::join)
+//! gives the left operand's tables, then the right operand's but the shared
+//! tape's, and refuses incompatible shared tapes;
+//! [`auto_intersect`](crate::multitape::auto_intersect) refuses incompatible
+//! intersected tapes. Reading an OpenFst file gives the machine the file's
+//! tables, and writing one writes the machine's.
+//!
 //! # Usage Examples
 //!
 //! ## Basic Pipeline

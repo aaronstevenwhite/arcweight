@@ -446,6 +446,8 @@ pub struct CompactFst<W: Semiring, C: Compactor<W>> {
     compactor: C,
     /// expanded arcs per state, filled on first `arcs_slice` read
     cache: ArcCache<W>,
+    /// input and output symbol tables
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
     _phantom: PhantomData<W>,
 }
 
@@ -2204,6 +2206,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             properties: FstProperties::default(),
             compactor: C::default(),
             cache: ArcCache::default(),
+            symbols: [None, None],
             _phantom: PhantomData,
         }
     }
@@ -2240,6 +2243,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             properties: FstProperties::default(),
             compactor,
             cache: ArcCache::default(),
+            symbols: [None, None],
             _phantom: PhantomData,
         }
     }
@@ -2289,6 +2293,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 
         // Set start state
         compact_fst.start = fst.start();
+        compact_fst.symbols = [fst.input_symbols().cloned(), fst.output_symbols().cloned()];
 
         // Copy final weights
         for state_idx in 0..fst.num_states() {
@@ -2454,6 +2459,14 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
         W: 'a,
         C: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start
     }
@@ -2514,6 +2527,14 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
 /// - **Memory Usage:** May temporarily increase during modification, returns to compressed size
 /// - **Recompression Cost:** Proportional to modified data size, not entire FST
 impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[0] = table;
+    }
+
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[1] = table;
+    }
+
     fn add_state(&mut self) -> StateId {
         let new_state_id = self.states.len() as StateId;
 

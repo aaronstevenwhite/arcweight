@@ -155,8 +155,19 @@ where
         matcher: MatcherKind,
         max_states: Option<usize>,
         algorithm: &'static str,
+        check_symbols: bool,
     ) -> Result<Self> {
         require_commutative::<W>(algorithm)?;
+        if check_symbols {
+            crate::utils::check_symbols(
+                algorithm,
+                "the output symbol table of the left operand differs from the input symbol \
+                 table of the right operand (set ComposeOptions::check_symbols to false to \
+                 compose anyway)",
+                left.output_symbols(),
+                right.input_symbols(),
+            )?;
+        }
         filter.prepare(&left, &right)?;
         let mut table = StateTable::new(max_states, algorithm);
         if let (Some(s1), Some(s2)) = (left.start()?, right.start()?) {
@@ -172,6 +183,23 @@ where
             index_cache: FxHashMap::default(),
             _weight: std::marker::PhantomData,
         })
+    }
+
+    /// Gives `out` the composition's symbol tables: the left operand's input
+    /// table and the right operand's output table.
+    pub fn set_symbols<M: crate::fst::MutableFst<W>>(&self, out: &mut M) {
+        out.set_input_symbols(self.left.input_symbols().cloned());
+        out.set_output_symbols(self.right.output_symbols().cloned());
+    }
+
+    /// The left operand's input symbol table.
+    pub fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.left.input_symbols()
+    }
+
+    /// The right operand's output symbol table.
+    pub fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.right.output_symbols()
     }
 
     /// Sets the work budget (see [`ComposeOptions::max_work`](super::ComposeOptions::max_work)).

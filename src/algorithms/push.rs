@@ -160,14 +160,21 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result: M = push_weights_impl(fst, &config)?;
-    if config.push_labels {
-        result = push_labels(&result)?;
-    }
-    if config.remove_epsilon {
-        result = remove_epsilons(&result)?;
-    }
-    Ok(result)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result: M = push_weights_impl(fst, &config)?;
+        if config.push_labels {
+            result = push_labels(&result)?;
+        }
+        if config.remove_epsilon {
+            result = remove_epsilons(&result)?;
+        }
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Pushes weights toward the start state with the default configuration.
@@ -345,106 +352,114 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result = M::default();
-    let Some(start) = fst.start() else {
-        return Ok(result);
-    };
-    let n = fst.num_states();
-    let acc = accessible(fst);
-    let coacc = coaccessible(fst);
-    let live = |q: usize| acc[q] && coacc[q];
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        let Some(start) = fst.start() else {
+            return Ok(result);
+        };
+        let n = fst.num_states();
+        let acc = accessible(fst);
+        let coacc = coaccessible(fst);
+        let live = |q: usize| acc[q] && coacc[q];
 
-    // prefixes by relaxation from the final states (none = not yet set)
-    let mut prefix: Vec<Option<Vec<Label>>> = vec![None; n];
-    for (q, pq) in prefix.iter_mut().enumerate() {
-        if live(q) && fst.final_weight(q as StateId).is_some() {
-            *pq = Some(Vec::new());
+        // prefixes by relaxation from the final states (none = not yet set)
+        let mut prefix: Vec<Option<Vec<Label>>> = vec![None; n];
+        for (q, pq) in prefix.iter_mut().enumerate() {
+            if live(q) && fst.final_weight(q as StateId).is_some() {
+                *pq = Some(Vec::new());
+            }
         }
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for p in 0..n {
+                if !live(p) {
+                    continue;
+                }
+                for a in fst.arcs(p as StateId) {
+                    let q = a.nextstate as usize;
+                    let Some(pq) = prefix[q].clone() else {
+                        continue;
+                    };
+                    let mut cand = Vec::with_capacity(pq.len() + 1);
+                    if a.olabel != 0 {
+                        cand.push(a.olabel);
+                    }
+                    cand.extend(pq);
+                    let next = match &prefix[p] {
+                        None => cand,
+                        Some(cur) => {
+                            let k = cur.iter().zip(&cand).take_while(|(x, y)| x == y).count();
+                            cur[..k].to_vec()
+                        }
+                    };
+                    if prefix[p].as_ref() != Some(&next) {
+                        prefix[p] = Some(next);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        for _ in 0..n {
+            result.add_state();
+        }
+        let pre = |q: usize| prefix[q].as_deref().unwrap_or(&[]);
+        let entered =
+            (0..n).any(|p| live(p) && fst.arcs(p as StateId).any(|a| a.nextstate == start));
+        let start_prefix = pre(start as usize).to_vec();
         for p in 0..n {
             if !live(p) {
                 continue;
             }
-            for a in fst.arcs(p as StateId) {
+            let ps = p as StateId;
+            // a final state has an empty prefix, so its final weight needs no
+            // output and the start's prefix is empty when the start is final.
+            if let Some(f) = fst.final_weight(ps) {
+                result.set_final(ps, f.clone());
+            }
+            for a in fst.arcs(ps) {
                 let q = a.nextstate as usize;
-                let Some(pq) = prefix[q].clone() else {
+                if !live(q) {
                     continue;
-                };
-                let mut cand = Vec::with_capacity(pq.len() + 1);
+                }
+                // the emitted string P(p)^{-1} o P(q), after P(s) at an unentered start
+                let mut out: Vec<Label> = Vec::new();
+                if p == start as usize && !entered {
+                    out.extend_from_slice(&start_prefix);
+                }
+                let mut full: Vec<Label> = Vec::new();
                 if a.olabel != 0 {
-                    cand.push(a.olabel);
+                    full.push(a.olabel);
                 }
-                cand.extend(pq);
-                let next = match &prefix[p] {
-                    None => cand,
-                    Some(cur) => {
-                        let k = cur.iter().zip(&cand).take_while(|(x, y)| x == y).count();
-                        cur[..k].to_vec()
-                    }
-                };
-                if prefix[p].as_ref() != Some(&next) {
-                    prefix[p] = Some(next);
-                    changed = true;
-                }
+                full.extend_from_slice(pre(q));
+                let k = pre(p).len();
+                debug_assert!(full.starts_with(pre(p)));
+                out.extend_from_slice(&full[k..]);
+                emit_chain(
+                    &mut result,
+                    ps,
+                    a.ilabel,
+                    &out,
+                    a.weight.clone(),
+                    a.nextstate,
+                );
             }
         }
-    }
-
-    for _ in 0..n {
-        result.add_state();
-    }
-    let pre = |q: usize| prefix[q].as_deref().unwrap_or(&[]);
-    let entered = (0..n).any(|p| live(p) && fst.arcs(p as StateId).any(|a| a.nextstate == start));
-    let start_prefix = pre(start as usize).to_vec();
-    for p in 0..n {
-        if !live(p) {
-            continue;
+        if entered && !start_prefix.is_empty() {
+            let s = result.add_state();
+            emit_chain(&mut result, s, 0, &start_prefix, W::one(), start);
+            result.set_start(s);
+        } else {
+            result.set_start(start);
         }
-        let ps = p as StateId;
-        // a final state has an empty prefix, so its final weight needs no
-        // output and the start's prefix is empty when the start is final.
-        if let Some(f) = fst.final_weight(ps) {
-            result.set_final(ps, f.clone());
-        }
-        for a in fst.arcs(ps) {
-            let q = a.nextstate as usize;
-            if !live(q) {
-                continue;
-            }
-            // the emitted string P(p)^{-1} o P(q), after P(s) at an unentered start
-            let mut out: Vec<Label> = Vec::new();
-            if p == start as usize && !entered {
-                out.extend_from_slice(&start_prefix);
-            }
-            let mut full: Vec<Label> = Vec::new();
-            if a.olabel != 0 {
-                full.push(a.olabel);
-            }
-            full.extend_from_slice(pre(q));
-            let k = pre(p).len();
-            debug_assert!(full.starts_with(pre(p)));
-            out.extend_from_slice(&full[k..]);
-            emit_chain(
-                &mut result,
-                ps,
-                a.ilabel,
-                &out,
-                a.weight.clone(),
-                a.nextstate,
-            );
-        }
-    }
-    if entered && !start_prefix.is_empty() {
-        let s = result.add_state();
-        emit_chain(&mut result, s, 0, &start_prefix, W::one(), start);
-        result.set_start(s);
-    } else {
-        result.set_start(start);
-    }
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Adds a chain of arcs from `from` to `to` that reads `ilabel` and emits

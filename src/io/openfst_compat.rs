@@ -302,8 +302,9 @@ fn read_symbols<R: Read>(r: &mut R) -> Result<SymbolTable> {
     Ok(t)
 }
 
-/// Writes a machine in OpenFst's binary `vector` format, without symbol
-/// tables.
+/// Writes a machine in OpenFst's binary `vector` format with the machine's
+/// own symbol tables ([`Fst::input_symbols`], [`Fst::output_symbols`]),
+/// when it has them.
 ///
 /// The file is what OpenFst's `VectorFst::Write` produces: the header (magic
 /// number, fst type `vector`, arc type [`OpenFstWeight::ARC_TYPE`], version 2,
@@ -341,11 +342,17 @@ where
     F: Fst<W>,
     Writer: Write,
 {
-    write_openfst_with_symbols(fst, None, None, writer)
+    write_openfst_with_symbols(
+        fst,
+        fst.input_symbols().map(|t| &**t),
+        fst.output_symbols().map(|t| &**t),
+        writer,
+    )
 }
 
-/// Writes a machine in OpenFst's binary `vector` format with optional input
-/// and output symbol tables in OpenFst's binary symbol table format.
+/// Writes a machine in OpenFst's binary `vector` format with the given
+/// input and output symbol tables (in place of the machine's own) in
+/// OpenFst's binary symbol table format.
 ///
 /// # Errors
 ///
@@ -395,10 +402,12 @@ where
     Ok(())
 }
 
-/// Reads a machine in OpenFst's binary `vector` format.
+/// Reads a machine in OpenFst's binary `vector` or `const` format.
 ///
-/// Symbol tables stored in the file are read and dropped; use
-/// [`read_openfst_with_symbols`] to keep them.
+/// Symbol tables stored in the file are given to the machine
+/// ([`MutableFst::set_input_symbols`], [`MutableFst::set_output_symbols`]);
+/// a machine type that stores no tables drops them, and
+/// [`read_openfst_with_symbols`] returns them as well.
 ///
 /// # Errors
 ///
@@ -418,8 +427,9 @@ where
     read_openfst_with_symbols(reader).map(|(m, _, _)| m)
 }
 
-/// Reads a machine in OpenFst's binary `vector` format together with its
-/// input and output symbol tables, when the file has them.
+/// Reads a machine in OpenFst's binary `vector` or `const` format and
+/// returns it with its input and output symbol tables, when the file has
+/// them (the machine holds them too, as [`read_openfst`] describes).
 ///
 /// # Errors
 ///
@@ -543,6 +553,8 @@ where
     };
     let n = num_states as usize;
     let mut fst = M::default();
+    fst.set_input_symbols(isyms.clone().map(std::sync::Arc::new));
+    fst.set_output_symbols(osyms.clone().map(std::sync::Arc::new));
     for _ in 0..n {
         fst.add_state();
     }

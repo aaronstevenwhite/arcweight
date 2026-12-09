@@ -76,6 +76,16 @@ pub trait ArcSource<W: Semiring> {
     fn stats(&self) -> super::ComposeStats {
         super::ComposeStats::default()
     }
+
+    /// Returns the input symbol table (tape 0), if any; `None` by default.
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
+
+    /// Returns the output symbol table (tape 1), if any; `None` by default.
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
 }
 
 /// A leaf machine: an [`ExpandedFst`] read as an [`ArcSource`].
@@ -83,6 +93,14 @@ pub trait ArcSource<W: Semiring> {
 pub struct Leaf<'a, F>(pub &'a F);
 
 impl<W: Semiring, F: ExpandedFst<W>> ArcSource<W> for Leaf<'_, F> {
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.0.input_symbols()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.0.output_symbols()
+    }
+
     fn start(&self) -> Result<Option<StateId>> {
         Ok(self.0.start())
     }
@@ -149,6 +167,14 @@ pub(crate) fn reachable_states<W: Semiring, S: ArcSource<W>>(source: &S) -> Resu
 }
 
 impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        (**self).input_symbols()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        (**self).output_symbols()
+    }
+
     fn start(&self) -> Result<Option<StateId>> {
         (**self).start()
     }
@@ -193,6 +219,14 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
 /// A borrowed source reads as the source itself, so one on-demand machine
 /// can be an operand of several compositions.
 impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for &S {
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        (**self).input_symbols()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        (**self).output_symbols()
+    }
+
     fn start(&self) -> Result<Option<StateId>> {
         (**self).start()
     }

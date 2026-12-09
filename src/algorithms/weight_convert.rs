@@ -210,40 +210,47 @@ where
     M: MutableFst<W2> + Default,
     C: Fn(&W1) -> W2,
 {
-    let mut result = M::default();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
 
-    // copy states
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-
-    // set start
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // convert weights
-    for state in fst.states() {
-        // final weight
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, converter(weight));
+        // copy states
+        for _ in 0..fst.num_states() {
+            result.add_state();
         }
 
-        // arcs
-        for arc in fst.arcs(state) {
-            result.add_arc(
-                state,
-                Arc::new(
-                    arc.ilabel,
-                    arc.olabel,
-                    converter(&arc.weight),
-                    arc.nextstate,
-                ),
-            );
+        // set start
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
 
-    Ok(result)
+        // convert weights
+        for state in fst.states() {
+            // final weight
+            if let Some(weight) = fst.final_weight(state) {
+                result.set_final(state, converter(weight));
+            }
+
+            // arcs
+            for arc in fst.arcs(state) {
+                result.add_arc(
+                    state,
+                    Arc::new(
+                        arc.ilabel,
+                        arc.olabel,
+                        converter(&arc.weight),
+                        arc.nextstate,
+                    ),
+                );
+            }
+        }
+
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Converts every weight of `fst` with a converter that may refuse a weight;
@@ -282,23 +289,30 @@ where
     M: MutableFst<W2> + Default,
     C: FnMut(&W1) -> Result<W2>,
 {
-    let mut result = M::default();
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-    for state in fst.states() {
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, converter(weight)?);
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        for _ in 0..fst.num_states() {
+            result.add_state();
         }
-        for arc in fst.arcs(state) {
-            let w = converter(&arc.weight)?;
-            result.add_arc(state, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
-    Ok(result)
+        for state in fst.states() {
+            if let Some(weight) = fst.final_weight(state) {
+                result.set_final(state, converter(weight)?);
+            }
+            for arc in fst.arcs(state) {
+                let w = converter(&arc.weight)?;
+                result.add_arc(state, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
+            }
+        }
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// A conversion of weights into the semiring `T` that maps each weight to

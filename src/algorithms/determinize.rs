@@ -401,47 +401,54 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let start = fst
-        .start()
-        .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let start = fst
+            .start()
+            .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
 
-    let mut result = M::default();
-    let mut subset_map = FxHashMap::default();
-    let mut queue = Vec::new();
+        let mut result = M::default();
+        let mut subset_map = FxHashMap::default();
+        let mut queue = Vec::new();
 
-    // create initial subset
-    let start_subset = WeightedSubset::start(start);
+        // create initial subset
+        let start_subset = WeightedSubset::start(start);
 
-    // create start state
-    let start_new = result.add_state();
-    result.set_start(start_new);
-    subset_map.insert(start_subset.clone(), start_new);
-    queue.push((start_subset, start_new));
+        // create start state
+        let start_new = result.add_state();
+        result.set_start(start_new);
+        subset_map.insert(start_subset.clone(), start_new);
+        queue.push((start_subset, start_new));
 
-    // process subsets
-    while let Some((subset, current_state)) = queue.pop() {
-        let (final_weight, transitions) = expand_subset(fst, &subset);
-        if let Some(w) = final_weight {
-            result.set_final(current_state, w);
+        // process subsets
+        while let Some((subset, current_state)) = queue.pop() {
+            let (final_weight, transitions) = expand_subset(fst, &subset);
+            if let Some(w) = final_weight {
+                result.set_final(current_state, w);
+            }
+            for ((ilabel, olabel), next_subset, norm_weight) in transitions {
+                let next_state = match subset_map.get(&next_subset) {
+                    Some(&state) => state,
+                    None => {
+                        let state = result.add_state();
+                        subset_map.insert(next_subset.clone(), state);
+                        queue.push((next_subset, state));
+                        state
+                    }
+                };
+                result.add_arc(
+                    current_state,
+                    Arc::new(ilabel, olabel, norm_weight, next_state),
+                );
+            }
         }
-        for ((ilabel, olabel), next_subset, norm_weight) in transitions {
-            let next_state = match subset_map.get(&next_subset) {
-                Some(&state) => state,
-                None => {
-                    let state = result.add_state();
-                    subset_map.insert(next_subset.clone(), state);
-                    queue.push((next_subset, state));
-                    state
-                }
-            };
-            result.add_arc(
-                current_state,
-                Arc::new(ilabel, olabel, norm_weight, next_state),
-            );
-        }
-    }
 
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 #[cfg(test)]

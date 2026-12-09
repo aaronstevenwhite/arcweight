@@ -187,8 +187,10 @@ where
 ///
 /// # Errors
 ///
-/// None at present; the `Result` is kept for uniformity with the other
-/// operations.
+/// Returns [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols)
+/// when the operands' input tables or output tables are incompatible (see
+/// [the rules](crate::algorithms#symbol-tables)); the result has, per tape,
+/// the first operand's table, or the second's when the first has none.
 pub fn union_with_provenance<W, F1, F2, M>(left: &F1, right: &F2) -> Result<(M, Provenance)>
 where
     W: Semiring,
@@ -196,6 +198,7 @@ where
     F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
+    two_tables("union", left, right)?;
     let mut d = Draft::new(2);
     let start = d.add_state(None);
     d.start = Some(start);
@@ -207,14 +210,19 @@ where
     if let Some(s) = right.start() {
         d.add_arc(start, Arc::epsilon(W::one(), b2 + s), Vec::new());
     }
-    Ok(d.finish())
+    let (mut m, p): (M, Provenance) = d.finish();
+    first_tables(left, right, &mut m);
+    Ok((m, p))
 }
 
 /// Returns the union of two machines. See [`union_with_provenance`].
 ///
 /// # Errors
 ///
-/// None at present.
+/// Returns [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols)
+/// when the operands' input tables or output tables are incompatible (see
+/// [the rules](crate::algorithms#symbol-tables)); the result has, per tape,
+/// the first operand's table, or the second's when the first has none.
 ///
 /// # Examples
 ///
@@ -261,7 +269,10 @@ where
 ///
 /// # Errors
 ///
-/// None at present.
+/// Returns [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols)
+/// when the operands' input tables or output tables are incompatible (see
+/// [the rules](crate::algorithms#symbol-tables)); the result has, per tape,
+/// the first operand's table, or the second's when the first has none.
 pub fn concat_with_provenance<W, F1, F2, M>(left: &F1, right: &F2) -> Result<(M, Provenance)>
 where
     W: Semiring,
@@ -269,6 +280,7 @@ where
     F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
+    two_tables("concat", left, right)?;
     let mut d = Draft::new(2);
     let b1 = copy_leaf(&mut d, left, 0, false, |i, o| (i, o));
     let b2 = copy_leaf(&mut d, right, 1, true, |i, o| (i, o));
@@ -290,7 +302,9 @@ where
             st.final_sources.clear();
         }
     }
-    Ok(d.finish())
+    let (mut m, p): (M, Provenance) = d.finish();
+    first_tables(left, right, &mut m);
+    Ok((m, p))
 }
 
 /// Returns the concatenation of two machines. See
@@ -298,7 +312,10 @@ where
 ///
 /// # Errors
 ///
-/// None at present.
+/// Returns [`Error::IncompatibleSymbols`](crate::Error::IncompatibleSymbols)
+/// when the operands' input tables or output tables are incompatible (see
+/// [the rules](crate::algorithms#symbol-tables)); the result has, per tape,
+/// the first operand's table, or the second's when the first has none.
 pub fn concat<W, F1, F2, M>(left: &F1, right: &F2) -> Result<M>
 where
     W: Semiring,
@@ -381,7 +398,9 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    closure_impl(fst, true)
+    let (mut m, p): (M, Provenance) = closure_impl(fst, true)?;
+    crate::utils::copy_symbols(fst, &mut m);
+    Ok((m, p))
 }
 
 /// Returns the Kleene star of a machine. See [`closure_with_provenance`].
@@ -395,7 +414,12 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    Ok(closure_impl(fst, true)?.0)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { Ok(closure_impl(fst, true)?.0) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Returns the Kleene plus of a machine with its provenance.
@@ -422,7 +446,9 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    closure_impl(fst, false)
+    let (mut m, p): (M, Provenance) = closure_impl(fst, false)?;
+    crate::utils::copy_symbols(fst, &mut m);
+    Ok((m, p))
 }
 
 /// Returns the Kleene plus of a machine. See
@@ -437,7 +463,12 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    Ok(closure_impl(fst, false)?.0)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { Ok(closure_impl(fst, false)?.0) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// The tape a projection keeps.
@@ -478,7 +509,14 @@ where
         ProjectTape::Output => copy_leaf(&mut d, fst, 0, true, |_, o| (o, o)),
     };
     d.start = fst.start().map(|s| b + s);
-    Ok(d.finish())
+    let (mut m, p): (M, Provenance) = d.finish();
+    let table = match tape {
+        ProjectTape::Input => fst.input_symbols(),
+        ProjectTape::Output => fst.output_symbols(),
+    };
+    m.set_input_symbols(table.cloned());
+    m.set_output_symbols(table.cloned());
+    Ok((m, p))
 }
 
 /// Returns the projection of a machine onto one tape. See
@@ -519,7 +557,10 @@ where
     let mut d = Draft::new(1);
     let b = copy_leaf(&mut d, fst, 0, true, |i, o| (o, i));
     d.start = fst.start().map(|s| b + s);
-    Ok(d.finish())
+    let (mut m, p): (M, Provenance) = d.finish();
+    m.set_input_symbols(fst.output_symbols().cloned());
+    m.set_output_symbols(fst.input_symbols().cloned());
+    Ok((m, p))
 }
 
 /// Returns the inversion of a machine. See [`invert_with_provenance`].
@@ -600,7 +641,10 @@ where
     if let Some(s) = fst.start() {
         d.set_final(s + 1, <W::Reverse as num_traits::One>::one(), Vec::new());
     }
-    Ok(d.finish())
+    let (mut m, p): (M, Provenance) = d.finish();
+    m.set_input_symbols(fst.input_symbols().cloned());
+    m.set_output_symbols(fst.output_symbols().cloned());
+    Ok((m, p))
 }
 
 /// Returns the reversal of a machine. See [`reverse_with_provenance`].
@@ -614,5 +658,48 @@ where
     F: Fst<W>,
     M: MutableFst<W::Reverse> + Default,
 {
-    Ok(reverse_with_provenance(fst)?.0)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { Ok(reverse_with_provenance(fst)?.0) })();
+    crate::utils::with_symbols(fst, result)
+}
+
+/// Refuses operands of a union or concatenation whose tables differ on a
+/// tape (OpenFst's rule for `Union` and `Concat`).
+fn two_tables<W: Semiring, F1: Fst<W>, F2: Fst<W>>(
+    algorithm: &'static str,
+    left: &F1,
+    right: &F2,
+) -> Result<()> {
+    crate::utils::check_symbols(
+        algorithm,
+        "the input symbol tables of the operands differ",
+        left.input_symbols(),
+        right.input_symbols(),
+    )?;
+    crate::utils::check_symbols(
+        algorithm,
+        "the output symbol tables of the operands differ",
+        left.output_symbols(),
+        right.output_symbols(),
+    )
+}
+
+/// Gives the result of a union or concatenation, per tape, the first
+/// operand's table, or the second's when the first has none.
+fn first_tables<W: Semiring, F1: Fst<W>, F2: Fst<W>, M: MutableFst<W>>(
+    left: &F1,
+    right: &F2,
+    m: &mut M,
+) {
+    m.set_input_symbols(crate::utils::first_symbols(
+        left.input_symbols(),
+        right.input_symbols(),
+    ));
+    m.set_output_symbols(crate::utils::first_symbols(
+        left.output_symbols(),
+        right.output_symbols(),
+    ));
 }

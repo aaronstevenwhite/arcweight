@@ -154,6 +154,7 @@ where
         new_id[q as usize] = i as StateId;
     }
     let mut out = M::default();
+    crate::utils::copy_symbols(fst, &mut out);
     let mut prov = Provenance::new(1, 0);
     out.reserve_states(order.len());
     for _ in order {
@@ -235,7 +236,12 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    Ok(connect_with_provenance(fst)?.0)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { Ok(connect_with_provenance(fst)?.0) })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Strongly connected components of a machine's arc graph.
@@ -432,44 +438,51 @@ pub fn components_with_cycles<W: Semiring, F: Fst<W>>(fst: &F) -> (Components, V
 /// # Ok::<(), arcweight::Error>(())
 /// ```
 pub fn condense<W: Semiring, F: Fst<W>>(fst: &F) -> Result<crate::fst::VectorFst<W>> {
-    use crate::fst::{MutableFst, VectorFst};
-    let comps = components(fst);
-    let mut out = VectorFst::<W>::new();
-    for _ in 0..comps.num_components {
-        out.add_state();
-    }
-    if let Some(s) = fst.start() {
-        out.set_start(comps.component[s as usize] as StateId);
-    }
-    let mut finals: Vec<Option<W>> = vec![None; comps.num_components];
-    let mut arcs: std::collections::BTreeMap<(u32, u32, u32, u32), W> = Default::default();
-    for q in fst.states() {
-        let c = comps.component[q as usize];
-        if let Some(f) = fst.final_weight(q) {
-            let e = &mut finals[c as usize];
-            *e = Some(match e.take() {
-                Some(x) => x.plus(f),
-                None => f.clone(),
-            });
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<crate::fst::VectorFst<W>> {
+        use crate::fst::{MutableFst, VectorFst};
+        let comps = components(fst);
+        let mut out = VectorFst::<W>::new();
+        for _ in 0..comps.num_components {
+            out.add_state();
         }
-        for a in fst.arcs(q) {
-            let d = comps.component[a.nextstate as usize];
-            if c != d {
-                arcs.entry((c, a.ilabel, a.olabel, d))
-                    .and_modify(|w| *w = w.plus(&a.weight))
-                    .or_insert(a.weight);
+        if let Some(s) = fst.start() {
+            out.set_start(comps.component[s as usize] as StateId);
+        }
+        let mut finals: Vec<Option<W>> = vec![None; comps.num_components];
+        let mut arcs: std::collections::BTreeMap<(u32, u32, u32, u32), W> = Default::default();
+        for q in fst.states() {
+            let c = comps.component[q as usize];
+            if let Some(f) = fst.final_weight(q) {
+                let e = &mut finals[c as usize];
+                *e = Some(match e.take() {
+                    Some(x) => x.plus(f),
+                    None => f.clone(),
+                });
+            }
+            for a in fst.arcs(q) {
+                let d = comps.component[a.nextstate as usize];
+                if c != d {
+                    arcs.entry((c, a.ilabel, a.olabel, d))
+                        .and_modify(|w| *w = w.plus(&a.weight))
+                        .or_insert(a.weight);
+                }
             }
         }
-    }
-    for (c, f) in finals.into_iter().enumerate() {
-        if let Some(f) = f {
-            out.set_final(c as StateId, f);
+        for (c, f) in finals.into_iter().enumerate() {
+            if let Some(f) = f {
+                out.set_final(c as StateId, f);
+            }
         }
-    }
-    for ((c, il, ol, d), w) in arcs {
-        out.add_arc(c as StateId, Arc::new(il, ol, w, d as StateId));
-    }
-    Ok(out)
+        for ((c, il, ol, d), w) in arcs {
+            out.add_arc(c as StateId, Arc::new(il, ol, w, d as StateId));
+        }
+        Ok(out)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// A set of tapes, for selecting arcs that are epsilon on all of them.
@@ -594,5 +607,10 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    Ok(topsort_with_provenance(fst)?.0)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { Ok(topsort_with_provenance(fst)?.0) })();
+    crate::utils::with_symbols(fst, result)
 }

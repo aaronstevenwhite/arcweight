@@ -282,25 +282,32 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    // brzozowski's algorithm:
-    // 1. reverse
-    // 2. determinize
-    // 3. reverse
-    // 4. determinize
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        // brzozowski's algorithm:
+        // 1. reverse
+        // 2. determinize
+        // 3. reverse
+        // 4. determinize
 
-    // reversal adds a start state with epsilon arcs to the old final
-    // states; determinization treats epsilon as a symbol, so those arcs are
-    // removed before each determinization (Brzozowski's construction is on
-    // epsilon-free reversed machines)
-    let rev1: M = reverse(fst)?;
-    let rev1: M = remove_epsilons(&rev1)?;
-    let det1: M = determinize(&rev1)?;
-    let rev2: M = reverse(&det1)?;
-    let rev2: M = remove_epsilons(&rev2)?;
-    let det2: M = determinize(&rev2)?;
+        // reversal adds a start state with epsilon arcs to the old final
+        // states; determinization treats epsilon as a symbol, so those arcs are
+        // removed before each determinization (Brzozowski's construction is on
+        // epsilon-free reversed machines)
+        let rev1: M = reverse(fst)?;
+        let rev1: M = remove_epsilons(&rev1)?;
+        let det1: M = determinize(&rev1)?;
+        let rev2: M = reverse(&det1)?;
+        let rev2: M = remove_epsilons(&rev2)?;
+        let det2: M = determinize(&rev2)?;
 
-    // ensure connected
-    connect(&det2)
+        // ensure connected
+        connect(&det2)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 #[cfg(test)]

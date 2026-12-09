@@ -109,108 +109,115 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result = M::default();
-    let Some(start) = fst.start() else {
-        return Ok(result);
-    };
-    let acc = accessible(fst);
-    let coacc = coaccessible(fst);
-    let live = |s: StateId| acc[s as usize] && coacc[s as usize];
-    if !live(start) {
-        // no accepting path: a start state alone, as the construction
-        // gives without the dead states
-        let s0 = result.add_state();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        let Some(start) = fst.start() else {
+            return Ok(result);
+        };
+        let acc = accessible(fst);
+        let coacc = coaccessible(fst);
+        let live = |s: StateId| acc[s as usize] && coacc[s as usize];
+        if !live(start) {
+            // no accepting path: a start state alone, as the construction
+            // gives without the dead states
+            let s0 = result.add_state();
+            result.set_start(s0);
+            return Ok(result);
+        }
+        let bound = acc.iter().zip(&coacc).filter(|(a, c)| **a && **c).count();
+
+        let mut ids: HashMap<Key, StateId> = HashMap::new();
+        let mut queue: VecDeque<Key> = VecDeque::new();
+        let intern = |key: Key,
+                      result: &mut M,
+                      ids: &mut HashMap<Key, StateId>,
+                      queue: &mut VecDeque<Key>|
+         -> Result<StateId> {
+            if key.1.len() >= bound.max(1) || key.2.len() >= bound.max(1) {
+                return Err(Error::Precondition {
+                    algorithm: "synchronize",
+                    message: format!(
+                        "a buffer of {} symbols exceeds what a transducer with {bound} live states \
+                         and bounded delay can need: some cycle reads different numbers of input \
+                         and output symbols",
+                        key.1.len().max(key.2.len())
+                    ),
+                });
+            }
+            if let Some(&id) = ids.get(&key) {
+                return Ok(id);
+            }
+            let id = result.add_state();
+            ids.insert(key.clone(), id);
+            queue.push_back(key);
+            Ok(id)
+        };
+        let s0 = intern(
+            (Some(start), Vec::new(), Vec::new()),
+            &mut result,
+            &mut ids,
+            &mut queue,
+        )?;
         result.set_start(s0);
-        return Ok(result);
-    }
-    let bound = acc.iter().zip(&coacc).filter(|(a, c)| **a && **c).count();
 
-    let mut ids: HashMap<Key, StateId> = HashMap::new();
-    let mut queue: VecDeque<Key> = VecDeque::new();
-    let intern = |key: Key,
-                  result: &mut M,
-                  ids: &mut HashMap<Key, StateId>,
-                  queue: &mut VecDeque<Key>|
-     -> Result<StateId> {
-        if key.1.len() >= bound.max(1) || key.2.len() >= bound.max(1) {
-            return Err(Error::Precondition {
-                algorithm: "synchronize",
-                message: format!(
-                    "a buffer of {} symbols exceeds what a transducer with {bound} live states \
-                     and bounded delay can need: some cycle reads different numbers of input \
-                     and output symbols",
-                    key.1.len().max(key.2.len())
-                ),
-            });
-        }
-        if let Some(&id) = ids.get(&key) {
-            return Ok(id);
-        }
-        let id = result.add_state();
-        ids.insert(key.clone(), id);
-        queue.push_back(key);
-        Ok(id)
-    };
-    let s0 = intern(
-        (Some(start), Vec::new(), Vec::new()),
-        &mut result,
-        &mut ids,
-        &mut queue,
-    )?;
-    result.set_start(s0);
-
-    while let Some(key) = queue.pop_front() {
-        let id = ids[&key];
-        let (q, x, y) = key;
-        match q {
-            Some(q) => {
-                for arc in fst.arcs(q) {
-                    if !live(arc.nextstate) {
-                        continue;
+        while let Some(key) = queue.pop_front() {
+            let id = ids[&key];
+            let (q, x, y) = key;
+            match q {
+                Some(q) => {
+                    for arc in fst.arcs(q) {
+                        if !live(arc.nextstate) {
+                            continue;
+                        }
+                        let mut x2 = x.clone();
+                        let mut y2 = y.clone();
+                        if arc.ilabel != 0 {
+                            x2.push(arc.ilabel);
+                        }
+                        if arc.olabel != 0 {
+                            y2.push(arc.olabel);
+                        }
+                        let (il, ol) = if !x2.is_empty() && !y2.is_empty() {
+                            (x2.remove(0), y2.remove(0))
+                        } else {
+                            (0, 0)
+                        };
+                        let next = intern(
+                            (Some(arc.nextstate), x2, y2),
+                            &mut result,
+                            &mut ids,
+                            &mut queue,
+                        )?;
+                        result.add_arc(id, Arc::new(il, ol, arc.weight.clone(), next));
                     }
-                    let mut x2 = x.clone();
-                    let mut y2 = y.clone();
-                    if arc.ilabel != 0 {
-                        x2.push(arc.ilabel);
+                    if let Some(fw) = fst.final_weight(q) {
+                        if x.is_empty() && y.is_empty() {
+                            result.set_final(id, fw.clone());
+                        } else {
+                            let (il, ol, rest) = split_first(&x, &y);
+                            let next = intern(rest, &mut result, &mut ids, &mut queue)?;
+                            result.add_arc(id, Arc::new(il, ol, fw.clone(), next));
+                        }
                     }
-                    if arc.olabel != 0 {
-                        y2.push(arc.olabel);
-                    }
-                    let (il, ol) = if !x2.is_empty() && !y2.is_empty() {
-                        (x2.remove(0), y2.remove(0))
-                    } else {
-                        (0, 0)
-                    };
-                    let next = intern(
-                        (Some(arc.nextstate), x2, y2),
-                        &mut result,
-                        &mut ids,
-                        &mut queue,
-                    )?;
-                    result.add_arc(id, Arc::new(il, ol, arc.weight.clone(), next));
                 }
-                if let Some(fw) = fst.final_weight(q) {
+                None => {
                     if x.is_empty() && y.is_empty() {
-                        result.set_final(id, fw.clone());
+                        result.set_final(id, W::one());
                     } else {
                         let (il, ol, rest) = split_first(&x, &y);
                         let next = intern(rest, &mut result, &mut ids, &mut queue)?;
-                        result.add_arc(id, Arc::new(il, ol, fw.clone(), next));
+                        result.add_arc(id, Arc::new(il, ol, W::one(), next));
                     }
                 }
             }
-            None => {
-                if x.is_empty() && y.is_empty() {
-                    result.set_final(id, W::one());
-                } else {
-                    let (il, ol, rest) = split_first(&x, &y);
-                    let next = intern(rest, &mut result, &mut ids, &mut queue)?;
-                    result.add_arc(id, Arc::new(il, ol, W::one(), next));
-                }
-            }
         }
-    }
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// A synchronization state: the source state (none after the end of a source

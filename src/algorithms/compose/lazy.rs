@@ -84,6 +84,8 @@ pub struct LazyCompose<W: Semiring, A, B, F: ComposeFilter<W>> {
     left_leaves: usize,
     num_leaves: usize,
     reweights: bool,
+    /// the left operand's input table and the right operand's output table
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W, A, B, F> std::fmt::Debug for LazyCompose<W, A, B, F>
@@ -124,10 +126,16 @@ where
             options.matcher,
             options.max_states,
             "on-demand composition",
+            options.check_symbols,
         )?
         .with_max_work(options.max_work);
         let reweights = engine.reweights();
+        let symbols = [
+            engine.input_symbols().cloned(),
+            engine.output_symbols().cloned(),
+        ];
         Ok(LazyCompose {
+            symbols,
             reweights,
             engine: Mutex::new(engine),
             cache: SlotTable::new(),
@@ -209,6 +217,8 @@ where
     let n = source.num_leaves();
     let mut out = M::default();
     let mut prov = Provenance::new(n, n - 1);
+    out.set_input_symbols(source.input_symbols().cloned());
+    out.set_output_symbols(source.output_symbols().cloned());
     let Some(start) = source.start()? else {
         return Ok((out, prov));
     };
@@ -266,6 +276,14 @@ where
     B: ArcSource<W>,
     F: ComposeFilter<W>,
 {
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn stats(&self) -> super::ComposeStats {
         let engine = self.lock();
         let (left, right, _, _) = engine.parts();

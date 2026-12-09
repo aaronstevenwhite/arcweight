@@ -372,6 +372,14 @@ impl<W: Semiring> Fst<W> for VectorFst<W> {
     where
         W: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start
     }
@@ -413,6 +421,14 @@ impl<W: Semiring> Fst<W> for VectorFst<W> {
 }
 
 impl<W: Semiring> MutableFst<W> for VectorFst<W> {
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[0] = table;
+    }
+
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[1] = table;
+    }
+
     /// # Examples
     ///
     /// ```

@@ -183,15 +183,12 @@ where
         return Ok((result, prov));
     };
     let n = fst.num_states();
-    // the epsilon subgraph, with the same states
-    let mut eps = VectorFst::<W>::new();
-    for _ in 0..n {
-        eps.add_state();
-    }
+    // epsilon successors of every state (arc weight, target)
+    let mut eps_out: Vec<Vec<(W, StateId)>> = vec![Vec::new(); n];
     for q in fst.states() {
         for a in fst.arcs(q) {
             if a.is_epsilon() {
-                eps.add_arc(q, Arc::new(0, 0, a.weight.clone(), a.nextstate));
+                eps_out[q as usize].push((a.weight.clone(), a.nextstate));
             }
         }
     }
@@ -204,19 +201,63 @@ where
         result.add_state();
     }
     result.set_start(start);
+    // scratch for the closure of one state: the states it reaches by
+    // epsilon arcs, numbered locally, so each closure costs the size of
+    // that part of the epsilon subgraph and not of the whole machine.
+    let mut local: Vec<u32> = vec![u32::MAX; n];
+    let mut reached: Vec<StateId> = Vec::new();
+    let mut d: Vec<(StateId, W)> = Vec::new();
     for p in 0..n as StateId {
-        eps.set_start(p);
-        let d = shortest_distance_with(&eps, &opts)?;
+        d.clear();
+        if eps_out[p as usize].is_empty() {
+            d.push((p, W::one()));
+        } else {
+            reached.clear();
+            reached.push(p);
+            local[p as usize] = 0;
+            let mut i = 0;
+            while i < reached.len() {
+                let q = reached[i];
+                i += 1;
+                for (_, t) in &eps_out[q as usize] {
+                    if local[*t as usize] == u32::MAX {
+                        local[*t as usize] = reached.len() as u32;
+                        reached.push(*t);
+                    }
+                }
+            }
+            let mut sub = VectorFst::<W>::new();
+            for _ in 0..reached.len() {
+                sub.add_state();
+            }
+            sub.set_start(0);
+            for (li, &q) in reached.iter().enumerate() {
+                for (w, t) in &eps_out[q as usize] {
+                    sub.add_arc(
+                        li as StateId,
+                        Arc::new(0, 0, w.clone(), local[*t as usize] as StateId),
+                    );
+                }
+            }
+            let dl = shortest_distance_with(&sub, &opts);
+            for &q in &reached {
+                local[q as usize] = u32::MAX;
+            }
+            let dl = dl?;
+            // in increasing state order, as the closure is defined
+            d.extend(reached.iter().zip(dl).map(|(&q, w)| (q, w)));
+            d.sort_unstable_by_key(|x| x.0);
+        }
         if record {
             prov.state_origin.push(p);
         }
         let mut final_weight = W::zero();
         let mut final_via = Vec::new();
-        for (q, dq) in d.iter().enumerate() {
+        for (q, dq) in d.iter() {
             if Semiring::is_zero(dq) {
                 continue;
             }
-            let q = q as StateId;
+            let q = *q;
             for (position, a) in fst.arcs(q).enumerate() {
                 if a.is_epsilon() {
                     continue;

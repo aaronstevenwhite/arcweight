@@ -7,7 +7,10 @@
 //! - [`RightGallic`]: Longest common suffix (LCS)
 //! - [`MinGallic`]: Minimum weight selection
 //! - [`RestrictGallic`]: Functional transducer enforcement
-//! - [`UnionGallic`]: General union semantics (default)
+//!
+//! The default variant of [`GallicWeight`](super::GallicWeight) is not one of
+//! these: it is [`SetGallic`](super::SetGallic), whose values are sets of
+//! pairs. [`UnionGallic`] is the deprecated 0.3.0 name of [`LeftGallic`].
 //!
 //! # References
 //!
@@ -24,4 +27,5 @@ pub use left::LeftGallic;
 pub use min::MinGallic;
 pub use restrict::RestrictGallic;
 pub use right::RightGallic;
+#[allow(deprecated)]
 pub use union::UnionGallic;

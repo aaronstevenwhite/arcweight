@@ -38,55 +38,40 @@ where
     /// Returns `(labels, weight value)`, built on first call and cached.
     fn value(&self) -> &Self::Value {
         self.cached_value
-            .get_or_init(|| (self.labels.clone(), self.weight.value().clone()))
+            .get_or_init(|| (self.labels().to_vec(), self.weight().value().clone()))
     }
 
+    /// Returns the variant's sum; zero is the identity whatever the variant
+    /// computes for it.
     fn plus(&self, other: &Self) -> Self {
-        // Handle zero (additive identity) specially to preserve semiring axioms
-        if Semiring::is_zero(&self.weight) {
+        if Semiring::is_zero(self.weight()) {
             return other.clone();
         }
-        if Semiring::is_zero(&other.weight) {
+        if Semiring::is_zero(other.weight()) {
             return self.clone();
         }
-
-        let (labels, weight) = V::plus(&self.labels, &self.weight, &other.labels, &other.weight);
+        let (labels, weight) =
+            V::plus(self.labels(), self.weight(), other.labels(), other.weight());
         Self::new(labels, weight)
     }
 
+    /// Concatenates the strings and multiplies the weights; a zero factor
+    /// gives the canonical zero.
     fn times(&self, other: &Self) -> Self {
-        // Concatenate label sequences
-        let mut labels = self.labels.clone();
-        labels.extend_from_slice(&other.labels);
-
-        // Multiply weights
-        let weight = self.weight.times(&other.weight);
-
-        Self::new(labels, weight)
+        if Semiring::is_zero(self.weight()) || Semiring::is_zero(other.weight()) {
+            return <Self as num_traits::Zero>::zero();
+        }
+        let mut labels = self.labels().to_vec();
+        labels.extend_from_slice(other.labels());
+        Self::new(labels, self.weight().times(other.weight()))
     }
 
     fn plus_assign(&mut self, other: &Self) {
-        // the cached value describes the old labels and weight
-        self.cached_value = std::sync::OnceLock::new();
-        // Handle zero (additive identity) specially
-        if Semiring::is_zero(&self.weight) {
-            self.labels = other.labels.clone();
-            self.weight = other.weight.clone();
-            return;
-        }
-        if Semiring::is_zero(&other.weight) {
-            return; // No change
-        }
-
-        let (labels, weight) = V::plus(&self.labels, &self.weight, &other.labels, &other.weight);
-        self.labels = labels;
-        self.weight = weight;
+        *self = Semiring::plus(self, other);
     }
 
     fn times_assign(&mut self, other: &Self) {
-        self.cached_value = std::sync::OnceLock::new();
-        self.labels.extend_from_slice(&other.labels);
-        self.weight.times_assign(&other.weight);
+        *self = Semiring::times(self, other);
     }
 
     fn properties() -> SemiringProperties {
@@ -94,7 +79,7 @@ where
     }
 
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
-        self.labels == other.labels && self.weight.approx_eq(&other.weight, epsilon)
+        self.labels() == other.labels() && self.weight().approx_eq(other.weight(), epsilon)
     }
 }
 
@@ -106,20 +91,19 @@ where
     V: GallicVariant,
     W::Value: Clone + Send + Sync,
 {
+    /// Removes `other`'s string from the end of `self`'s and divides the
+    /// weights; `None` when `other`'s string is not a suffix or the weights
+    /// do not divide.
     fn divide(&self, other: &Self) -> Option<Self> {
-        // Check if other's labels are a suffix of self's labels
-        if self.labels.len() >= other.labels.len() {
-            let start_idx = self.labels.len() - other.labels.len();
-            if &self.labels[start_idx..] == other.labels.as_slice() {
-                // Labels are compatible: remove suffix
-                let result_labels = self.labels[..start_idx].to_vec();
-                // Divide weights
-                if let Some(result_weight) = self.weight.divide(&other.weight) {
-                    return Some(Self::new(result_labels, result_weight));
+        let (sl, ol) = (self.labels(), other.labels());
+        if sl.len() >= ol.len() {
+            let start_idx = sl.len() - ol.len();
+            if &sl[start_idx..] == ol {
+                if let Some(result_weight) = self.weight().divide(other.weight()) {
+                    return Some(Self::new(sl[..start_idx].to_vec(), result_weight));
                 }
             }
         }
-        // Division not possible
         None
     }
 }
@@ -127,23 +111,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semiring::gallic::variants::{LeftGallic, MinGallic, RestrictGallic, UnionGallic};
+    use crate::semiring::gallic::variants::{LeftGallic, MinGallic, RestrictGallic};
     use crate::semiring::{ProbabilityWeight, TropicalWeight};
     use num_traits::{One, Zero};
 
     #[test]
     fn test_gallic_zero_one() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let zero = GW::zero();
         let one = GW::one();
 
         assert!(zero.labels().is_empty());
         assert!(Semiring::is_zero(&zero));
-        assert!(Semiring::is_zero(&zero.weight));
+        assert!(Semiring::is_zero(zero.weight()));
 
         assert!(one.labels().is_empty());
-        assert!(Semiring::is_one(&one.weight));
+        assert!(Semiring::is_one(one.weight()));
     }
 
     #[test]
@@ -189,7 +173,7 @@ mod tests {
 
     #[test]
     fn test_gallic_times() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let w1 = GW::from_labels(&[1, 2], TropicalWeight::new(1.0));
         let w2 = GW::from_labels(&[3, 4], TropicalWeight::new(2.0));
@@ -235,12 +219,12 @@ mod tests {
 
         // Annihilation by zero
         let w_times_zero = w.times(&zero);
-        assert!(Semiring::is_zero(&w_times_zero.weight));
+        assert!(Semiring::is_zero(w_times_zero.weight()));
     }
 
     #[test]
     fn test_gallic_associativity() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let a = GW::from_labels(&[1], TropicalWeight::new(1.0));
         let b = GW::from_labels(&[2], TropicalWeight::new(2.0));
@@ -255,7 +239,7 @@ mod tests {
 
     #[test]
     fn test_gallic_division() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let w1 = GW::from_labels(&[1, 2, 3, 4], TropicalWeight::new(7.0));
         let w2 = GW::from_labels(&[3, 4], TropicalWeight::new(2.0));
@@ -275,7 +259,8 @@ mod tests {
         // LeftGallic properties
         let props_left = GallicWeight::<TropicalWeight, LeftGallic>::properties();
         assert!(props_left.left_semiring);
-        assert!(props_left.right_semiring);
+        // left distributive only (witness in the LeftGallic tests)
+        assert!(!props_left.right_semiring);
         assert!(!props_left.commutative);
 
         // MinGallic properties
@@ -285,7 +270,9 @@ mod tests {
 
         // RestrictGallic properties
         let props_restrict = GallicWeight::<TropicalWeight, RestrictGallic>::properties();
-        assert!(props_restrict.commutative); // Tropical is commutative
+        // strings concatenate, so no Gallic product is commutative
+        // (0.3.0 inherited the flag from tropical; witness in the RestrictGallic tests)
+        assert!(!props_restrict.commutative);
     }
 
     #[test]
@@ -303,7 +290,7 @@ mod tests {
 
     #[test]
     fn test_gallic_approx_eq() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let w1 = GW::from_labels(&[1, 2], TropicalWeight::new(1.0001));
         let w2 = GW::from_labels(&[1, 2], TropicalWeight::new(1.0));
@@ -330,7 +317,7 @@ mod tests {
 
     #[test]
     fn test_gallic_times_assign() {
-        type GW = GallicWeight<TropicalWeight, UnionGallic>;
+        type GW = GallicWeight<TropicalWeight, LeftGallic>;
 
         let mut w1 = GW::from_labels(&[1, 2], TropicalWeight::new(2.0));
         let w2 = GW::from_labels(&[3, 4], TropicalWeight::new(3.0));

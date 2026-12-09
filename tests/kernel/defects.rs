@@ -1846,3 +1846,49 @@ fn d26_a_cost_of_minus_infinity_is_not_zero() {
     t.set_final(s, TropicalWeight::new(f32::NEG_INFINITY));
     assert!(t.final_weight(s).is_some());
 }
+
+// G1 to G3: found while writing the Gallic law tests (see the log, session 7).
+
+#[test]
+fn g1_gallic_operators_keep_zero_the_identity() {
+    use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    type G = GallicWeight<TropicalWeight, LeftGallic>;
+    // 0.3.0's `+` called the variant's sum directly: lcp([1, 2], []) = [], so
+    // a + 0 lost a's string, while `plus` special-cased zero
+    let a = G::from_labels(&[1, 2], TropicalWeight::new(1.0));
+    assert_eq!(a.clone() + G::zero(), a);
+    assert_eq!(G::zero() + a.clone(), a);
+}
+
+#[test]
+fn g2_a_zero_gallic_product_is_the_zero() {
+    use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    type G = GallicWeight<TropicalWeight, LeftGallic>;
+    // ([1], 1) times zero kept the string [1] with weight zero, which
+    // compared unequal to zero ((), zero): the annihilation law failed
+    let a = G::from_labels(&[1], TropicalWeight::new(1.0));
+    assert_eq!(a.times(&G::zero()), G::zero());
+    assert_eq!(G::zero().times(&a), G::zero());
+    assert_eq!(a.clone() * G::zero(), G::zero());
+}
+
+#[test]
+fn g3_min_gallic_picks_the_better_weight_whatever_the_operand_order() {
+    use arcweight::semiring::gallic::{GallicWeight, MinGallic};
+    // max weights: better is larger; 0.3.0 compared values by `Ord` and kept 2.0
+    type M = GallicWeight<MaxWeight, MinGallic>;
+    let (a, b) = (
+        M::from_labels(&[1], MaxWeight::new(2.0)),
+        M::from_labels(&[2], MaxWeight::new(7.0)),
+    );
+    assert_eq!(a.plus(&b), b);
+    // ties: 0.3.0 kept the first operand, so a + b != b + a; the military
+    // order of strings decides: [9] (length 1) before [1, 2]
+    type T = GallicWeight<TropicalWeight, MinGallic>;
+    let (c, d) = (
+        T::from_labels(&[1, 2], TropicalWeight::new(3.0)),
+        T::from_labels(&[9], TropicalWeight::new(3.0)),
+    );
+    assert_eq!(c.plus(&d), d);
+    assert_eq!(d.plus(&c), d);
+}

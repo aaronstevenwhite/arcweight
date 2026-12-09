@@ -110,6 +110,7 @@
 //!   Automata (CIAA 2007)*, LNCS 4783. Springer, 11–23.
 //!   <https://doi.org/10.1007/978-3-540-76336-9_3>
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
 

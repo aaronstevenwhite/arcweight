@@ -1,0 +1,44 @@
+// writes 0.3.0 native binary files of machines over Gallic weights
+use arcweight::prelude::*;
+use arcweight::io::write_binary;
+use arcweight::semiring::gallic::{GallicWeight, LeftGallic, RightGallic, MinGallic, RestrictGallic, UnionGallic};
+
+fn machine<V: arcweight::semiring::gallic::GallicVariant>(w: fn(f64) -> GallicWeight<TropicalWeight, V>, lw: fn(&[u32], f64) -> GallicWeight<TropicalWeight, V>) -> VectorFst<GallicWeight<TropicalWeight, V>>
+where GallicWeight<TropicalWeight, V>: Semiring {
+    let mut f = VectorFst::new();
+    let s0 = f.add_state(); let s1 = f.add_state(); let s2 = f.add_state();
+    f.set_start(s0);
+    f.add_arc(s0, Arc::new(1, 2, lw(&[7, 8], 0.5), s1));
+    f.add_arc(s0, Arc::new(3, 0, lw(&[], 1.25), s2));
+    f.add_arc(s1, Arc::new(0, 4, lw(&[9], 2.0), s2));
+    f.add_arc(s2, Arc::new(5, 5, lw(&[1, 2, 3], -1.5), s1));
+    f.set_final(s2, w(0.75));
+    f.set_final(s1, lw(&[4294967295], 3.0));
+    f
+}
+
+fn main() {
+    let dir = std::env::args().nth(1).expect("output directory");
+    macro_rules! out { ($v:ty, $name:expr) => {{
+        let f = machine::<$v>(|x| GallicWeight::<TropicalWeight, $v>::from_labels(&[], TropicalWeight::new(x as f32)),
+                              |l, x| GallicWeight::<TropicalWeight, $v>::from_labels(l, TropicalWeight::new(x as f32)));
+        let mut buf = Vec::new();
+        write_binary(&f, &mut buf).expect("write");
+        std::fs::write(format!("{}/{}", dir, $name), &buf).expect("file");
+    }}}
+    // the default variant of 0.3.0, named implicitly
+    {
+        let mut f: VectorFst<GallicWeight<TropicalWeight>> = machine::<UnionGallic>(
+            |x| GallicWeight::from_labels(&[], TropicalWeight::new(x as f32)),
+            |l, x| GallicWeight::from_labels(l, TropicalWeight::new(x as f32)));
+        f.set_final(0, GallicWeight::from_labels(&[6], TropicalWeight::new(f32::INFINITY)));
+        let mut buf = Vec::new();
+        write_binary(&f, &mut buf).expect("write");
+        std::fs::write(format!("{}/gallic_default_0_3_0.bin", dir), &buf).expect("file");
+    }
+    out!(UnionGallic, "gallic_union_0_3_0.bin");
+    out!(LeftGallic, "gallic_left_0_3_0.bin");
+    out!(RightGallic, "gallic_right_0_3_0.bin");
+    out!(MinGallic, "gallic_min_0_3_0.bin");
+    out!(RestrictGallic, "gallic_restrict_0_3_0.bin");
+}

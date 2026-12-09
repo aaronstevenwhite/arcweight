@@ -219,7 +219,7 @@ macro_rules! gallic_reverse {
             type Reverse = GallicWeight<W::Reverse, $to>;
             fn reverse(&self) -> Self::Reverse {
                 let labels: Vec<_> = self.labels().iter().rev().copied().collect();
-                GallicWeight::from_labels(&labels, self.weight().reverse())
+                GallicWeight::<W::Reverse, $to>::from_labels(&labels, self.weight().reverse())
             }
         }
     };

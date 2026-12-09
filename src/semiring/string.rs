@@ -321,7 +321,9 @@ use num_traits::{One, Zero};
 /// - **Non-Commutative:** Order matters in concatenation
 /// - **Idempotent Addition:** `lcp(s, s) = s` for any string s
 /// - **Identity Elements:** Empty string for multiplication, special marker for addition
-/// - **Distributive:** Left and right distributivity hold
+/// - **Distributive:** on the left only: $`c \cdot \mathrm{lcp}(a, b) =
+///   \mathrm{lcp}(ca, cb)`$, while $`\mathrm{lcp}(1, 2) \cdot 1 = 1`$ and
+///   $`\mathrm{lcp}(11, 21) = \varepsilon`$
 ///
 /// # See Also
 ///

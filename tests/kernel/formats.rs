@@ -408,6 +408,17 @@ fn formats_params() -> GenParams {
     }
 }
 
+/// The serde bounds the binary round trip needs, present only with the
+/// `serde` feature (KW-38: the test target compiles without it).
+#[cfg(feature = "serde")]
+trait MaybeSerde: serde::Serialize + serde::de::DeserializeOwned {}
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize + serde::de::DeserializeOwned> MaybeSerde for T {}
+#[cfg(not(feature = "serde"))]
+trait MaybeSerde {}
+#[cfg(not(feature = "serde"))]
+impl<T> MaybeSerde for T {}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
@@ -415,7 +426,7 @@ proptest! {
     fn text_and_native_binary_round_trips(spec in cyclic_spec(formats_params())) {
         fn both<W>(spec: &crate::machines::Spec) -> std::result::Result<(), String>
         where
-            W: Bridge + std::str::FromStr + serde::Serialize + serde::de::DeserializeOwned,
+            W: Bridge + std::str::FromStr + MaybeSerde,
             W::Err: std::error::Error + Send + Sync + 'static,
         {
             let f = crate::machines::build::<W>(spec);
@@ -1074,4 +1085,94 @@ fn reads_aligned_files_written_by_openfst() {
         + archives::<LogWeight>("log")
         + archives::<LogWeight>("log64");
     assert_eq!(n, 74);
+}
+
+/// Machines over Gallic weights written by 0.3.0 itself (the generator is
+/// `tests/golden/gallic/generate_0_3_0.rs.txt`, built against the 0.3.0
+/// sources) read back as the values they were: one-pair weights summing by
+/// longest common prefix, under the accurate name `LeftGallic` and under the
+/// deprecated 0.3.0 name `UnionGallic`, and write back to the same bytes.
+/// Reading them as the new default (sets) is refused, not misread.
+#[cfg(feature = "serde")]
+#[test]
+#[allow(deprecated)]
+fn reads_gallic_files_written_by_0_3_0() {
+    use arcweight::io::{read_binary, write_binary};
+    use arcweight::semiring::gallic::{
+        GallicWeight, LeftGallic, MinGallic, RestrictGallic, RightGallic, UnionGallic,
+    };
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/gallic");
+    type L = GallicWeight<TropicalWeight, LeftGallic>;
+    let t = TropicalWeight::new;
+    // the machine the generator builds
+    let check = |f: &VectorFst<L>| {
+        assert_eq!(f.num_states(), 3);
+        assert_eq!(f.start(), Some(0));
+        let arcs: Vec<_> = (0..3)
+            .flat_map(|s| {
+                f.arcs(s)
+                    .map(move |a| (s, a.ilabel, a.olabel, a.weight.clone(), a.nextstate))
+            })
+            .collect();
+        assert_eq!(
+            arcs,
+            vec![
+                (0, 1, 2, L::from_labels(&[7, 8], t(0.5)), 1),
+                (0, 3, 0, L::from_labels(&[], t(1.25)), 2),
+                (1, 0, 4, L::from_labels(&[9], t(2.0)), 2),
+                (2, 5, 5, L::from_labels(&[1, 2, 3], t(-1.5)), 1),
+            ]
+        );
+        assert_eq!(f.final_weight(2), Some(&L::from_labels(&[], t(0.75))));
+        assert_eq!(
+            f.final_weight(1),
+            Some(&L::from_labels(&[4_294_967_295], t(3.0)))
+        );
+        // the generator's final weight ([6], +inf) on state 0 is zero: not final
+        assert_eq!(f.final_weight(0), None);
+    };
+    for name in ["default", "union", "left", "right", "min", "restrict"] {
+        let bytes = std::fs::read(dir.join(format!("gallic_{name}_0_3_0.bin"))).unwrap();
+        let f: VectorFst<L> = read_binary(&mut bytes.as_slice()).unwrap();
+        check(&f);
+        let mut out = Vec::new();
+        write_binary(&f, &mut out).unwrap();
+        assert_eq!(out, bytes, "{name}: written back differently");
+        // every one-pair variant reads the same layout; the old name too
+        let u: VectorFst<GallicWeight<TropicalWeight, UnionGallic>> =
+            read_binary(&mut bytes.as_slice()).unwrap();
+        assert_eq!(u.arcs(0).next().unwrap().weight.labels(), &[7, 8]);
+        let _: VectorFst<GallicWeight<TropicalWeight, RightGallic>> =
+            read_binary(&mut bytes.as_slice()).unwrap();
+        let _: VectorFst<GallicWeight<TropicalWeight, MinGallic>> =
+            read_binary(&mut bytes.as_slice()).unwrap();
+        let _: VectorFst<GallicWeight<TropicalWeight, RestrictGallic>> =
+            read_binary(&mut bytes.as_slice()).unwrap();
+        // the new default is a set: the one-pair layout is refused
+        let r: Result<VectorFst<GallicWeight<TropicalWeight>>> = read_binary(&mut bytes.as_slice());
+        assert!(r.is_err(), "{name}: a one-pair file read as sets");
+    }
+    // lifting the 0.3.0 values into the new default
+    let bytes = std::fs::read(dir.join("gallic_default_0_3_0.bin")).unwrap();
+    let f: VectorFst<L> = read_binary(&mut bytes.as_slice()).unwrap();
+    let w = f.arcs(0).next().unwrap().weight.clone().into_union();
+    assert_eq!(w.pairs(), &[(vec![7, 8], t(0.5))]);
+    // sets round trip, and are refused as one-pair weights
+    let mut g = VectorFst::<GallicWeight<TropicalWeight>>::new();
+    let (s0, s1) = (g.add_state(), g.add_state());
+    g.set_start(s0);
+    let w = GallicWeight::<TropicalWeight>::from_pairs(vec![
+        (vec![1], t(1.0)),
+        (vec![2, 3], t(2.0)),
+        (vec![], t(0.5)),
+    ]);
+    g.add_arc(s0, Arc::new(1, 1, w.clone(), s1));
+    g.set_final(s1, w.clone());
+    let mut out = Vec::new();
+    write_binary(&g, &mut out).unwrap();
+    let back: VectorFst<GallicWeight<TropicalWeight>> = read_binary(&mut out.as_slice()).unwrap();
+    assert_eq!(back.arcs(s0).next().unwrap().weight, w);
+    assert_eq!(back.final_weight(s1), Some(&w));
+    let r: Result<VectorFst<L>> = read_binary(&mut out.as_slice());
+    assert!(r.is_err(), "a set file read as one-pair weights");
 }

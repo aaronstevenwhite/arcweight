@@ -342,9 +342,11 @@ pub trait Semiring:
 /// ## Distributivity Properties
 ///
 /// - **Left semiring:** Multiplication distributes from the left:
-///   $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
-/// - **Right semiring:** Multiplication distributes from the right:
 ///   $`c \otimes (a \oplus b) = (c \otimes a) \oplus (c \otimes b)`$
+/// - **Right semiring:** Multiplication distributes from the right:
+///   $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
+///
+/// These are OpenFst's `kLeftSemiring` and `kRightSemiring`.
 ///
 /// Most practical semirings are both left and right semirings (true semirings).
 ///
@@ -426,9 +428,11 @@ pub trait Semiring:
 ///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemiringProperties {
-    /// Left semiring: (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c)
+    /// Left semiring: product distributes over sum on the left,
+    /// c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b) (OpenFst's `kLeftSemiring`)
     pub left_semiring: bool,
-    /// Right semiring: c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b)
+    /// Right semiring: product distributes over sum on the right,
+    /// (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c) (OpenFst's `kRightSemiring`)
     pub right_semiring: bool,
     /// Commutative: a ⊗ b = b ⊗ a
     pub commutative: bool,

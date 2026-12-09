@@ -259,3 +259,17 @@ def test_plan_statistics_count_the_form_built():
     r = observed.evaluator(semiring="real").evaluate(observed.leaf_weights())
     assert r.total == pytest.approx(0.25)
     assert np.isfinite(r.gradient).all()
+
+
+def test_randgen_with_a_seed_is_reproducible():
+    # two accepting paths of equal weight; the same seed draws the same sample, and every
+    # sampled string is one of the two
+    f = aw.Fst("probability")
+    f.add_states(2)
+    f.start = 0
+    f.add_arc(0, 1, 1, 0.5, 1)
+    f.add_arc(0, 2, 2, 0.5, 1)
+    f.set_final(1, 1.0)
+    a = relation(aw.randgen(f, 20, seed=11), 4)
+    b = relation(aw.randgen(f, 20, seed=11), 4)
+    assert a == b and set(a) <= {((1,), (1,)), ((2,), (2,))}

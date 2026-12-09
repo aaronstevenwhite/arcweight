@@ -54,7 +54,26 @@ lists every renamed or replaced Rust and Python item.
   `InvalidMachineError`, `AlgorithmError`, `BudgetExceededError`, `FormatError`,
   `SymbolTableError`), each also a subclass of the matching built-in exception.
 - Python: type stubs and `py.typed`; docstrings with examples that run as tests.
-- Python: `weight_convert` takes any Python callable and a target semiring.
+- Python: `weight_convert` takes any Python callable and a target semiring; a callable
+  that raises stops the conversion with its exception.
+- Python: `convert_semiring(fst, semiring)` converts every weight to the weight of the same
+  value in another semiring (log, probability, real, integer, tropical, Boolean) and raises
+  `InvalidMachineError` naming a weight the target cannot hold, `SemiringError` for a pair
+  without such a conversion.
+- Python: weights per input machine for plan evaluation: `Plan.input_weights()`,
+  `PlanEvaluator.evaluate_inputs` and `evaluate_inputs_many`,
+  `ObservedEvaluator.input_weights()`, `evaluate_inputs` and `evaluate_inputs_many`, and
+  `InputEvaluation`: one `(arcs, finals)` float64 pair per input in, gradients and counts
+  in the same layout out, equal to the flat-vector forms.
+- Python: `ObservedEvaluator.new_pushed` (compiles each observation into the recipe) and
+  `ObservedEvaluator.shares_expansion`; `Recipe.condition(..., drop_tape=True)` omits the
+  conditioned tape from the result.
+- Python: `LazyReplace(root, rules, max_states=)`, a grammar expanded on demand, which
+  `LazyComposition` accepts as an operand (grammars with recursion that is not
+  right-linear compose with a machine that restricts them to a finite part).
+- Python: `read_openfst` reads OpenFst `const` files; `read_openfst_far` and
+  `write_openfst_far(..., far_type="sttable" | "stlist")` read and write OpenFst FAR
+  archives, checked against archives OpenFst wrote and read by OpenFst.
 - Python: `read_far`, `write_far` (whole archives), `Fst.paths`, `FstProperties.true_properties`.
 - Wheels for Linux aarch64 and musllinux, macOS x86_64 and arm64, and Windows, each an
   abi3 wheel for CPython 3.11 and later, smoke-tested before upload.
@@ -64,6 +83,57 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Behaviour**, library and Python: a tropical or log weight of minus infinity (an
+  infinite mass) is a weight, not the semiring's zero: a state whose final weight is `-inf`
+  is final, and an arc of weight `-inf` is kept. Only `+inf` is zero, as in OpenFst.
+  Migration: code that used `-inf` to mean "no path" uses `+inf`, the semiring's zero.
+- **Behaviour**, library and Python: a plan with no accepting path is its start state alone
+  (one state, not final, no arcs, every provenance leaf state `-1`, one acyclic component)
+  instead of a machine with no states. Migration: test for an empty relation by the
+  absence of final states or by the evaluated total (`Evaluation.log_total == -inf`), not
+  by `num_states == 0`.
+- **Behaviour**, library and Python: `compile_plan` pushes an observation into the recipe
+  (conditions the operands that read the observed tapes before combining them) when the
+  unobserved expansion costs more than `plan::PROBE_WORK_PER_CELL` (64) moves and states
+  per observation cell, and `Plan.stats` counts the form actually built, so the same
+  request reports smaller numbers when pushing applies. The plan's relation, provenance
+  layout, totals and gradients are unchanged. Migration: none; budgets sized from old
+  statistics stay sufficient.
+- **Behaviour**, library and Python: `ObservedEvaluator` compiles an observation whose
+  dense product of states and positions exceeds the state budget instead of refusing it,
+  and falls back to compiling each observation when the unobserved expansion exceeds a
+  budget or a delay bound; it refuses an observation exactly when `compile_plan` with that
+  observation refuses it. Migration: code that relied on `BudgetExceededError` for a large
+  observation passes a smaller `max_states` to the plan path's limit, or checks
+  `shares_expansion`.
+- **Breaking**, library: `plan::Recipe::Condition` has a field `drop_tape`; struct literals
+  add `drop_tape: false` for the previous behaviour.
+- **Breaking**, library: composition is exact in every semiring (the epsilon-sequencing
+  filter is the default), so results over non-idempotent semirings with epsilons on both
+  tapes change to the defined relation, and machines are smaller. Bounded composition of
+  empty operands gives the empty machine (0.3.0: an error).
+- **Breaking**, library: `io::read_openfst::<M, R>` is `read_openfst::<W, M, R>` (the weight
+  type first) and `write_openfst` writes OpenFst's real `vector` layout (0.3.0 files were
+  not readable by OpenFst). Migration: add the weight type to turbofish calls; rewrite
+  stored 0.3.0 "OpenFst" files with `read_openfst` of 0.3.0 and `write_openfst` of 0.4.0.
+- **Breaking**, library: `StringWeight` stores an explicit zero (`None` in its serde form);
+  0.3.0 binary files holding string weights encoded zero as `[255]`. Migration: re-save
+  such files; read them with 0.3.0 first.
+- **Behaviour**, library and Python: `shortest_path` with `n > 1` returns exactly the
+  paths found, as a tree; parallel arcs are distinct paths; `unique` compares strings
+  (epsilon dropped). Single-best `shortest_path` is correct on cyclic machines with
+  negative costs and refuses an improving cycle on an accepting path
+  (`Error::Precondition`, Python `InvalidMachineError`). Shortest path over real and
+  product weights is refused; use `most_probable_path` or `lexicographic_shortest_path`.
+- **Behaviour**, library and Python: `most_probable_path` refuses a negative real weight
+  with `Error::Precondition` (Python `InvalidMachineError`), not `SemiringRequirement`.
+- **Behaviour**, library and Python: `replace` expands right-linear recursive grammars and
+  refuses other recursion with an error naming the cycle; `replace_bounded` (Python
+  `max_depth=`) or `LazyReplace` read such grammars.
+- **Breaking**, library: `CompactFst::clear_arc_cache` takes `&mut self`;
+  `RunLengthElement::Run` has three new fields; `RunLengthCompactor::default()` has
+  threshold 0.0 (0.1 had no effect); `QuantizedCompactor::new` needs `levels >= 4` and a
+  valid range (`try_new` returns the error).
 - **Breaking**, Python: plan budgets (`compile_plan`, `compile_plan_batch`,
   `ObservedEvaluator`) of `None` are the library's defaults, not unlimited. Single-best
   `shortest_path` is correct on cyclic machines with negative weights and refuses an

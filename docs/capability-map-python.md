@@ -26,16 +26,16 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function remove_epsilons`: `remove_epsilons(fst)`. Test: `python/tests/test_algorithms.py::test_remove_epsilons_preserves_the_relation`
 - [x] `function connect`: `connect(fst)`; `connect_with_provenance` (with `StateMap`). Test: `python/tests/test_algorithms.py::test_connect_preserves_the_relation_and_trims`
 - [x] `function shortest_distance`: `shortest_distance(fst)` (NumPy array in the semiring dtype). Test: `python/tests/test_algorithms.py::test_shortest_distance_is_the_path_sum`
-- [x] `function randgen`: `randgen(fst, n, seed=, max_length=, weighted=)`. Test: `python/tests/test_restored.py::test_randgen_samples_accepting_paths` (KW-27; seeded reproducibility pending KW-3)
+- [x] `function randgen`: `randgen(fst, n, seed=, max_length=, weighted=)`. Test: `python/tests/test_restored.py::test_randgen_samples_accepting_paths` (KW-27), `python/tests/test_kernel_additions.py::test_randgen_with_a_seed_is_reproducible`
 - [x] `function project_input`: `project(fst, "input")`; `project_with_provenance`. Test: `python/tests/test_algorithms.py::test_project_keeps_one_tape`
 - [x] `function project_output`: `project(fst, "output")`. Test: `python/tests/test_algorithms.py::test_project_keeps_one_tape`
-- [x] `function synchronize`: `synchronize(fst)`. Test: `python/tests/test_algorithms.py::test_synchronize_preserves_the_relation (strict xfail KW-9)`
+- [x] `function synchronize`: `synchronize(fst)`. Test: `python/tests/test_algorithms.py::test_synchronize_preserves_the_relation` (KW-9 fixed)
 - [x] `function push_weights`: `push_weights(fst)`. Test: `python/tests/test_algorithms.py::test_push_weights_preserves_the_relation`
 - [x] `function push_labels`: `push_labels(fst)`. Test: `python/tests/test_restored.py::test_push_labels_and_state_sort_preserve_the_relation`
 - [x] `function prune`: `prune(fst, threshold)`. Test: `python/tests/test_algorithms.py::test_prune_removes_paths_worse_than_the_threshold`
 - [x] `function state_sort`: `state_sort(fst, order)`. Test: `python/tests/test_restored.py::test_push_labels_and_state_sort_preserve_the_relation`
 - [x] `function topsort`: `topsort(fst)`; `topsort_with_provenance`. Test: `python/tests/test_algorithms.py::test_topsort_orders_states_and_preserves_the_relation`
-- [x] `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs). Test: `python/tests/test_restored.py::test_weight_convert_between_conventions`
+- [x] `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold. Test: `python/tests/test_restored.py::test_weight_convert_between_conventions`, `python/tests/test_kernel_additions.py::test_weight_convert_stops_at_a_refusing_converter`, `test_conversion_refusals_name_the_weight`
 - [x] `function reweight`: `reweight(fst, potentials, to)`. Test: `python/tests/test_restored.py::test_reweight_to_initial_on_a_hand_built_chain`
 - [x] `function condense`: `condense(fst)`; also `components(fst)`. Test: `python/tests/test_restored.py::test_condense_has_one_state_per_strongly_connected_component`
 - [x] `function partition`: `partition(fst)` (NumPy `uint32`). Test: `python/tests/test_restored.py::test_partition_groups_equivalent_states`
@@ -51,7 +51,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function arc_sum`: `arc_sum(fst)`. Test: `python/tests/test_restored.py::test_arc_sum_merges_parallel_arcs_and_preserves_the_relation`
 - [x] `function arc_unique`: `arc_unique(fst)`. Test: `python/tests/test_restored.py::test_arc_unique_removes_exact_duplicates_only`
 - [x] `function isomorphic`: `isomorphic(a, b)`. Test: `python/tests/test_algorithms.py::test_isomorphic_up_to_state_renumbering`
-- [x] `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal`, `test_replace_with_a_depth_expands_a_recursive_grammar`
+- [x] `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion. Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal`, `test_replace_with_a_depth_expands_a_recursive_grammar`, `python/tests/test_kernel_additions.py::test_a_non_right_linear_grammar_is_read_on_demand_by_composition`
 - [x] `function compose_parallel`: `compose(a, b, method="parallel")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
 - [x] `function determinize_parallel`: `determinize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_parallel_determinize_preserves_the_relation`
 - [x] `function minimize_parallel`: `minimize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_minimize_variants_preserve_the_relation`
@@ -67,8 +67,8 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function create_far_py`: `create_far(path)`. Test: `python/tests/test_restored.py::test_far_reader_and_writer`
 - [x] `function read_text_py`: `read_text(path, semiring)`. Test: `python/tests/test_io.py::test_text_round_trip_preserves_the_relation`
 - [x] `function write_text_py`: `write_text(fst, path)`. Test: `python/tests/test_io.py::test_text_round_trip_preserves_the_relation`
-- [x] `function read_openfst_py`: `read_openfst(path)`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`
-- [x] `function write_openfst_py`: `write_openfst(fst, path)`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`
+- [x] `function read_openfst_py`: `read_openfst(path)` (OpenFst `vector` and `const` files, `standard`, `log` and `log64` arcs, with symbol tables); OpenFst FAR archives by `read_openfst_far`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`, `python/tests/test_openfst_golden.py::test_reads_files_written_by_openfst`, `python/tests/test_openfst_containers.py::test_const_files_read_as_their_vector_files`, `test_far_archives_written_by_openfst`
+- [x] `function write_openfst_py`: `write_openfst(fst, path)` (tropical and log machines with symbol tables); OpenFst FAR archives by `write_openfst_far(path, machines, far_type=)`. Test: `python/tests/test_io.py::test_openfst_round_trip_is_exact`, `python/tests/test_openfst_containers.py::test_openfst_reads_archives_written_here`
 - [x] `function read_rkyv_py`: `read_rkyv(path, semiring)`. Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
 - [x] `function write_rkyv_py`: `write_rkyv(fst, path)`. Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
 - [x] `function serialize_rkyv_py`: `serialize_rkyv(fst)`. Test: `python/tests/test_restored.py::test_rkyv_bytes_round_trip`
@@ -92,7 +92,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 
 - [x] `default`: `default = ["parallel", "serde"]`, unchanged. Test: CI `test` job (default features on four platforms)
 - [x] `parallel`: `parallel`, unchanged (Rayon variants: `compose(method="parallel")`, ...). Test: CI `check` (powerset), `python/tests/test_restored.py`
-- [x] `serde`: `serde`, unchanged (bincode binary format; KW-2 tracks bincode's replacement). Test: `python/tests/test_io.py::test_binary_round_trip_is_exact`
+- [x] `serde`: `serde`, unchanged (the native binary format writes the same bytes as 0.3.0; its weight encoding is the crate's own since bincode was replaced, KW-2). Test: `python/tests/test_io.py::test_binary_round_trip_is_exact`
 - [x] `fast-alloc`: `fast-alloc`: exports `arcweight::FastAlloc`; installed by the benches, examples and the Python extension, never by the library. Test: CI `check` (`cargo check -p arcweight-python --features fast-alloc`), feature powerset
 - [x] `zero-copy`: `zero-copy`, unchanged (rkyv, memory-mapped loading). Test: `python/tests/test_io.py::test_rkyv_round_trip_is_exact`
 - [x] `gpu`: `gpu`, kept (restored on the kernel branch; wgpu 24). Test: CI `gpu` job on Mesa lavapipe, `tests/kernel/gpu.rs`

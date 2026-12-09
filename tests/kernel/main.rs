@@ -11,6 +11,8 @@ mod provenance;
 mod chain;
 mod compose;
 mod golden;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod interchange;
 mod multitape;
 mod structure;

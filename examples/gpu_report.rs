@@ -590,7 +590,7 @@ fn distance_row(
     size: Vec<(&'static str, usize)>,
 ) -> Row {
     let options = ShortestDistanceOptions {
-        max_relaxations: usize::MAX / 2,
+        max_relaxations: Some(usize::MAX / 2),
         ..Default::default()
     };
     let load = load_average();

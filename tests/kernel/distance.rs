@@ -199,7 +199,7 @@ fn divergent_cycles_are_refused() {
     ] {
         let o = ShortestDistanceOptions {
             method,
-            max_relaxations: 10_000,
+            max_relaxations: Some(10_000),
             ..Default::default()
         };
         let r = shortest_distance_with(&f, &o);
@@ -222,7 +222,7 @@ fn divergent_cycles_are_refused() {
     ] {
         let o = ShortestDistanceOptions {
             method,
-            max_relaxations: 10_000,
+            max_relaxations: Some(10_000),
             ..Default::default()
         };
         let r = shortest_distance_with(&t, &o);
@@ -481,7 +481,7 @@ fn an_unreachable_negative_cycle_is_not_refused() {
         .filter(|o| o.direction == Direction::Forward)
     {
         let o = ShortestDistanceOptions {
-            max_relaxations: 10_000,
+            max_relaxations: Some(10_000),
             ..o
         };
         let r = shortest_distance_with(&t, &o);
@@ -494,7 +494,7 @@ fn an_unreachable_negative_cycle_is_not_refused() {
         .filter(|o| o.direction == Direction::Reverse)
     {
         let o = ShortestDistanceOptions {
-            max_relaxations: 10_000,
+            max_relaxations: Some(10_000),
             ..o
         };
         let r = shortest_distance_with(&t, &o);
@@ -538,7 +538,7 @@ proptest! {
         init[s.start] = 0.0;
         let reverse: Vec<_> = forward.iter().map(|&(u, v, w)| (v, u, w)).collect();
         for o in all_options() {
-            let o = ShortestDistanceOptions { max_relaxations: 100_000, ..o };
+            let o = ShortestDistanceOptions { max_relaxations: Some(100_000), ..o };
             let expected = match o.direction {
                 Direction::Forward => multi_source_bellman_ford(n, &forward, init.clone()),
                 Direction::Reverse => multi_source_bellman_ford(n, &reverse, finals.clone()),
@@ -554,6 +554,217 @@ proptest! {
                 }
                 (e, g) => prop_assert!(false, "{:?}: expected {:?}, got {:?}", o, e, g),
             }
+        }
+    }
+}
+
+// === Shortest-first order and the relaxation budget (KW-48) ===
+
+/// A seeded cyclic tropical acceptor like the benchmark generator's
+/// `random(n, 4, ..)`: every state has four arcs to states drawn uniformly,
+/// with costs in `[0, 4)`; state 0 is the start. Most states form one
+/// strongly connected component.
+fn random_nonnegative(n: usize, seed: u64) -> VectorFst<TropicalWeight> {
+    let mut x = seed;
+    let mut next = move || {
+        // SplitMix64
+        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..n {
+        f.add_state();
+    }
+    f.set_start(0);
+    for q in 0..n {
+        for _ in 0..4 {
+            let t = (next() % n as u64) as StateId;
+            let c = (next() >> 40) as f32 / (1u64 << 24) as f32 * 4.0;
+            f.add_arc(q as StateId, Arc::new(1, 1, TropicalWeight::new(c), t));
+        }
+    }
+    f
+}
+
+/// First-in first-out Bellman-Ford in `f32` with the tropical product's
+/// rounding: the least fixed point of `d[v] = min(d[v], d[u] + w)`.
+fn bellman_ford_f32(f: &VectorFst<TropicalWeight>) -> Vec<f32> {
+    let n = f.num_states();
+    let mut d = vec![f32::INFINITY; n];
+    let mut queued = vec![false; n];
+    let mut queue = std::collections::VecDeque::new();
+    let s = f.start().unwrap() as usize;
+    d[s] = 0.0;
+    queue.push_back(s);
+    queued[s] = true;
+    while let Some(u) = queue.pop_front() {
+        queued[u] = false;
+        for a in f.arcs(u as StateId) {
+            let v = a.nextstate as usize;
+            let x = d[u] + *a.weight.value();
+            if x < d[v] {
+                d[v] = x;
+                if !queued[v] {
+                    queued[v] = true;
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    d
+}
+
+/// KW-48: the default options closed this component of about 128,000
+/// states and 512,000 arcs by iteration and refused it after a fixed
+/// 1,000,000 relaxations. Its costs are nonnegative, so the default now
+/// closes it in shortest-first order, exactly: Dijkstra and Bellman-Ford
+/// reach the same least fixed point of the same `f32` relaxations (rounding
+/// is monotone), so the distances agree bit for bit. The iterative method
+/// with the scaled budget converges too.
+#[test]
+fn a_large_nonnegative_tropical_component_is_closed_in_shortest_first_order() {
+    let f = random_nonnegative(131_072, 48);
+    let expected = bellman_ford_f32(&f);
+    for method in [DistanceMethod::Auto, DistanceMethod::ShortestFirst] {
+        let o = ShortestDistanceOptions {
+            method,
+            ..Default::default()
+        };
+        let d = shortest_distance_with(&f, &o).unwrap();
+        for (q, (got, want)) in d.iter().zip(&expected).enumerate() {
+            assert_eq!(
+                got.value().to_bits(),
+                want.to_bits(),
+                "{method:?}, state {q}"
+            );
+        }
+    }
+    let o = ShortestDistanceOptions {
+        method: DistanceMethod::Iterative,
+        ..Default::default()
+    };
+    let d = shortest_distance_with(&f, &o).unwrap();
+    for (q, (got, want)) in d.iter().zip(&expected).enumerate() {
+        if want.is_infinite() {
+            assert!(
+                Semiring::is_zero(got),
+                "iterative, state {q} is not reachable: {got}"
+            );
+            continue;
+        }
+        // the iterative method takes minima of path sums, so it is never
+        // below the least fixed point
+        assert!(
+            *got.value() >= *want,
+            "iterative, state {q}: {got} < {want}"
+        );
+        assert!(
+            *got.value() - *want <= 1e-3,
+            "iterative, state {q}: {got} vs {want}"
+        );
+    }
+}
+
+#[test]
+fn shortest_first_refuses_where_it_does_not_apply() {
+    // a negative cost inside a component: the path sum exists, but
+    // extending a path can improve it
+    let mut t = VectorFst::<TropicalWeight>::new();
+    let (a, b) = (t.add_state(), t.add_state());
+    t.set_start(a);
+    t.add_arc(a, Arc::new(1, 1, TropicalWeight::new(2.0), b));
+    t.add_arc(b, Arc::new(1, 1, TropicalWeight::new(-1.0), a));
+    let o = ShortestDistanceOptions {
+        method: DistanceMethod::ShortestFirst,
+        ..Default::default()
+    };
+    assert!(matches!(
+        shortest_distance_with(&t, &o),
+        Err(Error::Precondition { .. })
+    ));
+    // the same machine under Auto: exact elimination, the true distances
+    let d = shortest_distance(&t).unwrap();
+    assert_eq!(d, vec![TropicalWeight::new(0.0), TropicalWeight::new(2.0)]);
+    // the log semiring has no path property
+    let mut l = VectorFst::<LogWeight>::new();
+    let s = l.add_state();
+    l.set_start(s);
+    l.add_arc(s, Arc::new(1, 1, LogWeight::new(1.0), s));
+    assert!(matches!(
+        shortest_distance_with(&l, &o),
+        Err(Error::Precondition { .. })
+    ));
+}
+
+#[test]
+fn the_relaxation_budget_scales_with_the_component() {
+    let o = ShortestDistanceOptions::default();
+    assert_eq!(o.max_relaxations, None);
+    // path property: (m + 1) passes over the arcs
+    assert_eq!(
+        o.relaxation_budget(128_445, 514_000, true),
+        128_446 * 514_000
+    );
+    // otherwise 1000 passes, at least one million
+    assert_eq!(o.relaxation_budget(10, 30, false), 1_000_000);
+    assert_eq!(o.relaxation_budget(128_445, 514_000, false), 514_000_000);
+    let fixed = ShortestDistanceOptions {
+        max_relaxations: Some(7),
+        ..o
+    };
+    assert_eq!(fixed.relaxation_budget(128_445, 514_000, true), 7);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// Shortest-first order against exact elimination, in both directions:
+    /// nonnegative tropical costs (equal to Bellman-Ford's least fixed
+    /// point, which exact elimination also reaches here within rounding)
+    /// and the max-min semiring, where every arc qualifies and both
+    /// computations are exact.
+    #[test]
+    fn shortest_first_matches_exact_elimination(s in cyclic_spec(GenParams::default())) {
+        let t = machines::build::<TropicalWeight>(&s);
+        // the same machine with each cost read as a max-min weight
+        let mut m = VectorFst::<arcweight::semiring::MaxWeight>::new();
+        for q in t.states() {
+            m.add_state();
+            if let Some(w) = t.final_weight(q) {
+                m.set_final(q, arcweight::semiring::MaxWeight::new(*w.value()));
+            }
+        }
+        for q in t.states() {
+            for a in t.arcs(q) {
+                let w = arcweight::semiring::MaxWeight::new(*a.weight.value());
+                m.add_arc(q, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
+            }
+        }
+        if let Some(st) = t.start() {
+            m.set_start(st);
+        }
+        for direction in [Direction::Forward, Direction::Reverse] {
+            let first = ShortestDistanceOptions {
+                direction,
+                method: DistanceMethod::ShortestFirst,
+                ..Default::default()
+            };
+            let exact = ShortestDistanceOptions {
+                direction,
+                method: DistanceMethod::Exact,
+                ..Default::default()
+            };
+            let a = shortest_distance_with(&t, &first).unwrap();
+            let b = shortest_distance_with(&t, &exact).unwrap();
+            for (x, y) in a.iter().zip(&b) {
+                prop_assert!(x.approx_eq(y, 1e-4), "{:?}: {} vs {}", direction, x, y);
+            }
+            let a = shortest_distance_with(&m, &first).unwrap();
+            let b = shortest_distance_with(&m, &exact).unwrap();
+            prop_assert_eq!(a, b, "{:?}", direction);
         }
     }
 }

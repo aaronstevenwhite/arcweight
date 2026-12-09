@@ -1026,7 +1026,7 @@ fn refusals_and_backends() {
     big.set_start(s);
     big.add_arc(s, Arc::new(1, 1, LogWeight::new(-(2f64.ln())), s));
     let few = ShortestDistanceOptions {
-        max_relaxations: 64,
+        max_relaxations: Some(64),
         ..options
     };
     assert!(matches!(

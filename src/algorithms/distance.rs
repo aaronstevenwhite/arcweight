@@ -67,7 +67,9 @@ use std::collections::VecDeque;
 pub enum DistanceMethod {
     /// Exact elimination for components of at most
     /// [`ShortestDistanceOptions::exact_threshold`] states whose pivots all
-    /// have a known closure; the iterative method otherwise.
+    /// have a known closure; shortest-first order (as
+    /// [`ShortestFirst`](Self::ShortestFirst)) for larger components where
+    /// it applies; the iterative method otherwise.
     #[default]
     Auto,
     /// Exact elimination for every cyclic component; refuses a component
@@ -75,6 +77,16 @@ pub enum DistanceMethod {
     Exact,
     /// The iterative method for every cyclic component.
     Iterative,
+    /// Dijkstra's order for every cyclic component: the state with the
+    /// best distance is settled first, and each arc is relaxed once from
+    /// its settled source. It applies when the semiring has the path
+    /// property ([`SemiringProperties::path`](crate::semiring::SemiringProperties::path))
+    /// and every arc inside the component satisfies
+    /// $`\bar 1 \oplus w = \bar 1`$ (in the tropical semiring: a
+    /// nonnegative cost), so that extending a path never improves it; the
+    /// result is then exact and needs no relaxation budget. Refuses a
+    /// component where it does not apply.
+    ShortestFirst,
 }
 
 /// The order in which the iterative method visits states.
@@ -213,8 +225,34 @@ pub struct ShortestDistanceOptions {
     /// propagated. Default `1e-6`, as OpenFst's `kShortestDelta`.
     pub delta: f64,
     /// The largest number of relaxations the iterative method performs per
-    /// component before refusing.
-    pub max_relaxations: usize,
+    /// component before refusing. `None` (the default) scales the budget
+    /// with the component (see [`Self::relaxation_budget`]); `Some(n)` fixes
+    /// it at `n`.
+    pub max_relaxations: Option<usize>,
+}
+
+impl ShortestDistanceOptions {
+    /// Returns the relaxation budget of the iterative method for a
+    /// component of `states` states and `arcs` arcs inside it, in a
+    /// semiring with the path property (`path`) or without it.
+    ///
+    /// With [`max_relaxations`](Self::max_relaxations) set, that number.
+    /// Otherwise, with the path property, $`(m + 1) \cdot E`$ for $`m`$
+    /// states and $`E`$ arcs: first-in first-out relaxation settles every
+    /// distance within $`m`$ passes over the arcs unless a cycle improves
+    /// a path (then the path sum diverges), so with
+    /// [`QueueDiscipline::Fifo`] a component is refused exactly when its
+    /// path sum diverges (other queue disciplines may need more
+    /// relaxations). Without the path property, where sums converge only
+    /// in the limit, 1000 passes over the arcs, and at least 1,000,000
+    /// relaxations.
+    pub fn relaxation_budget(&self, states: usize, arcs: usize, path: bool) -> usize {
+        match self.max_relaxations {
+            Some(n) => n,
+            None if path => states.saturating_add(1).saturating_mul(arcs),
+            None => arcs.saturating_mul(1000).max(1_000_000),
+        }
+    }
 }
 
 impl Default for ShortestDistanceOptions {
@@ -225,7 +263,7 @@ impl Default for ShortestDistanceOptions {
             exact_threshold: 64,
             queue: QueueDiscipline::Fifo,
             delta: 1e-6,
-            max_relaxations: 1_000_000,
+            max_relaxations: None,
         }
     }
 }
@@ -273,8 +311,10 @@ pub fn shortest_distance<W: Semiring, F: Fst<W>>(fst: &F) -> Result<Vec<W>> {
 /// # Complexity
 ///
 /// $`O(V + E)`$ for acyclic machines. A cyclic component of $`k`$ states
-/// costs $`O(k^3)`$ by exact elimination, or one relaxation per arc per
-/// improvement by the iterative method (at most `max_relaxations`).
+/// and $`e`$ arcs costs $`O(k^3)`$ by exact elimination,
+/// $`O((k + e) \log e)`$ in shortest-first order, or one relaxation per
+/// arc per improvement by the iterative method (at most the budget of
+/// [`ShortestDistanceOptions::relaxation_budget`]).
 ///
 /// # Errors
 ///
@@ -283,8 +323,9 @@ pub fn shortest_distance<W: Semiring, F: Fst<W>>(fst: &F) -> Result<Vec<W>> {
 /// state) diverges (a pivot whose closure diverges, such as a probability
 /// cycle of weight at least one or a negative tropical cycle), when
 /// [`DistanceMethod::Exact`] meets a pivot whose closure is unknown in such
-/// a component, or when the iterative method exceeds `max_relaxations`
-/// relaxations in a component. A component that no counted path enters
+/// a component, when [`DistanceMethod::ShortestFirst`] meets a component
+/// where shortest-first order does not apply, or when the iterative method
+/// exceeds its relaxation budget in a component. A component that no counted path enters
 /// has distance zero at every state, whatever its cycles weigh.
 ///
 /// # References
@@ -306,7 +347,8 @@ pub fn shortest_distance_with<W: Semiring, F: Fst<W>>(
 ///
 /// This is the extension point for queue disciplines beyond
 /// [`QueueDiscipline`] (OpenFst's shortest distance takes a queue the same
-/// way). Components closed exactly do not use a queue.
+/// way). Components closed exactly or in shortest-first order do not use a
+/// queue.
 ///
 /// # Errors
 ///
@@ -446,7 +488,7 @@ fn close_component<W: Semiring>(
     let m = comp.len();
     let exact = match options.method {
         DistanceMethod::Exact => true,
-        DistanceMethod::Iterative => false,
+        DistanceMethod::Iterative | DistanceMethod::ShortestFirst => false,
         DistanceMethod::Auto => m <= options.exact_threshold,
     };
     if exact {
@@ -463,6 +505,33 @@ fn close_component<W: Semiring>(
             }
             None => {}
         }
+    }
+    let shortest_first = match options.method {
+        DistanceMethod::ShortestFirst | DistanceMethod::Auto => {
+            W::properties().path
+                && internal
+                    .iter()
+                    .all(|&i| W::one().plus(&edges[i].w) == W::one())
+        }
+        _ => false,
+    };
+    if shortest_first {
+        return Ok(close_shortest_first(
+            comp, local, edges, internal, acc, extend,
+        ));
+    }
+    if options.method == DistanceMethod::ShortestFirst {
+        let why = if W::properties().path {
+            "an arc inside it can improve a path (in the tropical semiring: a negative cost)"
+        } else {
+            "the semiring does not have the path property"
+        };
+        return Err(Error::Precondition {
+            algorithm: "shortest distance",
+            message: format!(
+                "shortest-first order does not apply to a component of {m} states: {why}"
+            ),
+        });
     }
     match new_queue {
         Some(make) => {
@@ -544,6 +613,110 @@ fn close_exact<W: Semiring>(
     Ok(Some(d))
 }
 
+/// Dijkstra's algorithm restricted to the component, for a semiring with
+/// the path property whose internal arcs satisfy `1 + w = 1`: by
+/// distributivity `x + extend(x, w) = extend(x, 1 + w) = x`, so a settled
+/// state's distance is final, and the sum over paths is the best path.
+fn close_shortest_first<W: Semiring>(
+    comp: &[usize],
+    local: &[usize],
+    edges: &[Edge<W>],
+    internal: &[usize],
+    acc: &[W],
+    extend: &impl Fn(&W, &W) -> W,
+) -> Vec<W> {
+    let m = comp.len();
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); m];
+    for &i in internal {
+        out[local[edges[i].src]].push(i);
+    }
+    let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
+    let mut settled = vec![false; m];
+    let mut heap = BestFirst::default();
+    for (i, w) in d.iter().enumerate() {
+        if !Semiring::is_zero(w) {
+            heap.push(w.clone(), i);
+        }
+    }
+    while let Some((key, q)) = heap.pop() {
+        // a stale entry: the state was settled, or improved after the push
+        if settled[q] || key != d[q] {
+            continue;
+        }
+        settled[q] = true;
+        for &i in &out[q] {
+            let e = &edges[i];
+            let v = local[e.dst];
+            if settled[v] {
+                continue;
+            }
+            let better = d[v].plus(&extend(&d[q], &e.w));
+            if better != d[v] {
+                d[v] = better.clone();
+                heap.push(better, v);
+            }
+        }
+    }
+    d
+}
+
+/// A binary heap of `(weight, state)` ordered by the semiring's natural
+/// order in a semiring with the path property: `a` comes before `b` when
+/// `a + b = a` and `a != b`. Ties keep no particular order.
+struct BestFirst<W> {
+    items: Vec<(W, usize)>,
+}
+
+impl<W> Default for BestFirst<W> {
+    fn default() -> Self {
+        BestFirst { items: Vec::new() }
+    }
+}
+
+impl<W: Semiring> BestFirst<W> {
+    fn before(a: &W, b: &W) -> bool {
+        a != b && a.plus(b) == *a
+    }
+
+    fn push(&mut self, w: W, q: usize) {
+        self.items.push((w, q));
+        let mut i = self.items.len() - 1;
+        while i > 0 {
+            let parent = (i - 1) / 2;
+            if Self::before(&self.items[i].0, &self.items[parent].0) {
+                self.items.swap(i, parent);
+                i = parent;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<(W, usize)> {
+        let last = self.items.len().checked_sub(1)?;
+        self.items.swap(0, last);
+        let top = self.items.pop();
+        let n = self.items.len();
+        let mut i = 0;
+        loop {
+            let (l, r) = (2 * i + 1, 2 * i + 2);
+            let mut best = i;
+            if l < n && Self::before(&self.items[l].0, &self.items[best].0) {
+                best = l;
+            }
+            if r < n && Self::before(&self.items[r].0, &self.items[best].0) {
+                best = r;
+            }
+            if best == i {
+                break;
+            }
+            self.items.swap(i, best);
+            i = best;
+        }
+        top
+    }
+}
+
 /// Mohri's generic single-source algorithm with residuals, restricted to
 /// the component.
 fn close_iterative<W: Semiring>(
@@ -574,6 +747,7 @@ fn close_iterative<W: Semiring>(
             queue.push(i);
         }
     }
+    let budget = options.relaxation_budget(m, internal.len(), W::properties().path);
     let mut relaxations = 0usize;
     while let Some(q) = queue.pop() {
         if q >= m {
@@ -588,13 +762,14 @@ fn close_iterative<W: Semiring>(
             let e = &edges[i];
             let v = local[e.dst];
             relaxations += 1;
-            if relaxations > options.max_relaxations {
+            if relaxations > budget {
                 return Err(Error::Precondition {
                     algorithm: "shortest distance",
                     message: format!(
-                        "no convergence within {} relaxations in a component of {m} states \
-                         (state {}); the path sum may diverge",
-                        options.max_relaxations, comp[v]
+                        "no convergence within {budget} relaxations in a component of {m} states \
+                         and {} arcs (state {}); the path sum may diverge",
+                        internal.len(),
+                        comp[v]
                     ),
                 });
             }

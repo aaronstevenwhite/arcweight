@@ -67,9 +67,7 @@
 //!     and Application of Automata (CIAA 2005)*. Lecture Notes in Computer
 //!     Science, Springer, Berlin, 188–198. <https://doi.org/10.1007/11605157_16>
 
-use crate::algorithms::compose::{
-    ComposeOptions, Provenance, SequenceFilter, compose_with_provenance,
-};
+use crate::algorithms::compose::{ComposeOptions, Provenance, SequenceFilter};
 use crate::arc::Arc;
 use crate::fst::{ExpandedFst, Fst, Label, MutableFst, StateId, VectorFst};
 use crate::semiring::Semiring;
@@ -386,7 +384,7 @@ fn encode_for_join<W: Semiring>(
 ///
 /// Epsilons on the shared tape are interleaved by the epsilon-sequencing
 /// filter, so every pair of matching paths gives one path; the result is
-/// computed by [`compose_with_provenance`] on two-tape encodings of the
+/// computed by [`compose_with_provenance`](crate::algorithms::compose::compose_with_provenance) on two-tape encodings of the
 /// operands, and its states and arcs are those of that composition.
 ///
 /// # Semiring requirements
@@ -407,6 +405,44 @@ pub fn join_with_provenance<W: Semiring>(
     right: &MultiTapeFst<W>,
     right_tape: usize,
 ) -> Result<(MultiTapeFst<W>, Provenance)> {
+    join_with_options(
+        left,
+        left_tape,
+        right,
+        right_tape,
+        SequenceFilter::default(),
+        &ComposeOptions::default(),
+    )
+    .map(|(m, p, _)| (m, p))
+}
+
+/// Returns the join of two machines on one tape each, as
+/// [`join_with_provenance`], under a chosen exact composition filter and
+/// [`ComposeOptions`] (state and work budgets), with the
+/// [`ComposeStats`](crate::algorithms::compose::ComposeStats) of the
+/// expansion.
+///
+/// Every exact filter ([`SequenceFilter`],
+/// [`AltSequenceFilter`](crate::algorithms::compose::AltSequenceFilter),
+/// [`MatchFilter`](crate::algorithms::compose::MatchFilter)) gives the same
+/// weighted relation.
+///
+/// # Errors
+///
+/// As for [`join_with_provenance`], and [`Error::BudgetExceeded`] or
+/// [`Error::WorkBudgetExceeded`] when a budget of `options` is exceeded.
+pub fn join_with_options<W: Semiring, F: crate::algorithms::compose::ComposeFilter<W>>(
+    left: &MultiTapeFst<W>,
+    left_tape: usize,
+    right: &MultiTapeFst<W>,
+    right_tape: usize,
+    filter: F,
+    options: &ComposeOptions,
+) -> Result<(
+    MultiTapeFst<W>,
+    Provenance,
+    crate::algorithms::compose::ComposeStats,
+)> {
     if left_tape >= left.num_tapes || right_tape >= right.num_tapes {
         return Err(Error::InvalidOperation(format!(
             "join on tapes {left_tape} and {right_tape} of machines with {} and {} tapes",
@@ -415,12 +451,8 @@ pub fn join_with_provenance<W: Semiring>(
     }
     let l = encode_for_join(left, left_tape, true)?;
     let r = encode_for_join(right, right_tape, false)?;
-    let (c, prov): (VectorFst<W>, Provenance) = compose_with_provenance(
-        &l,
-        &r,
-        SequenceFilter::default(),
-        &ComposeOptions::default(),
-    )?;
+    let (c, prov, stats): (VectorFst<W>, Provenance, _) =
+        crate::algorithms::compose::compose_with_provenance_stats(&l, &r, filter, options)?;
     let nl = left.num_tapes;
     let nr = right.num_tapes;
     let mut out = MultiTapeFst::new(nl + nr - 1);
@@ -454,7 +486,7 @@ pub fn join_with_provenance<W: Semiring>(
             a += 1;
         }
     }
-    Ok((out, prov))
+    Ok((out, prov, stats))
 }
 
 /// Returns the join of two machines on one tape each. See
@@ -560,6 +592,32 @@ pub fn auto_intersect<W: Semiring>(
     b: usize,
     max_delay: usize,
 ) -> Result<MultiTapeFst<W>> {
+    auto_intersect_with(m, a, b, max_delay, &ComposeOptions::default()).map(|(x, _, _)| x)
+}
+
+/// Returns the auto-intersection, as [`auto_intersect`], with its provenance
+/// over `m` (one leaf: each state stands for a state of `m`, each arc copies
+/// an arc of `m`, each final weight is one of `m`'s) and its
+/// [`ComposeStats`](crate::algorithms::compose::ComposeStats) (one state per
+/// created state, one examined move per arc of `m` considered), under the
+/// state and work budgets of `options`.
+///
+/// # Errors
+///
+/// As for [`auto_intersect`], and [`Error::BudgetExceeded`] or
+/// [`Error::WorkBudgetExceeded`] when a budget of `options` is exceeded.
+pub fn auto_intersect_with<W: Semiring>(
+    m: &MultiTapeFst<W>,
+    a: usize,
+    b: usize,
+    max_delay: usize,
+    options: &ComposeOptions,
+) -> Result<(
+    MultiTapeFst<W>,
+    Provenance,
+    crate::algorithms::compose::ComposeStats,
+)> {
+    use crate::algorithms::compose::{ArcRef, ComposeStats, WeightSource};
     if a >= m.num_tapes || b >= m.num_tapes || a == b {
         return Err(Error::InvalidOperation(format!(
             "auto-intersection on tapes {a} and {b} of a {}-tape machine",
@@ -567,8 +625,10 @@ pub fn auto_intersect<W: Semiring>(
         )));
     }
     let mut out = MultiTapeFst::new(m.num_tapes);
+    let mut prov = Provenance::new(1, 0);
+    let mut stats = ComposeStats::default();
     let Some(s0) = m.start else {
-        return Ok(out);
+        return Ok((out, prov, stats));
     };
     let mut ids: FxHashMap<(StateId, Delay), StateId> = FxHashMap::default();
     let mut order: Vec<(StateId, Delay)> = Vec::new();
@@ -585,10 +645,24 @@ pub fn auto_intersect<W: Semiring>(
         let (q, d) = order[i].clone();
         let s = i as StateId;
         i += 1;
+        let mut fin = Vec::new();
         if d.pending.is_empty() {
             out.finals[s as usize] = m.finals[q as usize].clone();
+            if out.finals[s as usize].is_some() {
+                fin.push((0, q));
+            }
         }
-        for arc in &m.arcs[q as usize] {
+        prov.push_state(&[q], &[], &mut fin);
+        for (position, arc) in m.arcs[q as usize].iter().enumerate() {
+            stats.examined_arcs += 1;
+            if let Some(limit) = options.max_work {
+                if stats.examined_arcs > limit {
+                    return Err(Error::WorkBudgetExceeded {
+                        algorithm: "auto-intersection",
+                        limit,
+                    });
+                }
+            }
             let Some(nd) = advance(&d, arc.labels[a], arc.labels[b]) else {
                 continue;
             };
@@ -606,6 +680,14 @@ pub fn auto_intersect<W: Semiring>(
             let t = match ids.get(&key) {
                 Some(&t) => t,
                 None => {
+                    if let Some(limit) = options.max_states {
+                        if out.num_states() >= limit {
+                            return Err(Error::BudgetExceeded {
+                                algorithm: "auto-intersection",
+                                limit,
+                            });
+                        }
+                    }
                     let t = out.add_state();
                     ids.insert(key.clone(), t);
                     order.push(key);
@@ -617,9 +699,17 @@ pub fn auto_intersect<W: Semiring>(
                 weight: arc.weight.clone(),
                 nextstate: t,
             });
+            prov.push_arc(&mut [(
+                0,
+                WeightSource::Arc(ArcRef {
+                    state: q,
+                    position: position as u32,
+                }),
+            )]);
         }
     }
-    Ok(out)
+    stats.visited_states = out.num_states();
+    Ok((out, prov, stats))
 }
 
 /// Returns the join of `left` and `right` on the tape pairs `pairs`
@@ -671,6 +761,80 @@ pub fn join_on<W: Semiring>(
     let drop: Vec<usize> = pairs[1..].iter().map(|&(_, r)| right_pos(r)).collect();
     let keep: Vec<usize> = (0..m.num_tapes).filter(|t| !drop.contains(t)).collect();
     m.select_tapes(&keep)
+}
+
+/// Returns the join on several tape pairs, as [`join_on`], with its
+/// provenance over `left` and `right` (two leaves) and the
+/// [`ComposeStats`](crate::algorithms::compose::ComposeStats) of the join and
+/// the auto-intersections, under the state and work budgets of `options`
+/// (applied to the total over the steps).
+///
+/// # Errors
+///
+/// As for [`join_on`], and [`Error::BudgetExceeded`] or
+/// [`Error::WorkBudgetExceeded`] when a budget is exceeded.
+pub fn join_on_with<W: Semiring>(
+    left: &MultiTapeFst<W>,
+    right: &MultiTapeFst<W>,
+    pairs: &[(usize, usize)],
+    max_delay: usize,
+    options: &ComposeOptions,
+) -> Result<(
+    MultiTapeFst<W>,
+    Provenance,
+    crate::algorithms::compose::ComposeStats,
+)> {
+    let Some(&(l0, r0)) = pairs.first() else {
+        return Err(Error::InvalidOperation("join on no tape pair".into()));
+    };
+    let mut seen_l = vec![false; left.num_tapes];
+    let mut seen_r = vec![false; right.num_tapes];
+    for &(l, r) in pairs {
+        if l >= left.num_tapes
+            || r >= right.num_tapes
+            || std::mem::replace(&mut seen_l[l], true)
+            || std::mem::replace(&mut seen_r[r], true)
+        {
+            return Err(Error::InvalidOperation(format!(
+                "tape pair ({l}, {r}) is out of range or repeated"
+            )));
+        }
+    }
+    let (mut m, mut prov, mut stats) =
+        join_with_options(left, l0, right, r0, SequenceFilter::default(), options)?;
+    let nl = left.num_tapes;
+    let right_pos = |t: usize| nl + t - usize::from(t > r0);
+    for &(l, r) in &pairs[1..] {
+        let (m2, p2, s2) = auto_intersect_with(&m, l, right_pos(r), max_delay, options)?;
+        let offsets: Vec<usize> = std::iter::once(0)
+            .chain((0..m.num_states()).scan(0, |acc, q| {
+                *acc += m.arcs[q].len();
+                Some(*acc)
+            }))
+            .collect();
+        prov = Provenance::substitute(&p2, &[&prov], &[&offsets])?;
+        m = m2;
+        stats = stats + s2;
+        if let Some(limit) = options.max_states {
+            if stats.visited_states > limit {
+                return Err(Error::BudgetExceeded {
+                    algorithm: "join on several tapes",
+                    limit,
+                });
+            }
+        }
+        if let Some(limit) = options.max_work {
+            if stats.examined_arcs > limit {
+                return Err(Error::WorkBudgetExceeded {
+                    algorithm: "join on several tapes",
+                    limit,
+                });
+            }
+        }
+    }
+    let drop: Vec<usize> = pairs[1..].iter().map(|&(_, r)| right_pos(r)).collect();
+    let keep: Vec<usize> = (0..m.num_tapes).filter(|t| !drop.contains(t)).collect();
+    Ok((m.select_tapes(&keep)?, prov, stats))
 }
 
 impl<W: Semiring> crate::utils::TapeSymbols for MultiTapeFst<W> {

@@ -177,6 +177,7 @@ pub mod io;
 pub mod macros;
 pub mod multitape;
 pub mod optimization;
+pub mod plan;
 pub mod properties;
 pub mod semiring;
 pub mod utils;
@@ -292,6 +293,16 @@ pub enum Error {
     /// An on-demand expansion exceeded its state budget.
     #[error("{algorithm} exceeded its budget of {limit} states")]
     BudgetExceeded {
+        /// The algorithm that stopped.
+        algorithm: &'static str,
+        /// The budget that was exceeded.
+        limit: usize,
+    },
+
+    /// An expansion exceeded its work budget: the number of moves (operand
+    /// arc matches) it may examine.
+    #[error("{algorithm} exceeded its work budget of {limit} examined moves")]
+    WorkBudgetExceeded {
         /// The algorithm that stopped.
         algorithm: &'static str,
         /// The budget that was exceeded.

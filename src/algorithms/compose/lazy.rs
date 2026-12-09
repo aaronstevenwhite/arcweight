@@ -124,7 +124,8 @@ where
             options.matcher,
             options.max_states,
             "on-demand composition",
-        )?;
+        )?
+        .with_max_work(options.max_work);
         let reweights = engine.reweights();
         Ok(LazyCompose {
             reweights,
@@ -139,6 +140,12 @@ where
         // A panic while expanding leaves the table in a consistent state
         // (states are added atomically), so a poisoned lock is still usable.
         self.engine.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns the states created and moves examined so far by this
+    /// composition and every composition nested in its operands.
+    pub fn compose_stats(&self) -> super::ComposeStats {
+        ArcSource::stats(self)
     }
 
     /// Returns the number of composed states discovered so far (expanded or
@@ -259,6 +266,12 @@ where
     B: ArcSource<W>,
     F: ComposeFilter<W>,
 {
+    fn stats(&self) -> super::ComposeStats {
+        let engine = self.lock();
+        let (left, right, _, _) = engine.parts();
+        engine.stats() + left.stats() + right.stats()
+    }
+
     fn start(&self) -> Result<Option<StateId>> {
         Ok(self.lock().start())
     }

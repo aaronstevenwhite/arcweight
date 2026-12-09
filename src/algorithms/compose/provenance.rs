@@ -183,6 +183,186 @@ impl Provenance {
         })
     }
 
+    /// Returns the provenance of a machine over itself: one leaf, no
+    /// composition node; every state stands for itself, every arc's weight
+    /// is its own, every final weight its own.
+    ///
+    /// `arc_counts[q]` is the number of arcs of state `q`.
+    pub fn identity(arc_counts: &[usize], finals: &[bool]) -> Provenance {
+        let mut p = Provenance::new(1, 0);
+        let mut refs = Vec::with_capacity(1);
+        let mut fin = Vec::with_capacity(1);
+        for (q, (&n, &f)) in arc_counts.iter().zip(finals).enumerate() {
+            let q = q as StateId;
+            fin.clear();
+            if f {
+                fin.push((0, q));
+            }
+            p.push_state(&[q], &[], &mut fin);
+            for position in 0..n {
+                refs.clear();
+                refs.push((
+                    0,
+                    WeightSource::Arc(ArcRef {
+                        state: q,
+                        position: position as u32,
+                    }),
+                ));
+                p.push_arc(&mut refs);
+            }
+        }
+        p
+    }
+
+    /// Returns the provenance of a machine built by an operation from
+    /// machines that are themselves derived, over the leaves of all of them.
+    ///
+    /// `op` is the operation's provenance, whose leaves are its inputs;
+    /// `inputs[i]` is the provenance of input `i` over its own leaves, and
+    /// `input_arc_offsets[i]` the prefix sums of input `i`'s per-state arc
+    /// counts (`S_i + 1` entries, as [`arc_offsets`](crate::interchange::arc_offsets)
+    /// gives). The result's leaves are input 0's leaves, then input 1's, and
+    /// so on; its composition nodes are the inputs' nodes in order, then
+    /// `op`'s. Each output state stands for the leaf states its input states
+    /// stand for ([`NO_STATE_ID`] for every leaf of an input it does not
+    /// stand for; filter index `u32::MAX` for that input's nodes); each
+    /// weight factor that `op` lists is replaced by the factors of the input
+    /// arc or input final weight it names. So the product law of the
+    /// [type documentation](Self) carries over.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`] when the number of inputs differs
+    /// from `op`'s leaves or an arc offset table is too short.
+    pub fn substitute(
+        op: &Provenance,
+        inputs: &[&Provenance],
+        input_arc_offsets: &[&[usize]],
+    ) -> Result<Provenance> {
+        if inputs.len() != op.num_leaves || input_arc_offsets.len() != op.num_leaves {
+            return Err(Error::InvalidOperation(format!(
+                "an operation over {} inputs was given {} provenances and {} offset tables",
+                op.num_leaves,
+                inputs.len(),
+                input_arc_offsets.len()
+            )));
+        }
+        let leaf_base: Vec<usize> = inputs
+            .iter()
+            .scan(0, |acc, p| {
+                let b = *acc;
+                *acc += p.num_leaves;
+                Some(b)
+            })
+            .collect();
+        let num_leaves: usize = inputs.iter().map(|p| p.num_leaves).sum();
+        let num_nodes: usize = inputs.iter().map(|p| p.num_nodes).sum::<usize>() + op.num_nodes;
+        let mut out = Provenance::new(num_leaves, num_nodes);
+        out.reweighted = op.reweighted || inputs.iter().any(|p| p.reweighted);
+        let arc_index = |i: usize, r: &ArcRef| -> Result<usize> {
+            input_arc_offsets[i]
+                .get(r.state as usize)
+                .map(|b| b + r.position as usize)
+                .ok_or_else(|| {
+                    Error::InvalidOperation(format!(
+                        "arc offset table of input {i} has no entry for state {}",
+                        r.state
+                    ))
+                })
+        };
+        let mut leaves = Vec::with_capacity(num_leaves);
+        let mut filters = Vec::with_capacity(num_nodes);
+        let mut finals = Vec::new();
+        for s in 0..op.num_states as StateId {
+            leaves.clear();
+            filters.clear();
+            finals.clear();
+            for (i, p) in inputs.iter().enumerate() {
+                let si = op.leaf_states(s)[i];
+                if si == NO_STATE_ID {
+                    leaves.extend(std::iter::repeat_n(NO_STATE_ID, p.num_leaves));
+                    filters.extend(std::iter::repeat_n(u32::MAX, p.num_nodes));
+                } else {
+                    leaves.extend_from_slice(p.leaf_states(si));
+                    filters.extend_from_slice(p.filter_states(si));
+                }
+                for &t in op.final_sources(s, i) {
+                    for l in 0..p.num_leaves {
+                        for &u in p.final_sources(t, l) {
+                            finals.push((leaf_base[i] + l, u));
+                        }
+                    }
+                }
+            }
+            filters.extend_from_slice(op.filter_states(s));
+            out.push_state(&leaves, &filters, &mut finals);
+        }
+        let mut refs = Vec::new();
+        for a in 0..op.num_arcs {
+            refs.clear();
+            for (i, p) in inputs.iter().enumerate() {
+                for src in op.arc_sources(a, i) {
+                    match src {
+                        WeightSource::Arc(r) => {
+                            let k = arc_index(i, r)?;
+                            for l in 0..p.num_leaves {
+                                for &f in p.arc_sources(k, l) {
+                                    refs.push((leaf_base[i] + l, f));
+                                }
+                            }
+                        }
+                        WeightSource::Final(t) => {
+                            for l in 0..p.num_leaves {
+                                for &u in p.final_sources(*t, l) {
+                                    refs.push((leaf_base[i] + l, WeightSource::Final(u)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            out.push_arc(&mut refs);
+        }
+        Ok(out)
+    }
+
+    /// Returns the provenance with its leaves reordered: leaf `k` of the
+    /// result is leaf `order[k]` of `self`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `order` is not a permutation of the leaves.
+    pub fn permute_leaves(&self, order: &[usize]) -> Provenance {
+        let n = self.num_leaves;
+        assert_eq!(order.len(), n, "a permutation of {n} leaves");
+        let mut out = Provenance::new(n, self.num_nodes);
+        out.reweighted = self.reweighted;
+        let mut leaves = Vec::with_capacity(n);
+        let mut finals = Vec::new();
+        for s in 0..self.num_states as StateId {
+            leaves.clear();
+            finals.clear();
+            for (k, &l) in order.iter().enumerate() {
+                leaves.push(self.leaf_states(s)[l]);
+                for &f in self.final_sources(s, l) {
+                    finals.push((k, f));
+                }
+            }
+            out.push_state(&leaves, self.filter_states(s), &mut finals);
+        }
+        let mut refs = Vec::new();
+        for a in 0..self.num_arcs {
+            refs.clear();
+            for (k, &l) in order.iter().enumerate() {
+                for &r in self.arc_sources(a, l) {
+                    refs.push((k, r));
+                }
+            }
+            out.push_arc(&mut refs);
+        }
+        out
+    }
+
     /// Returns the provenance as flat arrays with global arc indices.
     ///
     /// `leaf_arc_offsets[l]` is the prefix sum of leaf `l`'s per-state arc
@@ -242,7 +422,11 @@ impl Provenance {
             num_arcs: self.num_arcs as i64,
             reweighted: self.reweighted,
             state_leaves: self.state_leaves.iter().map(state).collect(),
-            state_filters: self.state_filters.iter().map(|&f| f as i64).collect(),
+            state_filters: self
+                .state_filters
+                .iter()
+                .map(|&f| if f == u32::MAX { -1 } else { f as i64 })
+                .collect(),
             final_offsets: self.final_offsets.iter().map(|&o| o as i64).collect(),
             final_states: self.final_refs.iter().map(state).collect(),
             arc_source_offsets: self.arc_offsets.iter().map(|&o| o as i64).collect(),
@@ -304,7 +488,7 @@ impl Provenance {
 /// | Field | Length | Content |
 /// | --- | --- | --- |
 /// | `state_leaves` | `S * n` | leaf state per output state, row-major |
-/// | `state_filters` | `S * m` | filter-state index per composition node, row-major |
+/// | `state_filters` | `S * m` | filter-state index per composition node, row-major; `-1` when no state of that node is involved |
 /// | `final_offsets` | `S * n + 1` | CSR offsets into `final_states`, row `s * n + l` |
 /// | `final_states` | | leaf states whose final weights multiply into the output final weight |
 /// | `arc_source_offsets` | `A * n + 1` | CSR offsets into the two source arrays, row `a * n + l` |

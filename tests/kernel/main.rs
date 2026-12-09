@@ -19,4 +19,5 @@ mod golden;
 mod gpu;
 mod interchange;
 mod multitape;
+mod plan;
 mod structure;

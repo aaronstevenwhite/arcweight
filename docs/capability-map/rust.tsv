@@ -136,7 +136,7 @@ src/fst/compact_fst.rs	`fn is_performing_well`	unchanged	is_performing_well	same
 src/fst/compact_fst.rs	`struct AdaptiveConfig`	unchanged	AdaptiveConfig	same name
 src/fst/compact_fst.rs	`struct StreamingConfig`	unchanged	StreamingConfig	same name
 src/fst/compact_fst.rs	`enum CompressionStrategy`	unchanged	CompressionStrategy	same name
-src/fst/compact_fst.rs	`struct CompressionAnalysis`	unchanged	CompressionAnalysis	same name
+src/fst/compact_fst.rs	`struct CompressionAnalysis`	changed	CompressionAnalysis	same name, now re-exported
 src/fst/compact_fst.rs	`struct DataCharacteristics`	unchanged	DataCharacteristics	same name
 src/fst/concurrent_fst.rs	`struct ConcurrentFst`	unchanged	ConcurrentFst	same name
 src/fst/concurrent_fst.rs	`fn new`	unchanged	new	same name

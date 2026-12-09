@@ -7,17 +7,6 @@ src/optimization/simd_ops.rs	`fn sse_only`
 src/optimization/simd_ops.rs	`fn avx2`
 src/optimization/simd_ops.rs	`fn avx512`
 src/fst/cache_fst.rs	`struct CacheArcIterator`
-src/fst/compact_fst.rs	`enum CompactElement`
-src/fst/compact_fst.rs	`enum DeltaElement`
-src/fst/compact_fst.rs	`struct VarIntElement`
-src/fst/compact_fst.rs	`struct HuffmanElement`
-src/fst/compact_fst.rs	`enum LZ4Element`
-src/fst/compact_fst.rs	`struct ContextElement`
-src/fst/compact_fst.rs	`enum CompressionMode`
-src/fst/compact_fst.rs	`enum ContextData`
-src/fst/compact_fst.rs	`enum CompressionStrategy`
-src/fst/compact_fst.rs	`struct CompressionAnalysis`
-src/fst/compact_fst.rs	`struct DataCharacteristics`
 src/fst/const_fst.rs	`struct ConstArcIterator`
 src/fst/conversion.rs	`struct BoxedArcIterator`
 src/fst/csr_fst.rs	`struct CsrArcIterator`

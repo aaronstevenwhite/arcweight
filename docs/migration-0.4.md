@@ -24,6 +24,7 @@ also marked in `CHANGELOG.md`.
 - `fn cache_stats`: same name; real hits, misses, size, bytes (0.3.0: zeros).
 - `fn set_prefetching`: same name; decoding a state also decodes its arcs' targets (0.3.0: no-op).
 - `struct CacheStats`: same name, also re-exported as `fst::CompactCacheStats` (the compact one was unnameable; `fst::CacheStats` is the lazy one).
+- `struct CompressionAnalysis`: same name, now re-exported.
 
 ### src/fst/lazy_compose_fst.rs
 

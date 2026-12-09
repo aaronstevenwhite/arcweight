@@ -1176,3 +1176,720 @@ fn reads_gallic_files_written_by_0_3_0() {
     let r: Result<VectorFst<L>> = read_binary(&mut out.as_slice());
     assert!(r.is_err(), "a set file read as one-pair weights");
 }
+
+// === LZ4 references and the context compactor (session 7) ===
+
+/// Machines whose states repeat blocks of arcs, so LZ77 references form.
+fn repeaty_spec() -> impl Strategy<Value = VectorFst<TropicalWeight>> {
+    let block = prop::collection::vec((1u32..4, 1u32..4, 0usize..5, 0u8..2), 1..5);
+    (
+        1usize..5,
+        prop::collection::vec((0usize..5, block, 1usize..5), 0..8),
+    )
+        .prop_map(|(n, blocks)| {
+            let mut f = VectorFst::<TropicalWeight>::new();
+            for _ in 0..n {
+                f.add_state();
+            }
+            f.set_start(0);
+            f.set_final((n - 1) as StateId, TropicalWeight::new(0.5));
+            for (q, block, reps) in blocks {
+                let q = (q % n) as StateId;
+                for _ in 0..reps {
+                    for &(i, o, t, w) in &block {
+                        f.add_arc(
+                            q,
+                            Arc::new(i, o, TropicalWeight::new(f32::from(w)), (t % n) as StateId),
+                        );
+                    }
+                }
+            }
+            f
+        })
+}
+
+/// The number of elements a greedy LZ77 parse of `arcs` gives: at each
+/// position the longest earlier match within `window` arcs (nearest on
+/// ties, overlap allowed) when at least `min` long, else one literal.
+fn lz77_elements(arcs: &[Arc<TropicalWeight>], window: usize, min: usize) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < arcs.len() {
+        let mut best = 0;
+        for j in i.saturating_sub(window)..i {
+            let mut l = 0;
+            while i + l < arcs.len() && arcs[j + l] == arcs[i + l] {
+                l += 1;
+            }
+            if l >= best {
+                best = l;
+            }
+        }
+        i += if best >= min.max(1) { best } else { 1 };
+        n += 1;
+    }
+    n
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    #[test]
+    fn lz4_compactor_emits_lz77_references_losslessly(
+        f in prop_oneof![repeaty_spec(), cyclic_spec(formats_params()).prop_map(|s| crate::machines::build::<TropicalWeight>(&s))],
+        params in prop_oneof![Just((1024usize, 4usize)), Just((3, 2)), Just((16, 1)), Just((2, 3))],
+        deletions in prop::collection::vec((0usize..6, 0usize..40), 0..4),
+    ) {
+        use arcweight::fst::{CompactFst, LZ4Compactor};
+        let fail = |e: String| TestCaseError::fail(e);
+        let (window, min) = params;
+        let expected: usize = (0..f.num_states() as StateId)
+            .map(|q| lz77_elements(&f.arcs(q).collect::<Vec<_>>(), window, min))
+            .sum();
+        let mut m = copy_into(&f, CompactFst::with_compactor(LZ4Compactor::new(window, min)));
+        identical(&f, &m).map_err(fail)?;
+        m.force_recompress();
+        identical(&f, &m).map_err(fail)?;
+        prop_assert_eq!(m.num_elements(), expected);
+        for q in 0..f.num_states() as StateId {
+            prop_assert_eq!(m.arcs_slice(q), &f.arcs(q).collect::<Vec<_>>()[..]);
+        }
+        let d = CompactFst::<_, LZ4Compactor<_>>::from_fst(&f);
+        identical(&f, &d).map_err(fail)?;
+        let mut g = f.clone();
+        for (q, k) in deletions {
+            let q = (q % f.num_states()) as StateId;
+            if g.num_arcs(q) > 0 {
+                let k = k % g.num_arcs(q);
+                g.delete_arc(q, k);
+                m.delete_arc(q, k);
+                prop_assert_eq!(m.arcs(q).collect::<Vec<_>>(), g.arcs(q).collect::<Vec<_>>());
+            }
+        }
+        identical(&g, &m).map_err(fail)?;
+    }
+
+    #[test]
+    fn context_compactor_is_lossless(
+        f in prop_oneof![runny_spec(), repeaty_spec(), cyclic_spec(formats_params()).prop_map(|s| crate::machines::build::<TropicalWeight>(&s))],
+        deletions in prop::collection::vec((0usize..6, 0usize..40), 0..4),
+    ) {
+        use arcweight::fst::{CompactFst, ContextCompactor};
+        let fail = |e: String| TestCaseError::fail(e);
+        let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&f);
+        identical(&f, &c).map_err(fail)?;
+        prop_assert!(c.num_elements() <= f.num_arcs_total());
+        for q in 0..f.num_states() as StateId {
+            prop_assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+        }
+        let mut m = copy_into(&f, CompactFst::with_compactor(ContextCompactor::new(2, 0.0)));
+        m.force_recompress();
+        identical(&f, &m).map_err(fail)?;
+        let mut g = f.clone();
+        for (q, k) in deletions {
+            let q = (q % f.num_states()) as StateId;
+            if g.num_arcs(q) > 0 {
+                let k = k % g.num_arcs(q);
+                g.delete_arc(q, k);
+                m.delete_arc(q, k);
+            }
+        }
+        identical(&g, &m).map_err(fail)?;
+    }
+}
+
+#[test]
+fn lz4_stores_a_repeated_block_once() {
+    use arcweight::fst::{CompactFst, LZ4Compactor, LZ4Element};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let q = f.add_state();
+    f.set_start(q);
+    for _ in 0..16 {
+        for k in 0..8u32 {
+            f.add_arc(
+                q,
+                Arc::new(k + 1, 2 * k + 1, TropicalWeight::new(k as f32), q),
+            );
+        }
+    }
+    let c = CompactFst::<_, LZ4Compactor<_>>::from_fst(&f);
+    // eight literals, then one reference copying 120 arcs from 8 back
+    assert_eq!(c.num_elements(), 9);
+    match &c.state_elements(q)[8] {
+        LZ4Element::Reference { offset, length } => assert_eq!((*offset, *length), (8, 120)),
+        e => panic!("expected a reference, found {e:?}"),
+    }
+    assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+}
+
+#[test]
+fn context_compactor_predicts_a_regular_step() {
+    use arcweight::fst::{CompactFst, ContextCompactor, ContextData, VarIntCompactor};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..40 {
+        f.add_state();
+    }
+    f.set_start(0);
+    // labels 100000, 100002, ...; targets 1, 2, 3, ...; one weight
+    for k in 0..30u32 {
+        f.add_arc(
+            0,
+            Arc::new(100_000 + 2 * k, 3, TropicalWeight::new(1.5), 1 + k),
+        );
+    }
+    let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&f);
+    let e = c.state_elements(0);
+    // the first arc has no context; the second is a delta from the first:
+    // 1 + 3 * 2 = 7 bytes (weight equal, not stored) against the absolute
+    // 3 + 1 + 1 varint bytes and a 4-byte weight, 9 bytes, and 7 <= 0.8 * 9;
+    // the step between them predicts the other 28
+    assert_eq!(e.len(), 3);
+    assert!(matches!(e[0].data(), ContextData::VarInt { .. }));
+    assert!(matches!(
+        e[1].data(),
+        ContextData::Delta {
+            back: 1,
+            weight: None,
+            ..
+        }
+    ));
+    assert!(matches!(e[2].data(), ContextData::RunLength { count: 28 }));
+    assert_eq!(c.arcs(0).collect::<Vec<_>>(), f.arcs(0).collect::<Vec<_>>());
+    assert!(c.storage_bytes() < CompactFst::<_, VarIntCompactor<_>>::from_fst(&f).storage_bytes());
+    // small labels: the delta (7 bytes) does not beat the absolute arc
+    // (1 + 1 + 1 + 4 = 7 bytes) by the threshold, so the second arc is
+    // absolute; the run is predicted all the same
+    let mut g = VectorFst::<TropicalWeight>::new();
+    for _ in 0..40 {
+        g.add_state();
+    }
+    g.set_start(0);
+    for k in 0..30u32 {
+        g.add_arc(0, Arc::new(5 + 2 * k, 3, TropicalWeight::new(1.5), 1 + k));
+    }
+    let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&g);
+    let e = c.state_elements(0);
+    assert_eq!(e.len(), 3);
+    assert!(matches!(e[1].data(), ContextData::VarInt { .. }));
+    assert!(matches!(e[2].data(), ContextData::RunLength { count: 28 }));
+    // with threshold 0 a delta of equal size is taken
+    let mut c0 = CompactFst::<_, _>::with_compactor(ContextCompactor::new(4, 0.0));
+    for _ in 0..40 {
+        c0.add_state();
+    }
+    c0.set_start(0);
+    for a in g.arcs(0) {
+        c0.add_arc(0, a);
+    }
+    c0.force_recompress();
+    assert!(matches!(
+        c0.state_elements(0)[1].data(),
+        ContextData::Delta { back: 1, .. }
+    ));
+    assert_eq!(
+        c0.arcs(0).collect::<Vec<_>>(),
+        g.arcs(0).collect::<Vec<_>>()
+    );
+}
+
+// === streaming construction and external storage (session 7) ===
+
+#[test]
+fn stream_construct_follows_a_path_of_plain_arcs() {
+    use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    // 0 -> 5 -> 2 -> 7: each arc leaves the state the previous one entered
+    // (0.3.0 put each arc on state `target - 1`: 4, 1 and 6)
+    let path = [(1, 5), (2, 2), (3, 7)];
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    let n = c
+        .stream_construct(
+            path.iter()
+                .map(|&(l, t)| Arc::new(l, l, TropicalWeight::one(), t)),
+            StreamingConfig {
+                chunk_size: 2,
+                ..StreamingConfig::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(c.start(), Some(0));
+    assert_eq!(c.num_states(), 8);
+    let arcs = |q| {
+        c.arcs(q)
+            .map(|a| (a.ilabel, a.nextstate))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arcs(0), vec![(1, 5)]);
+    assert_eq!(arcs(5), vec![(2, 2)]);
+    assert_eq!(arcs(2), vec![(3, 7)]);
+    assert_eq!(arcs(4), vec![]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn stream_construct_builds_the_streamed_arcs(
+        spec in cyclic_spec(formats_params()),
+        order in prop::collection::vec(0usize..6, 0..80),
+        chunk in 1usize..8,
+    ) {
+        use arcweight::fst::{CompactFst, LZ4Compactor, StreamingConfig};
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        // interleave the states' arc lists in a random order, each list in order
+        let mut lists: Vec<std::collections::VecDeque<Arc<TropicalWeight>>> =
+            (0..f.num_states() as StateId).map(|q| f.arcs(q).collect()).collect();
+        let mut items = Vec::new();
+        let mut order = order.into_iter();
+        while lists.iter().any(|l| !l.is_empty()) {
+            let k = order.next().unwrap_or(0) % lists.len();
+            let q = (k..k + lists.len()).map(|i| i % lists.len()).find(|&i| !lists[i].is_empty()).unwrap();
+            items.push((q as StateId, lists[q].pop_front().unwrap()));
+        }
+        let mut c = CompactFst::<TropicalWeight, LZ4Compactor<_>>::new();
+        let n = c.stream_construct(items, StreamingConfig { chunk_size: chunk, memory_limit: None, ..StreamingConfig::default() }).unwrap();
+        prop_assert_eq!(n, f.num_arcs_total());
+        prop_assert!(c.num_states() <= f.num_states());
+        for q in 0..f.num_states() as StateId {
+            let got: Vec<_> = if (q as usize) < c.num_states() { c.arcs(q).collect() } else { vec![] };
+            prop_assert_eq!(got, f.arcs(q).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn temp_dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("arcweight-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(feature = "serde")]
+fn files_in(d: &std::path::Path) -> usize {
+    std::fs::read_dir(d).map(|r| r.count()).unwrap_or(0)
+}
+
+#[cfg(feature = "serde")]
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    #[test]
+    fn spilled_states_read_back_and_change_like_vector_machines(
+        spec in cyclic_spec(formats_params()),
+        edits in prop::collection::vec((0usize..6, 0usize..40, any::<bool>()), 0..6),
+    ) {
+        use arcweight::fst::{CompactFst, ContextCompactor, DefaultCompactor, LZ4Compactor};
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        let dir = temp_dir("spill");
+        fn run<C: arcweight::fst::Compactor<TropicalWeight> + Default + Clone>(
+            f: &VectorFst<TropicalWeight>,
+            dir: &std::path::Path,
+            edits: &[(usize, usize, bool)],
+        ) -> std::result::Result<(), String> {
+            let before = files_in(dir);
+            {
+                let mut c = CompactFst::<TropicalWeight, C>::from_fst(f);
+                c.enable_external_storage(dir).map_err(|e| e.to_string())?;
+                if files_in(dir) != before + 1 {
+                    return Err("no storage file".into());
+                }
+                let with_arcs = (0..f.num_states() as StateId).filter(|&q| f.num_arcs(q) > 0).count();
+                let n = c.spill_to_external_storage().map_err(|e| e.to_string())?;
+                if n != with_arcs || c.num_spilled_states() != with_arcs || c.num_elements() != 0 {
+                    return Err(format!("spilled {n} of {with_arcs}, {} elements left", c.num_elements()));
+                }
+                identical(f, &c)?;
+                for q in 0..f.num_states() as StateId {
+                    if c.arcs_slice(q) != &f.arcs(q).collect::<Vec<_>>()[..] {
+                        return Err(format!("state {q}: slice differs"));
+                    }
+                }
+                let shared = c.clone();
+                let mut g = f.clone();
+                for &(q, k, add) in edits {
+                    let q = (q % f.num_states()) as StateId;
+                    if add {
+                        let a = Arc::new(7, 9, TropicalWeight::new(0.5), q);
+                        g.add_arc(q, a.clone());
+                        c.add_arc(q, a);
+                    } else if g.num_arcs(q) > 0 {
+                        let k = k % g.num_arcs(q);
+                        g.delete_arc(q, k);
+                        c.delete_arc(q, k);
+                    }
+                }
+                identical(&g, &c)?;
+                c.spill_to_external_storage().map_err(|e| e.to_string())?;
+                identical(&g, &c)?;
+                drop(c);
+                identical(f, &shared)?;
+            }
+            if files_in(dir) != before {
+                return Err("storage file left behind".into());
+            }
+            Ok(())
+        }
+        run::<DefaultCompactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+        run::<LZ4Compactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+        run::<ContextCompactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn streaming_under_a_memory_limit_spills_or_refuses() {
+    use arcweight::fst::{AdaptiveConfig, CompactFst, DefaultCompactor, StreamingConfig};
+    let dir = temp_dir("stream");
+    let arcs: Vec<(StateId, Arc<TropicalWeight>)> = (0..2000u32)
+        .map(|k| {
+            (
+                k % 50,
+                Arc::new(
+                    k % 7 + 1,
+                    k % 5,
+                    TropicalWeight::new((k % 3) as f32),
+                    (k * 7) % 50,
+                ),
+            )
+        })
+        .collect();
+    let mut reference = VectorFst::<TropicalWeight>::new();
+    for _ in 0..50 {
+        reference.add_state();
+    }
+    for (q, a) in &arcs {
+        reference.add_arc(*q, a.clone());
+    }
+    let config = StreamingConfig {
+        chunk_size: 100,
+        memory_limit: Some(4_000),
+        ..StreamingConfig::default()
+    };
+    // without external storage the limit is refused, not exceeded silently
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    let e = c
+        .stream_construct(arcs.clone(), config.clone())
+        .unwrap_err();
+    assert!(e.to_string().contains("enable_external_storage"), "{e}");
+    // with it, states move to the file and the machine is the same
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    c.enable_external_storage(&dir).unwrap();
+    c.stream_construct(arcs.clone(), config.clone()).unwrap();
+    assert!(c.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            c.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+    // enable_streaming applies the same check to add_arc
+    let mut d = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    d.enable_external_storage(&dir).unwrap();
+    d.enable_streaming(config.clone());
+    for _ in 0..50 {
+        d.add_state();
+    }
+    for (q, a) in &arcs {
+        d.add_arc(*q, a.clone());
+    }
+    assert!(d.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            d.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+    // adaptive compression with streaming does the same at its window
+    let mut a = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    a.enable_external_storage(&dir).unwrap();
+    a.enable_adaptive_compression(AdaptiveConfig {
+        enable_streaming: true,
+        memory_limit: 4_000,
+        compression_threshold: 10.0,
+        analysis_window: 100,
+    });
+    for _ in 0..50 {
+        a.add_state();
+    }
+    for (q, x) in &arcs {
+        a.add_arc(*q, x.clone());
+    }
+    assert!(a.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            a.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn adaptive_compression_recompresses_at_its_window() {
+    use arcweight::fst::{AdaptiveConfig, CompactFst, LZ4Compactor};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let q = f.add_state();
+    f.set_start(q);
+    for _ in 0..16 {
+        for k in 0..8u32 {
+            f.add_arc(q, Arc::new(k + 1, k + 1, TropicalWeight::one(), q));
+        }
+    }
+    // built arc by arc, LZ4 stores literals; a threshold of 0 recompresses at
+    // every window, so references form as they would in from_fst
+    let mut c = CompactFst::<TropicalWeight, LZ4Compactor<_>>::new();
+    c.enable_adaptive_compression(AdaptiveConfig {
+        enable_streaming: false,
+        memory_limit: usize::MAX,
+        compression_threshold: 0.0,
+        analysis_window: 128,
+    });
+    c.add_state();
+    c.set_start(q);
+    for a in f.arcs(q) {
+        c.add_arc(q, a);
+    }
+    assert_eq!(
+        c.num_elements(),
+        CompactFst::<_, LZ4Compactor<_>>::from_fst(&f).num_elements()
+    );
+    assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+}
+
+/// H1: Huffman codes built from a machine's label frequencies decode every
+/// label (0.3.0 gave labels 14 and 270 in frequency order the same code),
+/// form a prefix-free code with Kraft sum one, and have the optimal total
+/// length: the sum of the merged weights of Huffman's construction, here
+/// computed independently with a min-heap of frequencies.
+#[test]
+fn h1_huffman_codes_are_optimal_prefix_codes_that_decode() {
+    use arcweight::fst::{CompactFst, HuffmanCompactor};
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..30 {
+        f.add_state();
+    }
+    f.set_start(0);
+    let mut x: u64 = 12345;
+    for k in 0..3000u32 {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        // skewed labels over 600 symbols
+        let r = (x >> 33) as u32;
+        let label = 1 + (r % 600).min(r % 37 + (k % 3) * 200);
+        f.add_arc(
+            k % 30,
+            Arc::new(label, label % 50, TropicalWeight::one(), (k * 7) % 30),
+        );
+    }
+    let mut h = HuffmanCompactor::<TropicalWeight>::new();
+    h.analyze_fst(&f);
+    let mut c = CompactFst::with_compactor(h.clone());
+    for _ in 0..30 {
+        c.add_state();
+    }
+    c.set_start(0);
+    for q in 0..30 {
+        for a in f.arcs(q) {
+            c.add_arc(q, a);
+        }
+    }
+    for q in 0..30 {
+        assert_eq!(
+            c.arcs(q).collect::<Vec<_>>(),
+            f.arcs(q).collect::<Vec<_>>(),
+            "state {q}"
+        );
+    }
+    let mut freq: HashMap<u32, u64> = HashMap::new();
+    for q in 0..30 {
+        for a in f.arcs(q) {
+            *freq.entry(a.ilabel).or_insert(0) += 1;
+        }
+    }
+    let codes: Vec<(u64, u8, u64)> = freq
+        .iter()
+        .map(|(&l, &n)| {
+            let (bits, len) = h.ilabel_code(l).expect("every analysed label has a code");
+            (bits, len, n)
+        })
+        .collect();
+    // prefix-free: no code is a prefix of another
+    for (i, a) in codes.iter().enumerate() {
+        for b in &codes[i + 1..] {
+            let m = a.1.min(b.1);
+            assert!(
+                a.1 == 0 || b.1 == 0 || (a.0 >> (a.1 - m)) != (b.0 >> (b.1 - m)),
+                "prefix"
+            );
+        }
+    }
+    // Kraft sum one (a complete code) for two or more symbols
+    let kraft: f64 = codes.iter().map(|c| 0.5f64.powi(i32::from(c.1))).sum();
+    assert!((kraft - 1.0).abs() < 1e-12, "Kraft sum {kraft}");
+    // optimal: total length equals the sum of merged weights
+    let mut heap: BinaryHeap<Reverse<u64>> = freq.values().map(|&n| Reverse(n)).collect();
+    let mut optimal = 0;
+    while heap.len() > 1 {
+        let (Reverse(a), Reverse(b)) = (heap.pop().unwrap(), heap.pop().unwrap());
+        optimal += a + b;
+        heap.push(Reverse(a + b));
+    }
+    let total: u64 = codes.iter().map(|c| u64::from(c.1) * c.2).sum();
+    assert_eq!(total, optimal);
+}
+
+/// The machines the compression figures in the `CompactFst` documentation
+/// are measured on (deterministic; 64-bit targets).
+fn named_compression_machines() -> Vec<(&'static str, VectorFst<TropicalWeight>)> {
+    let mut x: u64 = 1;
+    let mut next = move |n: u64| {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) % n
+    };
+    // a trie of 2,000 pseudo-random words of 3 to 8 letters over 26 labels
+    let mut trie = VectorFst::<TropicalWeight>::new();
+    let root = trie.add_state();
+    trie.set_start(root);
+    let mut children: std::collections::HashMap<(StateId, u32), StateId> = Default::default();
+    for _ in 0..2000 {
+        let len = 3 + next(6);
+        let mut q = root;
+        for _ in 0..len {
+            let l = 1 + next(26) as u32;
+            q = match children.get(&(q, l)) {
+                Some(&r) => r,
+                None => {
+                    let r = trie.add_state();
+                    trie.add_arc(q, Arc::new(l, l, TropicalWeight::one(), r));
+                    children.insert((q, l), r);
+                    r
+                }
+            };
+        }
+        trie.set_final(q, TropicalWeight::one());
+    }
+    // 1,000 states, 5 arcs each, labels below 1,000, weights 0 to 9
+    let mut random = VectorFst::<TropicalWeight>::new();
+    for _ in 0..1000 {
+        random.add_state();
+    }
+    random.set_start(0);
+    for q in 0..1000 {
+        for _ in 0..5 {
+            let (i, o, w, t) = (1 + next(999), 1 + next(999), next(10), next(1000));
+            random.add_arc(
+                q,
+                Arc::new(
+                    i as u32,
+                    o as u32,
+                    TropicalWeight::new(w as f32),
+                    t as StateId,
+                ),
+            );
+        }
+    }
+    // a one-state edit transducer over 30 symbols: identity 0, substitution,
+    // deletion and insertion 1
+    let mut edit = VectorFst::<TropicalWeight>::new();
+    let e = edit.add_state();
+    edit.set_start(e);
+    edit.set_final(e, TropicalWeight::one());
+    for a in 1..=30u32 {
+        for b in 1..=30u32 {
+            edit.add_arc(
+                e,
+                Arc::new(a, b, TropicalWeight::new(if a == b { 0.0 } else { 1.0 }), e),
+            );
+        }
+        edit.add_arc(e, Arc::new(a, 0, TropicalWeight::new(1.0), e));
+        edit.add_arc(e, Arc::new(0, a, TropicalWeight::new(1.0), e));
+    }
+    vec![("trie", trie), ("random", random), ("edit", edit)]
+}
+
+/// Measures `CompactFst::compression_ratio` of every compactor on the named
+/// machines; these are the figures the documentation states.
+#[test]
+fn compression_ratios_of_the_named_machines() {
+    use arcweight::fst::{
+        BitPackCompactor, CompactFst, ContextCompactor, DefaultCompactor, DeltaCompactor,
+        HuffmanCompactor, LZ4Compactor, RunLengthCompactor, VarIntCompactor,
+    };
+    let mut table = Vec::new();
+    for (name, f) in named_compression_machines() {
+        let mut h = HuffmanCompactor::new();
+        h.analyze_fst(&f);
+        let huffman = copy_into(&f, CompactFst::with_compactor(h));
+        let row = [
+            (
+                "default",
+                CompactFst::<_, DefaultCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "bitpack",
+                copy_into(
+                    &f,
+                    CompactFst::with_compactor(BitPackCompactor::new(10, 10, 12)),
+                )
+                .compression_ratio(),
+            ),
+            (
+                "delta",
+                CompactFst::<_, DeltaCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "varint",
+                CompactFst::<_, VarIntCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "runlength",
+                CompactFst::<_, RunLengthCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            ("huffman", huffman.compression_ratio()),
+            (
+                "lz4",
+                CompactFst::<_, LZ4Compactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "context",
+                CompactFst::<_, ContextCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+        ];
+        println!(
+            "{name} ({} states, {} arcs): {:?}",
+            f.num_states(),
+            f.num_arcs_total(),
+            row.iter()
+                .map(|(n, r)| format!("{n} {r:.3}"))
+                .collect::<Vec<_>>()
+        );
+        table.push((name, row));
+    }
+    // the figures stated in the module documentation of `CompactFst`
+    let documented: [(&str, [f64; 8]); 3] = [
+        (
+            "trie",
+            [0.330, 0.248, 0.330, 0.770, 0.472, 0.578, 0.330, 0.825],
+        ),
+        (
+            "random",
+            [0.889, 0.472, 0.889, 3.168, 1.737, 2.139, 0.889, 3.411],
+        ),
+        (
+            "edit",
+            [1.240, 0.497, 1.240, 5.141, 0.367, 3.469, 1.240, 1.506],
+        ),
+    ];
+    for ((name, row), (dname, d)) in table.iter().zip(documented) {
+        assert_eq!(*name, dname);
+        for ((c, r), e) in row.iter().zip(d) {
+            assert!(
+                (r - e).abs() < 0.0005,
+                "{name} {c}: measured {r:.4}, documented {e}"
+            );
+        }
+    }
+}

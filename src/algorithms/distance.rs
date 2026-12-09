@@ -205,9 +205,11 @@ pub struct ShortestDistanceOptions {
     /// The queue discipline of the iterative method.
     pub queue: QueueDiscipline,
     /// The convergence tolerance of the iterative method, passed to
-    /// [`Semiring::approx_eq`]: a relaxation that changes a distance by
-    /// less is not propagated. Default `1e-6`, as OpenFst's
-    /// `kShortestDelta`.
+    /// [`Semiring::approx_eq`]: every relaxation is added to the distance and
+    /// to the state's residual, and the residual is propagated once it moves
+    /// the distance by more than `delta` from its value when the state was
+    /// last propagated; residuals still below that at the end are not
+    /// propagated. Default `1e-6`, as OpenFst's `kShortestDelta`.
     pub delta: f64,
     /// The largest number of relaxations the iterative method performs per
     /// component before refusing.
@@ -553,6 +555,10 @@ fn close_iterative<W: Semiring>(
     }
     let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut r: Vec<W> = d.clone();
+    // d[q] = base[q] + r[q]: the distance when q was last popped (or zero
+    // before), plus the residual not yet propagated; every contribution is
+    // kept, and q is queued once its residual moves d[q] by more than delta
+    let mut base: Vec<W> = vec![W::zero(); m];
     let mut queued = vec![false; m];
     for i in 0..m {
         if !Semiring::is_zero(&r[i]) {
@@ -569,6 +575,7 @@ fn close_iterative<W: Semiring>(
         }
         queued[q] = false;
         let rq = std::mem::replace(&mut r[q], W::zero());
+        base[q] = d[q].clone();
         for &i in &out[q] {
             let e = &edges[i];
             let v = local[e.dst];
@@ -584,14 +591,11 @@ fn close_iterative<W: Semiring>(
                 });
             }
             let x = extend(&rq, &e.w);
-            let nd = d[v].plus(&x);
-            if !nd.approx_eq(&d[v], options.delta) {
-                d[v] = nd;
-                r[v] = r[v].plus(&x);
-                if !queued[v] {
-                    queued[v] = true;
-                    queue.push(v);
-                }
+            d[v] = d[v].plus(&x);
+            r[v] = r[v].plus(&x);
+            if !queued[v] && !d[v].approx_eq(&base[v], options.delta) {
+                queued[v] = true;
+                queue.push(v);
             }
         }
     }

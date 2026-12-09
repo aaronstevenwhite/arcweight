@@ -136,6 +136,15 @@ lists every renamed or replaced Rust and Python item.
   for 0.3.0's behaviour; `UnionGallic` and `StandardGallicWeight` remain as deprecated
   aliases with their 0.3.0 values; 0.3.0 files of the old default read as
   `GallicWeight<W, LeftGallic>`. Gallic weights are not exposed in Python.
+- **Behaviour**, library and Python: the iterative shortest distance keeps contributions
+  smaller than `delta` instead of dropping them, so its results agree with the exact
+  solution within the stated tolerance. Migration: none.
+- **Behaviour**, library: `HuffmanCompactor` builds prefix-free codes for every input
+  (some inputs decoded wrongly); `CompactFst` streaming construction, external storage,
+  the LZ4 and context compactors do what their documentation says, and the compression
+  figures in the documentation are measured. `CompactFst::stream_construct` returns
+  `Result<usize>`. Eleven compact element types that had no public path are re-exported
+  from `fst`. Migration: handle the `Result` of `stream_construct`.
 - **Breaking**, library: `plan::Recipe::Condition` has a field `drop_tape`; struct literals
   add `drop_tape: false` for the previous behaviour.
 - **Breaking**, library: composition is exact in every semiring (the epsilon-sequencing

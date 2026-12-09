@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 66b3fc70c441a2b6a89ca39403375cb3891cab052de7058138849f3b5dab8868 # shrinks to spec = Spec { num_states: 2, start: 0, finals: [None, None], arcs: [(0, 0, 0, 1, 0), (1, 0, 0, 1, 1)] }
+cc 813fa64720c7f688622c247f8a708399dc5e9964e2fc93e960084a01e496e1b1 # shrinks to f = VectorFst { states: [VectorState { final_weight: Some(TropicalWeight(0.5)), arcs: [Arc { ilabel: 1, olabel: 1, weight: TropicalWeight(0.0), nextstate: 0 }, Arc { ilabel: 1, olabel: 2, weight: TropicalWeight(0.0), nextstate: 0 }] }], start: Some(0), properties: FstProperties { known: PropertyFlags(0x0), properties: PropertyFlags(0x0) }, symbols: [None, None] }, deletions = []

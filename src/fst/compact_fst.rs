@@ -25,8 +25,35 @@
 //!
 //! # Available Compactors
 //!
-//! - [`DefaultCompactor`]: Enum-based storage (10-30% compression)
-//! - [`BitPackCompactor`]: Bit-packing for small alphabets (50-70% compression)
+//! - [`DefaultCompactor`]: one enum element per arc
+//! - [`BitPackCompactor`]: labels and targets packed into fixed bit widths
+//!
+//! ## Measured size
+//!
+//! [`CompactFst::compression_ratio`] of each compactor (compact storage over
+//! the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst);
+//! below 1 is smaller), measured by the test
+//! `tests/kernel/formats.rs::compression_ratios_of_the_named_machines` on
+//! 64-bit targets with tropical weights. The machines: a trie of 2,000
+//! pseudo-random words of 3 to 8 letters (7,640 states, 7,639 arcs), a random
+//! machine of 1,000 states with 5 arcs each (labels below 1,000), and a
+//! one-state edit transducer over 30 symbols (960 arcs).
+//!
+//! | compactor | trie | random | edit |
+//! | --- | --- | --- | --- |
+//! | [`DefaultCompactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`BitPackCompactor`] (10, 10, 12 bits) | 0.248 | 0.472 | 0.497 |
+//! | [`DeltaCompactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`VarIntCompactor`] | 0.770 | 3.168 | 5.141 |
+//! | [`RunLengthCompactor`] | 0.472 | 1.737 | 0.367 |
+//! | [`HuffmanCompactor`] (codes from the machine) | 0.578 | 2.139 | 3.469 |
+//! | [`LZ4Compactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`ContextCompactor`] | 0.825 | 3.411 | 1.506 |
+//!
+//! Most of the trie's saving comes from its one-arc states, which a
+//! [`VectorFst`](crate::fst::VectorFst) stores in a record with room for
+//! eight arcs. The varint, Huffman and context compactors keep each encoded
+//! field in its own heap allocation, which costs more than the field saves.
 //! - [`QuantizedCompactor`]: Weight quantization (lossy, high compression)
 //! - [`VarIntCompactor`]: Variable-length integer encoding
 //! - [`DeltaCompactor`]: Delta encoding for sequential patterns
@@ -71,7 +98,7 @@ use std::collections::HashMap;
 /// |-----------|----------------|-----------------|-------|
 /// | Arc Access | O(1) + decompression | Minimal | Requires decompression per access |
 /// | State Access | O(1) | Fixed per state | Direct indexing into state array |
-/// | Memory Usage | ~40-70% of VectorFst | Depends on compactor | Significant savings |
+/// | Memory Usage | 0.25 to 5.1 times a VectorFst's, by compactor and machine | Depends on compactor | See the measured table in the module docs |
 /// | Construction | O(V + E) | Temporary spike | One-time compression cost |
 /// | Cache Performance | Variable | Excellent | Compressed data fits in cache |
 ///
@@ -188,7 +215,7 @@ use std::collections::HashMap;
 ///     // Input would be a large VectorFst with millions of entries
 /// ) -> CompactFst<LogWeight, DefaultCompactor<LogWeight>> {
 ///     // The compaction process would convert from VectorFst
-///     // Achieving 40-60% memory reduction for large dictionaries
+///     // a trie stores in a third of a VectorFst's memory (measured, module docs)
 ///     let compact_dict = CompactFst::new();
 ///     
 ///     // Compressed dict can fit in memory where uncompressed cannot
@@ -448,7 +475,78 @@ pub struct CompactFst<W: Semiring, C: Compactor<W>> {
     cache: ArcCache<W>,
     /// input and output symbol tables
     symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
+    /// the file holding spilled states' arcs, when external storage is enabled
+    spill: Option<SpillStore<W>>,
+    /// the limits of `enable_streaming` and `enable_adaptive_compression`
+    limits: Limits,
     _phantom: PhantomData<W>,
+}
+
+/// Where spilled states' arcs are: a shared append-only file, one span per
+/// state, and the codec captured when the storage was enabled.
+#[derive(Clone)]
+struct SpillStore<W: Semiring> {
+    file: std::sync::Arc<SpillFile>,
+    /// per state: byte offset and length of its arcs in the file
+    spans: Vec<Option<(u64, u64)>>,
+    encode: fn(&[Arc<W>]) -> std::result::Result<Vec<u8>, String>,
+    decode: fn(&[u8]) -> std::result::Result<Vec<Arc<W>>, String>,
+}
+
+impl<W: Semiring> Debug for SpillStore<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SpillStore")
+            .field("path", &self.file.path)
+            .field(
+                "spilled",
+                &self.spans.iter().filter(|s| s.is_some()).count(),
+            )
+            .finish()
+    }
+}
+
+/// A temporary file, removed when the last machine sharing it is dropped.
+#[derive(Debug)]
+struct SpillFile {
+    path: std::path::PathBuf,
+    /// the open file and its length
+    file: std::sync::Mutex<(std::fs::File, u64)>,
+}
+
+impl Drop for SpillFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl SpillFile {
+    fn append(&self, bytes: &[u8]) -> std::io::Result<u64> {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut g = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let offset = g.1;
+        g.0.seek(SeekFrom::Start(offset))?;
+        g.0.write_all(bytes)?;
+        g.1 = offset + bytes.len() as u64;
+        Ok(offset)
+    }
+
+    fn read(&self, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut g = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        g.0.seek(SeekFrom::Start(offset))?;
+        let mut buf = vec![0; len as usize];
+        g.0.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+}
+
+/// The limits stored by [`CompactFst::enable_streaming`] and
+/// [`CompactFst::enable_adaptive_compression`].
+#[derive(Debug, Clone, Default)]
+struct Limits {
+    streaming: Option<StreamingConfig>,
+    adaptive: Option<AdaptiveConfig>,
+    arcs_since_check: usize,
 }
 
 /// The expanded arcs of each state, filled on first read and dropped by
@@ -660,6 +758,37 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
         self.expand(element)
     }
 
+    /// Returns arc `k` of the group `element` stands for, given the arcs of
+    /// the same state decoded before it, in order (`previous` ends with arc
+    /// `k - 1` of this element when `k > 0`).
+    ///
+    /// Compactors whose elements refer to earlier arcs of the state
+    /// ([`LZ4Compactor`]'s references, [`ContextCompactor`]'s deltas and
+    /// predicted runs) decode here and return `true` from
+    /// [`reads_previous_arcs`](Compactor::reads_previous_arcs). The default
+    /// ignores `previous` and returns
+    /// [`expand_nth`](Compactor::expand_nth).
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        let _ = previous;
+        self.expand_nth(element, k)
+    }
+
+    /// Returns whether decoding reads earlier arcs of the state through
+    /// [`expand_nth_after`](Compactor::expand_nth_after). The default is
+    /// `false`; [`CompactArcIterator`] keeps the decoded arcs of the state
+    /// only when it is `true`.
+    fn reads_previous_arcs(&self) -> bool {
+        false
+    }
+
+    /// Returns the bytes `element` holds on the heap (for example the bytes
+    /// of a variable-length integer), which [`CompactFst::storage_bytes`]
+    /// adds to the elements' inline size. The default is 0.
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        let _ = element;
+        0
+    }
+
     /// Appends the elements for one state's arcs, in order, to `out`.
     ///
     /// Expanding the appended elements in order, each element `e` giving
@@ -697,7 +826,8 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
 ///
 /// # Performance Characteristics
 ///
-/// - **Compression Ratio:** Moderate (typically 10-30% space savings)
+/// - **Compression Ratio:** measured 0.330 (trie), 0.889 (random machine) and
+///   1.240 (one-state edit transducer) of a `VectorFst` (module docs)
 /// - **Decompression Speed:** Fast (simple enum matching)
 /// - **Memory Layout:** Cache-friendly with unified data array
 /// - **Overhead:** Minimal per-element tagging cost
@@ -714,7 +844,7 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
 /// // The DefaultCompactor will handle compression transparently
 /// // providing modest space savings with excellent compatibility
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DefaultCompactor<W: Semiring> {
     _phantom: PhantomData<W>,
 }
@@ -1259,7 +1389,7 @@ pub struct QuantizedArc {
 /// - Deterministic FSTs with sorted arc lists
 /// - Sequential state numbering patterns
 /// - Language model FSTs with incremental labels
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DeltaCompactor<W: Semiring> {
     _phantom: PhantomData<W>,
 }
@@ -1399,20 +1529,29 @@ impl<W: Semiring> DeltaCompactor<W> {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`DeltaCompactor`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum DeltaElement<W: Semiring> {
-    /// First arc or reset point with absolute values
+    /// An arc with absolute fields.
     Absolute {
+        /// Input label.
         ilabel: u32,
+        /// Output label.
         olabel: u32,
+        /// Weight.
         weight: W,
+        /// Target state.
         nextstate: u32,
     },
-    /// Subsequent arc with delta values
+    /// An arc as differences from a base arc.
     Delta {
+        /// Difference of the input label.
         ilabel_delta: i16,
+        /// Difference of the output label.
         olabel_delta: i16,
+        /// Weight.
         weight: W,
+        /// Difference of the target state.
         nextstate_delta: i16,
     },
 }
@@ -1478,12 +1617,20 @@ impl<W: Semiring> Compactor<W> for VarIntCompactor<W> {
         }
     }
 
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        element.encoded_ilabel.len()
+            + element.encoded_olabel.len()
+            + element.encoded_nextstate.len()
+    }
+
     fn expand_weight(&self, element: &Self::Element) -> W {
         element.weight.clone()
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`VarIntCompactor`]: the arc's labels and target as
+/// variable-length integers, and its weight.
+#[derive(Debug, Clone, PartialEq)]
 pub struct VarIntElement<W: Semiring> {
     encoded_ilabel: Vec<u8>,
     encoded_olabel: Vec<u8>,
@@ -1565,7 +1712,7 @@ fn decode_varint(bytes: &[u8]) -> u32 {
 /// assert_eq!(c.num_arcs(s), 26);
 /// assert!(c.arcs(s).eq(v.arcs(s)));
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RunLengthCompactor<W: Semiring> {
     /// tolerance within which weights group (zero: equal weights only)
     similarity_threshold: f32,
@@ -1775,20 +1922,26 @@ pub enum RunLengthElement<W: Semiring> {
 /// - Natural language FSTs (frequent letters/phonemes)
 /// - FSTs with highly skewed label usage
 /// - Large vocabulary FSTs with Zipfian distribution
-#[derive(Debug)]
+///
+/// # References
+///
+/// \[1\] Huffman, D. A. 1952. A method for the construction of
+///     minimum-redundancy codes. *Proceedings of the IRE* 40, 9, 1098–1101.
+///     <https://doi.org/10.1109/JRPROC.1952.273898>
+#[derive(Clone, Debug)]
 pub struct HuffmanCompactor<W: Semiring> {
     /// Frequency table for input labels
     ilabel_frequencies: HashMap<u32, u32>,
     /// Frequency table for output labels
     olabel_frequencies: HashMap<u32, u32>,
-    /// Huffman encoding table for input labels
-    ilabel_codes: HashMap<u32, Vec<u8>>,
-    /// Huffman encoding table for output labels
-    olabel_codes: HashMap<u32, Vec<u8>>,
-    /// Huffman decoding table for input labels
-    ilabel_decode: HashMap<Vec<u8>, u32>,
-    /// Huffman decoding table for output labels
-    olabel_decode: HashMap<Vec<u8>, u32>,
+    /// Huffman code (bits, length) of each input label
+    ilabel_codes: HashMap<u32, (u64, u8)>,
+    /// Huffman code (bits, length) of each output label
+    olabel_codes: HashMap<u32, (u64, u8)>,
+    /// input label of each code
+    ilabel_decode: HashMap<(u64, u8), u32>,
+    /// output label of each code
+    olabel_decode: HashMap<(u64, u8), u32>,
     _phantom: PhantomData<W>,
 }
 
@@ -1822,16 +1975,43 @@ impl<W: Semiring> HuffmanCompactor<W> {
             }
         }
 
-        // Build Huffman trees and encoding tables
+        self.rebuild_codes();
+    }
+
+    /// Builds the codes and decoding tables from the frequency tables.
+    fn rebuild_codes(&mut self) {
         self.ilabel_codes = build_huffman_codes(&self.ilabel_frequencies);
         self.olabel_codes = build_huffman_codes(&self.olabel_frequencies);
+        self.ilabel_decode = self.ilabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
+        self.olabel_decode = self.olabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
+    }
 
-        // Build decoding tables
-        for (label, code) in &self.ilabel_codes {
-            self.ilabel_decode.insert(code.clone(), *label);
+    /// Returns the Huffman code of input label `label` as `(bits, length)`,
+    /// the code's bits in the low `length` bits, most significant first;
+    /// `None` for a label [`analyze_fst`](Self::analyze_fst) has not seen.
+    pub fn ilabel_code(&self, label: u32) -> Option<(u64, u8)> {
+        self.ilabel_codes.get(&label).copied()
+    }
+
+    /// Returns the Huffman code of output label `label`, as
+    /// [`ilabel_code`](Self::ilabel_code) does for input labels.
+    pub fn olabel_code(&self, label: u32) -> Option<(u64, u8)> {
+        self.olabel_codes.get(&label).copied()
+    }
+
+    fn encode_label(codes: &HashMap<u32, (u64, u8)>, label: u32) -> LabelCode {
+        match codes.get(&label) {
+            Some(&(bits, len)) => LabelCode::Huffman { bits, len },
+            None => LabelCode::Raw(encode_varint(label)),
         }
-        for (label, code) in &self.olabel_codes {
-            self.olabel_decode.insert(code.clone(), *label);
+    }
+
+    fn decode_label(decode: &HashMap<(u64, u8), u32>, code: &LabelCode) -> u32 {
+        match code {
+            LabelCode::Huffman { bits, len } => *decode
+                .get(&(*bits, *len))
+                .expect("a Huffman code made by this compactor"),
+            LabelCode::Raw(bytes) => decode_varint(bytes),
         }
     }
 }
@@ -1840,47 +2020,38 @@ impl<W: Semiring> Compactor<W> for HuffmanCompactor<W> {
     type Element = HuffmanElement<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        let encoded_ilabel = self
-            .ilabel_codes
-            .get(&arc.ilabel)
-            .cloned()
-            .unwrap_or_else(|| encode_varint(arc.ilabel));
-        let encoded_olabel = self
-            .olabel_codes
-            .get(&arc.olabel)
-            .cloned()
-            .unwrap_or_else(|| encode_varint(arc.olabel));
-
         HuffmanElement {
-            encoded_ilabel,
-            encoded_olabel,
+            encoded_ilabel: Self::encode_label(&self.ilabel_codes, arc.ilabel),
+            encoded_olabel: Self::encode_label(&self.olabel_codes, arc.olabel),
             weight: arc.weight.clone(),
             nextstate: arc.nextstate,
         }
     }
 
     fn expand(&self, element: &Self::Element) -> Arc<W> {
-        let ilabel = self
-            .ilabel_decode
-            .get(&element.encoded_ilabel)
-            .copied()
-            .unwrap_or_else(|| decode_varint(&element.encoded_ilabel));
-        let olabel = self
-            .olabel_decode
-            .get(&element.encoded_olabel)
-            .copied()
-            .unwrap_or_else(|| decode_varint(&element.encoded_olabel));
-
-        Arc::new(ilabel, olabel, element.weight.clone(), element.nextstate)
+        Arc::new(
+            Self::decode_label(&self.ilabel_decode, &element.encoded_ilabel),
+            Self::decode_label(&self.olabel_decode, &element.encoded_olabel),
+            element.weight.clone(),
+            element.nextstate,
+        )
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
         HuffmanElement {
-            encoded_ilabel: vec![0],
-            encoded_olabel: vec![0],
+            encoded_ilabel: LabelCode::Raw(vec![0]),
+            encoded_olabel: LabelCode::Raw(vec![0]),
             weight: weight.clone(),
             nextstate: 0,
         }
+    }
+
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        let raw = |c: &LabelCode| match c {
+            LabelCode::Raw(b) => b.len(),
+            LabelCode::Huffman { .. } => 0,
+        };
+        raw(&element.encoded_ilabel) + raw(&element.encoded_olabel)
     }
 
     fn expand_weight(&self, element: &Self::Element) -> W {
@@ -1888,56 +2059,108 @@ impl<W: Semiring> Compactor<W> for HuffmanCompactor<W> {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`HuffmanCompactor`]: the labels as Huffman codes
+/// (or as variable-length integers for labels without a code), the weight
+/// and the target state.
+#[derive(Debug, Clone, PartialEq)]
 pub struct HuffmanElement<W: Semiring> {
-    encoded_ilabel: Vec<u8>,
-    encoded_olabel: Vec<u8>,
+    encoded_ilabel: LabelCode,
+    encoded_olabel: LabelCode,
     weight: W,
     nextstate: StateId,
 }
 
-/// LZ4-inspired compactor for FSTs with complex repetitive patterns
+/// A label as a Huffman code or as a variable-length integer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LabelCode {
+    Huffman { bits: u64, len: u8 },
+    Raw(Vec<u8>),
+}
+
+/// Compactor that stores repeated runs of arcs as references to their
+/// earlier occurrence (LZ77 over a state's arcs, as LZ4 does over bytes).
 ///
-/// `LZ4Compactor` uses dictionary-based compression similar to LZ4,
-/// maintaining a sliding window of recent arcs and replacing duplicates
-/// with references to previous occurrences.
+/// Within one state's arc list, [`compact_arcs`](Compactor::compact_arcs)
+/// parses greedily from the left: at arc `i` it finds the longest earlier
+/// run `arcs[j..j + len] == arcs[i..i + len]` that starts at most
+/// `dictionary_size` arcs back (the run may overlap position `i`, as in
+/// LZ77, so a block repeated many times becomes one reference; on equal
+/// lengths the nearest start wins) and stores it as
+/// [`LZ4Element::Reference`] `{ offset: i - j, length: len }` when `len` is
+/// at least `min_match_length`; otherwise the arc is an
+/// [`LZ4Element::Literal`]. Decoding copies each referenced arc from
+/// `offset` positions before it. The encoding is lossless.
+/// [`MutableFst::add_arc`] appends a literal; references form when a
+/// state's storage is built ([`CompactFst::from_fst`],
+/// [`CompactFst::force_recompress`]).
 ///
-/// # Compression Approach
+/// # Complexity
 ///
-/// - Maintains a dictionary of recently seen arcs
-/// - Encodes duplicates as (offset, length) pairs
-/// - Particularly effective for FSTs with repeating substructures
+/// Compression of a state with `k` arcs: $`O(k \cdot d \cdot m)`$ for
+/// dictionary size `d` and match length `m`; decoding: $`O(k)`$.
 ///
-/// # Best Use Cases
+/// # Examples
 ///
-/// - FSTs with repeated subgraphs
-/// - Complex automata with recurring patterns
-/// - Large FSTs with structural redundancy
-#[derive(Debug)]
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::fst::{CompactFst, LZ4Compactor, LZ4Element};
+///
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// let q = f.add_state();
+/// f.set_start(q);
+/// for _ in 0..4 {
+///     f.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+///     f.add_arc(q, Arc::new(2, 2, TropicalWeight::one(), q));
+/// }
+/// let c = CompactFst::<_, LZ4Compactor<_>>::from_fst(&f);
+/// // two literals, then one reference repeating them three more times
+/// assert_eq!(c.num_elements(), 3);
+/// assert!(matches!(c.state_elements(q)[2], LZ4Element::Reference { offset: 2, length: 6 }));
+/// assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+/// ```
+///
+/// # References
+///
+/// \[1\] Ziv, J. and Lempel, A. 1977. A universal algorithm for sequential
+///     data compression. *IEEE Transactions on Information Theory* 23, 3,
+///     337–343. <https://doi.org/10.1109/TIT.1977.1055714>
+#[derive(Clone, Debug)]
 pub struct LZ4Compactor<W: Semiring> {
-    /// Dictionary size for LZ4-style compression
-    #[allow(dead_code)]
+    /// How far back, in arcs, a reference may start.
     dictionary_size: usize,
-    /// Minimum match length for compression
-    #[allow(dead_code)]
+    /// The shortest run stored as a reference (at least 1).
     min_match_length: usize,
     _phantom: PhantomData<W>,
 }
 
 impl<W: Semiring> Default for LZ4Compactor<W> {
+    /// Returns a compactor with a window of 1,024 arcs and runs of at least
+    /// 4 arcs.
     fn default() -> Self {
-        Self::new(1024, 4) // 1KB dictionary, 4-arc minimum match
+        Self::new(1024, 4)
     }
 }
 
 impl<W: Semiring> LZ4Compactor<W> {
-    /// Create a new LZ4Compactor with the specified dictionary size and minimum match length
+    /// Returns a compactor whose references start at most
+    /// `dictionary_size` arcs back and cover at least `min_match_length`
+    /// arcs (a value of 0 is taken as 1).
     pub fn new(dictionary_size: usize, min_match_length: usize) -> Self {
         Self {
             dictionary_size,
-            min_match_length,
+            min_match_length: min_match_length.max(1),
             _phantom: PhantomData,
         }
+    }
+
+    /// Returns how far back, in arcs, a reference may start.
+    pub fn dictionary_size(&self) -> usize {
+        self.dictionary_size
+    }
+
+    /// Returns the shortest run stored as a reference.
+    pub fn min_match_length(&self) -> usize {
+        self.min_match_length
     }
 }
 
@@ -1945,20 +2168,23 @@ impl<W: Semiring> Compactor<W> for LZ4Compactor<W> {
     type Element = LZ4Element<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        // Simplified implementation - in practice would maintain dictionary
         LZ4Element::Literal(arc.clone())
     }
 
+    /// Returns the arc of a literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a reference, which only
+    /// [`expand_nth_after`](Compactor::expand_nth_after) can decode, and for
+    /// a weight literal.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         match element {
             LZ4Element::Literal(arc) => arc.clone(),
-            LZ4Element::Reference { base_arc, .. } => base_arc.clone(),
-            LZ4Element::WeightLiteral(_) => {
-                panic!("Cannot expand weight literal element as arc")
+            LZ4Element::Reference { .. } => {
+                panic!("an LZ4 reference decodes only after the arcs it refers to")
             }
-            LZ4Element::WeightReference { .. } => {
-                panic!("Cannot expand weight reference element as arc")
-            }
+            LZ4Element::WeightLiteral(_) => panic!("cannot expand a weight literal as an arc"),
         }
     }
 
@@ -1969,84 +2195,236 @@ impl<W: Semiring> Compactor<W> for LZ4Compactor<W> {
     fn expand_weight(&self, element: &Self::Element) -> W {
         match element {
             LZ4Element::Literal(arc) => arc.weight.clone(),
-            LZ4Element::Reference { base_arc, .. } => base_arc.weight.clone(),
             LZ4Element::WeightLiteral(weight) => weight.clone(),
-            LZ4Element::WeightReference { weight, .. } => weight.clone(),
+            LZ4Element::Reference { .. } => {
+                panic!("an LZ4 reference decodes only after the arcs it refers to")
+            }
+        }
+    }
+
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        match element {
+            LZ4Element::Reference { length, .. } => *length,
+            _ => 1,
+        }
+    }
+
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        match element {
+            LZ4Element::Reference { offset, .. } => {
+                previous[previous.len() - *offset as usize].clone()
+            }
+            _ => self.expand_nth(element, k),
+        }
+    }
+
+    fn reads_previous_arcs(&self) -> bool {
+        true
+    }
+
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        let mut i = 0;
+        while i < arcs.len() {
+            let (mut best, mut best_j) = (0, 0);
+            for j in i.saturating_sub(self.dictionary_size)..i {
+                let mut l = 0;
+                while i + l < arcs.len() && arcs[j + l] == arcs[i + l] {
+                    l += 1;
+                }
+                // on equal lengths the later (nearer) start wins
+                if l >= best {
+                    best = l;
+                    best_j = j;
+                }
+            }
+            if best >= self.min_match_length {
+                out.push(LZ4Element::Reference {
+                    offset: (i - best_j) as u32,
+                    length: best as u32,
+                });
+                i += best;
+            } else {
+                out.push(LZ4Element::Literal(arcs[i].clone()));
+                i += 1;
+            }
         }
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`LZ4Compactor`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum LZ4Element<W: Semiring> {
-    /// Literal arc (no compression)
+    /// One arc, stored as it is.
     Literal(Arc<W>),
-    /// Reference to previous arc
+    /// `length` arcs, each equal to the arc `offset` positions before it in
+    /// the same state (so a reference may repeat arcs it produces itself).
     Reference {
-        offset: u16,
-        length: u16,
-        base_arc: Arc<W>, // For reconstruction
+        /// Distance back, in arcs, to the first copied arc (at least 1).
+        offset: u32,
+        /// Number of arcs the reference stands for.
+        length: u32,
     },
-    /// Literal weight
+    /// A weight stored as it is (final weights).
     WeightLiteral(W),
-    /// Reference to previous weight
-    WeightReference {
-        offset: u16,
-        weight: W, // For reconstruction
-    },
 }
 
-/// Context-aware compactor that adapts to local patterns
+/// Compactor that encodes each arc relative to the arcs before it in its
+/// state, choosing per arc among an absolute, a delta and a predicted-run
+/// encoding.
 ///
-/// `ContextCompactor` analyzes local context around each arc and selects
-/// the most appropriate compression strategy dynamically.
+/// The context of arc `i` is the `context_size` arcs before it in its
+/// state. [`compact_arcs`](Compactor::compact_arcs) stores, from the left:
 ///
-/// # Compression Approach
+/// - [`ContextData::RunLength`] `{ count }` when the arc and the `count - 1`
+///   arcs after it each repeat the step (differences of input label, output
+///   label and target, with an equal weight) between the two arcs before it:
+///   the context predicts them;
+/// - otherwise [`ContextData::Delta`] `{ back, deltas, weight }`, the
+///   differences from the context arc `back` positions back that give the
+///   smallest encoding, with `weight` `None` when the weight equals that
+///   arc's, when every difference fits an `i16` and the delta's size is at
+///   most `1 - adaptation_threshold` times the absolute encoding's size;
+/// - otherwise [`ContextData::VarInt`], the arc's fields as
+///   variable-length integers and its weight.
 ///
-/// - Analyzes patterns in local neighborhoods
-/// - Switches between compression strategies based on context
-/// - Maintains adaptive dictionaries per context
-/// - Uses context prediction for better compression
+/// Sizes are counted in bytes: one per varint byte, two per difference, one
+/// for `back`, and the weight's size when a weight is stored. Every
+/// encoding is lossless; [`MutableFst::add_arc`] appends an absolute
+/// element and the context encodings form when a state's storage is built
+/// ([`CompactFst::from_fst`], [`CompactFst::force_recompress`]).
 ///
-/// # Best Use Cases
+/// # Examples
 ///
-/// - General-purpose compression with unknown data patterns
-/// - FSTs with varying local characteristics
-/// - Adaptive systems requiring optimal compression
-#[derive(Debug)]
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::fst::{CompactFst, ContextCompactor, ContextData};
+///
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// for _ in 0..11 {
+///     f.add_state();
+/// }
+/// f.set_start(0);
+/// for k in 0..10 {
+///     f.add_arc(0, Arc::new(1 + k, 1 + k, TropicalWeight::one(), 1 + k));
+/// }
+/// let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&f);
+/// // absolute, delta from the first arc, then a run predicted by their step
+/// let e = c.state_elements(0);
+/// assert_eq!(e.len(), 3);
+/// assert!(matches!(e[2].data(), ContextData::RunLength { count: 8 }));
+/// assert_eq!(c.arcs(0).collect::<Vec<_>>(), f.arcs(0).collect::<Vec<_>>());
+/// ```
+#[derive(Clone, Debug)]
 pub struct ContextCompactor<W: Semiring> {
-    /// Size of context window for analysis
-    #[allow(dead_code)]
+    /// How many arcs before an arc a delta may refer to (at least 1).
     context_size: usize,
-    /// Adaptive switching threshold
-    #[allow(dead_code)]
+    /// The fraction of the absolute size a delta must save to be chosen.
     adaptation_threshold: f32,
-    /// Context-specific dictionaries
-    #[allow(dead_code)]
-    context_patterns: HashMap<Vec<u32>, CompressionMode>,
     _phantom: PhantomData<W>,
 }
 
 impl<W: Semiring> Default for ContextCompactor<W> {
+    /// Returns a compactor with a context of 4 arcs and threshold 0.2.
     fn default() -> Self {
-        Self::new(4, 0.2) // 4-arc context, 20% adaptation threshold
+        Self::new(4, 0.2)
     }
 }
 
 impl<W: Semiring> ContextCompactor<W> {
-    /// Create a new ContextCompactor with the specified context size and adaptation threshold
+    /// Returns a compactor whose deltas refer to one of the `context_size`
+    /// arcs before an arc (0 is taken as 1) and are chosen when they save at
+    /// least the fraction `adaptation_threshold` of the absolute size
+    /// (clamped to `[0, 1]`; NaN is taken as 0).
     pub fn new(context_size: usize, adaptation_threshold: f32) -> Self {
+        let t = if adaptation_threshold.is_nan() {
+            0.0
+        } else {
+            adaptation_threshold.clamp(0.0, 1.0)
+        };
         Self {
-            context_size,
-            adaptation_threshold,
-            context_patterns: HashMap::new(),
+            context_size: context_size.clamp(1, 255),
+            adaptation_threshold: t,
             _phantom: PhantomData,
         }
     }
 
-    #[allow(dead_code)]
-    fn analyze_context(&self, _context: &[Arc<W>]) -> CompressionMode {
-        // Simplified context analysis - would be more complex in practice
-        CompressionMode::VarInt
+    /// Returns how many arcs back a delta may refer to.
+    pub fn context_size(&self) -> usize {
+        self.context_size
+    }
+
+    /// Returns the fraction of the absolute size a delta must save.
+    pub fn adaptation_threshold(&self) -> f32 {
+        self.adaptation_threshold
+    }
+
+    fn varint_size(arc: &Arc<W>) -> usize {
+        encode_varint(arc.ilabel).len()
+            + encode_varint(arc.olabel).len()
+            + encode_varint(arc.nextstate).len()
+            + std::mem::size_of::<W>()
+    }
+
+    fn step(a: &Arc<W>, b: &Arc<W>) -> Option<[i16; 3]> {
+        let d = |x: u32, y: u32| i16::try_from(i64::from(y) - i64::from(x)).ok();
+        Some([
+            d(a.ilabel, b.ilabel)?,
+            d(a.olabel, b.olabel)?,
+            d(a.nextstate, b.nextstate)?,
+        ])
+    }
+
+    fn apply(a: &Arc<W>, d: [i16; 3], weight: W) -> Arc<W> {
+        let f = |x: u32, d: i16| (i64::from(x) + i64::from(d)) as u32;
+        Arc::new(
+            f(a.ilabel, d[0]),
+            f(a.olabel, d[1]),
+            weight,
+            f(a.nextstate, d[2]),
+        )
+    }
+
+    /// The mode the context selects for `arcs[i]` given the earlier arcs.
+    fn encode_one(&self, arcs: &[Arc<W>], i: usize) -> ContextElement<W> {
+        let arc = &arcs[i];
+        let absolute = Self::varint_size(arc) as f64;
+        let mut best: Option<(usize, ContextData<W>)> = None;
+        for back in 1..=self.context_size.min(i) {
+            let base = &arcs[i - back];
+            if let Some(deltas) = Self::step(base, arc) {
+                let weight = (base.weight != arc.weight).then(|| arc.weight.clone());
+                let size = 1 + 6 + weight.as_ref().map_or(0, |_| std::mem::size_of::<W>());
+                if best.as_ref().is_none_or(|(s, _)| size < *s) {
+                    best = Some((
+                        size,
+                        ContextData::Delta {
+                            back: back as u8,
+                            deltas,
+                            weight,
+                        },
+                    ));
+                }
+            }
+        }
+        match best {
+            Some((size, data))
+                if size as f64 <= (1.0 - f64::from(self.adaptation_threshold)) * absolute =>
+            {
+                ContextElement {
+                    mode: CompressionMode::Delta,
+                    data,
+                }
+            }
+            _ => ContextElement {
+                mode: CompressionMode::VarInt,
+                data: ContextData::VarInt {
+                    encoded_ilabel: encode_varint(arc.ilabel),
+                    encoded_olabel: encode_varint(arc.olabel),
+                    weight: arc.weight.clone(),
+                    encoded_nextstate: encode_varint(arc.nextstate),
+                },
+            },
+        }
     }
 }
 
@@ -2054,7 +2432,6 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
     type Element = ContextElement<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        // Simplified implementation - would analyze context in practice
         ContextElement {
             mode: CompressionMode::VarInt,
             data: ContextData::VarInt {
@@ -2066,6 +2443,12 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         }
     }
 
+    /// Returns the arc of an absolute element.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a delta or a run, which only
+    /// [`expand_nth_after`](Compactor::expand_nth_after) can decode.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         match &element.data {
             ContextData::VarInt {
@@ -2079,8 +2462,7 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
                 weight.clone(),
                 decode_varint(encoded_nextstate),
             ),
-            ContextData::Delta { base_arc, .. } => base_arc.clone(),
-            ContextData::RunLength { base_arc, .. } => base_arc.clone(),
+            _ => panic!("a context delta or run decodes only after the arcs it refers to"),
         }
     }
 
@@ -2096,70 +2478,210 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         }
     }
 
+    /// Returns the weight of an absolute element.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a delta or a run.
     fn expand_weight(&self, element: &Self::Element) -> W {
         match &element.data {
             ContextData::VarInt { weight, .. } => weight.clone(),
-            ContextData::Delta { base_arc, .. } => base_arc.weight.clone(),
-            ContextData::RunLength { base_arc, .. } => base_arc.weight.clone(),
+            _ => panic!("a context delta or run decodes only after the arcs it refers to"),
+        }
+    }
+
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        match &element.data {
+            ContextData::RunLength { count } => *count,
+            _ => 1,
+        }
+    }
+
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        let n = previous.len();
+        match &element.data {
+            ContextData::VarInt { .. } => self.expand(element),
+            ContextData::Delta {
+                back,
+                deltas,
+                weight,
+            } => {
+                let base = &previous[n - *back as usize];
+                let w = weight.clone().unwrap_or_else(|| base.weight.clone());
+                Self::apply(base, *deltas, w)
+            }
+            ContextData::RunLength { .. } => {
+                let _ = k;
+                let (a, b) = (&previous[n - 2], &previous[n - 1]);
+                let step = Self::step(a, b).expect("a predicted run follows a step that fits");
+                Self::apply(b, step, b.weight.clone())
+            }
+        }
+    }
+
+    fn reads_previous_arcs(&self) -> bool {
+        true
+    }
+
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        match &element.data {
+            ContextData::VarInt {
+                encoded_ilabel,
+                encoded_olabel,
+                encoded_nextstate,
+                ..
+            } => encoded_ilabel.len() + encoded_olabel.len() + encoded_nextstate.len(),
+            _ => 0,
+        }
+    }
+
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        let mut i = 0;
+        while i < arcs.len() {
+            // a run predicted by the step between the two arcs before i
+            if i >= 2 {
+                if let Some(step) = Self::step(&arcs[i - 2], &arcs[i - 1]) {
+                    let mut count = 0;
+                    while i + count < arcs.len() {
+                        let prev = &arcs[i + count - 1];
+                        let next = &arcs[i + count];
+                        if next.weight == prev.weight && Self::step(prev, next) == Some(step) {
+                            count += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if count > 0 && arcs[i - 1].weight == arcs[i - 2].weight {
+                        out.push(ContextElement {
+                            mode: CompressionMode::RunLength,
+                            data: ContextData::RunLength {
+                                count: count as u32,
+                            },
+                        });
+                        i += count;
+                        continue;
+                    }
+                }
+            }
+            out.push(self.encode_one(arcs, i));
+            i += 1;
         }
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`ContextCompactor`]: the mode the context selected
+/// and the data in that mode.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ContextElement<W: Semiring> {
-    #[allow(dead_code)]
     mode: CompressionMode,
     data: ContextData<W>,
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+impl<W: Semiring> ContextElement<W> {
+    /// Returns the mode the context selected for this element.
+    pub fn mode(&self) -> &CompressionMode {
+        &self.mode
+    }
+
+    /// Returns the element's data.
+    pub fn data(&self) -> &ContextData<W> {
+        &self.data
+    }
+}
+
+/// An encoding mode of [`ContextCompactor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompressionMode {
+    /// Absolute fields as variable-length integers.
     VarInt,
+    /// Differences from an earlier arc of the state.
     Delta,
+    /// Arcs predicted by the step between the two arcs before them.
     RunLength,
+    /// Huffman codes ([`HuffmanCompactor`]); [`ContextCompactor`] does not
+    /// select it.
     Huffman,
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+/// The data of a [`ContextElement`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum ContextData<W: Semiring> {
+    /// One arc with absolute fields.
     VarInt {
+        /// Input label as a variable-length integer.
         encoded_ilabel: Vec<u8>,
+        /// Output label as a variable-length integer.
         encoded_olabel: Vec<u8>,
+        /// The arc's weight.
         weight: W,
+        /// Target state as a variable-length integer.
         encoded_nextstate: Vec<u8>,
     },
+    /// One arc as differences from the arc `back` positions before it.
     Delta {
-        base_arc: Arc<W>,
-        deltas: Vec<i16>,
+        /// Distance back to the base arc (1 to the context size).
+        back: u8,
+        /// Differences of input label, output label and target.
+        deltas: [i16; 3],
+        /// The weight when it differs from the base arc's.
+        weight: Option<W>,
     },
+    /// `count` arcs, each the previous arc plus the step between the two
+    /// arcs before the run, with the previous arc's weight.
     RunLength {
-        base_arc: Arc<W>,
+        /// Number of arcs the element stands for.
         count: u32,
     },
 }
 
-// Helper function for building Huffman codes
-fn build_huffman_codes(frequencies: &HashMap<u32, u32>) -> HashMap<u32, Vec<u8>> {
+/// Returns a Huffman code (see [`HuffmanCompactor`]) for the symbols of `frequencies`:
+/// the two least frequent subtrees are merged until one tree is left (ties
+/// broken by the smaller symbol, so the code is deterministic), and each
+/// symbol's code is its path from the root, 0 for the first child. A single
+/// symbol gets the one-bit code 0. A code of length `d` needs a total
+/// frequency of at least the Fibonacci number `F(d + 2)`, so codes fit the
+/// 64 bits they are stored in while fewer than `F(66)`, about `2.8e13`,
+/// labels are counted (asserted).
+fn build_huffman_codes(frequencies: &HashMap<u32, u32>) -> HashMap<u32, (u64, u8)> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut symbols: Vec<(u32, u32)> = frequencies.iter().map(|(&l, &n)| (l, n)).collect();
+    symbols.sort_unstable();
     let mut codes = HashMap::new();
-
-    // Simplified Huffman implementation - assign codes based on frequency
-    let mut sorted_items: Vec<_> = frequencies.iter().collect();
-    sorted_items.sort_by(|a, b| b.1.cmp(a.1)); // Sort by frequency descending
-
-    for (i, &(&label, _)) in sorted_items.iter().enumerate() {
-        // Simple encoding: more frequent items get shorter codes
-        let code_length = (i / 2 + 1).min(8); // Max 8 bits
-        let mut code = vec![0u8; code_length];
-        let mut val = i;
-        for bit in code.iter_mut().take(code_length) {
-            *bit = (val & 1) as u8;
-            val >>= 1;
+    match symbols.len() {
+        0 => return codes,
+        1 => {
+            codes.insert(symbols[0].0, (0, 1));
+            return codes;
         }
-        codes.insert(label, code);
+        _ => {}
     }
-
+    // nodes: leaves first, then merged nodes with their two children
+    let mut children: Vec<Option<(usize, usize)>> = vec![None; symbols.len()];
+    let mut heap: BinaryHeap<Reverse<(u64, usize)>> = symbols
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, n))| Reverse((u64::from(n), i)))
+        .collect();
+    while heap.len() > 1 {
+        let Reverse((a, i)) = heap.pop().expect("two nodes");
+        let Reverse((b, j)) = heap.pop().expect("two nodes");
+        children.push(Some((i, j)));
+        heap.push(Reverse((a + b, children.len() - 1)));
+    }
+    let mut stack = vec![(children.len() - 1, 0u64, 0u8)];
+    while let Some((node, bits, len)) = stack.pop() {
+        match children[node] {
+            Some((l, r)) => {
+                assert!(len < 63, "a Huffman code longer than 63 bits");
+                stack.push((l, bits << 1, len + 1));
+                stack.push((r, (bits << 1) | 1, len + 1));
+            }
+            None => {
+                codes.insert(symbols[node].0, (bits, len));
+            }
+        }
+    }
     codes
 }
 
@@ -2207,6 +2729,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             compactor: C::default(),
             cache: ArcCache::default(),
             symbols: [None, None],
+            spill: None,
+            limits: Limits::default(),
             _phantom: PhantomData,
         }
     }
@@ -2244,6 +2768,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             compactor,
             cache: ArcCache::default(),
             symbols: [None, None],
+            spill: None,
+            limits: Limits::default(),
             _phantom: PhantomData,
         }
     }
@@ -2347,6 +2873,34 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.data.len()
     }
 
+    /// Returns the stored elements of `state`'s arcs, in order.
+    ///
+    /// Expanding them in order, each through
+    /// [`Compactor::expand_nth_after`] with the arcs before it, gives the
+    /// state's arcs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `state` is not a state of the machine.
+    pub fn state_elements(&self, state: StateId) -> &[C::Element] {
+        self.elements(state as usize)
+    }
+
+    /// Returns the bytes the compressed storage takes: the inline size of
+    /// every element, state record and final weight, plus the heap bytes
+    /// the compactor reports for each element ([`Compactor::heap_bytes`]).
+    /// The arc cache is not counted.
+    pub fn storage_bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.data)
+            + std::mem::size_of_val(&*self.states)
+            + std::mem::size_of_val(&*self.final_weights)
+            + self
+                .data
+                .iter()
+                .map(|e| self.compactor.heap_bytes(e))
+                .sum::<usize>()
+    }
+
     /// The stored elements of `state`'s arcs.
     fn elements(&self, state: usize) -> &[C::Element] {
         let s = &self.states[state];
@@ -2356,10 +2910,26 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 
     /// Decodes `state`'s arcs in order.
     fn decode_state(&self, state: usize) -> Vec<Arc<W>> {
+        if let Some((sp, (offset, len))) = self
+            .spill
+            .as_ref()
+            .and_then(|sp| sp.spans[state].map(|span| (sp, span)))
+        {
+            let bytes = sp.file.read(offset, len).unwrap_or_else(|e| {
+                panic!(
+                    "cannot read external storage {}: {e}",
+                    sp.file.path.display()
+                )
+            });
+            return (sp.decode)(&bytes).unwrap_or_else(|e| {
+                panic!("corrupt external storage {}: {e}", sp.file.path.display())
+            });
+        }
         let mut out = Vec::with_capacity(self.states[state].num_arcs as usize);
         for e in self.elements(state) {
             for k in 0..self.compactor.arcs_in(e) {
-                out.push(self.compactor.expand_nth(e, k));
+                let arc = self.compactor.expand_nth_after(e, k, &out);
+                out.push(arc);
             }
         }
         out
@@ -2424,14 +2994,37 @@ pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
     pos: usize,
     /// next arc within the current element
     k: u32,
+    /// the arcs returned so far, kept only when the compactor reads them
+    history: Vec<Arc<W>>,
+    /// decoded arcs to return before any element (a spilled state's arcs)
+    decoded: &'a [Arc<W>],
+    /// next decoded arc
+    dpos: usize,
     /// Phantom data for weight type constraints
     _phantom: PhantomData<W>,
+}
+
+impl<'a, W: Semiring, C: Compactor<W>> CompactArcIterator<'a, W, C> {
+    fn new(data: &'a [C::Element], compactor: &'a C) -> Self {
+        Self {
+            data,
+            compactor,
+            pos: 0,
+            k: 0,
+            history: Vec::new(),
+            decoded: &[],
+            dpos: 0,
+            _phantom: PhantomData,
+        }
+    }
 }
 
 impl<W: Semiring, C: Compactor<W>> ArcIterator<W> for CompactArcIterator<'_, W, C> {
     fn reset(&mut self) {
         self.pos = 0;
         self.k = 0;
+        self.history.clear();
+        self.dpos = 0;
     }
 }
 
@@ -2439,10 +3032,17 @@ impl<W: Semiring, C: Compactor<W>> Iterator for CompactArcIterator<'_, W, C> {
     type Item = Arc<W>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(a) = self.decoded.get(self.dpos) {
+            self.dpos += 1;
+            return Some(a.clone());
+        }
         while let Some(e) = self.data.get(self.pos) {
             if self.k < self.compactor.arcs_in(e) {
-                let arc = self.compactor.expand_nth(e, self.k);
+                let arc = self.compactor.expand_nth_after(e, self.k, &self.history);
                 self.k += 1;
+                if self.compactor.reads_previous_arcs() {
+                    self.history.push(arc.clone());
+                }
                 return Some(arc);
             }
             self.pos += 1;
@@ -2493,18 +3093,18 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
     }
 
     fn arcs(&self, state: StateId) -> Self::ArcIter<'_> {
-        let data = if (state as usize) < self.states.len() {
-            self.elements(state as usize)
+        let q = state as usize;
+        if q < self.states.len() && self.is_spilled(q) {
+            let mut it = CompactArcIterator::new(&[], &self.compactor);
+            it.decoded = self.arcs_slice(state);
+            return it;
+        }
+        let data = if q < self.states.len() {
+            self.elements(q)
         } else {
             &[]
         };
-        CompactArcIterator {
-            data,
-            compactor: &self.compactor,
-            pos: 0,
-            k: 0,
-            _phantom: PhantomData,
-        }
+        CompactArcIterator::new(data, &self.compactor)
     }
 }
 
@@ -2549,6 +3149,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         // Add corresponding final weight slot
         self.final_weights.push(None);
         self.cache.entries.push(std::sync::OnceLock::new());
+        if let Some(sp) = &mut self.spill {
+            sp.spans.push(None);
+        }
 
         // Mark for potential recompression if we're growing significantly
         if self.states.len() % 1000 == 0 {
@@ -2563,6 +3166,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if state_idx >= self.states.len() {
             return; // Invalid state
         }
+        self.unspill(state_idx);
 
         // the one-arc element of the new arc goes after the state's elements
         let compact_arc = self.compactor.compact(&arc);
@@ -2584,6 +3188,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if self.data.len() > self.states.len() * 10 {
             self.maybe_recompress();
         }
+        self.check_limits();
     }
 
     fn set_start(&mut self, state: StateId) {
@@ -2615,6 +3220,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if self.states[state_idx].num_arcs == 0 {
             return;
         }
+        if let Some(sp) = &mut self.spill {
+            sp.spans[state_idx] = None;
+        }
         self.splice_state(state_idx, Vec::new(), 0);
 
         // Consider recompression after bulk deletion
@@ -2632,6 +3240,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         }
 
         // decode the state's arcs, drop one, and store the rest again
+        self.unspill(state_idx);
         let mut arcs = self.decode_state(state_idx);
         arcs.remove(arc_idx);
         let mut elements = Vec::new();
@@ -2654,6 +3263,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         self.data.clear();
         self.final_weights.clear();
         self.cache.entries.clear();
+        if let Some(sp) = &mut self.spill {
+            sp.spans.clear();
+        }
         self.start = None;
         // Keep the compactor and properties but reset the data
     }
@@ -2688,9 +3300,11 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         for (q, state) in self.states.iter().enumerate() {
             // decode the state's arcs and store them again, letting the
             // compactor group them
-            let state_arcs = self.decode_state(q);
             let new_arcs_start = new_data.len() as u32;
-            self.compactor.compact_arcs(&state_arcs, &mut new_data);
+            if !self.is_spilled(q) {
+                let state_arcs = self.decode_state(q);
+                self.compactor.compact_arcs(&state_arcs, &mut new_data);
+            }
             new_states.push(CompactState {
                 final_weight_idx: state.final_weight_idx,
                 arcs_start: new_arcs_start,
@@ -2708,19 +3322,23 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.data.shrink_to_fit();
     }
 
-    /// Get compression ratio as a diagnostic metric
+    /// Returns the size of the compressed storage relative to the arcs and
+    /// states uncompressed.
     ///
-    /// Returns the ratio of compressed size to estimated uncompressed size.
-    /// Lower values indicate better compression efficiency.
+    /// The numerator is [`storage_bytes`](Self::storage_bytes) (elements
+    /// with their heap bytes, state records, final weights); the denominator
+    /// is the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst):
+    /// one state record per state, which holds up to eight arcs inline, and
+    /// the arcs of states with more than eight on the heap. Below 1 the
+    /// compact form is smaller. Spilled states count only their records.
+    /// Measured values for named machines are in the module documentation.
     pub fn compression_ratio(&self) -> f64 {
-        let compressed_size = std::mem::size_of_val(&*self.data)
-            + std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.final_weights);
+        let compressed_size = self.storage_bytes();
 
-        // Estimate uncompressed size (rough approximation)
-        let total_arcs: usize = self.states.iter().map(|s| s.num_arcs as usize).sum();
-        let estimated_uncompressed = self.states.len() * std::mem::size_of::<StateId>()
-            + total_arcs * std::mem::size_of::<Arc<W>>();
+        // the same machine as a VectorFst
+        let estimated_uncompressed = super::vector_fst::vector_fst_bytes::<W>(
+            self.states.iter().map(|s| s.num_arcs as usize),
+        );
 
         if estimated_uncompressed == 0 {
             1.0
@@ -2738,90 +3356,79 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.recompress_data();
     }
 
-    /// Enable adaptive compression with streaming support
+    /// Stores `config` and applies it as arcs are added through
+    /// [`MutableFst::add_arc`].
     ///
-    /// This method configures the FST for adaptive compression that automatically
-    /// selects the best compression strategy based on data characteristics and
-    /// supports streaming operations for very large datasets.
-    ///
-    /// # Adaptive Compression Features
-    ///
-    /// - **Dynamic Strategy Selection:** Chooses optimal compactor based on data patterns
-    /// - **Performance Monitoring:** Tracks compression ratio and access patterns  
-    /// - **Streaming Support:** Handles datasets larger than memory through chunks
-    /// - **Memory Management:** Automatic cache eviction and memory pressure handling
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - Configuration for adaptive compression behavior
+    /// Every `config.analysis_window` arcs added, the machine is
+    /// recompressed ([`force_recompress`](Self::force_recompress)) when its
+    /// [`compression_ratio`](Self::compression_ratio) is above
+    /// `config.compression_threshold`, so compactors that group arcs
+    /// ([`RunLengthCompactor`], [`LZ4Compactor`], [`ContextCompactor`]),
+    /// whose [`add_arc`](MutableFst::add_arc) appends one element per arc,
+    /// regroup them. With `config.enable_streaming`, `config.memory_limit`
+    /// is checked at the same points as
+    /// [`enable_streaming`](Self::enable_streaming) checks its limit. The
+    /// compactor type of a machine is fixed; which compactor suits a machine
+    /// best is measured by
+    /// [`analyze_compression_patterns`](Self::analyze_compression_patterns).
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, AdaptiveConfig};
-    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{AdaptiveConfig, CompactFst, RunLengthCompactor};
     ///
-    /// let config = AdaptiveConfig {
-    ///     enable_streaming: true,
-    ///     memory_limit: 100_000_000, // 100MB
-    ///     compression_threshold: 0.7,
-    ///     analysis_window: 1000,
-    /// };
-    ///
-    /// fst.enable_adaptive_compression(config);
+    /// let mut fst = CompactFst::<TropicalWeight, RunLengthCompactor<TropicalWeight>>::new();
+    /// fst.enable_adaptive_compression(AdaptiveConfig {
+    ///     enable_streaming: false,
+    ///     memory_limit: usize::MAX,
+    ///     compression_threshold: 0.0,
+    ///     analysis_window: 26,
+    /// });
+    /// let q = fst.add_state();
+    /// for k in 0..26 {
+    ///     fst.add_arc(q, Arc::new(k + 1, k + 1, TropicalWeight::one(), q));
+    /// }
+    /// // the 26th arc triggered the check, which regrouped the arcs into one run
+    /// assert_eq!(fst.num_elements(), 1);
     /// ```
     pub fn enable_adaptive_compression(&mut self, config: AdaptiveConfig) {
-        // In a full implementation, this would:
-        // 1. Analyze current data patterns
-        // 2. Select optimal compression strategy
-        // 3. Set up streaming infrastructure
-        // 4. Configure memory management policies
-
-        // For now, store the configuration for future use
-        let _ = config; // Placeholder to avoid unused variable warning
+        self.limits.adaptive = Some(config);
     }
 
-    /// Enable streaming compression for very large datasets
+    /// Stores `config` and applies its memory limit as arcs are added
+    /// through [`MutableFst::add_arc`].
     ///
-    /// This method configures the FST to handle datasets that exceed available
-    /// memory by processing data in chunks and using external storage when needed.
-    ///
-    /// # Streaming Features
-    ///
-    /// - **Chunk Processing:** Processes large FSTs in manageable chunks
-    /// - **External Storage:** Uses temporary files for intermediate results
-    /// - **Memory Pressure Handling:** Automatically manages memory usage
-    /// - **Progress Tracking:** Provides callbacks for long-running operations
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - Configuration for streaming behavior
+    /// Every `config.chunk_size` arcs added, when `config.memory_limit` is
+    /// set and [`memory_bytes`](Self::memory_bytes) exceeds it, the machine
+    /// is recompressed and, if still above the limit and external storage
+    /// is enabled ([`enable_external_storage`](Self::enable_external_storage)),
+    /// its states are written to the storage file. Since
+    /// [`add_arc`](MutableFst::add_arc) cannot report an error, a limit that
+    /// cannot be met (no storage, or a write that fails) leaves the arcs in
+    /// memory, where they stay correct;
+    /// [`stream_construct`](Self::stream_construct) and
+    /// [`spill_to_external_storage`](Self::spill_to_external_storage) report
+    /// the same conditions as errors.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    ///
     /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    ///
-    /// let config = StreamingConfig {
-    ///     chunk_size: 10000,
-    ///     temp_dir: "/tmp/arcweight".to_string(),
-    ///     memory_limit: Some(500_000_000), // 500MB
-    ///     progress_callback: None,
-    /// };
-    ///
-    /// fst.enable_streaming(config);
+    /// fst.enable_streaming(StreamingConfig {
+    ///     chunk_size: 1_000,
+    ///     memory_limit: Some(500_000_000),
+    ///     ..StreamingConfig::default()
+    /// });
+    /// let q = fst.add_state();
+    /// fst.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+    /// assert_eq!(fst.num_arcs(q), 1);
     /// ```
     pub fn enable_streaming(&mut self, config: StreamingConfig) {
-        // In a full implementation, this would:
-        // 1. Set up temporary storage infrastructure
-        // 2. Configure chunk processing parameters
-        // 3. Initialize memory monitoring
-        // 4. Set up progress reporting
-
-        let _ = config; // Placeholder
+        self.limits.streaming = Some(config);
     }
 
     /// Analyze data patterns and recommend optimal compression strategy
@@ -2867,29 +3474,63 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         let _total_labels = label_distribution.values().sum::<u32>() as f64;
         let unique_labels = label_distribution.len();
 
-        let recommended_strategy = if unique_labels < 256 && avg_arcs_per_state > 50.0 {
-            CompressionStrategy::Huffman // Good for skewed distributions
-        } else if avg_arcs_per_state < 10.0 {
-            CompressionStrategy::VarInt // Good for sparse FSTs
-        } else if total_arcs > 10000 {
-            CompressionStrategy::LZ4 // Good for large repetitive patterns
-        } else {
-            CompressionStrategy::Default // Safe fallback
-        };
-
-        // Estimate compression ratio based on strategy
-        let expected_ratio = match recommended_strategy {
-            CompressionStrategy::Huffman => 0.4,   // 60% compression
-            CompressionStrategy::VarInt => 0.6,    // 40% compression
-            CompressionStrategy::LZ4 => 0.5,       // 50% compression
-            CompressionStrategy::RunLength => 0.3, // 70% compression (if applicable)
-            CompressionStrategy::Context => 0.35,  // 65% compression
-            CompressionStrategy::Default => 0.8,   // 20% compression
-        };
+        // measure every strategy on this machine's arcs
+        let arcs: Vec<Vec<Arc<W>>> = (0..self.states.len())
+            .map(|q| self.decode_state(q))
+            .collect();
+        fn measure<W: Semiring, D: Compactor<W>>(arcs: &[Vec<Arc<W>>], compactor: D) -> f64 {
+            let mut c = CompactFst::<W, D>::with_compactor(compactor);
+            for _ in 0..arcs.len() {
+                MutableFst::add_state(&mut c);
+            }
+            for (q, a) in arcs.iter().enumerate() {
+                for arc in a {
+                    MutableFst::add_arc(&mut c, q as StateId, arc.clone());
+                }
+            }
+            c.force_recompress();
+            c.compression_ratio()
+        }
+        let mut huffman = HuffmanCompactor::<W>::new();
+        for a in arcs.iter().flatten() {
+            *huffman.ilabel_frequencies.entry(a.ilabel).or_insert(0) += 1;
+            *huffman.olabel_frequencies.entry(a.olabel).or_insert(0) += 1;
+        }
+        huffman.rebuild_codes();
+        let ratios = vec![
+            (
+                CompressionStrategy::Default,
+                measure(&arcs, DefaultCompactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::VarInt,
+                measure(&arcs, VarIntCompactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::RunLength,
+                measure(&arcs, RunLengthCompactor::<W>::default()),
+            ),
+            (CompressionStrategy::Huffman, measure(&arcs, huffman)),
+            (
+                CompressionStrategy::LZ4,
+                measure(&arcs, LZ4Compactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::Context,
+                measure(&arcs, ContextCompactor::<W>::default()),
+            ),
+        ];
+        let (recommended_strategy, expected_ratio) = ratios
+            .iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .cloned()
+            .expect("six strategies");
+        let _ = avg_arcs_per_state;
 
         CompressionAnalysis {
             recommended_strategy,
             expected_ratio,
+            ratios,
             current_ratio: self.compression_ratio(),
             data_characteristics: DataCharacteristics {
                 total_states: self.states.len(),
@@ -2903,115 +3544,361 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         }
     }
 
-    /// Stream large FST construction with memory management
+    /// Adds a stream of arcs to the machine, chunk by chunk, keeping memory
+    /// under `config.memory_limit` by moving states to external storage.
     ///
-    /// This method allows constructing very large FSTs by processing input
-    /// data in streams, automatically managing memory pressure and using
-    /// external storage when needed.
+    /// Each item is a [`StreamedArc`]: `(source, arc)` adds `arc` to
+    /// `source`; a plain arc ([`StreamedArc::Next`]) leaves the state the
+    /// previous item's arc entered, and the first plain arc leaves the start
+    /// state (state 0, made the start, when there is none), so an iterator of
+    /// plain arcs is a path. States are created as needed for both ends of
+    /// every arc; the arcs of a state keep the order of the stream.
     ///
-    /// # Arguments
+    /// After every `config.chunk_size` items the progress callback receives
+    /// the number of items read, and when `config.memory_limit` is set and
+    /// [`memory_bytes`](Self::memory_bytes) exceeds it, the machine is
+    /// recompressed and, if still above the limit, its states are written
+    /// to external storage ([`spill_to_external_storage`](Self::spill_to_external_storage)).
     ///
-    /// * `input_stream` - Iterator over input arcs or states
-    /// * `config` - Streaming configuration
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// memory limit is exceeded and external storage is not enabled
+    /// ([`enable_external_storage`](Self::enable_external_storage)), and
+    /// when the storage cannot be written. The arcs read before the error
+    /// stay in the machine.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
-    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    ///
-    /// let config = StreamingConfig::default();
-    /// let large_input = (0..100).map(|i| {
-    ///     Arc::new(i, i, TropicalWeight::one(), i + 1)
-    /// });
-    ///
-    /// fst.stream_construct(large_input, config);
     /// ```
-    pub fn stream_construct<I>(&mut self, input_stream: I, config: StreamingConfig)
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    ///
+    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// // a path of 100 arcs, 0 -> 1 -> ... -> 100
+    /// let path = (0..100).map(|i| Arc::new(i + 1, i + 1, TropicalWeight::one(), i + 1));
+    /// let config = StreamingConfig { memory_limit: None, ..StreamingConfig::default() };
+    /// assert_eq!(fst.stream_construct(path, config.clone())?, 100);
+    /// assert_eq!(fst.num_states(), 101);
+    ///
+    /// // arcs with their source states, in any order of states
+    /// let more = vec![(100, Arc::new(7, 7, TropicalWeight::one(), 0)), (3, Arc::new(8, 8, TropicalWeight::one(), 5))];
+    /// fst.stream_construct(more, config)?;
+    /// assert_eq!(fst.num_arcs(3), 2);
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn stream_construct<I, T>(
+        &mut self,
+        input_stream: I,
+        config: StreamingConfig,
+    ) -> crate::Result<usize>
     where
-        I: Iterator<Item = Arc<W>>,
+        I: IntoIterator<Item = T>,
+        T: Into<StreamedArc<W>>,
     {
-        let mut chunk = Vec::with_capacity(config.chunk_size);
-        let mut processed = 0;
-
-        for arc in input_stream {
-            chunk.push(arc);
-
-            if chunk.len() >= config.chunk_size {
-                self.process_chunk(&chunk, &config);
-                chunk.clear();
-                processed += config.chunk_size;
-
-                // Check memory pressure and potentially flush to external storage
-                if let Some(limit) = config.memory_limit {
-                    if self.estimated_memory_usage() > limit {
-                        self.flush_to_external_storage(&config);
-                    }
+        let chunk = config.chunk_size.max(1);
+        let mut previous_target: Option<StateId> = None;
+        let mut read = 0usize;
+        for item in input_stream {
+            let (source, arc) = match item.into() {
+                StreamedArc::From(source, arc) => (source, arc),
+                StreamedArc::Next(arc) => {
+                    let source = match previous_target.or(self.start) {
+                        Some(q) => q,
+                        None => {
+                            if self.states.is_empty() {
+                                self.add_state();
+                            }
+                            self.start = Some(0);
+                            0
+                        }
+                    };
+                    (source, arc)
                 }
-
-                // Report progress if callback provided
-                if let Some(ref callback) = config.progress_callback {
-                    callback(processed);
-                }
-            }
-        }
-
-        // Process remaining chunk
-        if !chunk.is_empty() {
-            self.process_chunk(&chunk, &config);
-        }
-    }
-
-    /// Process a chunk of arcs during streaming construction
-    fn process_chunk(&mut self, chunk: &[Arc<W>], _config: &StreamingConfig) {
-        // Group arcs by source state
-        let mut state_arcs: HashMap<StateId, Vec<Arc<W>>> = HashMap::new();
-
-        for arc in chunk {
-            // Assume source state is encoded in the arc somehow
-            // In practice, this would need proper state management
-            let source_state = arc.nextstate.saturating_sub(1);
-            state_arcs
-                .entry(source_state)
-                .or_default()
-                .push(arc.clone());
-        }
-
-        // Add arcs to states
-        for (state, arcs) in state_arcs {
-            // Ensure state exists
-            while self.states.len() <= state as usize {
+            };
+            let needed = source.max(arc.nextstate) as usize + 1;
+            while self.states.len() < needed {
                 self.add_state();
             }
-
-            // Add all arcs for this state
-            for arc in arcs {
-                self.add_arc(state, arc);
+            previous_target = Some(arc.nextstate);
+            self.add_arc_unchecked(source, arc);
+            read += 1;
+            if read % chunk == 0 {
+                if let Some(callback) = config.progress_callback {
+                    callback(read);
+                }
+                if let Some(limit) = config.memory_limit {
+                    self.relieve_memory(limit, true)?;
+                }
             }
+        }
+        if let Some(limit) = config.memory_limit {
+            self.relieve_memory(limit, true)?;
+        }
+        Ok(read)
+    }
+
+    /// Adds an arc without the limit checks of [`MutableFst::add_arc`].
+    fn add_arc_unchecked(&mut self, state: StateId, arc: Arc<W>) {
+        let limits = std::mem::take(&mut self.limits);
+        MutableFst::add_arc(self, state, arc);
+        self.limits = limits;
+    }
+
+    /// Recompresses, then spills, while the memory exceeds `limit`; with
+    /// `strict`, refuses when it stays above the limit for want of storage.
+    fn relieve_memory(&mut self, limit: usize, strict: bool) -> crate::Result<()> {
+        if self.memory_bytes() <= limit {
+            return Ok(());
+        }
+        self.clear_arc_cache();
+        self.force_recompress();
+        if self.memory_bytes() <= limit {
+            return Ok(());
+        }
+        if self.spill.is_some() {
+            self.spill_to_external_storage()?;
+        } else if strict {
+            return Err(crate::Error::InvalidOperation(format!(
+                "the machine takes {} bytes, over the memory limit of {limit}; call \
+                 enable_external_storage to move states to disk, or raise the limit",
+                self.memory_bytes()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Runs the checks of `enable_streaming` and `enable_adaptive_compression`
+    /// after an arc is added.
+    fn check_limits(&mut self) {
+        if self.limits.streaming.is_none() && self.limits.adaptive.is_none() {
+            return;
+        }
+        self.limits.arcs_since_check += 1;
+        let n = self.limits.arcs_since_check;
+        let mut limit = None;
+        if let Some(c) = &self.limits.streaming {
+            if n % c.chunk_size.max(1) == 0 {
+                limit = c.memory_limit;
+            }
+        }
+        let mut recompress = false;
+        if let Some(a) = &self.limits.adaptive {
+            if n % a.analysis_window.max(1) == 0 {
+                recompress = self.compression_ratio() > a.compression_threshold;
+                if a.enable_streaming {
+                    limit = Some(limit.map_or(a.memory_limit, |l| l.min(a.memory_limit)));
+                }
+            }
+        }
+        if recompress {
+            self.force_recompress();
+        }
+        if let Some(limit) = limit {
+            // add_arc cannot fail: a failed spill leaves the arcs in memory,
+            // where they are correct
+            let _ = self.relieve_memory(limit, false);
         }
     }
 
-    /// Flush data to external storage when memory pressure is high
-    fn flush_to_external_storage(&mut self, _config: &StreamingConfig) {
-        // In a full implementation, this would:
-        // 1. Serialize less frequently accessed states to disk
-        // 2. Keep only recently accessed states in memory
-        // 3. Set up memory-mapped access for external data
-        // 4. Update internal indices for external references
-
-        // For now, force recompression to reduce memory usage
-        self.force_recompress();
+    /// Returns the bytes the machine holds in memory: its compressed
+    /// storage ([`storage_bytes`](Self::storage_bytes)) plus the arcs in the
+    /// arc cache.
+    pub fn memory_bytes(&self) -> usize {
+        self.storage_bytes() + self.cache_stats().memory_usage
     }
 
-    /// Estimate current memory usage including all data structures
-    fn estimated_memory_usage(&self) -> usize {
-        std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.data)
-            + std::mem::size_of_val(&*self.final_weights)
-            + std::mem::size_of_val(&self.compactor)
+    /// Returns whether `state`'s arcs are in external storage.
+    fn is_spilled(&self, state: usize) -> bool {
+        self.spill
+            .as_ref()
+            .is_some_and(|sp| sp.spans.get(state).is_some_and(|s| s.is_some()))
+    }
+
+    /// Reads a spilled state's arcs back into memory.
+    fn unspill(&mut self, state: usize) {
+        if !self.is_spilled(state) {
+            return;
+        }
+        let arcs = self.decode_state(state);
+        if let Some(sp) = &mut self.spill {
+            sp.spans[state] = None;
+        }
+        let mut elements = Vec::new();
+        self.compactor.compact_arcs(&arcs, &mut elements);
+        self.splice_state(state, elements, arcs.len());
+    }
+
+    /// Returns whether external storage is enabled.
+    pub fn has_external_storage(&self) -> bool {
+        self.spill.is_some()
+    }
+
+    /// Returns the number of states whose arcs are in external storage.
+    pub fn num_spilled_states(&self) -> usize {
+        self.spill
+            .as_ref()
+            .map_or(0, |sp| sp.spans.iter().filter(|s| s.is_some()).count())
+    }
+
+    /// Writes the arcs of every state still held in memory to external
+    /// storage and drops their compressed elements; returns how many states
+    /// moved.
+    ///
+    /// Spilled states read as before: [`Fst::arcs`],
+    /// [`ExpandedFst::arcs_slice`] and the algorithms read them back from
+    /// the file through the arc cache (clear it with
+    /// [`clear_arc_cache`](Self::clear_arc_cache) to release that memory
+    /// again), and a change to a state's arcs reads them back into memory
+    /// first. Final weights stay in memory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when
+    /// external storage is not enabled or the file cannot be written.
+    pub fn spill_to_external_storage(&mut self) -> crate::Result<usize> {
+        let Some(sp) = &self.spill else {
+            return Err(crate::Error::InvalidOperation(
+                "external storage is not enabled; call enable_external_storage first".into(),
+            ));
+        };
+        let (file, encode) = (sp.file.clone(), sp.encode);
+        let mut moved = 0;
+        for q in 0..self.states.len() {
+            if self.states[q].num_arcs == 0 || self.is_spilled(q) {
+                continue;
+            }
+            let arcs = self.decode_state(q);
+            let bytes = encode(&arcs).map_err(crate::Error::InvalidOperation)?;
+            let offset = file.append(&bytes).map_err(|e| {
+                crate::Error::InvalidOperation(format!(
+                    "cannot write external storage {}: {e}",
+                    file.path.display()
+                ))
+            })?;
+            if let Some(sp) = &mut self.spill {
+                sp.spans[q] = Some((offset, bytes.len() as u64));
+            }
+            moved += 1;
+        }
+        if moved > 0 {
+            // drop the spilled states' elements
+            let mut data = Vec::with_capacity(self.data.len());
+            let old = std::mem::take(&mut self.data);
+            let mut old = old.into_iter();
+            for q in 0..self.states.len() {
+                let n = self.states[q].num_elements as usize;
+                let start = data.len() as u32;
+                if self.is_spilled(q) {
+                    old.by_ref().take(n).for_each(drop);
+                    self.states[q].num_elements = 0;
+                } else {
+                    data.extend(old.by_ref().take(n));
+                }
+                self.states[q].arcs_start = start;
+            }
+            data.shrink_to_fit();
+            self.data = data;
+            self.clear_arc_cache();
+        }
+        Ok(moved)
+    }
+
+    /// Enables external storage: a new file in `dir` (created if missing)
+    /// that [`spill_to_external_storage`](Self::spill_to_external_storage),
+    /// [`stream_construct`](Self::stream_construct) and the limits of
+    /// [`enable_streaming`](Self::enable_streaming) write states' arcs to.
+    ///
+    /// The file holds the arcs in the crate's binary layout of the weight
+    /// type; it is shared by clones of the machine and removed when the last
+    /// of them is dropped. Enabling storage again starts a new file (states
+    /// already spilled are read back first).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// directory or the file cannot be created.
+    #[cfg(feature = "serde")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+    pub fn enable_external_storage(&mut self, dir: impl AsRef<std::path::Path>) -> crate::Result<()>
+    where
+        W: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        for q in 0..self.states.len() {
+            self.unspill(q);
+        }
+        let dir = dir.as_ref();
+        let io = |e: std::io::Error| {
+            crate::Error::InvalidOperation(format!(
+                "cannot create external storage in {}: {e}",
+                dir.display()
+            ))
+        };
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!(
+            "arcweight-compact-{}-{nanos}-{n}.spill",
+            std::process::id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(io)?;
+        fn encode<W: Semiring + serde::Serialize>(
+            arcs: &[Arc<W>],
+        ) -> std::result::Result<Vec<u8>, String> {
+            crate::io::legacy_bincode::encode(arcs).map_err(|e| e.to_string())
+        }
+        fn decode<W: Semiring + serde::de::DeserializeOwned>(
+            bytes: &[u8],
+        ) -> std::result::Result<Vec<Arc<W>>, String> {
+            crate::io::legacy_bincode::decode::<Vec<Arc<W>>>(bytes)
+                .map(|(v, _)| v)
+                .map_err(|e| e.to_string())
+        }
+        self.spill = Some(SpillStore {
+            file: std::sync::Arc::new(SpillFile {
+                path,
+                file: std::sync::Mutex::new((file, 0)),
+            }),
+            spans: vec![None; self.states.len()],
+            encode: encode::<W>,
+            decode: decode::<W>,
+        });
+        Ok(())
     }
 }
+
+/// An item of [`CompactFst::stream_construct`]: an arc with its source
+/// state, or an arc that continues the path of the previous item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamedArc<W: Semiring> {
+    /// An arc leaving the state the previous item's arc entered (the start
+    /// state for the first item).
+    Next(Arc<W>),
+    /// An arc leaving the given state.
+    From(StateId, Arc<W>),
+}
+
+impl<W: Semiring> From<Arc<W>> for StreamedArc<W> {
+    fn from(arc: Arc<W>) -> Self {
+        StreamedArc::Next(arc)
+    }
+}
+
+impl<W: Semiring> From<(StateId, Arc<W>)> for StreamedArc<W> {
+    fn from((state, arc): (StateId, Arc<W>)) -> Self {
+        StreamedArc::From(state, arc)
+    }
+}
+
+impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {}
 
 /// Implementation of [`ExpandedFst`] for [`CompactFst`] by decompression on
 /// first read.
@@ -3273,7 +4160,10 @@ impl Default for AdaptiveConfig {
 pub struct StreamingConfig {
     /// Number of arcs to process in each chunk
     pub chunk_size: usize,
-    /// Temporary directory for external storage
+    /// Directory for external storage: pass it to
+    /// [`CompactFst::enable_external_storage`] (storage needs the weight's
+    /// serde bounds, which the streaming methods do not require, so they do
+    /// not create it themselves)
     pub temp_dir: String,
     /// Maximum memory usage before flushing to disk
     pub memory_limit: Option<usize>,
@@ -3292,8 +4182,8 @@ impl Default for StreamingConfig {
     }
 }
 
-/// Compression strategy recommendations
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A compactor [`CompactFst::analyze_compression_patterns`] measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompressionStrategy {
     /// Default enumerated compression
     Default,
@@ -3309,13 +4199,20 @@ pub enum CompressionStrategy {
     Context,
 }
 
-/// Analysis results for compression pattern detection
+/// What [`CompactFst::analyze_compression_patterns`] measured: the ratio of
+/// every strategy on the machine, the smallest, and the machine's label
+/// statistics.
 #[derive(Debug, Clone)]
 pub struct CompressionAnalysis {
     /// Recommended compression strategy
     pub recommended_strategy: CompressionStrategy,
-    /// Expected compression ratio with recommended strategy
+    /// The measured [`CompactFst::compression_ratio`] of the recommended
+    /// strategy on this machine
     pub expected_ratio: f64,
+    /// The measured ratio of every strategy on this machine, in the order
+    /// default, varint, run-length, Huffman (codes from this machine's
+    /// labels), LZ4, context; the recommended strategy has the smallest
+    pub ratios: Vec<(CompressionStrategy, f64)>,
     /// Current compression ratio
     pub current_ratio: f64,
     /// Detailed data characteristics
@@ -3324,7 +4221,8 @@ pub struct CompressionAnalysis {
     pub memory_usage: usize,
 }
 
-/// Detailed characteristics of FST data for compression analysis
+/// Label and arc statistics of a machine, reported by
+/// [`CompactFst::analyze_compression_patterns`].
 #[derive(Debug, Clone)]
 pub struct DataCharacteristics {
     /// Total number of states
@@ -3729,13 +4627,7 @@ mod tests {
         let data: Vec<CompactElement<TropicalWeight>> = vec![];
         let compactor = DefaultCompactor::<TropicalWeight>::default();
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         assert_eq!(iter.next(), None);
         assert_eq!(iter.next(), None); // Should stay None
@@ -3754,13 +4646,7 @@ mod tests {
         let data = vec![compactor.compact(&arc1), compactor.compact(&arc2)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         // First arc
         let first = iter.next().unwrap();
@@ -3787,13 +4673,7 @@ mod tests {
         let data = vec![compactor.compact(&arc)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         // Consume the iterator
         assert!(iter.next().is_some());
@@ -3820,13 +4700,7 @@ mod tests {
         // Iterator for arcs 1-2 (middle range): a state's iterator holds its
         // own elements
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data[1..3],
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data[1..3], &compactor);
 
         // Should get arc 2 (index 1)
         let first = iter.next().unwrap();

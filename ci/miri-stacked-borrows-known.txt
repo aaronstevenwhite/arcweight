@@ -2,9 +2,10 @@
 # crate, and pass under Tree Borrows. ci/miri.py runs each alone and requires it to fail
 # there; a test that passes or fails elsewhere fails the run. test<TAB>location
 #
-# rkyv 0.8.18 validates `ArchivedOption` (derived `CheckBytes` of a `repr(u8)` enum) through
-# a reference whose tag Stacked Borrows does not grant the access; reached from the
-# `Option` fields of the archived machines.
+# Stacked Borrows violation in rkyv's derived `ArchivedOption` check (reproduced without
+# ArcWeight; passes under Tree Borrows): reached from the `Option` fields of the archived
+# machines. The reproducer is a crate with rkyv alone that archives a `Vec<Option<u32>>`
+# and calls `rkyv::access` on it.
 io::rkyv_format::tests::test_zero_copy_access	rkyv-0.8.18/src/option.rs:15:42
 io::rkyv_format::tests::test_tropical_rkyv_roundtrip	rkyv-0.8.18/src/option.rs:15:42
 io::rkyv_format::tests::test_single_state_fst	rkyv-0.8.18/src/option.rs:15:42

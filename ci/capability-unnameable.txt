@@ -2,11 +2,4 @@
 # path outside the crate in 0.3.0 and have none in 0.4.0 (they do not appear in the built
 # documentation). ci/check_capability_map.py --docs accepts these rows without a
 # documented form; each still maps to its 0.4.0 source item. section<TAB>item
-src/gpu/mod.rs	`const REDUCE_MIN`
-src/gpu/mod.rs	`const REDUCE_SUM`
-src/gpu/mod.rs	`const ELEMENTWISE_MIN`
-src/gpu/mod.rs	`const ELEMENTWISE_ADD`
-src/gpu/mod.rs	`const ELEMENTWISE_MUL`
-src/gpu/mod.rs	`const LOG_SUM_EXP`
-src/gpu/mod.rs	`const BATCH_WEIGHT_SCALE`
-src/gpu/mod.rs	`const PREFIX_SUM`
+

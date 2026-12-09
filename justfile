@@ -112,8 +112,10 @@ coverage:
     {{ ci_python }} ci/check_coverage_floor.py coverage-summary.json
 
 # Miri over the unit tests of the modules with unsafe code, with strict provenance, under
-# Tree Borrows and Stacked Borrows (ci/miri.py; known findings in
-# ci/miri-stacked-borrows-known.txt).
+# Tree Borrows and Stacked Borrows (ci/miri.py). Under Stacked Borrows the tests pinned by
+# name in ci/miri-stacked-borrows-known.txt must fail at the Stacked Borrows violation in
+# rkyv's derived `ArchivedOption` check (reproduced without ArcWeight; passes under Tree
+# Borrows); every other test must pass.
 miri:
     rustup component add miri rust-src --toolchain nightly
     cargo +nightly miri setup

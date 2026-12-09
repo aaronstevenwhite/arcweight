@@ -347,8 +347,9 @@ jobs:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - run: cargo +nightly miri setup
       # The unit tests of every module that contains `unsafe`, under Tree Borrows and under
-      # Stacked Borrows; the Stacked Borrows findings outside the crate that are allowed are
-      # pinned by test name in ci/miri-stacked-borrows-known.txt and must still occur.
+      # Stacked Borrows. The tests pinned by name in ci/miri-stacked-borrows-known.txt must
+      # fail at the Stacked Borrows violation in rkyv's derived `ArchivedOption` check
+      # (reproduced without ArcWeight; passes under Tree Borrows); every other test passes.
       - run: python3 ci/miri.py
 
   coverage:

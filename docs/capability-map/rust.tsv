@@ -289,14 +289,14 @@ src/properties/traits.rs	`fn contains`	unchanged	contains	same name
 src/properties/traits.rs	`fn set_property`	unchanged	set_property	same name
 src/properties/traits.rs	`fn invalidate_all`	unchanged	invalidate_all	same name
 src/properties/traits.rs	`fn compute_properties`	unchanged	compute_properties	same name
-src/gpu/mod.rs	`const REDUCE_MIN`	unchanged	REDUCE_MIN	same name
-src/gpu/mod.rs	`const REDUCE_SUM`	unchanged	REDUCE_SUM	same name
-src/gpu/mod.rs	`const ELEMENTWISE_MIN`	unchanged	ELEMENTWISE_MIN	same name
-src/gpu/mod.rs	`const ELEMENTWISE_ADD`	unchanged	ELEMENTWISE_ADD	same name
-src/gpu/mod.rs	`const ELEMENTWISE_MUL`	unchanged	ELEMENTWISE_MUL	same name
-src/gpu/mod.rs	`const LOG_SUM_EXP`	unchanged	LOG_SUM_EXP	same name
-src/gpu/mod.rs	`const BATCH_WEIGHT_SCALE`	unchanged	BATCH_WEIGHT_SCALE	same name
-src/gpu/mod.rs	`const PREFIX_SUM`	unchanged	PREFIX_SUM	same name
+src/gpu/mod.rs	`const REDUCE_MIN`	changed	REDUCE_MIN	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const REDUCE_SUM`	changed	REDUCE_SUM	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const ELEMENTWISE_MIN`	changed	ELEMENTWISE_MIN	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const ELEMENTWISE_ADD`	changed	ELEMENTWISE_ADD	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const ELEMENTWISE_MUL`	changed	ELEMENTWISE_MUL	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const LOG_SUM_EXP`	changed	LOG_SUM_EXP	crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods
+src/gpu/mod.rs	`const BATCH_WEIGHT_SCALE`	changed	BATCH_WEIGHT_SCALE	crate private in 0.3.0 (inside the private module `gpu::shaders`); no public method of 0.3.0 dispatched it (for `BATCH_WEIGHT_SCALE` a pipeline was built and never run; `PREFIX_SUM` had no pipeline), so there was no reachable capability; the GPU rewrite carries no such kernel
+src/gpu/mod.rs	`const PREFIX_SUM`	changed	PREFIX_SUM	crate private in 0.3.0 (inside the private module `gpu::shaders`); no public method of 0.3.0 dispatched it (for `BATCH_WEIGHT_SCALE` a pipeline was built and never run; `PREFIX_SUM` had no pipeline), so there was no reachable capability; the GPU rewrite carries no such kernel
 src/gpu/mod.rs	`struct GpuContext`	unchanged	GpuContext	same name
 src/gpu/mod.rs	`fn new`	unchanged	new	same name
 src/gpu/mod.rs	`fn adapter_info`	unchanged	adapter_info	same name

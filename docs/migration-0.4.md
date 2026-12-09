@@ -101,6 +101,17 @@ also marked in `CHANGELOG.md`.
 
 - `struct VectorArcIterator`: same name, now re-exported at `fst::VectorArcIterator`.
 
+### src/gpu/mod.rs
+
+- `const REDUCE_MIN`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const REDUCE_SUM`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const ELEMENTWISE_MIN`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const ELEMENTWISE_ADD`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const ELEMENTWISE_MUL`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const LOG_SUM_EXP`: crate private in 0.3.0 (inside the private module `gpu::shaders`, never reachable from outside the crate); the shader source is now `src/gpu/shaders/*.wgsl`, loaded by `include_str!` in `src/gpu/context.rs` (the kernels live in `reduce.wgsl`, `elementwise.wgsl`, `relax_*.wgsl`); its computation is reached through `GpuContext` methods.
+- `const BATCH_WEIGHT_SCALE`: crate private in 0.3.0 (inside the private module `gpu::shaders`); no public method of 0.3.0 dispatched it (for `BATCH_WEIGHT_SCALE` a pipeline was built and never run; `PREFIX_SUM` had no pipeline), so there was no reachable capability; the GPU rewrite carries no such kernel.
+- `const PREFIX_SUM`: crate private in 0.3.0 (inside the private module `gpu::shaders`); no public method of 0.3.0 dispatched it (for `BATCH_WEIGHT_SCALE` a pipeline was built and never run; `PREFIX_SUM` had no pipeline), so there was no reachable capability; the GPU rewrite carries no such kernel.
+
 ### src/io/binary_format.rs
 
 - `fn write_binary`: same name; weights in bincode's legacy layout through the in-crate `io::legacy_bincode`, bytes identical to 0.3.0.

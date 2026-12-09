@@ -14,8 +14,8 @@ Three runs, each of which must succeed:
    test that passes, or that fails for another reason, fails this script, so the list
    cannot hide a new finding and is noticed when the upstream code changes.
 
-The list holds rkyv's validation of ``ArchivedOption`` (``rkyv/src/option.rs``), which
-reports undefined behaviour under Stacked Borrows only; every test passes under Tree
+The list holds the Stacked Borrows violation in rkyv's derived ``ArchivedOption`` check
+(``rkyv/src/option.rs``), reproduced without ArcWeight; every test passes under Tree
 Borrows.
 """
 

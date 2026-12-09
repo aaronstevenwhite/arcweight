@@ -81,14 +81,26 @@ arcweight.errors.StateError: state 7 does not exist (the machine has 3 states)
 ## Symbol tables
 
 Each tape may carry a `SymbolTable`, a bijection between labels and strings in which
-label 0 is `<eps>`. Algorithms pass the tables to their results; `compose` refuses
-operands whose identified tapes carry different tables.
+label 0 is `<eps>`. Algorithms pass the tables to their results by OpenFst's rules, and
+operations that identify two tapes (`compose`, `intersect`, `union`, `join`, ...) refuse
+operands whose tables on those tapes differ.
+
+A machine keeps a table as it was when attached, as in OpenFst: changing the table
+afterwards does not change the machine's table, and attaching it again does. Reading a
+machine's table returns the attached object while it is unchanged.
 
 ```python
 >>> letters = aw.SymbolTable(["a", "b"])
 >>> fst = aw.Fst(input_symbols=letters, output_symbols=letters)
->>> fst.input_symbols.id("b")
-2
+>>> fst.input_symbols.id("b"), fst.input_symbols is letters
+(2, True)
+>>> letters.add("c")
+3
+>>> len(fst.input_symbols), fst.input_symbols is letters
+(3, False)
+>>> fst.input_symbols = letters
+>>> len(fst.input_symbols)
+4
 
 ```
 
@@ -216,9 +228,10 @@ declares that it does not need the GIL. Every NumPy array passed in is copied be
 computation uses it, but the copy itself reads the array without a lock, as NumPy's own
 functions do: an array must not be written by another thread while a call that receives it
 runs. Evaluators (`PlanEvaluator`, `ObservedEvaluator`) can be shared by threads; their
-reusable workspaces are locked per call. Mutating one `Fst`, `MultiTapeFst` or
-`SymbolTable` from two threads at once raises `RuntimeError` ("Already borrowed") in one of
-them instead of corrupting it.
+reusable workspaces are locked per call. Mutating one `Fst` or `MultiTapeFst` from two
+threads at once raises `RuntimeError` ("Already borrowed") in one of them instead of
+corrupting it. A `SymbolTable` is locked per call, so threads may add to one table while
+others attach it; each machine keeps the table as it was at its attachment.
 
 ## Errors
 

@@ -117,14 +117,26 @@ lists every renamed or replaced Rust and Python item.
   replacement and the plan's union and concatenation refuse incompatible tables with
   `Error::IncompatibleSymbols` (Python `SymbolTableError`). `read_openfst` and
   `from_arrays` attach tables; `write_openfst` writes them. Migration: give operands
-  compatible tables, or compose with `ComposeOptions { check_symbols: false, .. }`. The
-  Python package keeps its tables on the Python objects (mutable, shared by reference) and
-  applies the same rules to them: `IncompatibleSymbolsError` (a `SymbolTableError`) and
-  `check_symbols=False` on `compose`, `compose_with_provenance`,
+  compatible tables, or compose with `ComposeOptions { check_symbols: false, .. }`.
+- **Behaviour**, Python: an `Fst`, `MultiTapeFst`, `ConstFst` or `MachineArrays` keeps a
+  `SymbolTable` as it was when attached, as OpenFst's `SetInputSymbols` does: a symbol added
+  to the table afterwards (or `clear`) changes the table, not the machines it was attached
+  to; assigning it again gives a machine the change. Reading a machine's table returns the
+  attached object while that object is unchanged (`fst.input_symbols is table`) and an equal
+  new object once it has changed. The tables are the core crate's, so every operation checks
+  and carries them by the library's rules above, with `IncompatibleSymbolsError` (a
+  `SymbolTableError`) and `check_symbols=False` on `compose`, `compose_with_provenance`,
   `compose_with_provenance_stats`, `compose_chain`, `compose_bounded` and
-  `LazyComposition`; union and concatenation results take the first operand's table per
-  tape or else the second's, intersection results the first operand's input table and the
-  second's output table, and `decode` restores the encoded machine's tables.
+  `LazyComposition` (which checks when it is constructed). Union and concatenation check
+  both tapes and take the first operand's table per tape or else the second's;
+  composition, intersection and difference check the first operand's output table against
+  the second's input table and take the first operand's input table and the second's
+  output table; `join`, `join_on` and `auto_intersect` check the identified tapes;
+  `replace`, `LazyReplace` and a `LazyReplace` operand of `LazyComposition` carry the
+  rules' tables; `decode` restores the encoded machine's tables (or keeps the decoded
+  machine's own where the encoder kept none); `read_openfst_far` keeps each entry's
+  tables. Migration: attach a table to a machine after its last change, or attach it again
+  after changing it.
 - **Behaviour**, library and Python: the tropical star of a negative cost is minus infinity
   (it returned the cost), the star of `+inf` is `0`, and the probability star of a negative
   value is `+inf`; `StarSemiring::star` is the total form of `closure`. Migration: none for

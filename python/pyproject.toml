@@ -9,7 +9,6 @@ description = "Weighted finite-state machines over selectable semirings, with Nu
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
 authors = [{ name = "Aaron Steven White", email = "aaron.white@rochester.edu" }]
 keywords = ["fst", "wfst", "finite-state", "transducer", "automata", "semiring"]
 classifiers = [

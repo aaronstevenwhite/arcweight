@@ -108,8 +108,10 @@ python:
 
 # Build release wheels and the sdist into dist/ (what the release workflow uploads).
 wheels:
-    cd python && maturin build --release --locked --out ../dist
-    cd python && maturin sdist --out ../dist
+    uv venv -q --allow-existing -p {{ python }} {{ venv }}
+    VIRTUAL_ENV={{ venv }} uv pip install -q "maturin>=1.16,<2"
+    cd python && ../{{ venv }}/bin/maturin build --release --locked --out ../dist
+    cd python && ../{{ venv }}/bin/maturin sdist --out ../dist
 
 # No test is ignored or skipped without a linked reason; every 0.3.0 capability is mapped.
 test-markers:

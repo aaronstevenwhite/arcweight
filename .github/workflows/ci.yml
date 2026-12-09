@@ -297,10 +297,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
-        with:
-          args: --no-progress --cache --max-cache-age 1d "**/*.md" "src/**/*.rs" "python/**/*.py" "python/**/*.pyi"
-          fail: true
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # docs.rs links to this crate are checked against the documentation built here
+      - run: cargo doc -p arcweight --all-features --no-deps --locked
+      - name: Install lychee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LYCHEE: lychee-x86_64-unknown-linux-gnu
+          LYCHEE_SHA256: 1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
+        run: |
+          gh release download lychee-v0.24.2 --repo lycheeverse/lychee -p "$LYCHEE.tar.gz" -D "$RUNNER_TEMP"
+          echo "$LYCHEE_SHA256  $RUNNER_TEMP/$LYCHEE.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$LYCHEE.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$LYCHEE" >> "$GITHUB_PATH"
+      # DOIs through doi.org's handle API, docs.rs pages against the built documentation,
+      # links into `main` against this checkout; made-up links of each kind must fail first
+      - run: python3 ci/links.py --cache --summary "$GITHUB_STEP_SUMMARY"
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -366,12 +379,12 @@ jobs:
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
-      - run: cargo +nightly miri setup
+      - run: cargo +nightly miri setup --target x86_64-unknown-linux-gnu
       # The unit tests of every module that contains `unsafe`, under Tree Borrows and under
       # Stacked Borrows. The tests pinned by name in ci/miri-stacked-borrows-known.txt must
       # fail at the Stacked Borrows violation in rkyv's derived `ArchivedOption` check
       # (reproduced without ArcWeight; passes under Tree Borrows); every other test passes.
-      - run: python3 ci/miri.py
+      - run: python3 ci/miri.py --target x86_64-unknown-linux-gnu
 
   coverage:
     name: Coverage

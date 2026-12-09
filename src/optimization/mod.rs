@@ -79,8 +79,9 @@
 //! - Agner Fog. 2023. Optimizing software in C++.
 //!   <https://www.agner.org/optimize/>
 //!
-//! - Intel Corporation. 2023. Intel 64 and IA-32 Architectures Optimization
-//!   Reference Manual. <https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html>
+//! - Intel Corporation. 2026. Intel 64 and IA-32 Architectures Optimization
+//!   Reference Manual, Volume 1. Document 248966-051.
+//!   <https://cdrdv2.intel.com/v1/dl/getContent/671488>
 
 pub mod cache_optimization;
 pub mod memory_pool;

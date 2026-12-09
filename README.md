@@ -259,7 +259,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): `just ci` runs the checks CI runs. Secur
 
 - [Documentation](https://docs.rs/arcweight) - API reference and guides
 - [Issues](https://github.com/aaronstevenwhite/arcweight/issues) - Bug reports and feature requests
-- [Discussions](https://github.com/aaronstevenwhite/arcweight/discussions) - Questions and community support
 
 ## License
 

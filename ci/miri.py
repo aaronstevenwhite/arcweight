@@ -1,8 +1,12 @@
 """Runs the unit tests of every module with `unsafe` code under Miri, in both aliasing models.
 
-Usage: ``python3 ci/miri.py`` from the repository root, with a nightly toolchain that has
-the `miri` and `rust-src` components and with cargo-nextest installed (`just miri` and the
-CI `miri` job).
+Usage: ``python3 ci/miri.py --target TRIPLE`` from the repository root, with a nightly
+toolchain that has the `miri` and `rust-src` components, ``cargo +nightly miri setup
+--target TRIPLE`` run, and cargo-nextest installed (`just miri` and the CI `miri` job).
+TRIPLE is an x86_64 target of the host's operating system (``x86_64-apple-darwin`` on
+macOS, ``x86_64-unknown-linux-gnu`` on Linux): the SIMD code is x86_64 only, so a run for
+an arm64 host's own target would skip it, and the host's C compiler builds the C
+dependencies for its own operating system.
 
 Three runs, each of which must succeed:
 
@@ -21,6 +25,7 @@ Borrows.
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -60,11 +65,13 @@ def known() -> dict[str, str]:
     return tests
 
 
-def miri(flags: str, expression: str) -> subprocess.CompletedProcess[str]:
+def miri(target: str, flags: str, expression: str) -> subprocess.CompletedProcess[str]:
     """Runs the library's unit tests that match a nextest filter under Miri.
 
     Parameters
     ----------
+    target : str
+        The x86_64 target triple Miri interprets the tests for.
     flags : str
         ``MIRIFLAGS`` for the run.
     expression : str
@@ -78,7 +85,7 @@ def miri(flags: str, expression: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ, MIRIFLAGS=flags, RUSTFLAGS="")
     command = [
         "cargo", "+nightly", "miri", "nextest", "run", "-p", "arcweight", "--lib",
-        "--all-features", "--locked", "--no-tests=fail", "-E", expression,
+        "--all-features", "--locked", "--target", target, "--no-tests=fail", "-E", expression,
     ]
     print("$ MIRIFLAGS=" + repr(flags), " ".join(command), flush=True)
     result = subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -128,19 +135,26 @@ def finding(output: str, location: str) -> bool:
 
 
 def main() -> int:
+    if __doc__ is None:
+        raise SystemExit("miri.py needs its docstring (run without -OO)")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--target", required=True, help="the x86_64 target triple of the host's operating system")
+    target = parser.parse_args().target
+    if not target.startswith("x86_64-"):
+        raise SystemExit(f"--target {target}: the SIMD code is x86_64 only; give an x86_64 target")
     if unsafe_modules() != set(MODULES):
         raise SystemExit(f"MODULES {sorted(MODULES)} differ from the modules with `unsafe` code {sorted(unsafe_modules())}")
     tests = known()
     modules = "test(/^(" + "|".join(re.escape(m) for m in MODULES) + ")::/)"
     problems = []
-    if miri(f"{STRICT} -Zmiri-tree-borrows", modules).returncode != 0:
+    if miri(target, f"{STRICT} -Zmiri-tree-borrows", modules).returncode != 0:
         problems.append("Tree Borrows: a test failed")
     excluded = " | ".join(f"test(={name})" for name in tests)
     expression = f"{modules} - ({excluded})" if tests else modules
-    if miri(STRICT, expression).returncode != 0:
+    if miri(target, STRICT, expression).returncode != 0:
         problems.append("Stacked Borrows: a test outside the known list failed")
     for name, location in tests.items():
-        result = miri(STRICT, f"test(={name})")
+        result = miri(target, STRICT, f"test(={name})")
         if result.returncode == 0:
             problems.append(f"Stacked Borrows: {name} passed; remove it from {KNOWN.name}")
         elif not finding(result.stdout, location):

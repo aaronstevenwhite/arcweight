@@ -124,8 +124,8 @@ coverage:
 # Borrows); every other test must pass.
 miri:
     rustup component add miri rust-src --toolchain nightly
-    cargo +nightly miri setup
-    {{ ci_python }} ci/miri.py
+    cargo +nightly miri setup --target {{ x86_target }}
+    {{ ci_python }} ci/miri.py --target {{ x86_target }}
 
 # Mutation testing of the algorithm modules (slow; CI runs it weekly).
 mutants:

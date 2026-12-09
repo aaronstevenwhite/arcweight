@@ -46,8 +46,8 @@
 //!
 //! # References
 //!
-//! - Intel. 2023. Intel 64 and IA-32 Architectures Optimization Reference Manual.
-//!   <https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html>
+//! - Intel. 2026. Intel 64 and IA-32 Architectures Optimization Reference Manual,
+//!   Volume 1. Document 248966-051. <https://cdrdv2.intel.com/v1/dl/getContent/671488>
 //!
 //! - Agner Fog. 2023. Optimizing subroutines in assembly language.
 //!   <https://www.agner.org/optimize/>

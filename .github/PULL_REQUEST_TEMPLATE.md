@@ -16,4 +16,6 @@ comparison, a hand-derived value (with its derivation in the test), or a propert
       run as doctests); the Python API has docstrings with examples and type stubs.
 - [ ] No capability of an earlier release is removed (`docs/capability-map-python.md`
       and the Rust capability map are updated for any renamed or merged entry point).
+- [ ] A change made for speed cites the CodSpeed comparison on this pull request, or
+      before and after numbers from `just bench <filter>` with the machine named.
 - [ ] `CHANGELOG.md` has an entry under `[Unreleased]`; breaking changes are marked.

@@ -48,11 +48,8 @@
 //! fst.add_arc(s1, Arc::new(3, 3, IntegerWeight::one(), s2));
 //!
 //! // shortest_distance counts total paths (2 paths total)
-//! # #[cfg(feature = "algorithms")]
-//! # {
 //! let distances = shortest_distance(&fst).unwrap();
 //! assert_eq!(distances[s2 as usize], IntegerWeight::new(2));
-//! # }
 //! ```
 //!
 //! ## Exact Arithmetic
@@ -91,20 +88,18 @@
 //!
 //! # Overflow Behavior
 //!
-//! Operations use wrapping semantics to avoid panics on overflow:
-//! - Addition uses `wrapping_add`
-//! - Multiplication uses `wrapping_mul`
-//!
-//! For applications requiring overflow detection, consider using external
-//! validation or a custom semiring with checked arithmetic.
+//! The operators saturate at `i64::MIN` and `i64::MAX`. A saturated result
+//! is not the true sum or product, and the semiring laws hold only while no
+//! result saturates. [`IntegerWeight::checked_plus`] and
+//! [`IntegerWeight::checked_times`] return an error instead.
 //!
 //! ```rust
 //! use arcweight::prelude::*;
 //!
-//! // Overflow wraps around (does not panic)
+//! // Overflow saturates; the checked form reports it.
 //! let large = IntegerWeight::new(i64::MAX);
-//! let result = large.plus(&IntegerWeight::one());
-//! assert_eq!(result, IntegerWeight::new(i64::MIN)); // Wraps to MIN
+//! assert_eq!(large.plus(&IntegerWeight::one()), large);
+//! assert!(large.checked_plus(&IntegerWeight::one()).is_err());
 //! ```
 //!
 //! # Performance Characteristics
@@ -190,6 +185,36 @@ impl IntegerWeight {
     pub const fn value(&self) -> &i64 {
         &self.0
     }
+
+    /// Returns the sum, or an error when it does not fit in `i64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// on overflow.
+    pub fn checked_plus(&self, other: &Self) -> crate::Result<Self> {
+        self.0.checked_add(other.0).map(Self).ok_or_else(|| {
+            crate::Error::InvalidOperation(format!(
+                "integer weight overflow: {} + {}",
+                self.0, other.0
+            ))
+        })
+    }
+
+    /// Returns the product, or an error when it does not fit in `i64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// on overflow.
+    pub fn checked_times(&self, other: &Self) -> crate::Result<Self> {
+        self.0.checked_mul(other.0).map(Self).ok_or_else(|| {
+            crate::Error::InvalidOperation(format!(
+                "integer weight overflow: {} * {}",
+                self.0, other.0
+            ))
+        })
+    }
 }
 
 impl fmt::Display for IntegerWeight {
@@ -218,8 +243,8 @@ impl Add for IntegerWeight {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self::Output {
-        // Use wrapping_add to avoid overflow panics
-        Self(self.0.wrapping_add(rhs.0))
+        // Saturating: see the overflow policy on the type.
+        Self(self.0.saturating_add(rhs.0))
     }
 }
 
@@ -227,8 +252,8 @@ impl Mul for IntegerWeight {
     type Output = Self;
 
     fn mul(self, rhs: Self) -> Self::Output {
-        // Use wrapping_mul to avoid overflow panics
-        Self(self.0.wrapping_mul(rhs.0))
+        // Saturating: see the overflow policy on the type.
+        Self(self.0.saturating_mul(rhs.0))
     }
 }
 
@@ -249,7 +274,7 @@ impl Semiring for IntegerWeight {
             right_semiring: true,
             commutative: true,
             idempotent: false,
-            path: true,
+            path: false,
         }
     }
 }
@@ -430,7 +455,8 @@ mod tests {
         assert!(props.right_semiring);
         assert!(props.commutative);
         assert!(!props.idempotent);
-        assert!(props.path);
+        // Integer addition is not selective (1 + 1 = 2), so no path property.
+        assert!(!props.path);
     }
 
     #[test]
@@ -514,9 +540,10 @@ mod tests {
         let max = IntegerWeight::new(i64::MAX);
         let one = IntegerWeight::new(1);
 
-        // Should wrap to MIN without panicking
+        // Saturates at MAX (documented policy); the checked form errs.
         let result = max + one;
-        assert_eq!(result, IntegerWeight::new(i64::MIN));
+        assert_eq!(result, max);
+        assert!(max.checked_plus(&one).is_err());
     }
 
     #[test]
@@ -524,10 +551,10 @@ mod tests {
         let large = IntegerWeight::new(i64::MAX);
         let two = IntegerWeight::new(2);
 
-        // Should wrap without panicking
+        // Saturates at MAX (documented policy); the checked form errs.
         let result = large * two;
-        // Verify it doesn't panic (exact value depends on wrapping behavior)
-        assert!(result.value() != large.value());
+        assert_eq!(result, large);
+        assert!(large.checked_times(&two).is_err());
     }
 
     #[test]

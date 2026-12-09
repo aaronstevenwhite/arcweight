@@ -163,6 +163,7 @@ mod determinize;
 mod difference;
 pub mod distance;
 mod encode;
+pub mod expectation;
 mod isomorphic;
 mod minimize;
 mod minimize_hopcroft;

@@ -174,6 +174,7 @@
 //! - Goodman, J. (1999). Semiring parsing. *Computational Linguistics*, 25(4), 573–605.
 
 mod boolean;
+pub mod expectation;
 pub mod gallic;
 mod integer;
 mod log;
@@ -187,6 +188,7 @@ mod traits;
 mod tropical;
 
 pub use boolean::BooleanWeight;
+pub use expectation::{ExpectationWeight, SecondOrderExpectationWeight};
 pub use integer::IntegerWeight;
 pub use log::LogWeight;
 pub use minmax::{MaxWeight, MinWeight};

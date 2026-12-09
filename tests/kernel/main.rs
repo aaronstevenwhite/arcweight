@@ -11,6 +11,7 @@ mod provenance;
 mod chain;
 mod compose;
 mod distance;
+mod expectations;
 mod golden;
 #[cfg(feature = "gpu")]
 mod gpu;

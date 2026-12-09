@@ -37,7 +37,7 @@ lint:
 
 # Every feature combination (without gpu), gpu alone, everything with all targets.
 check:
-    RUSTFLAGS="-D warnings" cargo hack check -p arcweight --feature-powerset --exclude-features gpu --no-dev-deps --locked
+    RUSTFLAGS="-D warnings" cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --no-default-features --features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --all-features --all-targets --locked
 

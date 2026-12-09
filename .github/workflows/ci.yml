@@ -94,7 +94,7 @@ jobs:
           tool: cargo-hack@${{ env.CARGO_HACK_VERSION }}
       # Every combination of parallel, serde and zero-copy, with and without default
       # features; `gpu` pulls the wgpu tree and is checked alone and with all features.
-      - run: cargo hack check -p arcweight --feature-powerset --exclude-features gpu --no-dev-deps --locked
+      - run: cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
       - run: cargo check -p arcweight --no-default-features --features gpu --locked
       - run: cargo check -p arcweight --all-features --all-targets --locked
       # The Python extension with mimalloc as its allocator.

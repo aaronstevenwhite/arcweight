@@ -11,6 +11,6 @@
 
 [alias]
 # The same feature checks CI runs (requires cargo-hack).
-check-features = "hack check -p arcweight --feature-powerset --no-dev-deps"
+check-features = "hack check -p arcweight --feature-powerset --exclude-features gpu --locked"
 # The test command CI runs (requires cargo-nextest).
 t = "nextest run -p arcweight --all-features"

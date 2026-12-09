@@ -105,9 +105,11 @@ coverage:
     cargo llvm-cov report -p arcweight --json --summary-only --output-path coverage-summary.json
     {{ ci_python }} ci/check_coverage_floor.py coverage-summary.json
 
-# Miri over the unit tests of the modules with unsafe code.
+# Miri over the unit tests of the modules with unsafe code, with strict provenance.
 miri:
-    cargo +nightly miri nextest run -p arcweight --lib --all-features --locked -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|io::rkyv_format)::/)'
+    rustup component add miri rust-src --toolchain nightly
+    cargo +nightly miri setup
+    RUSTFLAGS="" MIRIFLAGS="-Zmiri-strict-provenance" cargo +nightly miri nextest run -p arcweight --lib --all-features --locked -E 'test(/^(optimization::simd_ops|fst::csr_fst|fst::concurrent_fst|io::rkyv_format)::/)'
 
 # Mutation testing of the algorithm modules (slow; CI runs it weekly).
 mutants:

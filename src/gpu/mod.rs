@@ -500,10 +500,7 @@ impl GpuContext {
     /// ```
     pub async fn new() -> Result<Self> {
         // Create instance with all backends
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
 
         let adapter = request_adapter(&instance).await.ok_or_else(|| {
             Error::Algorithm(
@@ -515,15 +512,12 @@ impl GpuContext {
 
         // Request device with required features
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("ArcWeight GPU"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
-                    memory_hints: Default::default(),
-                },
-                None,
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("ArcWeight GPU"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            })
             .await
             .map_err(|e| Error::Algorithm(format!("Failed to create GPU device: {}", e)))?;
 
@@ -652,6 +646,30 @@ impl GpuContext {
             buffer,
             len: weights.len(),
         })
+    }
+
+    /// Maps a `MAP_READ` buffer, waits for the device, and copies its
+    /// contents out as `f32` values.
+    fn map_read(&self, staging: &wgpu::Buffer) -> Result<Vec<f32>> {
+        let slice = staging.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| Error::Algorithm(format!("waiting for the GPU failed: {e}")))?;
+        receiver
+            .recv()
+            .map_err(|_| Error::Algorithm("the GPU buffer mapping was dropped".to_string()))?
+            .map_err(|e| Error::Algorithm(format!("mapping a GPU buffer failed: {e}")))?;
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| Error::Algorithm(format!("reading a mapped GPU buffer failed: {e}")))?;
+        let values = bytemuck::cast_slice(&data).to_vec();
+        drop(data);
+        staging.unmap();
+        Ok(values)
     }
 
     /// Create an output buffer for reduction operations
@@ -783,24 +801,7 @@ impl GpuContext {
         self.queue.submit(std::iter::once(encoder.finish()));
 
         // Map and read result
-        let buffer_slice = staging_buffer.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-
-        self.device.poll(wgpu::Maintain::Wait);
-
-        receiver
-            .recv()
-            .map_err(|_| Error::Algorithm("Failed to receive buffer mapping result".to_string()))?
-            .map_err(|e| Error::Algorithm(format!("Buffer mapping failed: {:?}", e)))?;
-
-        let data = buffer_slice.get_mapped_range();
-        let result: f32 = bytemuck::cast_slice(&data)[0];
-        drop(data);
-        staging_buffer.unmap();
+        let result = self.map_read(&staging_buffer)?[0];
 
         Ok(result)
     }
@@ -892,24 +893,7 @@ impl GpuContext {
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let buffer_slice = staging_buffer.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-
-        self.device.poll(wgpu::Maintain::Wait);
-
-        receiver
-            .recv()
-            .map_err(|_| Error::Algorithm("Failed to receive buffer mapping result".to_string()))?
-            .map_err(|e| Error::Algorithm(format!("Buffer mapping failed: {:?}", e)))?;
-
-        let data = buffer_slice.get_mapped_range();
-        let result: f32 = bytemuck::cast_slice(&data)[0];
-        drop(data);
-        staging_buffer.unmap();
+        let result = self.map_read(&staging_buffer)?[0];
 
         Ok(result)
     }
@@ -953,24 +937,7 @@ impl GpuContext {
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let buffer_slice = staging_buffer.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-
-        self.device.poll(wgpu::Maintain::Wait);
-
-        receiver
-            .recv()
-            .map_err(|_| Error::Algorithm("Failed to receive buffer mapping result".to_string()))?
-            .map_err(|e| Error::Algorithm(format!("Buffer mapping failed: {:?}", e)))?;
-
-        let data = buffer_slice.get_mapped_range();
-        let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
-        drop(data);
-        staging_buffer.unmap();
+        let result = self.map_read(&staging_buffer)?;
 
         Ok(result)
     }
@@ -1267,24 +1234,7 @@ impl GpuContext {
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        let buffer_slice = staging_buffer.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-
-        self.device.poll(wgpu::Maintain::Wait);
-
-        receiver
-            .recv()
-            .map_err(|_| Error::Algorithm("Failed to receive buffer mapping result".to_string()))?
-            .map_err(|e| Error::Algorithm(format!("Buffer mapping failed: {:?}", e)))?;
-
-        let data = buffer_slice.get_mapped_range();
-        let result: f32 = bytemuck::cast_slice(&data)[0];
-        drop(data);
-        staging_buffer.unmap();
+        let result = self.map_read(&staging_buffer)?[0];
 
         Ok(result)
     }
@@ -1410,10 +1360,7 @@ impl std::fmt::Debug for GpuWeightBuffer {
 /// # }
 /// ```
 pub fn is_gpu_available() -> bool {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::all(),
-        ..Default::default()
-    });
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
 
     pollster::block_on(request_adapter(&instance)).is_some()
 }
@@ -1427,10 +1374,11 @@ async fn request_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: None,
                 force_fallback_adapter: fallback,
+                apply_limit_buckets: false,
             })
             .await;
-        if adapter.is_some() {
-            return adapter;
+        if let Ok(adapter) = adapter {
+            return Some(adapter);
         }
     }
     None

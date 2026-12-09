@@ -367,6 +367,53 @@ impl Provenance {
         out
     }
 
+    /// Merges leaf columns: old leaf `l` becomes new leaf `map[l]` (`map`
+    /// onto `0..num`). Leaves merged into one must be exclusive: in every
+    /// state at most one of them has a state; the merged column takes it,
+    /// and the merged sources are the concatenation in old leaf order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`] when two merged leaves both have a state
+    /// in some state.
+    pub(crate) fn merge_leaves(&self, map: &[usize], num: usize) -> Result<Provenance> {
+        assert_eq!(map.len(), self.num_leaves, "one new leaf per leaf");
+        let mut out = Provenance::new(num, self.num_nodes);
+        out.reweighted = self.reweighted;
+        let mut leaves = vec![NO_STATE_ID; num];
+        let mut finals = Vec::new();
+        for s in 0..self.num_states as StateId {
+            leaves.iter_mut().for_each(|x| *x = NO_STATE_ID);
+            finals.clear();
+            for (l, &k) in map.iter().enumerate() {
+                let q = self.leaf_states(s)[l];
+                if q != NO_STATE_ID {
+                    if leaves[k] != NO_STATE_ID {
+                        return Err(Error::InvalidOperation(format!(
+                            "merged provenance leaves are not exclusive in state {s}"
+                        )));
+                    }
+                    leaves[k] = q;
+                }
+                for &f in self.final_sources(s, l) {
+                    finals.push((k, f));
+                }
+            }
+            out.push_state(&leaves, self.filter_states(s), &mut finals);
+        }
+        let mut refs = Vec::new();
+        for a in 0..self.num_arcs {
+            refs.clear();
+            for (l, &k) in map.iter().enumerate() {
+                for &r in self.arc_sources(a, l) {
+                    refs.push((k, r));
+                }
+            }
+            out.push_arc(&mut refs);
+        }
+        Ok(out)
+    }
+
     /// Returns the provenance as flat arrays with global arc indices.
     ///
     /// `leaf_arc_offsets[l]` is the prefix sum of leaf `l`'s per-state arc

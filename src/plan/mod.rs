@@ -139,7 +139,9 @@ pub enum Recipe {
     /// The operand with its tapes in reverse order (input and output
     /// exchanged for two tapes).
     Invert(Box<Recipe>),
-    /// The tuples of the operand whose string on `tape` is `word`.
+    /// The tuples of the operand whose string on `tape` is `word`; with
+    /// `drop_tape` the result omits that tape (its string is `word` in every
+    /// tuple), otherwise it keeps every tape of the operand.
     Condition {
         /// The operand.
         child: Box<Recipe>,
@@ -147,6 +149,8 @@ pub enum Recipe {
         tape: usize,
         /// The word, as labels (no epsilon).
         word: Vec<Label>,
+        /// Whether the result omits the conditioned tape.
+        drop_tape: bool,
     },
     /// The operand restricted to states that are accessible and
     /// coaccessible.
@@ -213,6 +217,17 @@ impl PlanOptions {
         self.max_work.unwrap_or(DEFAULT_MAX_WORK)
     }
 }
+
+/// The moves and states per observation cell (the product of the observed
+/// words' lengths plus one) that [`compile_plan`] spends on expanding a
+/// recipe before it conditions the result; past it, the observation is
+/// pushed into the recipe instead. Measured on a composition of three
+/// machines whose unobserved expansion costs about 150,000 moves
+/// (`plan_evaluation/channel` in `benches/algorithms/plan_evaluation.rs`):
+/// pushing is faster at 121 cells (19 ms against 39 ms) and slower at 2,601
+/// and 10,201 cells (416 ms against 285 ms, 1.78 s against 1.17 s), so the
+/// crossover lies between 58 and 1,254 moves per cell.
+pub const PROBE_WORK_PER_CELL: usize = 64;
 
 /// The state budget [`PlanOptions`] applies when none is given: 4,194,304
 /// states (2^22) over all expansions of one compilation.
@@ -324,6 +339,82 @@ struct Ctx<'a, W: Semiring> {
     options: PlanOptions,
     acceptors: Vec<(usize, Vec<Label>)>,
     stats: ComposeStats,
+    /// the observed tapes of the result, in tape order: `(tape, word)`.
+    observed: Vec<(usize, Vec<Label>)>,
+    /// the number of condition nodes in the recipe; observed tape `i` is
+    /// the acceptor `conditions + i`.
+    conditions: usize,
+}
+
+impl<'a, W: Semiring> Ctx<'a, W> {
+    fn new(inputs: &'a [MultiTapeFst<W>], options: &PlanOptions) -> Self {
+        Ctx {
+            inputs,
+            options: *options,
+            acceptors: Vec::new(),
+            stats: ComposeStats::default(),
+            observed: Vec::new(),
+            conditions: 0,
+        }
+    }
+}
+
+/// The number of condition nodes in `r`.
+fn count_conditions(r: &Recipe) -> usize {
+    match r {
+        Recipe::Leaf(_) => 0,
+        Recipe::Compose(c) | Recipe::Intersect(c) | Recipe::Union(c) | Recipe::Concat(c) => {
+            c.iter().map(count_conditions).sum()
+        }
+        Recipe::Join { left, right, .. } => count_conditions(left) + count_conditions(right),
+        Recipe::Closure(c) | Recipe::Invert(c) | Recipe::Trim(c) => count_conditions(c),
+        Recipe::Project { child, .. } | Recipe::AutoIntersect { child, .. } => {
+            count_conditions(child)
+        }
+        Recipe::Condition { child, .. } => 1 + count_conditions(child),
+    }
+}
+
+/// The number of tapes of `r`'s result, or `None` when `r` is malformed in
+/// a way that evaluation reports (a leaf out of range, an empty operand
+/// list, a tape out of range).
+fn tape_count<W: Semiring>(inputs: &[MultiTapeFst<W>], r: &Recipe) -> Option<usize> {
+    match r {
+        Recipe::Leaf(i) => inputs.get(*i).map(MultiTapeFst::num_tapes),
+        Recipe::Compose(c) => (!c.is_empty()).then_some(2),
+        Recipe::Intersect(c) | Recipe::Union(c) | Recipe::Concat(c) => {
+            tape_count(inputs, c.first()?)
+        }
+        Recipe::Join {
+            left,
+            right,
+            left_tape,
+            right_tape,
+            keep_shared,
+        } => {
+            let l = tape_count(inputs, left)?;
+            let r = tape_count(inputs, right)?;
+            if *left_tape >= l || *right_tape >= r {
+                return None;
+            }
+            Some(l + r - 1 - usize::from(!keep_shared))
+        }
+        Recipe::Closure(c) | Recipe::Invert(c) | Recipe::Trim(c) => tape_count(inputs, c),
+        Recipe::Project { tapes, .. } => Some(tapes.len()),
+        Recipe::Condition {
+            child,
+            tape,
+            drop_tape,
+            ..
+        } => {
+            let n = tape_count(inputs, child)?;
+            if *tape >= n {
+                return None;
+            }
+            Some(n - usize::from(*drop_tape))
+        }
+        Recipe::AutoIntersect { child, .. } => tape_count(inputs, child),
+    }
 }
 
 /// Compiles `recipe` over `inputs`, conditions each result tape `t` with
@@ -332,6 +423,26 @@ struct Ctx<'a, W: Semiring> {
 /// See the [module documentation](self) for the result. An empty
 /// `observation` leaves every tape unobserved; otherwise it has one entry
 /// per result tape.
+///
+/// When expanding the whole recipe costs at most [`PROBE_WORK_PER_CELL`]
+/// moves and states per observation cell, the expansion is conditioned on
+/// the observation at the end (a one-pass product with the words).
+/// Otherwise the observation is pushed into the recipe before anything is
+/// combined:
+/// an operation whose result tapes are tapes of its operands (composition,
+/// join, intersection, projection, inversion, condition, trim,
+/// auto-intersection) passes each observed word to the operand tape it
+/// comes from (for a composition, tape 0 to the first operand and tape 1
+/// to the last; for a join, the shared tape to the left operand; for an
+/// intersection, to the first operand), and leaves, unions,
+/// concatenations and closures are conditioned on their words as soon as
+/// they are built. So an operand that reads an observed tape is expanded
+/// only as far as its word allows. Conditioning commutes with each of
+/// these operations, so the plan's relation and its weights through
+/// provenance are those of expanding the whole recipe first and
+/// conditioning the result; the state numbering and [`Plan::stats`] may
+/// differ. An auto-intersection whose delay is bounded only once an
+/// operand is conditioned is accepted.
 ///
 /// # Semiring requirements
 ///
@@ -359,26 +470,134 @@ pub fn compile_plan<W: Semiring>(
     observation: &[Option<Vec<Label>>],
     options: &PlanOptions,
 ) -> Result<Plan<W>> {
-    let mut ctx = Ctx {
-        inputs,
-        options: *options,
-        acceptors: Vec::new(),
-        stats: ComposeStats::default(),
+    compile(inputs, recipe, observation, options, Mode::Auto)
+}
+
+/// How [`compile`] applies the observation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Probe the unobserved expansion, push past [`PROBE_WORK_PER_CELL`].
+    Auto,
+    /// Always push the observation into the recipe.
+    Push,
+    /// Always expand the whole recipe first.
+    ExpandFirst,
+}
+
+/// Compiles as [`compile_plan`] does, always pushing the observation into
+/// the recipe (never expanding the whole recipe first).
+///
+/// # Errors
+///
+/// As for [`compile_plan`].
+#[doc(hidden)]
+pub fn compile_plan_pushed<W: Semiring>(
+    inputs: &[MultiTapeFst<W>],
+    recipe: &Recipe,
+    observation: &[Option<Vec<Label>>],
+    options: &PlanOptions,
+) -> Result<Plan<W>> {
+    compile(inputs, recipe, observation, options, Mode::Push)
+}
+
+/// Compiles as [`compile_plan`] does, but expands the whole recipe before
+/// conditioning the result on the observation, instead of conditioning the
+/// operands before they are combined.
+///
+/// The plan has the same relation, the same provenance leaves and
+/// acceptors, and the same weights through provenance as
+/// [`compile_plan`]'s; its states may be numbered differently and its
+/// statistics count the larger expansion. It is the reference against which
+/// the pushed form is tested, and the form to use when the unobserved
+/// expansion is wanted in the statistics.
+///
+/// # Errors
+///
+/// As for [`compile_plan`].
+#[doc(hidden)]
+pub fn compile_plan_expanding_first<W: Semiring>(
+    inputs: &[MultiTapeFst<W>],
+    recipe: &Recipe,
+    observation: &[Option<Vec<Label>>],
+    options: &PlanOptions,
+) -> Result<Plan<W>> {
+    compile(inputs, recipe, observation, options, Mode::ExpandFirst)
+}
+
+fn compile<W: Semiring>(
+    inputs: &[MultiTapeFst<W>],
+    recipe: &Recipe,
+    observation: &[Option<Vec<Label>>],
+    options: &PlanOptions,
+    mode: Mode,
+) -> Result<Plan<W>> {
+    let mut ctx = Ctx::new(inputs, options);
+    let observed = observation.iter().any(Option::is_some);
+    let pushable = mode != Mode::ExpandFirst
+        && observed
+        && tape_count(inputs, recipe) == Some(observation.len());
+    let part = if pushable && mode == Mode::Push {
+        let ids = register_observation(&mut ctx, recipe, observation)?;
+        eval_obs(&mut ctx, recipe, &ids)?
+    } else if pushable {
+        // probe: the unobserved expansion, if it costs at most
+        // PROBE_WORK_PER_CELL moves and states per observation cell.
+        let cells = observation
+            .iter()
+            .flatten()
+            .fold(1usize, |c, w| c.saturating_mul(w.len() + 1));
+        let cap = cells.saturating_mul(PROBE_WORK_PER_CELL);
+        let probe_options = PlanOptions {
+            max_states: Some(options.state_budget().min(cap)),
+            max_work: Some(options.work_budget().min(cap)),
+            ..*options
+        };
+        let mut probe = Ctx::new(inputs, &probe_options);
+        match eval(&mut probe, recipe) {
+            Ok(part) => {
+                probe.options = *options;
+                ctx = probe;
+                let ids = register_observation(&mut ctx, recipe, observation)?;
+                observe(&mut ctx, part, &ids)?
+            }
+            Err(
+                Error::BudgetExceeded { .. }
+                | Error::WorkBudgetExceeded { .. }
+                | Error::Precondition { .. },
+            ) => {
+                let ids = register_observation(&mut ctx, recipe, observation)?;
+                eval_obs(&mut ctx, recipe, &ids)?
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        let mut part = eval(&mut ctx, recipe)?;
+        if !observation.is_empty() {
+            if observation.len() != part.m.num_tapes() {
+                return Err(Error::InvalidOperation(format!(
+                    "{} observed words for a result with {} tapes",
+                    observation.len(),
+                    part.m.num_tapes()
+                )));
+            }
+            if observed {
+                let ids = register_observation(&mut ctx, recipe, observation)?;
+                part = observe(&mut ctx, part, &ids)?;
+            }
+        }
+        part
     };
-    let mut part = eval(&mut ctx, recipe)?;
-    if !observation.is_empty() {
-        if observation.len() != part.m.num_tapes() {
-            return Err(Error::InvalidOperation(format!(
-                "{} observed words for a result with {} tapes",
-                observation.len(),
-                part.m.num_tapes()
-            )));
-        }
-        if observation.iter().any(Option::is_some) {
-            part = observe(&mut ctx, part, observation)?;
-        }
+    ctx.acceptors.append(&mut ctx.observed);
+    let mut part = trim(part)?;
+    if part.m.num_states() == 0 {
+        // no accepting path: the plan is the start state alone, standing for
+        // no leaf state.
+        let s = part.m.add_state();
+        part.m.set_start(s);
+        let leaves = vec![NO_STATE_ID; part.p.num_leaves()];
+        let filters = vec![u32::MAX; part.p.num_nodes()];
+        part.p.push_state(&leaves, &filters, &mut []);
     }
-    let part = trim(part)?;
     // provenance leaves: input occurrences first, then acceptors in order
     let n_in = inputs.len();
     let mut order: Vec<usize> = (0..part.leaves.len()).collect();
@@ -525,7 +744,68 @@ fn lift<W: Semiring>(m: MultiTapeFst<W>, op: &Provenance, inputs: &[&Part<W>]) -
     Ok(Part { m, p, leaves })
 }
 
+/// Records the observed words in `ctx` (in tape order, after the
+/// recipe's condition nodes) and returns, per result tape, the index of its
+/// observed word.
+fn register_observation<W: Semiring>(
+    ctx: &mut Ctx<'_, W>,
+    recipe: &Recipe,
+    observation: &[Option<Vec<Label>>],
+) -> Result<Vec<Option<usize>>> {
+    ctx.conditions = count_conditions(recipe);
+    let mut ids = Vec::with_capacity(observation.len());
+    for (t, o) in observation.iter().enumerate() {
+        match o {
+            Some(w) => {
+                if w.contains(&0) {
+                    return Err(Error::InvalidOperation(
+                        "an observed word may not contain epsilon (label 0)".into(),
+                    ));
+                }
+                ids.push(Some(ctx.observed.len()));
+                ctx.observed.push((t, w.clone()));
+            }
+            None => ids.push(None),
+        }
+    }
+    Ok(ids)
+}
+
 fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
+    eval_obs(ctx, r, &[])
+}
+
+/// Evaluates `r` conditioned on the observed words `obs` names per result
+/// tape (`obs` is empty or has one entry per result tape). Nodes that map
+/// their result tapes one to one onto operand tapes pass the observation
+/// to the operands; leaves, unions, concatenations and closures condition
+/// their own result.
+fn eval_obs<W: Semiring>(
+    ctx: &mut Ctx<'_, W>,
+    r: &Recipe,
+    obs: &[Option<usize>],
+) -> Result<Part<W>> {
+    if obs.iter().all(Option::is_none) {
+        return eval_node(ctx, r, &[]);
+    }
+    if tape_count(ctx.inputs, r) != Some(obs.len()) {
+        // malformed: evaluation reports why
+        eval_node(ctx, r, &[])?;
+        return Err(Error::InvalidOperation(format!(
+            "{} observed tapes for an operand with another tape count",
+            obs.len()
+        )));
+    }
+    eval_node(ctx, r, obs)
+}
+
+fn eval_node<W: Semiring>(
+    ctx: &mut Ctx<'_, W>,
+    r: &Recipe,
+    obs: &[Option<usize>],
+) -> Result<Part<W>> {
+    let observed = !obs.is_empty();
+    let none = |n: usize| vec![None; n];
     match r {
         Recipe::Leaf(i) => {
             let m = ctx.inputs.get(*i).ok_or_else(|| {
@@ -534,14 +814,34 @@ fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
                     ctx.inputs.len()
                 ))
             })?;
-            Ok(Part {
+            let part = Part {
                 m: m.clone(),
                 p: identity(m),
                 leaves: vec![*i],
-            })
+            };
+            if observed {
+                observe(ctx, part, obs)
+            } else {
+                Ok(part)
+            }
         }
         Recipe::Compose(children) => {
-            let mut parts = eval_all(ctx, children, "composition")?;
+            let mut parts = if observed && !children.is_empty() {
+                // tape 0 is the first operand's tape 0, tape 1 the last
+                // operand's tape 1.
+                let last = children.len() - 1;
+                let mut parts = Vec::with_capacity(children.len());
+                for (j, c) in children.iter().enumerate() {
+                    let o = [
+                        if j == 0 { obs[0] } else { None },
+                        if j == last { obs[1] } else { None },
+                    ];
+                    parts.push(eval_obs(ctx, c, &o)?);
+                }
+                parts
+            } else {
+                eval_all(ctx, children, "composition")?
+            };
             for x in &parts {
                 require_tapes(&x.m, 2, "composition")?;
             }
@@ -554,7 +854,20 @@ fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
             Ok(acc)
         }
         Recipe::Intersect(children) => {
-            let mut parts = eval_all(ctx, children, "intersection")?;
+            let mut parts = if observed && !children.is_empty() {
+                // the intersection is a subset of the first operand.
+                let mut parts = Vec::with_capacity(children.len());
+                for (j, c) in children.iter().enumerate() {
+                    if j == 0 {
+                        parts.push(eval_obs(ctx, c, obs)?);
+                    } else {
+                        parts.push(eval(ctx, c)?);
+                    }
+                }
+                parts
+            } else {
+                eval_all(ctx, children, "intersection")?
+            };
             let t = parts[0].m.num_tapes();
             for x in &parts {
                 require_tapes(&x.m, t, "intersection")?;
@@ -578,8 +891,29 @@ fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
             right_tape,
             keep_shared,
         } => {
-            let l = eval(ctx, left)?;
-            let r = eval(ctx, right)?;
+            let (l, r) = if observed {
+                let nl = tape_count(ctx.inputs, left).unwrap_or(0);
+                let nr = tape_count(ctx.inputs, right).unwrap_or(0);
+                let mut lo = none(nl);
+                let mut ro = none(nr);
+                for (u, &o) in obs.iter().enumerate() {
+                    // the tape of the join before the shared tape is dropped
+                    let t = if *keep_shared || u < *left_tape {
+                        u
+                    } else {
+                        u + 1
+                    };
+                    if t < nl {
+                        lo[t] = o;
+                    } else {
+                        let k = t - nl;
+                        ro[if k < *right_tape { k } else { k + 1 }] = o;
+                    }
+                }
+                (eval_obs(ctx, left, &lo)?, eval_obs(ctx, right, &ro)?)
+            } else {
+                (eval(ctx, left)?, eval(ctx, right)?)
+            };
             let j = join_parts(ctx, &l, *left_tape, &r, *right_tape)?;
             if *keep_shared {
                 Ok(j)
@@ -589,32 +923,96 @@ fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
             }
         }
         Recipe::Union(children) => {
-            let parts = eval_all(ctx, children, "union")?;
-            union(&parts)
+            if observed && !children.is_empty() {
+                // every operand is conditioned on the words; a state of the
+                // union stands for a state of one operand, so the operands'
+                // acceptors of one tape merge into one leaf.
+                let mut parts = Vec::with_capacity(children.len());
+                for c in children {
+                    parts.push(eval_obs(ctx, c, obs)?);
+                }
+                let part = union(&parts)?;
+                merge_observed_leaves(ctx, part)
+            } else {
+                let parts = eval_all(ctx, children, "union")?;
+                union(&parts)
+            }
         }
+        // the observed word may be split across the operands: condition
+        // the result.
         Recipe::Concat(children) => {
             let parts = eval_all(ctx, children, "concatenation")?;
-            concat(&parts)
+            let part = concat(&parts)?;
+            if observed {
+                observe(ctx, part, obs)
+            } else {
+                Ok(part)
+            }
         }
         Recipe::Closure(child) => {
             let c = eval(ctx, child)?;
-            closure(&c)
+            let part = closure(&c)?;
+            if observed {
+                observe(ctx, part, obs)
+            } else {
+                Ok(part)
+            }
         }
         Recipe::Project { child, tapes } => {
-            let c = eval(ctx, child)?;
+            let c = if observed {
+                let n = tape_count(ctx.inputs, child).unwrap_or(0);
+                let mut co = none(n);
+                for (u, &t) in tapes.iter().enumerate() {
+                    if t < n {
+                        co[t] = obs[u];
+                    }
+                }
+                eval_obs(ctx, child, &co)?
+            } else {
+                eval(ctx, child)?
+            };
             select(c, tapes)
         }
         Recipe::Invert(child) => {
-            let c = eval(ctx, child)?;
+            let c = if observed {
+                let co: Vec<Option<usize>> = obs.iter().rev().copied().collect();
+                eval_obs(ctx, child, &co)?
+            } else {
+                eval(ctx, child)?
+            };
             let tapes: Vec<usize> = (0..c.m.num_tapes()).rev().collect();
             select(c, &tapes)
         }
-        Recipe::Condition { child, tape, word } => {
-            let c = eval(ctx, child)?;
-            condition(ctx, c, *tape, word)
+        Recipe::Condition {
+            child,
+            tape,
+            word,
+            drop_tape,
+        } => {
+            let c = if observed && *drop_tape {
+                // the result's tapes are the operand's without `tape`
+                let n = tape_count(ctx.inputs, child).unwrap_or(0);
+                let mut co = none(n);
+                for (u, &o) in obs.iter().enumerate() {
+                    let t = if u < *tape { u } else { u + 1 };
+                    if t < n {
+                        co[t] = o;
+                    }
+                }
+                eval_obs(ctx, child, &co)?
+            } else {
+                eval_obs(ctx, child, obs)?
+            };
+            let c = condition(ctx, c, *tape, word)?;
+            if *drop_tape {
+                let keep: Vec<usize> = (0..c.m.num_tapes()).filter(|t| t != tape).collect();
+                select(c, &keep)
+            } else {
+                Ok(c)
+            }
         }
         Recipe::Trim(child) => {
-            let c = eval(ctx, child)?;
+            let c = eval_obs(ctx, child, obs)?;
             trim(c)
         }
         Recipe::AutoIntersect {
@@ -623,10 +1021,35 @@ fn eval<W: Semiring>(ctx: &mut Ctx<'_, W>, r: &Recipe) -> Result<Part<W>> {
             tape_b,
             max_delay,
         } => {
-            let c = eval(ctx, child)?;
+            let c = eval_obs(ctx, child, obs)?;
             auto_intersect_part(ctx, c, *tape_a, *tape_b, *max_delay)
         }
     }
+}
+
+/// Merges the provenance leaves of `c` that are the same observed acceptor
+/// (they come from exclusive operands of a union) into the first of them.
+fn merge_observed_leaves<W: Semiring>(ctx: &Ctx<'_, W>, c: Part<W>) -> Result<Part<W>> {
+    let base = ctx.inputs.len() + ctx.conditions;
+    let mut map = Vec::with_capacity(c.leaves.len());
+    let mut leaves: Vec<usize> = Vec::new();
+    for &id in &c.leaves {
+        let existing = (id >= base)
+            .then(|| leaves.iter().position(|&x| x == id))
+            .flatten();
+        match existing {
+            Some(k) => map.push(k),
+            None => {
+                map.push(leaves.len());
+                leaves.push(id);
+            }
+        }
+    }
+    if leaves.len() == c.leaves.len() {
+        return Ok(c);
+    }
+    let p = c.p.merge_leaves(&map, leaves.len())?;
+    Ok(Part { m: c.m, p, leaves })
 }
 
 fn eval_all<W: Semiring>(
@@ -738,6 +1161,10 @@ fn condition<W: Semiring>(
 /// the start state, so only accessible states are created and the work is
 /// counted from the start of the product.
 ///
+/// `obs` names, per tape of `c`, the index of its word in `ctx.observed`
+/// (or `None`); the acceptor of word `i` is the provenance leaf
+/// `inputs.len() + ctx.conditions + i`.
+///
 /// A product state is `(q, positions)`. An arc of `q` whose label on each
 /// observed tape `t` is epsilon or `word_t[pos_t]` moves to its target with
 /// the positions of the tapes it reads advanced; the acceptors have no
@@ -750,45 +1177,19 @@ fn condition<W: Semiring>(
 fn observe<W: Semiring>(
     ctx: &mut Ctx<'_, W>,
     c: Part<W>,
-    observation: &[Option<Vec<Label>>],
+    obs: &[Option<usize>],
 ) -> Result<Part<W>> {
     use rustc_hash::FxHashMap;
     use smallvec::SmallVec;
     type Key = SmallVec<[Label; 4]>;
 
-    let tapes: Vec<usize> = (0..observation.len())
-        .filter(|&t| observation[t].is_some())
-        .collect();
-    let words: Vec<&[Label]> = tapes
-        .iter()
-        .map(|&t| observation[t].as_deref().expect("observed"))
-        .collect();
-    if words.iter().any(|w| w.contains(&0)) {
-        return Err(Error::InvalidOperation(
-            "an observed word may not contain epsilon (label 0)".into(),
-        ));
-    }
+    let tapes: Vec<usize> = (0..obs.len()).filter(|&t| obs[t].is_some()).collect();
+    let ids: Vec<usize> = tapes.iter().map(|&t| obs[t].expect("observed")).collect();
+    let all_words: Vec<Vec<Label>> = ids.iter().map(|&i| ctx.observed[i].1.clone()).collect();
+    let words: Vec<&[Label]> = all_words.iter().map(Vec::as_slice).collect();
     let k = tapes.len();
-    // the acceptor leaves, in tape order, as `condition` adds them.
-    let mut acc_parts = Vec::with_capacity(k);
-    for (i, &t) in tapes.iter().enumerate() {
-        let mut acc = MultiTapeFst::<W>::new(1);
-        let mut q = acc.add_state();
-        acc.set_start(q);
-        for &l in words[i] {
-            let n = acc.add_state();
-            acc.add_arc(q, &[l], W::one(), n)?;
-            q = n;
-        }
-        acc.set_final(q, W::one());
-        let a = ctx.acceptors.len();
-        ctx.acceptors.push((t, words[i].to_vec()));
-        acc_parts.push(Part {
-            p: identity(&acc),
-            m: acc,
-            leaves: vec![ctx.inputs.len() + a],
-        });
-    }
+    let base = ctx.inputs.len() + ctx.conditions;
+    let acc_leaves: Vec<usize> = ids.iter().map(|&i| base + i).collect();
 
     let m = &c.m;
     let mut out = MultiTapeFst::<W>::new(m.num_tapes());
@@ -798,7 +1199,7 @@ fn observe<W: Semiring>(
     let mut op = Provenance::new(nl + k, c.p.num_nodes());
     let c_offsets = arc_offsets_of(m);
     let mut leaves_out: Vec<usize> = c.leaves.clone();
-    leaves_out.extend(acc_parts.iter().map(|a| a.leaves[0]));
+    leaves_out.extend(acc_leaves.iter().copied());
     let mut stats = ComposeStats::default();
     let Some(start) = m.start() else {
         return Ok(Part {

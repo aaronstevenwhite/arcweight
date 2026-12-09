@@ -5,6 +5,7 @@
 // the passes index several parallel arrays by state, tape, and cell.
 #![allow(clippy::needless_range_loop)]
 
+use super::PlanEvaluator;
 use super::evaluate::{diverges, lse, param_layout};
 use super::{Ctx, EvalOptions, EvalSemiring, EvalTotals, Evaluation, ParamLayout, PlanOptions};
 use super::{Recipe, eval};
@@ -14,6 +15,7 @@ use crate::multitape::MultiTapeFst;
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 /// No arcs read this label on this tape.
 const NONE: u32 = u32::MAX;
@@ -103,6 +105,10 @@ const RESCALE_HIGH: f64 = 1e100;
 /// ```
 #[derive(Debug, Clone)]
 pub struct ObservedEvaluator {
+    /// whether evaluations run over the shared expansion (otherwise every
+    /// evaluation compiles its observation with `pushed`).
+    shared: bool,
+    pushed: PushedCompiler,
     options: EvalOptions,
     layout: ParamLayout,
     budget: usize,
@@ -135,6 +141,39 @@ pub struct ObservedEvaluator {
     scc_cyclic: Vec<bool>,
     scc_of: Vec<u32>,
     local: Vec<u32>,
+}
+
+/// Compiles one observation with the observation pushed into the recipe
+/// ([`compile_plan`](super::compile_plan)) and prepares the plan's
+/// evaluator.
+type CompileFn = dyn Fn(&[&[Label]]) -> Result<PlanEvaluator> + Send + Sync;
+
+#[derive(Clone)]
+struct PushedCompiler(Arc<CompileFn>);
+
+impl std::fmt::Debug for PushedCompiler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PushedCompiler")
+    }
+}
+
+impl PushedCompiler {
+    fn new<W: Semiring>(
+        inputs: &[MultiTapeFst<W>],
+        recipe: &Recipe,
+        plan_options: &PlanOptions,
+        options: EvalOptions,
+    ) -> Self {
+        let inputs: Vec<MultiTapeFst<W>> = inputs.to_vec();
+        let recipe = recipe.clone();
+        let plan_options = *plan_options;
+        PushedCompiler(Arc::new(move |words: &[&[Label]]| {
+            let observation: Vec<Option<Vec<Label>>> =
+                words.iter().map(|w| Some(w.to_vec())).collect();
+            let plan = super::compile_plan_pushed(&inputs, &recipe, &observation, &plan_options)?;
+            PlanEvaluator::new(&plan, &inputs, options)
+        }))
+    }
 }
 
 /// Reusable buffers for [`ObservedEvaluator::evaluate_into`]. They grow to
@@ -216,24 +255,121 @@ impl ObservedEvaluator {
     /// [`compile_plan`](super::compile_plan) does) and prepares it for
     /// evaluation under full observation.
     ///
+    /// The expansion is shared by every evaluation. When the recipe's
+    /// unobserved expansion is refused (it exceeds a budget, or an
+    /// auto-intersection exceeds its delay bound, which an observation can
+    /// prevent), the evaluator is built as by [`Self::new_pushed`]
+    /// instead, and each evaluation compiles its observation into the
+    /// recipe; [`Self::shares_expansion`] reports which form was built. An
+    /// evaluation whose dense product of states and cells exceeds the state
+    /// budget is also compiled with its observation pushed into the recipe.
+    /// So the evaluator refuses an observation exactly when
+    /// [`compile_plan`](super::compile_plan) followed by
+    /// [`PlanEvaluator`] refuses it.
+    ///
+    /// The evaluator keeps a copy of `inputs` for the pushed form.
+    ///
     /// # Errors
     ///
     /// The errors of [`compile_plan`](super::compile_plan) for the recipe's
-    /// expansion, and [`Error::InvalidOperation`] when the label tuples of
-    /// the machine do not fit a 64-bit key (more than about 2^64 distinct
-    /// tuples).
+    /// expansion other than the refusals above, and
+    /// [`Error::InvalidOperation`] when the label tuples of the machine do
+    /// not fit a 64-bit key (more than about 2^64 distinct tuples).
     pub fn new<W: Semiring>(
         inputs: &[MultiTapeFst<W>],
         recipe: &Recipe,
         plan_options: &PlanOptions,
         options: EvalOptions,
     ) -> Result<Self> {
-        let mut ctx = Ctx {
-            inputs,
-            options: *plan_options,
-            acceptors: Vec::new(),
-            stats: ComposeStats::default(),
+        match Self::shared(inputs, recipe, plan_options, options) {
+            Err(
+                Error::BudgetExceeded { .. }
+                | Error::WorkBudgetExceeded { .. }
+                | Error::Precondition { .. },
+            ) => Self::new_pushed(inputs, recipe, plan_options, options),
+            other => other,
+        }
+    }
+
+    /// Prepares an evaluator that compiles each observation with the
+    /// observation pushed into the recipe, as
+    /// [`compile_plan`](super::compile_plan) does, and evaluates that plan
+    /// with [`PlanEvaluator`]; nothing but the inputs is shared between
+    /// evaluations.
+    ///
+    /// This form expands only what each observation allows: the operands
+    /// that read the observed tapes are conditioned on their words before
+    /// they are combined. It is the faster form when the recipe's unobserved
+    /// expansion is much larger than its observed part (see the measurements
+    /// in `benches/algorithms/plan_evaluation.rs`, group
+    /// `plan_evaluation/channel`); [`Self::new`] is faster when the
+    /// expansion is small and shared by many evaluations.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`] when the recipe is malformed (a leaf out
+    /// of range, an empty operand list, a tape out of range). Every other
+    /// refusal is reported by the evaluation it concerns.
+    pub fn new_pushed<W: Semiring>(
+        inputs: &[MultiTapeFst<W>],
+        recipe: &Recipe,
+        plan_options: &PlanOptions,
+        options: EvalOptions,
+    ) -> Result<Self> {
+        let Some(num_tapes) = super::tape_count(inputs, recipe) else {
+            // evaluation reports why the recipe is malformed
+            let mut ctx = Ctx::new(inputs, plan_options);
+            eval(&mut ctx, recipe)?;
+            return Err(Error::InvalidOperation("malformed recipe".into()));
         };
+        let (layout, _) = param_layout(inputs);
+        Ok(ObservedEvaluator {
+            shared: false,
+            pushed: PushedCompiler::new(inputs, recipe, plan_options, options),
+            options,
+            layout,
+            budget: plan_options.state_budget(),
+            num_tapes,
+            num_states: 0,
+            start: None,
+            stats: ComposeStats::default(),
+            arc_src: Vec::new(),
+            arc_dst: Vec::new(),
+            slot_offsets: vec![0],
+            slots: Vec::new(),
+            is_final: Vec::new(),
+            final_offsets: vec![0],
+            final_slots: Vec::new(),
+            label_ids: Vec::new(),
+            radix: Vec::new(),
+            dense: None,
+            sparse: FxHashMap::default(),
+            keyed: Vec::new(),
+            eps_offsets: vec![0],
+            eps_arcs: Vec::new(),
+            scc_offsets: vec![0],
+            scc_states: Vec::new(),
+            scc_cyclic: Vec::new(),
+            scc_of: Vec::new(),
+            local: Vec::new(),
+        })
+    }
+
+    /// Returns whether evaluations run over one expansion of the recipe
+    /// shared by all of them (built by [`Self::new`]), or compile each
+    /// observation into the recipe ([`Self::new_pushed`], or [`Self::new`]
+    /// when the unobserved expansion is refused).
+    pub fn shares_expansion(&self) -> bool {
+        self.shared
+    }
+
+    fn shared<W: Semiring>(
+        inputs: &[MultiTapeFst<W>],
+        recipe: &Recipe,
+        plan_options: &PlanOptions,
+        options: EvalOptions,
+    ) -> Result<Self> {
+        let mut ctx = Ctx::new(inputs, plan_options);
         let part = eval(&mut ctx, recipe)?;
         let (layout, in_offsets) = param_layout(inputs);
         let m = &part.m;
@@ -408,6 +544,8 @@ impl ObservedEvaluator {
         }
 
         Ok(ObservedEvaluator {
+            shared: true,
+            pushed: PushedCompiler::new(inputs, recipe, plan_options, options),
             options,
             layout,
             budget: plan_options.state_budget(),
@@ -529,10 +667,14 @@ impl ObservedEvaluator {
     ///   result tape, a word holds epsilon (label 0), `theta`, `gradient`, or
     ///   `counts` does not have [`ParamLayout::len`] entries, or a log weight
     ///   is NaN or $`-\infty`$.
-    /// - [`Error::BudgetExceeded`] when the product of the machine's states
-    ///   and the cells exceeds the state budget the evaluator was built with.
     /// - [`Error::Precondition`] when a live all-epsilon component diverges
     ///   or its iterative closure exceeds [`EvalOptions::max_iterations`].
+    /// - When the evaluator does not share its expansion, or the product of
+    ///   the machine's states and the cells exceeds the state budget the
+    ///   evaluator was built with, the observation is compiled into the
+    ///   recipe (see [`Self::new`]), with the errors of
+    ///   [`compile_plan`](super::compile_plan) (budgets, delay bounds) and of
+    ///   [`PlanEvaluator::evaluate_into`].
     pub fn evaluate_into(
         &self,
         ws: &mut ObservedWorkspace,
@@ -577,6 +719,9 @@ impl ObservedEvaluator {
             log_total: f64::NEG_INFINITY,
             residual: 0.0,
         };
+        if !self.shared {
+            return self.evaluate_pushed(words, theta, gradient, counts);
+        }
         let n = self.num_states;
         let Some(start) = self.start else {
             return Ok(empty);
@@ -590,10 +735,9 @@ impl ObservedEvaluator {
             cells = cells.saturating_mul(l + 1);
         }
         if cells.saturating_mul(n) > self.budget {
-            return Err(Error::BudgetExceeded {
-                algorithm: "plan evaluation (observation)",
-                limit: self.budget,
-            });
+            // the dense product does not fit: expand what the observation
+            // allows.
+            return self.evaluate_pushed(words, theta, gradient, counts);
         }
         ws.strides.clear();
         ws.strides.resize(k, 1);
@@ -785,6 +929,19 @@ impl ObservedEvaluator {
     /// The arcs that read, on the tapes of `mask`, the labels with ids `id`
     /// (positions given by `ids_at`), and epsilon on the other tapes.
     #[inline]
+    /// Compiles the observation into the recipe and evaluates the plan.
+    fn evaluate_pushed(
+        &self,
+        words: &[&[Label]],
+        theta: &[f64],
+        gradient: &mut [f64],
+        counts: Option<&mut [f64]>,
+    ) -> Result<EvalTotals> {
+        let pe = (self.pushed.0)(words)?;
+        let mut ws = pe.workspace();
+        pe.evaluate_into(&mut ws, theta, gradient, counts)
+    }
+
     fn arcs_for(&self, key: u64) -> &[u32] {
         match &self.dense {
             Some(off) => {

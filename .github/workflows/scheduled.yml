@@ -1,0 +1,117 @@
+# Scheduled checks that are too slow for every pull request, or that test against a
+# world that changes without a commit (new advisories, new dependency releases, dead
+# links, new toolchains).
+name: Scheduled
+
+on:
+  schedule:
+    - cron: "41 3 * * *" # daily 03:41 UTC: advisories, links, latest dependencies, beta
+    - cron: "23 2 * * 6" # Saturdays 02:23 UTC: mutation testing
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deny:
+    name: Advisories and licenses
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny check
+
+  latest-dependencies:
+    name: Newest compatible dependencies
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@0.9.152
+      # The committed lock file pins what CI tests; a downstream build resolves anew.
+      - run: cargo update --verbose
+      - run: cargo nextest run -p arcweight --all-features --profile ci
+
+  beta:
+    name: Beta toolchain
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install beta --profile minimal --component clippy
+      - run: cargo +beta clippy --workspace --all-targets --all-features --locked
+        env:
+          RUSTFLAGS: -D warnings
+      - run: cargo +beta test -p arcweight --all-features --locked
+
+  links:
+    name: Links
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress "**/*.md" "src/**/*.rs" "python/**/*.py" "python/**/*.pyi"
+          fail: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  mutants:
+    name: Mutation testing (algorithms)
+    if: github.event.schedule == '23 2 * * 6' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # cargo-mutants shards: the algorithm modules split four ways
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
+      # Surviving mutants are reported, not failed on: the report is the work list of
+      # missing tests (plan A1c). The job fails only if cargo-mutants itself fails.
+      - name: cargo mutants (exit 2 = missed mutants, 3 = timeouts; both reported)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          rc=0
+          cargo mutants -p arcweight --test-tool nextest --no-shuffle \
+            --shard "$SHARD/4" -f 'src/algorithms/**/*.rs' --output "mutants-$SHARD" || rc=$?
+          echo "cargo-mutants exit status: $rc"
+          case "$rc" in 0|2|3) ;; *) exit "$rc" ;; esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: mutants-${{ matrix.shard }}/mutants.out
+          if-no-files-found: error

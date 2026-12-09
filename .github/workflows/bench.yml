@@ -1,0 +1,119 @@
+# Benchmarks.
+#
+# - `codspeed`: the Criterion suite under CodSpeed's CPU simulation (instruction counts,
+#   stable across runs). CodSpeed reports regressions on pull requests as a status check;
+#   make "CodSpeed Performance Analysis" a required check to gate merges on it.
+# - `wall-clock`: the same suite timed on a GitHub runner, reported in the job summary and
+#   uploaded; it never fails on a regression (shared runners are too noisy to gate on).
+# - `compare`: the comparison with rustfst and OpenFst (bench-compare/), on demand.
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC: wall clock and comparison
+  workflow_dispatch:
+    inputs:
+      compare:
+        description: Run the rustfst/OpenFst comparison
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  codspeed:
+    name: CodSpeed (instruction counts)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # CodSpeed upload by OIDC, no token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-codspeed@6.1.0
+      - run: cargo codspeed build -p arcweight --features parallel,serde,zero-copy --bench suite
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: simulation
+          run: cargo codspeed run -p arcweight --bench suite
+
+  wall-clock:
+    name: Wall clock (report only)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run the suite
+        run: cargo bench -p arcweight --bench suite --all-features --locked -- --output-format bencher | tee bench.txt
+      - name: Summary
+        run: |
+          {
+            echo "### Wall-clock benchmarks ($(nproc) cores, $(uname -m))"
+            echo '```'
+            grep '^test ' bench.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wall-clock-${{ github.sha }}
+          path: |
+            bench.txt
+            target/criterion
+          if-no-files-found: error
+
+  compare:
+    name: Compare with rustfst and OpenFst
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: ArcWeight and rustfst
+        working-directory: bench-compare
+        run: cargo run --release --locked | tee ../compare-rust.tsv
+      - name: OpenFst (through pynini)
+        run: |
+          python -m pip install --quiet "pynini==2.1.7"
+          python -I bench-compare/openfst_bench.py | tee compare-openfst.tsv
+      - name: Summary
+        run: |
+          {
+            echo "### Comparison ($(nproc) cores)"
+            echo '```'
+            cat compare-rust.tsv compare-openfst.tsv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: comparison-${{ github.sha }}
+          path: compare-*.tsv
+          if-no-files-found: error

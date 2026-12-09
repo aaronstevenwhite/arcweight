@@ -308,15 +308,35 @@ where
         .collect()
 }
 
-/// Parallel shortest distance computation
+/// Returns the forward shortest distances, computing independent strongly
+/// connected components in parallel.
 ///
-/// Computes shortest distances from the start state to all reachable states
-/// using parallel relaxation with Bellman-Ford style convergence checking.
+/// The result equals [`shortest_distance`](crate::algorithms::shortest_distance())
+/// in every semiring (up to the order of floating-point sums). The
+/// components of the machine are grouped into layers of the condensation:
+/// a component's layer is one more than the largest layer of a component
+/// with an arc into it. Layers are processed in order; within a layer the
+/// components run in parallel. Each state's incoming sum is pulled from its
+/// predecessors in earlier layers, whose distances are final, so no locks are
+/// needed and no path is counted twice. A cyclic component is closed by
+/// [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with)
+/// on the component alone, entered from a new start state through arcs
+/// weighted by the incoming sums, so it is exact or refused exactly as the
+/// sequential function would be.
+///
+/// # Semiring requirements
+///
+/// As for [`shortest_distance`](crate::algorithms::shortest_distance()).
 ///
 /// # Complexity
 ///
-/// - **Time:** O(V * E / P) worst case where P = number of processors
-/// - **Space:** O(V) for distance storage
+/// Work $`O(V + E)`$ plus the closures of the cyclic components; span
+/// proportional to the number of layers.
+///
+/// # Errors
+///
+/// As for [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with):
+/// a divergent or non-converging cyclic component is refused.
 ///
 /// # Examples
 ///
@@ -324,16 +344,17 @@ where
 /// use arcweight::prelude::*;
 /// use arcweight::algorithms::parallel::shortest_distance_parallel;
 ///
-/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let mut fst = VectorFst::<LogWeight>::new();
 /// let s0 = fst.add_state();
 /// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
 /// fst.set_start(s0);
-/// fst.set_final(s2, TropicalWeight::one());
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
-/// fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(2.0), s2));
+/// fst.set_final(s1, LogWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, LogWeight::new(0.0), s1));
 ///
-/// let distances = shortest_distance_parallel(&fst).unwrap();
+/// // one path of weight one: the distance of state 1 is one (0 in -ln form).
+/// let d = shortest_distance_parallel(&fst)?;
+/// assert_eq!(*d[1].value(), 0.0);
+/// # Ok::<(), arcweight::Error>(())
 /// ```
 #[cfg(feature = "parallel")]
 pub fn shortest_distance_parallel<W, F>(fst: &F) -> Result<Vec<W>>
@@ -341,66 +362,102 @@ where
     W: Semiring + Send + Sync,
     F: Fst<W> + Sync,
 {
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(Vec::new());
+    use crate::algorithms::distance::{ShortestDistanceOptions, shortest_distance_with};
+    use crate::algorithms::structure::components;
+    use crate::fst::VectorFst;
+
+    let n = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Ok(vec![W::zero(); n]);
+    };
+    let comps = components(fst);
+    let k = comps.num_components;
+    // incoming arcs, and the layer of each component
+    let mut incoming: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            incoming[a.nextstate as usize].push((q, a.weight.clone()));
+        }
+    }
+    let mut members: Vec<Vec<StateId>> = vec![Vec::new(); k];
+    for q in 0..n {
+        members[comps.component[q] as usize].push(q as StateId);
+    }
+    let mut layer = vec![0usize; k];
+    for c in 0..k {
+        for &q in &members[c] {
+            for (src, _) in &incoming[q as usize] {
+                let d = comps.component[*src as usize] as usize;
+                if d != c {
+                    layer[c] = layer[c].max(layer[d] + 1);
+                }
+            }
+        }
+    }
+    let num_layers = layer.iter().max().map_or(0, |m| m + 1);
+    let mut by_layer: Vec<Vec<usize>> = vec![Vec::new(); num_layers];
+    for (c, &l) in layer.iter().enumerate() {
+        by_layer[l].push(c);
     }
 
-    let start = match fst.start() {
-        Some(s) => s,
-        None => return Ok(vec![W::zero(); num_states]),
-    };
-
-    // Initialize distances
-    let distances: Vec<Mutex<W>> = (0..num_states)
-        .map(|i| {
-            if i as StateId == start {
-                Mutex::new(W::one())
-            } else {
-                Mutex::new(W::zero())
-            }
-        })
-        .collect();
-
-    // Use Bellman-Ford style relaxation with convergence check
-    // For idempotent semirings (like tropical), this converges quickly
-    let max_iterations = num_states;
-    let changed = StdArc::new(std::sync::atomic::AtomicBool::new(true));
-
-    for _ in 0..max_iterations {
-        // Use Acquire to synchronize with Release stores from previous iteration
-        if !changed.load(std::sync::atomic::Ordering::Acquire) {
-            break;
-        }
-        // Use Release to ensure all distance updates are visible before next iteration checks
-        changed.store(false, std::sync::atomic::Ordering::Release);
-
-        // Parallel relaxation of all edges
-        (0..num_states as StateId)
-            .into_par_iter()
-            .for_each(|state| {
-                let state_dist = distances[state as usize].lock().unwrap().clone();
-
-                if !<W as num_traits::Zero>::is_zero(&state_dist) {
-                    for arc in fst.arcs(state) {
-                        let new_dist = state_dist.times(&arc.weight);
-                        let mut target = distances[arc.nextstate as usize].lock().unwrap();
-                        let combined = target.plus(&new_dist);
-                        if combined != *target {
-                            *target = combined;
-                            // Use Release to ensure distance update is visible before setting flag
-                            changed.store(true, std::sync::atomic::Ordering::Release);
+    let mut dist = vec![W::zero(); n];
+    for comps_here in &by_layer {
+        let results: Vec<Result<Vec<(StateId, W)>>> = comps_here
+            .par_iter()
+            .map(|&c| {
+                let states = &members[c];
+                let inside = |q: StateId| comps.component[q as usize] as usize == c;
+                let mut acc: Vec<W> = Vec::with_capacity(states.len());
+                let mut cyclic = false;
+                for &q in states {
+                    let mut sum = if q == start { W::one() } else { W::zero() };
+                    for (src, w) in &incoming[q as usize] {
+                        if inside(*src) {
+                            cyclic = true;
+                        } else if !Semiring::is_zero(&dist[*src as usize]) {
+                            sum = sum.plus(&dist[*src as usize].times(w));
+                        }
+                    }
+                    acc.push(sum);
+                }
+                if !cyclic {
+                    return Ok(states.iter().copied().zip(acc).collect());
+                }
+                // the component alone, entered from a new start state
+                let mut local = vec![StateId::MAX; n];
+                let mut sub = VectorFst::<W>::new();
+                for (i, &q) in states.iter().enumerate() {
+                    local[q as usize] = i as StateId;
+                    sub.add_state();
+                }
+                let s = sub.add_state();
+                sub.set_start(s);
+                for (i, w) in acc.iter().enumerate() {
+                    if !Semiring::is_zero(w) {
+                        sub.add_arc(s, Arc::new(0, 0, w.clone(), i as StateId));
+                    }
+                }
+                for &q in states {
+                    for a in fst.arcs(q) {
+                        if inside(a.nextstate) {
+                            sub.add_arc(
+                                local[q as usize],
+                                Arc::new(0, 0, a.weight.clone(), local[a.nextstate as usize]),
+                            );
                         }
                     }
                 }
-            });
+                let d = shortest_distance_with(&sub, &ShortestDistanceOptions::default())?;
+                Ok(states.iter().copied().zip(d).collect())
+            })
+            .collect();
+        for r in results {
+            for (q, w) in r? {
+                dist[q as usize] = w;
+            }
+        }
     }
-
-    // Extract final distances
-    Ok(distances
-        .into_iter()
-        .map(|m| m.into_inner().unwrap())
-        .collect())
+    Ok(dist)
 }
 
 /// Non-parallel fallback for shortest_distance_parallel

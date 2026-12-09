@@ -686,3 +686,252 @@ fn kw18_log_star_is_the_geometric_series() {
     assert!((a.star().value() + std::f64::consts::LN_2).abs() < 1e-12);
     assert_eq!(*LogWeight::new(0.0).star().value(), f64::NEG_INFINITY);
 }
+
+// ---------------------------------------------------------------- KW-19
+
+#[cfg(feature = "parallel")]
+mod parallel_distances {
+    use super::*;
+    use arcweight::algorithms::parallel::{
+        delta_stepping_shortest_distance, shortest_distance_parallel,
+    };
+
+    #[test]
+    fn kw19_one_path_counted_once() {
+        // log semiring, 0 -1/0-> 1: d(1) = one (0 in -ln form), not -ln 2.
+        let mut f = VectorFst::<LogWeight>::new();
+        f.add_state();
+        f.add_state();
+        f.set_start(0);
+        f.add_arc(0, Arc::new(1, 1, LogWeight::new(0.0), 1));
+        let d = shortest_distance_parallel(&f).unwrap();
+        assert_eq!(*d[1].value(), 0.0);
+    }
+
+    fn scaled<W: Bridge>(spec: &Spec, f: impl Fn(u8) -> W) -> VectorFst<W> {
+        let mut g = VectorFst::<W>::new();
+        for _ in 0..spec.num_states {
+            g.add_state();
+        }
+        g.set_start(spec.start as StateId);
+        for &(s, i, o, c, d) in &spec.arcs {
+            g.add_arc(s as StateId, Arc::new(i, o, f(c), d as StateId));
+        }
+        g
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+        #[test]
+        fn parallel_distances_equal_sequential(
+            spec in cyclic_spec(GenParams { max_states: 8, max_arcs: 14, ..GenParams::default() }),
+            acyc in acyclic_spec(GenParams { max_states: 8, max_arcs: 14, ..GenParams::default() }),
+        ) {
+            // probability weights code/64: every row sums below 14 * 3/64 < 1, so every
+            // cycle converges
+            let p = scaled::<ProbabilityWeight>(&spec, |c| ProbabilityWeight::new(c as f64 / 64.0));
+            let a = shortest_distance(&p).unwrap();
+            let b = shortest_distance_parallel(&p).unwrap();
+            for (x, y) in a.iter().zip(&b) {
+                prop_assert!((x.value() - y.value()).abs() <= 1e-9 * x.value().abs().max(1.0), "{x} vs {y}");
+            }
+            let l = scaled::<LogWeight>(&spec, |c| LogWeight::new(-(c as f64 / 64.0).ln()));
+            let a = shortest_distance(&l).unwrap();
+            let b = shortest_distance_parallel(&l).unwrap();
+            for (x, y) in a.iter().zip(&b) {
+                prop_assert!(x.approx_eq(y, 1e-9), "{x} vs {y}");
+            }
+            let t = scaled::<TropicalWeight>(&spec, |c| TropicalWeight::new(c as f32));
+            let a = shortest_distance(&t).unwrap();
+            prop_assert_eq!(&a, &shortest_distance_parallel(&t).unwrap());
+            prop_assert_eq!(&a, &delta_stepping_shortest_distance(&t, 1.0).unwrap());
+            prop_assert_eq!(&a, &delta_stepping_shortest_distance(&t, 2.5).unwrap());
+            let i = machines::build::<IntegerWeight>(&acyc);
+            prop_assert_eq!(shortest_distance(&i).unwrap(), shortest_distance_parallel(&i).unwrap());
+            // a divergent cycle is refused by both
+            let big = scaled::<ProbabilityWeight>(&spec, |_| ProbabilityWeight::new(1.0));
+            prop_assert_eq!(shortest_distance(&big).is_err(), shortest_distance_parallel(&big).is_err());
+        }
+    }
+}
+
+// ---------------------------------------------------------------- KW-21
+
+#[test]
+fn kw21_replace_removes_the_non_terminal_from_both_tapes() {
+    // root 0 -1:1-> 1 -200:200-> 2 (final), rule 200: 0 -2:2-> 1 -3:3-> 2
+    // (final): the relation is {("1 2 3", "1 2 3")}.
+    use arcweight::algorithms::{ReplaceFst, replace};
+    let chain = |labels: &[u32]| {
+        let mut f = VectorFst::<IntegerWeight>::new();
+        let mut q = f.add_state();
+        f.set_start(q);
+        for &l in labels {
+            let n = f.add_state();
+            f.add_arc(q, Arc::new(l, l, IntegerWeight::one(), n));
+            q = n;
+        }
+        f.set_final(q, IntegerWeight::one());
+        f
+    };
+    let mut rules = std::collections::HashMap::new();
+    rules.insert(100, chain(&[1, 200]));
+    rules.insert(200, chain(&[2, 3]));
+    let r: VectorFst<IntegerWeight> = replace(&ReplaceFst::new(100, rules)).unwrap();
+    let rel = rel::<IntegerWeight, _>(&r).unwrap();
+    assert_eq!(rel.len(), 1);
+    assert_eq!(rel[&(vec![1, 2, 3], vec![1, 2, 3])].0, 1);
+}
+
+/// The relation of a root spec in which arcs with input label `nt` stand
+/// for the relation `sub`: by enumeration of the root's paths, substituting
+/// every pair of `sub` at each non-terminal arc.
+fn substitute(root: &Spec, nt: u32, sub: &Relation<oracle::Count>) -> Relation<oracle::Count> {
+    type Partial = (Vec<u32>, Vec<u32>, i128);
+    let mut out: Relation<oracle::Count> = Relation::new();
+    let mut stack: Vec<(usize, Partial)> = vec![(root.start, (vec![], vec![], 1))];
+    while let Some((q, (i, o, w))) = stack.pop() {
+        if let Some(c) = root.finals[q] {
+            let e = out
+                .entry((i.clone(), o.clone()))
+                .or_insert(oracle::Count(0));
+            e.0 += w * c as i128;
+        }
+        for &(s, il, ol, c, d) in &root.arcs {
+            if s != q {
+                continue;
+            }
+            if il == nt {
+                for ((si, so), sw) in sub {
+                    let mut ni = i.clone();
+                    ni.extend(si);
+                    let mut no = o.clone();
+                    no.extend(so);
+                    stack.push((d, (ni, no, w * c as i128 * sw.0)));
+                }
+            } else {
+                let mut ni = i.clone();
+                let mut no = o.clone();
+                if il != 0 {
+                    ni.push(il);
+                }
+                if ol != 0 {
+                    no.push(ol);
+                }
+                stack.push((d, (ni, no, w * c as i128)));
+            }
+        }
+    }
+    out.retain(|_, w| w.0 != 0);
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn kw21_replace_is_context_free_substitution(
+        root in acyclic_spec(GenParams { max_label: 4, ..GenParams::default() }),
+        sub in acyclic_spec(GenParams::default()),
+    ) {
+        use arcweight::algorithms::{ReplaceFst, replace};
+        // label 4 on the input tape is the non-terminal
+        let mut rules = std::collections::HashMap::new();
+        rules.insert(100, machines::build::<IntegerWeight>(&root));
+        rules.insert(4, machines::build::<IntegerWeight>(&sub));
+        let sub_rel = machines::spec_relation::<IntegerWeight>(&sub);
+        let expected = substitute(&root, 4, &sub_rel);
+        let r: VectorFst<IntegerWeight> = replace(&ReplaceFst::new(100, rules)).unwrap();
+        same::<oracle::Count>("replace", &expected, &rel::<IntegerWeight, _>(&r).map_err(TestCaseError::fail)?)
+            .map_err(TestCaseError::fail)?;
+    }
+}
+
+// ---------------------------------------------------------------- KW-22
+
+#[test]
+fn kw22_encode_keeps_final_weights() {
+    // one state, final weight 2.0: decode(encode(f)) has final weight 2.0, and
+    // the encoded acceptor carries it on an arc.
+    let mut f = VectorFst::<IntegerWeight>::new();
+    f.add_state();
+    f.set_start(0);
+    f.set_final(0, IntegerWeight::new(2));
+    let (e, table) = arcweight::algorithms::encode(&f).unwrap();
+    assert_eq!(e.num_arcs_total(), 1);
+    let d = arcweight::algorithms::decode(&e, &table).unwrap();
+    assert_eq!(d.num_states(), 1);
+    assert_eq!(d.final_weight(0), Some(&IntegerWeight::new(2)));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn kw22_encode_then_decode_is_the_identity(spec in acyclic_spec(GenParams::default())) {
+        fn check<W: Bridge + std::hash::Hash + Eq>(spec: &Spec) -> TestResult {
+            let f = machines::build::<W>(spec);
+            let (e, table) = arcweight::algorithms::encode(&f).map_err(|e| e.to_string())?;
+            // the encoded acceptor has one path per input path, with weight one
+            let n_in = oracle::path_count(&machines::spec_oracle::<W>(spec), spec.num_states);
+            let m = machines::to_oracle::<TropicalWeight, _>(&e);
+            if oracle::path_count(&m, m.num_states) != n_in {
+                return Err("encoded machine has a different number of paths".into());
+            }
+            let d = arcweight::algorithms::decode(&e, &table).map_err(|e| e.to_string())?;
+            if !same_machine(&f, &d) {
+                return Err(format!("decode(encode(f)) differs: {d:?}"));
+            }
+            Ok(())
+        }
+        check::<IntegerWeight>(&spec).map_err(TestCaseError::fail)?;
+        check::<TropicalWeight>(&spec).map_err(TestCaseError::fail)?;
+        check::<LogWeight>(&spec).map_err(TestCaseError::fail)?;
+        check::<ProbabilityWeight>(&spec).map_err(TestCaseError::fail)?;
+    }
+}
+
+// ---------------------------------------------------------------- KW-26
+
+#[test]
+fn kw26_difference_of_machines_without_arcs() {
+    // a = {"": 1.0}, b = one non-final state: a - b = a.
+    let mut a = VectorFst::<TropicalWeight>::new();
+    a.add_state();
+    a.set_start(0);
+    a.set_final(0, TropicalWeight::new(1.0));
+    let mut b = VectorFst::<TropicalWeight>::new();
+    b.add_state();
+    b.set_start(0);
+    let d: VectorFst<TropicalWeight> = arcweight::algorithms::difference(&a, &b).unwrap();
+    let r = rel::<TropicalWeight, _>(&d).unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[&(vec![], vec![])].0, 1.0);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn difference_keeps_exactly_the_strings_not_in_the_second(
+        a in acyclic_spec(GenParams::default()),
+        b in acyclic_spec(GenParams::default()),
+    ) {
+        // acceptors with epsilons on both: the difference keeps the weight of
+        // `a` on each string that `b` does not accept, in counting and log.
+        fn check<W: Bridge + DivisibleSemiring + std::hash::Hash + Ord>(a: &Spec, b: &Spec) -> TestResult {
+            let (a, b) = (a.acceptor(), b.acceptor());
+            let fa = machines::build::<W>(&a);
+            let fb = machines::build::<W>(&b);
+            let ra = machines::spec_relation::<W>(&a);
+            let rb = machines::spec_relation::<W>(&b);
+            let expected: Relation<W::O> = ra.into_iter().filter(|(k, _)| !rb.contains_key(k)).collect();
+            let d: VectorFst<W> = arcweight::algorithms::difference(&fa, &fb).map_err(|e| e.to_string())?;
+            same::<W::O>("difference", &expected, &rel::<W, _>(&d)?)
+        }
+        check::<TropicalWeight>(&a, &b).map_err(TestCaseError::fail)?;
+        check::<LogWeight>(&a, &b).map_err(TestCaseError::fail)?;
+        check::<ProbabilityWeight>(&a, &b).map_err(TestCaseError::fail)?;
+    }
+}

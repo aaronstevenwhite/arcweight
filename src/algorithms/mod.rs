@@ -207,7 +207,7 @@ pub use partition::partition;
 pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
-pub use replace::{ReplaceConfig, ReplaceFst, replace};
+pub use replace::{ReplaceConfig, ReplaceFst, ReturnArcType, replace};
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::{
     EpsilonProvenance, remove_epsilons, remove_epsilons_with, remove_epsilons_with_provenance,

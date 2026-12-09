@@ -85,7 +85,7 @@ use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId, VectorFst};
 use crate::semiring::Semiring;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 /// Configuration for replacement algorithm
 #[derive(Debug, Clone)]
@@ -167,358 +167,142 @@ impl<W: Semiring> ReplaceFst<W> {
     }
 }
 
-/// Context for replacement expansion
-#[derive(Debug, Clone)]
-struct ReplaceContext {
-    /// Current call stack for cycle detection
-    call_stack: Vec<Label>,
-    /// Current expansion depth
-    depth: usize,
-    /// State mappings for each expansion level
-    state_mappings: Vec<HashMap<StateId, StateId>>,
-}
-
-impl ReplaceContext {
-    fn new() -> Self {
-        Self {
-            call_stack: Vec::new(),
-            depth: 0,
-            state_mappings: Vec::new(),
-        }
-    }
-
-    fn push_call(&mut self, label: Label) -> bool {
-        if self.call_stack.contains(&label) {
-            false // Cycle detected
-        } else {
-            self.call_stack.push(label);
-            self.depth += 1;
-            self.state_mappings.push(HashMap::new());
-            true
-        }
-    }
-
-    fn pop_call(&mut self) {
-        if !self.call_stack.is_empty() {
-            self.call_stack.pop();
-            self.depth -= 1;
-            self.state_mappings.pop();
-        }
-    }
-}
-
-/// Replace non-terminal symbols with finite-state transducers
+/// Returns the machine in which every non-terminal arc is replaced by the
+/// rule for its non-terminal, recursively, starting from the root rule.
+///
+/// An arc is a *non-terminal arc* when its input label has a rule in
+/// [`ReplaceFst::rules`]. The arc `p -N:x/w-> q` is replaced by a copy of the
+/// rule for `N`: a call arc from `p` to the copy's start state carrying the
+/// weight `w`, and, from every final state of the copy, a return arc to `q`
+/// carrying that state's final weight. With [`ReturnArcType::Epsilon`] the
+/// call arc reads and writes epsilon, so the non-terminal disappears from
+/// both tapes; with [`ReturnArcType::Explicit`] the call arc keeps the arc's
+/// labels `N:x`. Return arcs are epsilon arcs. Only the root rule's final
+/// states are final in the result. The weighted relation is the context-free
+/// substitution of each non-terminal by its rule's relation.
+///
+/// A root without a rule, or an empty rule set, gives the machine accepting
+/// the empty string with weight one.
+///
+/// # Preconditions
+///
+/// The rules must not call themselves, directly or through other rules:
+/// such a grammar is context-free and in general has no finite-state
+/// expansion. With `enable_cycle_detection` (the default) a recursive call is
+/// refused; without it, expansion proceeds until `max_depth` nested calls
+/// and is refused there.
+///
+/// # Errors
+///
+/// [`Error::Precondition`](crate::Error::Precondition) for a recursive call
+/// or when `max_depth` is exceeded; errors of epsilon removal when
+/// `remove_epsilon` is set.
+///
+/// # Complexity
+///
+/// Linear in the size of the result, which holds one copy of each rule per
+/// call path that reaches it (exponential in the nesting depth in the worst
+/// case).
 pub fn replace<W, M>(replace_fst: &ReplaceFst<W>) -> Result<M>
 where
     W: Semiring + Clone,
     M: MutableFst<W> + Default,
 {
     let mut result = M::default();
-    let mut context = ReplaceContext::new();
-
-    // Handle empty rules case
-    if replace_fst.rules.is_empty() {
+    let Some(root_fst) = replace_fst.rules.get(&replace_fst.root) else {
         let s0 = result.add_state();
         result.set_start(s0);
         result.set_final(s0, W::one());
         return Ok(result);
-    }
-
-    // Start replacement from the root symbol
-    if let Some(root_fst) = replace_fst.rules.get(&replace_fst.root) {
-        expand_grammar(
-            root_fst,
-            &mut result,
-            &replace_fst.rules,
-            &mut context,
-            &replace_fst.config,
-        )?;
-    } else {
-        // Create simple FST if no rule for root
-        let s0 = result.add_state();
-        result.set_start(s0);
-        result.set_final(s0, W::one());
-    }
-
-    // Post-process the result
-    if replace_fst.config.remove_epsilon {
-        result = remove_epsilon_transitions(&result)?;
-    }
-
-    Ok(result)
-}
-
-/// Expand grammar starting from root
-fn expand_grammar<W, M>(
-    root_fst: &VectorFst<W>,
-    result: &mut M,
-    rules: &HashMap<Label, VectorFst<W>>,
-    context: &mut ReplaceContext,
-    config: &ReplaceConfig,
-) -> Result<HashMap<StateId, StateId>>
-where
-    W: Semiring + Clone,
-    M: MutableFst<W>,
-{
-    // Check depth limit
-    if context.depth >= config.max_depth {
-        return Err(crate::Error::Algorithm(format!(
-            "Maximum replacement depth {} exceeded",
-            config.max_depth
-        )));
-    }
-
-    // Create state mapping for this FST
-    let mut state_map = HashMap::new();
-
-    // Copy states from root FST
-    for state in root_fst.states() {
-        let new_state = result.add_state();
-        state_map.insert(state, new_state);
-
-        // Copy final weights
-        if let Some(weight) = root_fst.final_weight(state) {
-            result.set_final(new_state, weight.clone());
-        }
-    }
-
-    // Set start state if this is the first expansion
-    if context.depth == 0 {
-        if let Some(start) = root_fst.start() {
-            if let Some(&new_start) = state_map.get(&start) {
-                result.set_start(new_start);
-            }
-        }
-    }
-
-    // Store current state mapping
-    if context.state_mappings.len() <= context.depth {
-        context.state_mappings.push(state_map.clone());
-    } else {
-        context.state_mappings[context.depth] = state_map.clone();
-    }
-
-    // Process arcs with replacement
-    for state in root_fst.states() {
-        let mapped_state = state_map[&state];
-
-        for arc in root_fst.arcs(state) {
-            let mapped_nextstate = state_map[&arc.nextstate];
-
-            // Check if this arc represents a non-terminal
-            if let Some(replacement_fst) = rules.get(&arc.ilabel) {
-                // This is a non-terminal - perform replacement
-                expand_non_terminal(
-                    replacement_fst,
-                    result,
-                    rules,
-                    mapped_state,
-                    mapped_nextstate,
-                    &arc,
-                    context,
-                    config,
-                )?;
-            } else {
-                // Regular terminal arc - copy directly
-                result.add_arc(
-                    mapped_state,
-                    Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), mapped_nextstate),
-                );
-            }
-        }
-    }
-
-    Ok(state_map)
-}
-
-/// Expand a non-terminal symbol
-fn expand_non_terminal<W, M>(
-    replacement_fst: &VectorFst<W>,
-    result: &mut M,
-    rules: &HashMap<Label, VectorFst<W>>,
-    from_state: StateId,
-    to_state: StateId,
-    original_arc: &Arc<W>,
-    context: &mut ReplaceContext,
-    config: &ReplaceConfig,
-) -> Result<()>
-where
-    W: Semiring + Clone,
-    M: MutableFst<W>,
-{
-    // Check for cycles if enabled
-    if config.enable_cycle_detection && !context.push_call(original_arc.ilabel) {
-        // Cycle detected - create epsilon transition to avoid infinite recursion
-        result.add_arc(
-            from_state,
-            Arc::new(
-                0,
-                original_arc.olabel,
-                original_arc.weight.clone(),
-                to_state,
-            ),
-        );
-        return Ok(());
-    }
-
-    // Recursively expand the replacement FST
-    let replacement_states = expand_grammar(replacement_fst, result, rules, context, config)?;
-
-    // Connect the replacement to the main graph
-    connect_replacement(
-        replacement_fst,
-        result,
-        &replacement_states,
-        from_state,
-        to_state,
-        original_arc,
-        config,
+    };
+    let mut stack = vec![replace_fst.root];
+    let map = expand(
+        root_fst,
+        &mut result,
+        &replace_fst.rules,
+        &mut stack,
+        &replace_fst.config,
     )?;
-
-    // Pop the call stack
-    if config.enable_cycle_detection {
-        context.pop_call();
+    if let Some(start) = root_fst.start() {
+        result.set_start(map[start as usize]);
     }
-
-    Ok(())
+    for q in root_fst.states() {
+        if let Some(w) = root_fst.final_weight(q) {
+            result.set_final(map[q as usize], w.clone());
+        }
+    }
+    if replace_fst.config.remove_epsilon {
+        result = crate::algorithms::remove_epsilons(&result)?;
+    }
+    Ok(result)
 }
 
-/// Connect the replacement FST to the main graph
-fn connect_replacement<W, M>(
-    replacement_fst: &VectorFst<W>,
+/// Copies `fst` into `result`, expanding its non-terminal arcs, and returns
+/// the state map. Final weights are not set: the caller decides whether the
+/// copy's final states are final (the root) or return to a caller.
+fn expand<W, M>(
+    fst: &VectorFst<W>,
     result: &mut M,
-    replacement_states: &HashMap<StateId, StateId>,
-    from_state: StateId,
-    to_state: StateId,
-    original_arc: &Arc<W>,
+    rules: &HashMap<Label, VectorFst<W>>,
+    stack: &mut Vec<Label>,
     config: &ReplaceConfig,
-) -> Result<()>
+) -> Result<Vec<StateId>>
 where
     W: Semiring + Clone,
     M: MutableFst<W>,
 {
-    // Find start state of replacement
-    if let Some(replacement_start) = replacement_fst.start() {
-        if let Some(&mapped_start) = replacement_states.get(&replacement_start) {
-            // Create entry transition
-            let entry_ilabel = match config.return_arc_type {
-                ReturnArcType::Epsilon => 0,
-                ReturnArcType::Explicit => original_arc.ilabel,
+    let map: Vec<StateId> = fst.states().map(|_| result.add_state()).collect();
+    for p in fst.states() {
+        for arc in fst.arcs(p) {
+            let from = map[p as usize];
+            let to = map[arc.nextstate as usize];
+            let Some(rule) = rules.get(&arc.ilabel) else {
+                result.add_arc(
+                    from,
+                    Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), to),
+                );
+                continue;
             };
-
+            if config.enable_cycle_detection && stack.contains(&arc.ilabel) {
+                return Err(crate::Error::Precondition {
+                    algorithm: "replace",
+                    message: format!(
+                        "non-terminal {} calls itself through {:?}; a recursive grammar has no \
+                         finite-state expansion in general",
+                        arc.ilabel, stack
+                    ),
+                });
+            }
+            if stack.len() >= config.max_depth {
+                return Err(crate::Error::Precondition {
+                    algorithm: "replace",
+                    message: format!("maximum replacement depth {} exceeded", config.max_depth),
+                });
+            }
+            let Some(rule_start) = rule.start() else {
+                // a rule without a start state has the empty relation: the
+                // arc carries no path
+                continue;
+            };
+            stack.push(arc.ilabel);
+            let sub = expand(rule, result, rules, stack, config)?;
+            stack.pop();
+            let (il, ol) = match config.return_arc_type {
+                ReturnArcType::Epsilon => (0, 0),
+                ReturnArcType::Explicit => (arc.ilabel, arc.olabel),
+            };
             result.add_arc(
-                from_state,
-                Arc::new(
-                    entry_ilabel,
-                    original_arc.olabel,
-                    original_arc.weight.clone(),
-                    mapped_start,
-                ),
+                from,
+                Arc::new(il, ol, arc.weight.clone(), sub[rule_start as usize]),
             );
-        }
-    }
-
-    // Connect final states to continuation
-    for replacement_state in replacement_fst.states() {
-        if let Some(final_weight) = replacement_fst.final_weight(replacement_state) {
-            if let Some(&mapped_state) = replacement_states.get(&replacement_state) {
-                // Create exit transition
-                let exit_weight = match config.return_arc_type {
-                    ReturnArcType::Epsilon => final_weight.clone(),
-                    ReturnArcType::Explicit => final_weight.clone(),
-                };
-
-                result.add_arc(mapped_state, Arc::new(0, 0, exit_weight, to_state));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Remove epsilon transitions from the result FST
-fn remove_epsilon_transitions<W, M>(fst: &M) -> Result<M>
-where
-    W: Semiring + Clone,
-    M: MutableFst<W> + Default,
-{
-    let mut result = M::default();
-
-    // Copy structure without epsilon arcs
-    for _ in 0..fst.num_states() {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    // Process each state
-    for state in fst.states() {
-        // Copy final weights
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(state, weight.clone());
-        }
-
-        // Copy non-epsilon arcs
-        for arc in fst.arcs(state) {
-            if arc.ilabel != 0 || arc.olabel != 0 {
-                result.add_arc(state, arc.clone());
-            } else {
-                // For epsilon arcs, we need epsilon closure computation
-                // For now, we skip them (simplified implementation)
-            }
-        }
-    }
-
-    Ok(result)
-}
-
-/// Compute epsilon closure for a set of states
-#[allow(dead_code)]
-fn compute_epsilon_closure<W, F>(fst: &F, states: &HashSet<StateId>) -> Result<HashMap<StateId, W>>
-where
-    W: Semiring + Clone,
-    F: Fst<W>,
-{
-    let mut closure = HashMap::new();
-    let mut queue = VecDeque::new();
-
-    // Initialize with input states
-    for &state in states {
-        closure.insert(state, W::one());
-        queue.push_back((state, W::one()));
-    }
-
-    // Process epsilon transitions
-    while let Some((current_state, current_weight)) = queue.pop_front() {
-        for arc in fst.arcs(current_state) {
-            if arc.ilabel == 0 && arc.olabel == 0 {
-                // This is an epsilon arc
-                let new_weight = current_weight.times(&arc.weight);
-
-                let should_update = match closure.get(&arc.nextstate) {
-                    None => true,
-                    Some(existing_weight) => {
-                        let combined = existing_weight.plus(&new_weight);
-                        if combined != *existing_weight {
-                            closure.insert(arc.nextstate, combined);
-                            false // Don't add to queue again with old weight
-                        } else {
-                            false
-                        }
-                    }
-                };
-
-                if should_update {
-                    closure.insert(arc.nextstate, new_weight.clone());
-                    queue.push_back((arc.nextstate, new_weight));
+            for q in rule.states() {
+                if let Some(fw) = rule.final_weight(q) {
+                    result.add_arc(sub[q as usize], Arc::new(0, 0, fw.clone(), to));
                 }
             }
         }
     }
-
-    Ok(closure)
+    Ok(map)
 }
 
 /// Validate grammar for consistency and detect obvious problems
@@ -734,20 +518,38 @@ mod tests {
 
     #[test]
     fn test_replace_context() {
-        let mut context = ReplaceContext::new();
+        // the call stack: A calls B calls A is a recursive grammar and is
+        // refused; A calls B twice (no recursion) is expanded twice.
+        let rule = |calls: &[Label]| {
+            let mut f = VectorFst::<TropicalWeight>::new();
+            let mut q = f.add_state();
+            f.set_start(q);
+            for &c in calls {
+                let n = f.add_state();
+                f.add_arc(q, Arc::new(c, c, TropicalWeight::one(), n));
+                q = n;
+            }
+            f.set_final(q, TropicalWeight::one());
+            f
+        };
+        let mut rules = HashMap::new();
+        rules.insert(1, rule(&[2]));
+        rules.insert(2, rule(&[1]));
+        let r = replace::<TropicalWeight, VectorFst<TropicalWeight>>(&ReplaceFst::new(1, rules));
+        assert!(matches!(r, Err(crate::Error::Precondition { .. })));
 
-        assert_eq!(context.depth, 0);
-        assert!(context.call_stack.is_empty());
-
-        assert!(context.push_call(1));
-        assert_eq!(context.depth, 1);
-        assert_eq!(context.call_stack.len(), 1);
-
-        // Test cycle detection
-        assert!(!context.push_call(1));
-
-        context.pop_call();
-        assert_eq!(context.depth, 0);
+        let mut rules = HashMap::new();
+        rules.insert(1, rule(&[2, 2]));
+        rules.insert(2, rule(&[7]));
+        let r: VectorFst<TropicalWeight> = replace(&ReplaceFst::new(1, rules)).unwrap();
+        // two copies of rule 2 (2 states each) plus rule 1's 3 states
+        assert_eq!(r.num_states(), 7);
+        let labels: Vec<Label> = r
+            .states()
+            .flat_map(|q| r.arcs(q).map(|a| a.ilabel).collect::<Vec<_>>())
+            .filter(|&l| l != 0)
+            .collect();
+        assert_eq!(labels, vec![7, 7]);
     }
 
     #[test]
@@ -810,25 +612,42 @@ mod tests {
 
     #[test]
     fn test_epsilon_closure() {
-        let mut fst = VectorFst::<TropicalWeight>::new();
-        let s0 = fst.add_state();
-        let s1 = fst.add_state();
-        let s2 = fst.add_state();
-
-        fst.set_start(s0);
-
-        // Add epsilon transitions
-        fst.add_arc(s0, Arc::new(0, 0, TropicalWeight::one(), s1));
-        fst.add_arc(s1, Arc::new(0, 0, TropicalWeight::new(0.5), s2));
-
-        let mut states = HashSet::new();
-        states.insert(s0);
-
-        let closure = compute_epsilon_closure(&fst, &states).unwrap();
-
-        assert!(closure.contains_key(&s0));
-        assert!(closure.contains_key(&s1));
-        assert!(closure.contains_key(&s2));
+        // with remove_epsilon, the call and return arcs are removed and their
+        // weights folded in: root 0 -N/0.5-> 1 (final 0), rule N: 0 -a/1-> 1
+        // (final 0.25). Relation {a: 1.75}, no epsilon arc left.
+        let mut root = VectorFst::<TropicalWeight>::new();
+        root.add_state();
+        root.add_state();
+        root.set_start(0);
+        root.set_final(1, TropicalWeight::new(0.0));
+        root.add_arc(0, Arc::new(9, 9, TropicalWeight::new(0.5), 1));
+        let mut rule = VectorFst::<TropicalWeight>::new();
+        rule.add_state();
+        rule.add_state();
+        rule.set_start(0);
+        rule.set_final(1, TropicalWeight::new(0.25));
+        rule.add_arc(0, Arc::new(5, 5, TropicalWeight::new(1.0), 1));
+        let mut rules = HashMap::new();
+        rules.insert(1, root);
+        rules.insert(9, rule);
+        let config = ReplaceConfig {
+            remove_epsilon: true,
+            ..Default::default()
+        };
+        let r: VectorFst<TropicalWeight> =
+            replace(&ReplaceFst::with_config(1, rules, config)).unwrap();
+        let s = r.start().unwrap();
+        let arcs: Vec<_> = r.arcs(s).collect();
+        assert_eq!(arcs.len(), 1);
+        assert_eq!((arcs[0].ilabel, arcs[0].olabel), (5, 5));
+        let total = arcs[0]
+            .weight
+            .times(r.final_weight(arcs[0].nextstate).unwrap());
+        assert_eq!(total, TropicalWeight::new(1.75));
+        assert!(
+            r.states()
+                .all(|q| r.arcs(q).all(|a| a.ilabel != 0 || a.olabel != 0))
+        );
     }
 
     #[test]
@@ -894,10 +713,12 @@ mod tests {
         };
 
         let replace_fst = ReplaceFst::with_config(1, rules, config);
-        let result: VectorFst<TropicalWeight> = replace(&replace_fst).unwrap();
+        let result = replace::<TropicalWeight, VectorFst<TropicalWeight>>(&replace_fst);
 
-        // Should not crash due to infinite recursion
-        assert!(result.start().is_some());
+        // A -> A a is recursive: it has no finite-state expansion, so it is
+        // refused (0.3.0 replaced the inner call by an epsilon arc, which
+        // accepted "a" although the grammar derives no string).
+        assert!(matches!(result, Err(crate::Error::Precondition { .. })));
     }
 
     #[test]

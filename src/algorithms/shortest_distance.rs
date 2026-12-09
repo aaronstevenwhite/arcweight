@@ -390,12 +390,10 @@ where
         }
     }
 
-    Err(Error::Algorithm(
-        format!(
-            "Shortest distance failed to converge after {} iterations (FST may be cyclic with non-k-closed semiring)",
-            MAX_ITERATIONS
-        )
-    ))
+    Err(Error::Algorithm(format!(
+        "Shortest distance failed to converge after {} iterations (FST may be cyclic with non-k-closed semiring)",
+        MAX_ITERATIONS
+    )))
 }
 
 /// Check if distances have converged between iterations

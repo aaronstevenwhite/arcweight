@@ -89,10 +89,10 @@
 //! - Kuich, W., and Salomaa, A. (1986). *Semirings, Automata, Languages*.
 //!   Springer-Verlag. <https://doi.org/10.1007/978-3-642-69959-7>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Convert FST between different semiring weight types
 ///

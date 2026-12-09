@@ -86,10 +86,10 @@
 //!
 //! [`minimize_hopcroft`]: crate::algorithms::minimize_hopcroft()
 
+use crate::Result;
 use crate::algorithms::{connect, determinize, reverse};
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::DivisibleSemiring;
-use crate::Result;
 use core::hash::Hash;
 
 /// Minimize a deterministic FST to canonical minimal form

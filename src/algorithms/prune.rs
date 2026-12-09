@@ -41,10 +41,10 @@
 //! [`TropicalWeight`]: crate::semiring::TropicalWeight
 //! [`LogWeight`]: crate::semiring::LogWeight
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
-use crate::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, VecDeque};

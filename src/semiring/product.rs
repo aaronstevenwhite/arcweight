@@ -821,12 +821,16 @@ mod tests {
         let tolerance = 1e-10;
 
         // Associativity of addition
-        assert!(((a.clone() + b.clone()) + c.clone())
-            .approx_eq(&(a.clone() + (b.clone() + c.clone())), tolerance));
+        assert!(
+            ((a.clone() + b.clone()) + c.clone())
+                .approx_eq(&(a.clone() + (b.clone() + c.clone())), tolerance)
+        );
 
         // Associativity of multiplication
-        assert!(((a.clone() * b.clone()) * c.clone())
-            .approx_eq(&(a.clone() * (b.clone() * c.clone())), tolerance));
+        assert!(
+            ((a.clone() * b.clone()) * c.clone())
+                .approx_eq(&(a.clone() * (b.clone() * c.clone())), tolerance)
+        );
 
         // Commutativity of addition
         assert_eq!(a.clone() + b.clone(), b.clone() + a.clone());

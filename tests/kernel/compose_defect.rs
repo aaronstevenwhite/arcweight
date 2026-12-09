@@ -2,7 +2,7 @@
 //! epsilons on both sides, composition must count each pair of matched paths
 //! exactly once (Mohri, Pereira, and Riley's epsilon filter).
 
-use crate::machines::{self, acyclic_spec, Bridge, GenParams, Spec};
+use crate::machines::{self, Bridge, GenParams, Spec, acyclic_spec};
 use crate::oracle::{self, diff_relations};
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -32,8 +32,10 @@ pub fn mpr_example() -> (Spec, Spec) {
 fn check_compose<W: Bridge>(t1: &Spec, t2: &Spec) -> std::result::Result<(), String> {
     let f1 = machines::build::<W>(t1);
     let f2 = machines::build::<W>(t2);
-    let expected =
-        oracle::compose_relations(&machines::spec_relation::<W>(t1), &machines::spec_relation::<W>(t2));
+    let expected = oracle::compose_relations(
+        &machines::spec_relation::<W>(t1),
+        &machines::spec_relation::<W>(t2),
+    );
     let c: VectorFst<W> = compose_default(&f1, &f2).map_err(|e| e.to_string())?;
     let actual = machines::fst_relation::<W, _>(&c);
     match diff_relations(&expected, &actual) {

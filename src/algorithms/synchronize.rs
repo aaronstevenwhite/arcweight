@@ -574,7 +574,7 @@ mod tests {
         fst.add_arc(s0, Arc::new(1, 0, TropicalWeight::one(), s1)); // Input only
         fst.add_arc(s1, Arc::new(2, 0, TropicalWeight::one(), s2)); // Input only
         fst.add_arc(s2, Arc::new(0, 1, TropicalWeight::one(), s3)); // Output only
-                                                                    // Missing one output to balance
+        // Missing one output to balance
 
         let result: VectorFst<TropicalWeight> = synchronize(&fst).unwrap();
 

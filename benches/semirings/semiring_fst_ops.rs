@@ -3,10 +3,10 @@
 //! These benchmarks measure the performance of FST operations (composition, shortest path, etc.)
 //! when using different semiring types to understand the overhead of different weight types.
 
-use arcweight::algorithms::{compose_default, shortest_path, ShortestPathConfig};
+use arcweight::algorithms::{ShortestPathConfig, compose_default, shortest_path};
 use arcweight::prelude::*;
 use arcweight::semiring::{LogWeight, ProbabilityWeight, RealWeight, StringWeight};
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 /// Create a linear FST with the specified semiring type

@@ -30,10 +30,10 @@
 //!
 //! [`StarSemiring`]: crate::semiring::StarSemiring
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::StarSemiring;
-use crate::Result;
 
 /// Computes the Kleene closure (star) of an FST.
 ///

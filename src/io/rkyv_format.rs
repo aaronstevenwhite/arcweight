@@ -153,11 +153,11 @@
 //! - rkyv documentation: <https://rkyv.org/>
 //! - Zero-copy deserialization explained: <https://rkyv.org/zero-copy-deserialization.html>
 
-use crate::semiring::{LogWeight, Semiring, TropicalWeight};
 use crate::Error;
 use crate::Result;
+use crate::semiring::{LogWeight, Semiring, TropicalWeight};
 
-use rkyv::{rancor, Archive, Deserialize, Serialize};
+use rkyv::{Archive, Deserialize, Serialize, rancor};
 
 /// Archived representation of an FST arc with f32 weight.
 ///

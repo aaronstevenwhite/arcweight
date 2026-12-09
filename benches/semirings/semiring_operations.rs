@@ -5,7 +5,7 @@
 
 use arcweight::prelude::*;
 use arcweight::semiring::{LogWeight, ProbabilityWeight, ProductWeight, RealWeight, StringWeight};
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 fn bench_tropical_operations(c: &mut Criterion) {

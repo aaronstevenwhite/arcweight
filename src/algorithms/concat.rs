@@ -20,10 +20,10 @@
 //!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
 //!   Berlin, Heidelberg, 213-254.
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Concatenates two FSTs to create an FST accepting $`T_1`$ followed by $`T_2`$.
 ///

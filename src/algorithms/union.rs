@@ -22,10 +22,10 @@
 //!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
 //!   Berlin, Heidelberg, 213-254.
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Computes the union of two FSTs, creating an FST that accepts both languages.
 ///

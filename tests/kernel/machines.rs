@@ -160,11 +160,7 @@ pub fn spec_oracle<W: Bridge>(spec: &Spec) -> OMachine<W::O> {
     OMachine {
         num_states: spec.num_states,
         start: Some(spec.start),
-        finals: spec
-            .finals
-            .iter()
-            .map(|c| c.map(W::oracle_code))
-            .collect(),
+        finals: spec.finals.iter().map(|c| c.map(W::oracle_code)).collect(),
         arcs: spec
             .arcs
             .iter()

@@ -92,10 +92,10 @@
 //! [`LogWeight`]: crate::semiring::LogWeight
 //! [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::StarSemiring;
-use crate::Result;
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 
@@ -835,9 +835,11 @@ mod tests {
 
         // Should have direct arc from s0 to s3
         let arcs_from_start: Vec<_> = result.arcs(s0).collect();
-        assert!(arcs_from_start
-            .iter()
-            .any(|a| a.ilabel == 1 && a.nextstate == s3));
+        assert!(
+            arcs_from_start
+                .iter()
+                .any(|a| a.ilabel == 1 && a.nextstate == s3)
+        );
 
         // No epsilon transitions should remain
         for state in result.states() {
@@ -1105,9 +1107,11 @@ mod tests {
         assert!(result.start().is_some());
         // Should have path from s0 to s2
         let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
-        assert!(arcs_from_s0
-            .iter()
-            .any(|a| a.ilabel == 1 && a.nextstate == s2));
+        assert!(
+            arcs_from_s0
+                .iter()
+                .any(|a| a.ilabel == 1 && a.nextstate == s2)
+        );
     }
 
     #[test]
@@ -1142,9 +1146,11 @@ mod tests {
         assert!(result.start().is_some());
         // Should have path from s0 to s3 (through cycle)
         let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
-        assert!(arcs_from_s0
-            .iter()
-            .any(|a| a.ilabel == 1 && a.nextstate == s3));
+        assert!(
+            arcs_from_s0
+                .iter()
+                .any(|a| a.ilabel == 1 && a.nextstate == s3)
+        );
     }
 
     #[test]
@@ -1204,9 +1210,11 @@ mod tests {
         assert!(result.start().is_some());
         // Should have path from s0 to s4
         let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
-        assert!(arcs_from_s0
-            .iter()
-            .any(|a| a.ilabel == 1 && a.nextstate == s4));
+        assert!(
+            arcs_from_s0
+                .iter()
+                .any(|a| a.ilabel == 1 && a.nextstate == s4)
+        );
     }
 
     #[test]
@@ -1237,9 +1245,11 @@ mod tests {
         let result: VectorFst<TropicalWeight> = remove_epsilons(&fst).unwrap();
         // Should have direct path from s0 to s3
         let arcs_from_s0: Vec<_> = result.arcs(s0).collect();
-        assert!(arcs_from_s0
-            .iter()
-            .any(|a| a.ilabel == 1 && a.nextstate == s3));
+        assert!(
+            arcs_from_s0
+                .iter()
+                .any(|a| a.ilabel == 1 && a.nextstate == s3)
+        );
     }
 
     #[test]

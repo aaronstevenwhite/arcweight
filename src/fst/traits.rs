@@ -31,10 +31,10 @@
 //! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted Finite-State Transducers
 //!   in Speech Recognition. *Computer Speech & Language*, 16(1), 69-88.
 
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 use core::fmt::Debug;
 
 /// State identifier type.

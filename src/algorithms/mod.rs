@@ -189,14 +189,14 @@ mod topsort;
 mod union;
 mod weight_convert;
 
-pub use arc_sort::{arc_sort, ArcSortType};
+pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
 pub use closure::{closure, closure_plus};
-pub use compose::{compose, compose_default, compose_sorted, ComposeFilter, DefaultComposeFilter};
+pub use compose::{ComposeFilter, DefaultComposeFilter, compose, compose_default, compose_sorted};
 pub use compose_lookahead::{
-    compose_with_lookahead, LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter,
-    MatcherLookaheadFilter,
+    LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter, MatcherLookaheadFilter,
+    compose_with_lookahead,
 };
 pub use concat::concat;
 pub use condense::condense;
@@ -204,7 +204,7 @@ pub use connect::connect;
 pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_output};
 pub use determinize::determinize;
 pub use difference::difference;
-pub use encode::{decode, encode, EncodeTable};
+pub use encode::{EncodeTable, decode, encode};
 pub use intersect::intersect;
 pub use isomorphic::isomorphic;
 pub use minimize::minimize;
@@ -212,21 +212,21 @@ pub use minimize_hopcroft::minimize_hopcroft;
 pub mod parallel;
 pub use partition::partition;
 pub use project::{project_input, project_output};
-pub use prune::{prune, PruneConfig};
-pub use push::{push, push_labels, push_weights, PushConfig};
-pub use randgen::{randgen, RandGenConfig};
-pub use replace::{replace, ReplaceConfig, ReplaceFst};
+pub use prune::{PruneConfig, prune};
+pub use push::{PushConfig, push, push_labels, push_weights};
+pub use randgen::{RandGenConfig, randgen};
+pub use replace::{ReplaceConfig, ReplaceFst, replace};
 pub use reverse::reverse;
-pub use reweight::{reweight, ReweightType};
+pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::remove_epsilons;
 pub use shortest_distance::shortest_distance;
 pub use shortest_distance_acyclic::{
     is_acyclic, shortest_distance_acyclic, shortest_distance_acyclic_reverse,
     shortest_distance_auto,
 };
-pub use shortest_path::{shortest_path, shortest_path_single, ShortestPathConfig};
-pub use state_sort::{state_sort, StateSortType};
-pub use streaming::{compose_bounded, StreamingShortestPath};
+pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
+pub use state_sort::{StateSortType, state_sort};
+pub use streaming::{StreamingShortestPath, compose_bounded};
 pub use synchronize::synchronize;
 pub use topsort::topsort;
 pub use union::union;

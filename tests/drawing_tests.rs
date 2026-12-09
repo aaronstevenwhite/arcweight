@@ -1,7 +1,7 @@
 //! Tests for FST drawing and visualization
 
 use arcweight::prelude::*;
-use arcweight::utils::{draw_fst, draw_fst_default, DrawingConfig};
+use arcweight::utils::{DrawingConfig, draw_fst, draw_fst_default};
 
 #[test]
 fn test_draw_fst_default() {

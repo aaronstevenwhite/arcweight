@@ -172,9 +172,9 @@ pub use compact_fst::{
 pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
 pub use const_fst::ConstFst;
 pub use conversion::{
-    auto_convert, convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
+    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst, auto_convert,
+    convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
     convert_to_evicting_cache, convert_to_lazy, convert_to_vector, estimate_conversion_metrics,
-    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst,
 };
 pub use csr_fst::CsrFst;
 pub use failure_fst::FailureFst;

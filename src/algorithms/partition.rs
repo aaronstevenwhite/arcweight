@@ -93,9 +93,9 @@
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 
+use crate::Result;
 use crate::fst::{Fst, Label, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 use std::collections::{HashMap, HashSet};
 
 /// Partitions FST states into equivalence classes.

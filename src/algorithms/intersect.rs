@@ -27,10 +27,10 @@
 //!   transducers in speech recognition. *Computer Speech & Language* 16, 1 (2002),
 //!   69-88.
 
+use crate::Result;
 use crate::algorithms::compose_default;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Computes the intersection of two finite-state acceptors.
 ///

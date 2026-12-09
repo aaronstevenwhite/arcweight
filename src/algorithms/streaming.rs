@@ -3,9 +3,9 @@
 //! This module provides algorithms optimized for streaming/real-time applications
 //! where low latency and bounded memory are important.
 
+use crate::Result;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
-use crate::Result;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 

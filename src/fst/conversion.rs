@@ -71,10 +71,10 @@ use super::{
     CacheConfig, CacheFst, CompactFst, ConstFst, DefaultCompactor, EvictingCacheFst, LazyFstImpl,
     LazyState, VectorFst,
 };
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Convert any FST to VectorFst (mutable format)
 ///

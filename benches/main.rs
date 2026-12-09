@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 #![allow(clippy::module_inception)]
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 
 mod core {
     pub mod basic_operations;

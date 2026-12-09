@@ -1,7 +1,7 @@
 //! HashMap implementation comparison
 //! Benchmarks FxHashMap vs std::collections::HashMap for FST operations
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::time::Duration;

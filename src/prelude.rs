@@ -127,15 +127,18 @@
 pub use num_traits::{One, Zero};
 
 pub use crate::{
+    // error handling
+    Error,
+    Result,
     // algorithms
     algorithms::{
-        arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_default, concat,
-        condense, connect, decode, decode_linear_fst, decode_linear_fst_input,
-        decode_linear_fst_output, determinize, encode, isomorphic, minimize, minimize_hopcroft,
-        partition, project_input, project_output, prune, remove_epsilons, reverse, reweight,
-        shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
-        weight_convert, ArcSortType, ComposeFilter, DefaultComposeFilter, EncodeTable,
-        ReweightType, ShortestPathConfig, StateSortType,
+        ArcSortType, ComposeFilter, DefaultComposeFilter, EncodeTable, ReweightType,
+        ShortestPathConfig, StateSortType, arc_sort, arc_sum, arc_unique, closure, closure_plus,
+        compose, compose_default, concat, condense, connect, decode, decode_linear_fst,
+        decode_linear_fst_input, decode_linear_fst_output, determinize, encode, isomorphic,
+        minimize, minimize_hopcroft, partition, project_input, project_output, prune,
+        remove_epsilons, reverse, reweight, shortest_distance, shortest_path, shortest_path_single,
+        state_sort, topsort, union, weight_convert,
     },
 
     // core types
@@ -143,19 +146,19 @@ pub use crate::{
     // fst implementations
     fst::{CompactFst, ConstFst, VectorFst},
 
-    fst::{ExpandedFst, Fst, Label, MutableFst, StateId, NO_LABEL, NO_STATE_ID},
+    fst::{ExpandedFst, Fst, Label, MutableFst, NO_LABEL, NO_STATE_ID, StateId},
 
     // i/o
     io::{read_openfst, read_text, write_openfst, write_text},
 
     // optimization
     optimization::{
-        optimize_for_performance, prefetch_cache_line, AccessPattern, ArcPool, CacheMetadata,
-        OptimizationRecommendation, OptimizedFst, SimdOps,
+        AccessPattern, ArcPool, CacheMetadata, OptimizationRecommendation, OptimizedFst, SimdOps,
+        optimize_for_performance, prefetch_cache_line,
     },
 
     // properties
-    properties::{compute_properties, FstProperties, PropertyFlags},
+    properties::{FstProperties, PropertyFlags, compute_properties},
 
     // semirings
     semiring::{
@@ -166,10 +169,6 @@ pub use crate::{
 
     // utilities
     utils::{FstPath, PathIterExt, SymbolTable},
-
-    // error handling
-    Error,
-    Result,
 };
 
 #[cfg(feature = "serde")]

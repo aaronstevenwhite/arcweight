@@ -32,7 +32,7 @@
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};
-use crate::properties::{compute_properties, FstProperties};
+use crate::properties::{FstProperties, compute_properties};
 use crate::semiring::Semiring;
 use core::slice;
 use smallvec::SmallVec;

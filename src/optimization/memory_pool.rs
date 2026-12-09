@@ -234,20 +234,23 @@ impl<W: Semiring> ArcPool<W> {
         let mut pool = self.pool.lock().unwrap();
         stats.pool_size = pool.len();
 
-        match pool.pop_front() { Some(mut arc) => {
-            // Reuse existing arc
-            arc.ilabel = ilabel;
-            arc.olabel = olabel;
-            arc.weight = weight;
-            arc.nextstate = nextstate;
+        match pool.pop_front() {
+            Some(mut arc) => {
+                // Reuse existing arc
+                arc.ilabel = ilabel;
+                arc.olabel = olabel;
+                arc.weight = weight;
+                arc.nextstate = nextstate;
 
-            stats.hits += 1;
-            arc
-        } _ => {
-            // Create new arc
-            stats.misses += 1;
-            Arc::new(ilabel, olabel, weight, nextstate)
-        }}
+                stats.hits += 1;
+                arc
+            }
+            _ => {
+                // Create new arc
+                stats.misses += 1;
+                Arc::new(ilabel, olabel, weight, nextstate)
+            }
+        }
     }
 
     /// Return an arc to the pool for reuse

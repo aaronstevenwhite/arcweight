@@ -100,12 +100,21 @@ impl OSemiring for Rational {
             .checked_mul(o.den)
             .and_then(|a| o.num.checked_mul(self.den).and_then(|b| a.checked_add(b)))
             .expect("oracle rational overflow");
-        let d = self.den.checked_mul(o.den).expect("oracle rational overflow");
+        let d = self
+            .den
+            .checked_mul(o.den)
+            .expect("oracle rational overflow");
         Rational::new(n, d)
     }
     fn times(&self, o: &Self) -> Self {
-        let n = self.num.checked_mul(o.num).expect("oracle rational overflow");
-        let d = self.den.checked_mul(o.den).expect("oracle rational overflow");
+        let n = self
+            .num
+            .checked_mul(o.num)
+            .expect("oracle rational overflow");
+        let d = self
+            .den
+            .checked_mul(o.den)
+            .expect("oracle rational overflow");
         Rational::new(n, d)
     }
     fn is_zero(&self) -> bool {

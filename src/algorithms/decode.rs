@@ -67,10 +67,10 @@
 //!   finite-state transducers. In *Springer Handbook of Speech Processing*
 //!   (pp. 559-584). Springer. <https://doi.org/10.1007/978-3-540-49127-9_28>
 
+use crate::Result;
 use crate::fst::Fst;
 use crate::semiring::Semiring;
 use crate::utils::FstPath;
-use crate::Result;
 
 /// Decodes a linear FST, extracting the single accepting path.
 ///

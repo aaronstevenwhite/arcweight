@@ -49,11 +49,11 @@
 //! [`TropicalWeight`]: crate::semiring::TropicalWeight
 //! [`LogWeight`]: crate::semiring::LogWeight
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId};
 use crate::properties::PropertyFlags;
 use crate::semiring::{DivisibleSemiring, Semiring};
-use crate::Result;
 use std::collections::{HashMap, VecDeque};
 
 /// Configuration for the weight pushing algorithm.

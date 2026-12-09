@@ -62,10 +62,10 @@
 //!   In *International Conference on Implementation and Application of Automata*
 //!   (pp. 11-23). Springer. <https://doi.org/10.1007/978-3-540-76336-9_3>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{MutableFst, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 use std::collections::HashSet;
 
 /// Removes exact duplicate arcs, keeping only the first occurrence.

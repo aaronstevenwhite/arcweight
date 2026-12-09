@@ -2,7 +2,7 @@
 //! Compares cache-optimized vs original state ordering
 
 use arcweight::prelude::*;
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::collections::VecDeque;
 use std::hint::black_box;
 use std::time::Duration;

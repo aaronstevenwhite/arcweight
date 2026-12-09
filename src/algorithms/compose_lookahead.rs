@@ -75,10 +75,10 @@
 //!     weighted finite-state transducer library. *Theoretical Computer Science*
 //!     231, 1 (January 2000), 17-32. <https://doi.org/10.1016/S0304-3975(99)00014-6>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Trait for lookahead composition filters that prune non-productive state pairs.
 ///

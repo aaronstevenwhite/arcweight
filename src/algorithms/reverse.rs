@@ -18,10 +18,10 @@
 //!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
 //!   Berlin, Heidelberg, 213-254. DOI: <https://doi.org/10.1007/978-3-642-01492-5_6>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Reverses an FST by swapping direction of transitions and start/final states.
 ///

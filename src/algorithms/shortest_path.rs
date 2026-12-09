@@ -408,11 +408,14 @@ where
     // Optimization: For single shortest path, use optimized algorithm
     if config.nshortest == 1 && !config.unique {
         // Use O(V+E) for acyclic, O((V+E) log V) for cyclic
-        match shortest_path_single_optimized(fst, start)? { Some(path) => {
-            return build_paths_fst(fst, &[path]);
-        } _ => {
-            return Ok(M::default());
-        }}
+        match shortest_path_single_optimized(fst, start)? {
+            Some(path) => {
+                return build_paths_fst(fst, &[path]);
+            }
+            _ => {
+                return Ok(M::default());
+            }
+        }
     }
 
     // Find k-shortest paths using Yen's algorithm

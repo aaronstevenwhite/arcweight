@@ -104,9 +104,9 @@
 //!
 //! - OpenFST FAR format: <https://www.openfst.org/twiki/bin/view/FST/FstExtensions>
 
+use crate::Result;
 use crate::fst::VectorFst;
 use crate::semiring::TropicalWeight;
-use crate::Result;
 use byteorder::{LittleEndian, WriteBytesExt};
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};

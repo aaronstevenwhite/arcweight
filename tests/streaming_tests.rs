@@ -1,6 +1,6 @@
 //! Tests for streaming algorithms
 
-use arcweight::algorithms::{compose_bounded, StreamingShortestPath};
+use arcweight::algorithms::{StreamingShortestPath, compose_bounded};
 use arcweight::prelude::*;
 
 #[test]

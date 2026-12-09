@@ -69,10 +69,10 @@
 //! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
 //!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Project FST onto its input labels, creating an acceptor that recognizes input sequences
 ///

@@ -100,10 +100,10 @@
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 
+use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId, VectorFst};
 use crate::semiring::Semiring;
-use crate::Result;
 use std::cmp::min;
 use std::collections::HashMap;
 

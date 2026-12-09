@@ -5,7 +5,7 @@
 
 use arcweight::algorithms::reverse;
 use arcweight::prelude::*;
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 /// Create a linear FST with the specified number of states

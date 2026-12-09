@@ -51,10 +51,10 @@
 //!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
 use super::traits::*;
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 use std::collections::HashMap;
 use std::sync::{Arc as StdArc, RwLock};
 

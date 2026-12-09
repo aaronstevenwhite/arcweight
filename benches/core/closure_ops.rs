@@ -6,7 +6,7 @@
 use arcweight::algorithms::{closure, closure_plus};
 use arcweight::prelude::*;
 use arcweight::semiring::BooleanWeight;
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 /// Create a linear FST with the specified number of states

@@ -77,12 +77,12 @@
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst, StateId};
-use crate::semiring::Semiring;
 #[cfg(feature = "parallel")]
 use crate::Error;
 use crate::Result;
+use crate::arc::Arc;
+use crate::fst::{Fst, MutableFst, StateId};
+use crate::semiring::Semiring;
 
 #[cfg(feature = "parallel")]
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -4,8 +4,8 @@
 //! language preservation, and optimization effectiveness.
 
 use arcweight::algorithms::{
-    compose_with_lookahead, LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter,
-    MatcherLookaheadFilter,
+    LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter, MatcherLookaheadFilter,
+    compose_with_lookahead,
 };
 use arcweight::prelude::*;
 
@@ -130,7 +130,7 @@ fn test_lookahead_composition_preserves_language() {
 /// Test composition with standard compose vs lookahead compose
 #[test]
 fn test_lookahead_vs_standard_composition() {
-    use arcweight::algorithms::{compose, DefaultComposeFilter};
+    use arcweight::algorithms::{DefaultComposeFilter, compose};
 
     let mut fst1 = VectorFst::<TropicalWeight>::new();
     let s0 = fst1.add_state();

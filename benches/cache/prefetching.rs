@@ -3,7 +3,7 @@
 
 use arcweight::optimization::prefetch::prefetch_cache_line;
 use arcweight::prelude::*;
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 use std::time::Duration;
 

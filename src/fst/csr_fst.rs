@@ -91,10 +91,10 @@
 //! - Drepper, U. (2007). What Every Programmer Should Know About Memory.
 //!   *Red Hat, Inc.* (Cache optimization techniques)
 
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::fst::{Fst, Label, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Cache line size in bytes (64 bytes on most modern CPUs)
 #[allow(dead_code)]
@@ -560,117 +560,123 @@ pub mod simd {
     /// Returns indices of matching arcs within the state's arc range
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target_label: Label) -> Vec<usize> { unsafe {
-        use std::arch::x86_64::*;
+    pub unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target_label: Label) -> Vec<usize> {
+        unsafe {
+            use std::arch::x86_64::*;
 
-        let mut matches = Vec::new();
-        let target = _mm256_set1_epi32(target_label as i32);
-        let len = ilabels.len();
-        let mut i = 0;
+            let mut matches = Vec::new();
+            let target = _mm256_set1_epi32(target_label as i32);
+            let len = ilabels.len();
+            let mut i = 0;
 
-        // Process 8 labels at a time with AVX2
-        while i + 8 <= len {
-            let labels = _mm256_loadu_si256(ilabels.as_ptr().add(i) as *const __m256i);
-            let cmp = _mm256_cmpeq_epi32(labels, target);
-            let mask = _mm256_movemask_ps(_mm256_castsi256_ps(cmp)) as u32;
+            // Process 8 labels at a time with AVX2
+            while i + 8 <= len {
+                let labels = _mm256_loadu_si256(ilabels.as_ptr().add(i) as *const __m256i);
+                let cmp = _mm256_cmpeq_epi32(labels, target);
+                let mask = _mm256_movemask_ps(_mm256_castsi256_ps(cmp)) as u32;
 
-            if mask != 0 {
-                for j in 0..8 {
-                    if (mask >> j) & 1 != 0 {
-                        matches.push(i + j);
+                if mask != 0 {
+                    for j in 0..8 {
+                        if (mask >> j) & 1 != 0 {
+                            matches.push(i + j);
+                        }
                     }
                 }
+
+                i += 8;
             }
 
-            i += 8;
-        }
-
-        // Handle remaining elements
-        while i < len {
-            if ilabels[i] == target_label {
-                matches.push(i);
+            // Handle remaining elements
+            while i < len {
+                if ilabels[i] == target_label {
+                    matches.push(i);
+                }
+                i += 1;
             }
-            i += 1;
-        }
 
-        matches
-    }}
+            matches
+        }
+    }
 
     /// Compute minimum weight across all arcs using SIMD (for TropicalWeight)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn min_weight_avx2(weights: &[f32]) -> f32 { unsafe {
-        use std::arch::x86_64::*;
+    pub unsafe fn min_weight_avx2(weights: &[f32]) -> f32 {
+        unsafe {
+            use std::arch::x86_64::*;
 
-        if weights.is_empty() {
-            return f32::INFINITY;
+            if weights.is_empty() {
+                return f32::INFINITY;
+            }
+
+            let len = weights.len();
+            let mut min_vec = _mm256_set1_ps(f32::INFINITY);
+            let mut i = 0;
+
+            // Process 8 floats at a time
+            while i + 8 <= len {
+                let w = _mm256_loadu_ps(weights.as_ptr().add(i));
+                min_vec = _mm256_min_ps(min_vec, w);
+                i += 8;
+            }
+
+            // Horizontal minimum
+            let low = _mm256_castps256_ps128(min_vec);
+            let high = _mm256_extractf128_ps(min_vec, 1);
+            let min128 = _mm_min_ps(low, high);
+            let min64 = _mm_min_ps(min128, _mm_movehl_ps(min128, min128));
+            let min32 = _mm_min_ss(min64, _mm_shuffle_ps(min64, min64, 1));
+            let mut result = _mm_cvtss_f32(min32);
+
+            // Handle remaining elements
+            while i < len {
+                result = result.min(weights[i]);
+                i += 1;
+            }
+
+            result
         }
-
-        let len = weights.len();
-        let mut min_vec = _mm256_set1_ps(f32::INFINITY);
-        let mut i = 0;
-
-        // Process 8 floats at a time
-        while i + 8 <= len {
-            let w = _mm256_loadu_ps(weights.as_ptr().add(i));
-            min_vec = _mm256_min_ps(min_vec, w);
-            i += 8;
-        }
-
-        // Horizontal minimum
-        let low = _mm256_castps256_ps128(min_vec);
-        let high = _mm256_extractf128_ps(min_vec, 1);
-        let min128 = _mm_min_ps(low, high);
-        let min64 = _mm_min_ps(min128, _mm_movehl_ps(min128, min128));
-        let min32 = _mm_min_ss(min64, _mm_shuffle_ps(min64, min64, 1));
-        let mut result = _mm_cvtss_f32(min32);
-
-        // Handle remaining elements
-        while i < len {
-            result = result.min(weights[i]);
-            i += 1;
-        }
-
-        result
-    }}
+    }
 
     /// Sum weights using SIMD (for probability computations)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 { unsafe {
-        use std::arch::x86_64::*;
+    pub unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 {
+        unsafe {
+            use std::arch::x86_64::*;
 
-        if weights.is_empty() {
-            return 0.0;
+            if weights.is_empty() {
+                return 0.0;
+            }
+
+            let len = weights.len();
+            let mut sum_vec = _mm256_setzero_ps();
+            let mut i = 0;
+
+            // Process 8 floats at a time
+            while i + 8 <= len {
+                let w = _mm256_loadu_ps(weights.as_ptr().add(i));
+                sum_vec = _mm256_add_ps(sum_vec, w);
+                i += 8;
+            }
+
+            // Horizontal sum
+            let low = _mm256_castps256_ps128(sum_vec);
+            let high = _mm256_extractf128_ps(sum_vec, 1);
+            let sum128 = _mm_add_ps(low, high);
+            let sum64 = _mm_add_ps(sum128, _mm_movehl_ps(sum128, sum128));
+            let sum32 = _mm_add_ss(sum64, _mm_shuffle_ps(sum64, sum64, 1));
+            let mut result = _mm_cvtss_f32(sum32);
+
+            // Handle remaining elements
+            while i < len {
+                result += weights[i];
+                i += 1;
+            }
+
+            result
         }
-
-        let len = weights.len();
-        let mut sum_vec = _mm256_setzero_ps();
-        let mut i = 0;
-
-        // Process 8 floats at a time
-        while i + 8 <= len {
-            let w = _mm256_loadu_ps(weights.as_ptr().add(i));
-            sum_vec = _mm256_add_ps(sum_vec, w);
-            i += 8;
-        }
-
-        // Horizontal sum
-        let low = _mm256_castps256_ps128(sum_vec);
-        let high = _mm256_extractf128_ps(sum_vec, 1);
-        let sum128 = _mm_add_ps(low, high);
-        let sum64 = _mm_add_ps(sum128, _mm_movehl_ps(sum128, sum128));
-        let sum32 = _mm_add_ss(sum64, _mm_shuffle_ps(sum64, sum64, 1));
-        let mut result = _mm_cvtss_f32(sum32);
-
-        // Handle remaining elements
-        while i < len {
-            result += weights[i];
-            i += 1;
-        }
-
-        result
-    }}
+    }
 }
 
 #[cfg(test)]

@@ -261,6 +261,8 @@ pub struct ConcurrentFst<W: Semiring> {
     epoch: EpochGuard,
     /// Properties cache
     properties: RwLock<crate::properties::FstProperties>,
+    /// input and output symbol tables
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring> ConcurrentFst<W> {
@@ -273,6 +275,7 @@ impl<W: Semiring> ConcurrentFst<W> {
             total_arcs: AtomicUsize::new(0),
             epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
+            symbols: [None, None],
         }
     }
 
@@ -285,6 +288,7 @@ impl<W: Semiring> ConcurrentFst<W> {
             total_arcs: AtomicUsize::new(0),
             epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
+            symbols: [None, None],
         }
     }
 
@@ -320,6 +324,7 @@ impl<W: Semiring> ConcurrentFst<W> {
             total_arcs: AtomicUsize::new(total_arcs),
             epoch: EpochGuard::new(),
             properties: RwLock::new(fst.properties()),
+            symbols: [fst.input_symbols().cloned(), fst.output_symbols().cloned()],
         })
     }
 
@@ -564,6 +569,7 @@ impl<W: Semiring> Clone for ConcurrentFst<W> {
             total_arcs: AtomicUsize::new(self.total_arcs.load(Ordering::Acquire)),
             epoch: EpochGuard::new(),
             properties: RwLock::new(*self.properties.read().unwrap()),
+            symbols: self.symbols.clone(),
         }
     }
 }
@@ -621,6 +627,14 @@ impl<W: Semiring> Fst<W> for ConcurrentFst<W> {
         = ConcurrentArcIterator<W>
     where
         W: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
 
     fn start(&self) -> Option<StateId> {
         let start = self.start.load(Ordering::Acquire);
@@ -712,6 +726,14 @@ impl<W: Semiring> MutableFst<W> for ConcurrentFst<W> {
         self.start.store(NO_STATE_ID, Ordering::Release);
         self.num_states.store(0, Ordering::Release);
         self.total_arcs.store(0, Ordering::Release);
+    }
+
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[0] = table;
+    }
+
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[1] = table;
     }
 }
 

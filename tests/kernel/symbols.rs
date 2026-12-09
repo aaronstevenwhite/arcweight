@@ -8,7 +8,10 @@ use arcweight::algorithms::compose::{
     compose_parallel, compose_with,
 };
 use arcweight::algorithms::*;
-use arcweight::fst::{CompactFst, ConstFst, DefaultCompactor};
+use arcweight::fst::{
+    CacheConfig, CompactFst, ConcurrentFst, ConstFst, CsrFst, DefaultCompactor, EvictingCacheFst,
+    LazyFstImpl, LazyState, LazyStreamingConfig, StateGenerator, StreamingLazyFst,
+};
 use arcweight::multitape::{MultiTapeFst, auto_intersect, join, join_with_options};
 use arcweight::prelude::*;
 use arcweight::utils::{SymbolTable, TapeSymbols, symbols_compatible};
@@ -54,6 +57,40 @@ fn with_tables(mut f: VectorFst<TropicalWeight>, i: T, o: T) -> VectorFst<Tropic
     f.set_input_symbols(i);
     f.set_output_symbols(o);
     f
+}
+
+/// A state generator that reads a stored machine's states in batches.
+#[derive(Debug)]
+struct Batches(VectorFst<TropicalWeight>);
+
+impl StateGenerator<TropicalWeight> for Batches {
+    fn generate_batch(
+        &self,
+        start: StateId,
+        size: usize,
+    ) -> Vec<(StateId, LazyState<TropicalWeight>)> {
+        (start..(start + size as StateId).min(self.0.num_states() as StateId))
+            .map(|q| {
+                (
+                    q,
+                    LazyState {
+                        arcs: self.0.arcs(q).collect(),
+                        final_weight: self.0.final_weight(q).cloned(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn has_more_states(&self, state: StateId) -> bool {
+        (state as usize) < self.0.num_states()
+    }
+
+    fn estimated_size(&self) -> Option<usize> {
+        Some(self.0.num_states())
+    }
+
+    fn reset(&self) {}
 }
 
 fn compatible(a: &T, b: &T) -> bool {
@@ -123,6 +160,23 @@ proptest! {
         // the stored types keep tables too, and copying through them keeps them
         expect!("const", ConstFst::from_fst(&f).unwrap(), i, o);
         expect!("compact", CompactFst::<_, DefaultCompactor<_>>::from_fst(&f), i, o);
+        expect!("csr", CsrFst::from_fst(&f).unwrap(), i, o);
+        expect!("csr, no states", CsrFst::from_fst(&with_tables(V::new(), i.clone(), o.clone())).unwrap(), i, o);
+        let c = ConcurrentFst::from_fst(&f).unwrap();
+        expect!("concurrent clone", c.clone(), i, o);
+        expect!("concurrent", c, i, o);
+        expect!("optimized", arcweight::optimization::optimize_for_performance(&f), i, o);
+        let mut c = ConcurrentFst::<TropicalWeight>::new();
+        c.set_input_symbols(o.clone());
+        c.set_output_symbols(i.clone());
+        expect!("concurrent, set", c, o, i);
+        // the lazy types take theirs from the caller
+        let g = f.clone();
+        let lazy = LazyFstImpl::new(move |q: StateId| (q < g.num_states() as StateId).then(|| LazyState { arcs: g.arcs(q).collect(), final_weight: g.final_weight(q).cloned() }), f.num_states());
+        expect!("lazy", lazy.with_symbols(i.clone(), o.clone()), i, o);
+        let streaming = StreamingLazyFst::new(Batches(f.clone()), LazyStreamingConfig::default(), CacheConfig::default());
+        expect!("streaming", streaming.with_symbols(i.clone(), o.clone()), i, o);
+        expect!("evicting cache", EvictingCacheFst::new(f.clone(), CacheConfig::default()), i, o);
         // encoding drops them (labels become codes) and decoding restores them
         let (e, codes) = encode(&f).unwrap();
         prop_assert!(e.input_symbols().is_none() && e.output_symbols().is_none());

@@ -526,6 +526,8 @@ pub struct LazyFstImpl<W: Semiring, F> {
     properties: FstProperties,
     /// Estimated number of states for memory management
     estimated_states: usize,
+    /// input and output symbol tables
+    symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring, F> std::fmt::Debug for LazyFstImpl<W, F> {
@@ -753,7 +755,19 @@ where
             start_state: Some(0), // Default start state
             properties: FstProperties::default(),
             estimated_states,
+            symbols: [None, None],
         }
+    }
+
+    /// Returns the machine with `input` and `output` as its input and
+    /// output symbol tables (the tables of tapes 0 and 1).
+    pub fn with_symbols(
+        mut self,
+        input: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+        output: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Self {
+        self.symbols = [input, output];
+        self
     }
 
     /// Create a new lazy FST with default cache configuration
@@ -1065,6 +1079,14 @@ where
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start_state
     }
@@ -1217,6 +1239,8 @@ pub struct StreamingLazyFst<W: Semiring, G: StateGenerator<W>> {
     start_state: Option<StateId>,
     /// FST properties
     properties: FstProperties,
+    /// input and output symbol tables
+    symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
@@ -1236,7 +1260,19 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
             generation_buffer: RwLock::new(Vec::new()),
             start_state: Some(0),
             properties: FstProperties::default(),
+            symbols: [None, None],
         }
+    }
+
+    /// Returns the machine with `input` and `output` as its input and
+    /// output symbol tables (the tables of tapes 0 and 1).
+    pub fn with_symbols(
+        mut self,
+        input: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+        output: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Self {
+        self.symbols = [input, output];
+        self
     }
 
     /// Generate states on demand using the state generator
@@ -1391,6 +1427,14 @@ impl<W: Semiring, G: StateGenerator<W>> Fst<W> for StreamingLazyFst<W, G> {
         = LazyArcIterator<W>
     where
         Self: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
 
     fn start(&self) -> Option<StateId> {
         self.start_state

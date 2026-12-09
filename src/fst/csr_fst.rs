@@ -222,6 +222,9 @@ pub struct CsrFst<W: Semiring> {
 
     /// Cached properties
     properties: crate::properties::FstProperties,
+
+    /// input and output symbol tables
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring> CsrFst<W> {
@@ -237,7 +240,19 @@ impl<W: Semiring> CsrFst<W> {
             arc_weights: AlignedVec::from_vec(Vec::new()),
             arc_nextstates: AlignedVec::from_vec(Vec::new()),
             properties: crate::properties::FstProperties::default(),
+            symbols: [None, None],
         }
+    }
+
+    /// Returns the machine with `input` and `output` as its input and
+    /// output symbol tables (the tables of tapes 0 and 1).
+    pub fn with_symbols(
+        mut self,
+        input: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+        output: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Self {
+        self.symbols = [input, output];
+        self
     }
 
     /// Create a CSR FST from any FST implementation
@@ -253,7 +268,8 @@ impl<W: Semiring> CsrFst<W> {
         let num_states = fst.num_states();
 
         if num_states == 0 {
-            return Ok(Self::new());
+            return Ok(Self::new()
+                .with_symbols(fst.input_symbols().cloned(), fst.output_symbols().cloned()));
         }
 
         // Count total arcs and build offsets
@@ -302,6 +318,7 @@ impl<W: Semiring> CsrFst<W> {
             arc_weights: AlignedVec::from_vec(arc_weights),
             arc_nextstates: AlignedVec::from_vec(arc_nextstates),
             properties,
+            symbols: [fst.input_symbols().cloned(), fst.output_symbols().cloned()],
         })
     }
 
@@ -501,6 +518,14 @@ impl<W: Semiring> Fst<W> for CsrFst<W> {
         = CsrArcIterator<'a, W>
     where
         W: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
 
     fn start(&self) -> Option<StateId> {
         self.start

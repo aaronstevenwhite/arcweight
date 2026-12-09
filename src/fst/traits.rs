@@ -614,8 +614,8 @@ pub trait MutableFst<W: Semiring>: Fst<W> {
     ///
     /// The default ignores the table: a type that does not store symbol
     /// tables keeps none, and [`Fst::input_symbols`] stays `None`.
-    /// [`VectorFst`](crate::fst::VectorFst), [`ConstFst`] and [`CompactFst`](crate::fst::CompactFst)
-    /// store it.
+    /// [`VectorFst`](crate::fst::VectorFst), [`ConstFst`], [`CompactFst`](crate::fst::CompactFst)
+    /// and [`ConcurrentFst`](crate::fst::ConcurrentFst) store it.
     ///
     /// [`ConstFst`]: crate::fst::ConstFst
     fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {

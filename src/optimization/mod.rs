@@ -241,6 +241,14 @@ impl<W: Semiring> Fst<W> for OptimizedFst<W> {
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.fst.input_symbols()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.fst.output_symbols()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.fst.start()
     }

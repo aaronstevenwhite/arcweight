@@ -50,6 +50,7 @@
 //!   OpenFst: A General and Efficient Weighted Finite-State Transducer Library.
 //!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
+use super::held::HeldWeights;
 use super::traits::*;
 use crate::Result;
 use crate::arc::{Arc, ArcIterator};
@@ -467,9 +468,6 @@ use std::sync::{Arc as StdArc, RwLock};
 /// # Limitations and Considerations
 ///
 /// ## Current Implementation Limitations
-/// - `final_weight()` method requires redesign to avoid lifetime issues
-/// - Fixed cache size based on estimated state count
-/// - No cache eviction policy for long-running applications
 /// - Computation function must be `Send + Sync`
 ///
 /// ## Design Considerations
@@ -526,6 +524,12 @@ pub struct LazyFstImpl<W: Semiring, F> {
     properties: FstProperties,
     /// Estimated number of states for memory management
     estimated_states: usize,
+    /// input and output symbol tables
+    symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
+    /// Access times and counts for the eviction policy
+    access_tracker: RwLock<AccessTracker>,
 }
 
 impl<W: Semiring, F> std::fmt::Debug for LazyFstImpl<W, F> {
@@ -753,7 +757,21 @@ where
             start_state: Some(0), // Default start state
             properties: FstProperties::default(),
             estimated_states,
+            symbols: [None, None],
+            held: HeldWeights::new(),
+            access_tracker: RwLock::new(AccessTracker::new()),
         }
+    }
+
+    /// Returns the machine with `input` and `output` as its input and
+    /// output symbol tables (the tables of tapes 0 and 1).
+    pub fn with_symbols(
+        mut self,
+        input: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+        output: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Self {
+        self.symbols = [input, output];
+        self
     }
 
     /// Create a new lazy FST with default cache configuration
@@ -779,12 +797,14 @@ where
         {
             let cache = self.state_cache.read().unwrap();
             if let Some(cached_state) = cache.get(&state) {
+                self.access_tracker.write().unwrap().record_access(state);
                 return Some(cached_state.clone());
             }
         }
 
         // Cache miss - compute the state
         let computed = (self.compute_fn)(state)?;
+        self.access_tracker.write().unwrap().record_access(state);
 
         // Store in both caches with proper synchronization
         {
@@ -800,37 +820,48 @@ where
             }
 
             // Apply eviction policy if needed
-            self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache);
+            self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache, Some(state));
         }
 
         Some(computed)
     }
 
-    /// Apply eviction policy to manage cache size and memory usage
+    /// Evicts states chosen by the eviction policy (least recently used,
+    /// least frequently used, or at random) until the cache is within its
+    /// state count and memory limits, never evicting `keep` (the state just
+    /// computed).
     fn apply_eviction_policy(
         &self,
         state_cache: &mut HashMap<StateId, LazyState<W>>,
         final_weight_cache: &mut HashMap<StateId, W>,
+        keep: Option<StateId>,
     ) {
         if self.cache_config.eviction_policy == EvictionPolicy::None {
             return;
         }
-
-        let needs_eviction = state_cache.len() > self.cache_config.max_cached_states
-            || self.cache_config.memory_limit.is_some_and(|limit| {
-                let current_usage = self.estimate_cache_memory_usage(state_cache);
-                current_usage > limit
-            });
-
-        if !needs_eviction {
-            return;
-        }
-
-        // Simple LRU implementation for now
-        // In a full implementation, this would use proper access tracking
-        if let Some(oldest_state) = state_cache.keys().next().copied() {
-            state_cache.remove(&oldest_state);
-            final_weight_cache.remove(&oldest_state);
+        let mut tracker = self.access_tracker.write().unwrap();
+        loop {
+            let needs_eviction = state_cache.len() > self.cache_config.max_cached_states
+                || self
+                    .cache_config
+                    .memory_limit
+                    .is_some_and(|limit| self.estimate_cache_memory_usage(state_cache) > limit);
+            if !needs_eviction {
+                return;
+            }
+            let candidates: Vec<StateId> = state_cache
+                .keys()
+                .copied()
+                .filter(|&q| Some(q) != keep)
+                .collect();
+            let Some(victim) =
+                tracker.choose_eviction_candidate(&self.cache_config.eviction_policy, &candidates)
+            else {
+                return;
+            };
+            state_cache.remove(&victim);
+            final_weight_cache.remove(&victim);
+            tracker.remove_state(victim);
         }
     }
 
@@ -864,14 +895,11 @@ where
     /// }
     /// ```
     pub fn final_weight_ref(&self, state: StateId) -> Option<StdArc<W>> {
-        // Ensure state is computed and cached
-        self.get_or_compute_state(state)?;
-
-        // Return reference to cached final weight wrapped in Arc for thread safety
-        let final_weight_cache = self.final_weight_cache.read().unwrap();
-        final_weight_cache
-            .get(&state)
-            .map(|w| StdArc::new(w.clone()))
+        // from the computed state itself: the eviction that follows its
+        // insertion may already have removed it from the caches
+        self.get_or_compute_state(state)?
+            .final_weight
+            .map(StdArc::new)
     }
 
     /// Get the final weight of a state as an owned value
@@ -893,7 +921,7 @@ where
         // Apply new limits immediately if more restrictive
         let mut state_cache = self.state_cache.write().unwrap();
         let mut final_weight_cache = self.final_weight_cache.write().unwrap();
-        self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache);
+        self.apply_eviction_policy(&mut state_cache, &mut final_weight_cache, None);
     }
 
     /// Get cache statistics for monitoring and optimization
@@ -917,6 +945,7 @@ where
 
         state_cache.clear();
         final_weight_cache.clear();
+        *self.access_tracker.write().unwrap() = AccessTracker::new();
     }
 
     /// Set start state for the FST
@@ -1065,28 +1094,26 @@ where
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start_state
     }
 
+    /// Returns the final weight of `state`, computing the state if it is not
+    /// cached. The weight is lent from a copy held for as long as the machine
+    /// is borrowed (evicting the state from the cache does not free it), one
+    /// copy per final state read; the computation must give each state the
+    /// same final weight every time.
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        // FIXED: The critical lifetime limitation has been resolved!
-        //
-        // However, we still cannot return a direct reference due to the
-        // RwLock design. The recommended approach is to use final_weight_ref()
-        // which returns an Arc<W> for safe sharing, or final_weight_owned()
-        // for owned access.
-        //
-        // For compatibility with the Fst trait, we compute and cache the state
-        // but return None to indicate the limitation still exists at the trait level.
-        //
-        // WORKAROUND: Use the alternative methods instead:
-        // ```
-        // let weight_ref = lazy_fst.final_weight_ref(state);  // Returns Arc<W>
-        // let weight_owned = lazy_fst.final_weight_owned(state);  // Returns Option<W>
-        // ```
-        self.get_or_compute_state(state);
-        None
+        let weight = self.get_or_compute_state(state)?.final_weight?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
@@ -1217,6 +1244,10 @@ pub struct StreamingLazyFst<W: Semiring, G: StateGenerator<W>> {
     start_state: Option<StateId>,
     /// FST properties
     properties: FstProperties,
+    /// input and output symbol tables
+    symbols: [Option<StdArc<crate::utils::SymbolTable>>; 2],
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
 }
 
 impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
@@ -1236,7 +1267,20 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
             generation_buffer: RwLock::new(Vec::new()),
             start_state: Some(0),
             properties: FstProperties::default(),
+            symbols: [None, None],
+            held: HeldWeights::new(),
         }
+    }
+
+    /// Returns the machine with `input` and `output` as its input and
+    /// output symbol tables (the tables of tapes 0 and 1).
+    pub fn with_symbols(
+        mut self,
+        input: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+        output: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> Self {
+        self.symbols = [input, output];
+        self
     }
 
     /// Generate states on demand using the state generator
@@ -1392,14 +1436,25 @@ impl<W: Semiring, G: StateGenerator<W>> Fst<W> for StreamingLazyFst<W, G> {
     where
         Self: 'a;
 
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start_state
     }
 
-    fn final_weight(&self, _state: StateId) -> Option<&W> {
-        // Cannot return reference due to streaming nature
-        // Users should use the streaming-specific methods
-        None
+    /// Returns the final weight of `state`, generating the state if it is not
+    /// cached. The weight is lent from a copy held for as long as the machine
+    /// is borrowed, one copy per final state read; the generator must give
+    /// each state the same final weight every time.
+    fn final_weight(&self, state: StateId) -> Option<&W> {
+        let weight = self.get_or_generate_state(state)?.final_weight?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
@@ -1876,8 +1931,6 @@ impl<F: Fst<W>, W: Semiring> Fst<W> for EvictingCacheFst<F, W> {
     }
 
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        // Note: We can't return a reference to cached data due to lifetime constraints
-        // Users should call get_cached_final_weight() for owned access
         self.inner.final_weight(state)
     }
 
@@ -2243,5 +2296,103 @@ mod tests {
         // Test checkpoint functionality
         assert!(!lazy_fst.needs_checkpoint()); // Should not need checkpoint initially
         assert!(lazy_fst.checkpoint().is_ok()); // Should succeed
+    }
+
+    /// Computation counts, one per state.
+    type Counts = StdArc<Vec<std::sync::atomic::AtomicUsize>>;
+
+    /// Counts the computations of each state, to see which states a
+    /// two-state cache kept.
+    fn counted(
+        policy: EvictionPolicy,
+    ) -> (
+        LazyFstImpl<
+            TropicalWeight,
+            impl Fn(StateId) -> Option<LazyState<TropicalWeight>> + Send + Sync,
+        >,
+        Counts,
+    ) {
+        let counts = StdArc::new(
+            (0..4)
+                .map(|_| std::sync::atomic::AtomicUsize::new(0))
+                .collect::<Vec<_>>(),
+        );
+        let c = StdArc::clone(&counts);
+        let config = CacheConfig {
+            max_cached_states: 2,
+            memory_limit: None,
+            eviction_policy: policy,
+            ..CacheConfig::default()
+        };
+        let f = LazyFstImpl::new_with_config(
+            move |q: StateId| {
+                c[q as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(LazyState {
+                    arcs: vec![],
+                    final_weight: None,
+                })
+            },
+            4,
+            config,
+        );
+        (f, counts)
+    }
+
+    fn computed(counts: &[std::sync::atomic::AtomicUsize], q: usize) -> usize {
+        counts[q].load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn lru_evicts_the_least_recently_used_state() {
+        let (f, counts) = counted(EvictionPolicy::LRU);
+        for q in [0, 1, 0, 2] {
+            f.num_arcs(q);
+        }
+        // 1 was used least recently, so 2 replaced it; 0 and 2 stay cached
+        f.num_arcs(0);
+        f.num_arcs(2);
+        assert_eq!((computed(&counts, 0), computed(&counts, 2)), (1, 1));
+        f.num_arcs(1);
+        assert_eq!(computed(&counts, 1), 2);
+    }
+
+    #[test]
+    fn lfu_evicts_the_least_frequently_used_state() {
+        let (f, counts) = counted(EvictionPolicy::LFU);
+        for q in [1, 0, 0, 0, 2] {
+            f.num_arcs(q);
+        }
+        // 1 was used once and 0 three times, so 2 replaced 1, although 0
+        // was used before 1 last
+        f.num_arcs(0);
+        assert_eq!(computed(&counts, 0), 1);
+        f.num_arcs(1);
+        assert_eq!(computed(&counts, 1), 2);
+    }
+
+    #[test]
+    fn eviction_keeps_the_cache_within_its_limit() {
+        for policy in [
+            EvictionPolicy::LRU,
+            EvictionPolicy::LFU,
+            EvictionPolicy::Random,
+        ] {
+            let (f, counts) = counted(policy.clone());
+            for q in 0..4 {
+                f.num_arcs(q);
+                assert!(f.cache_stats().cached_states <= 2, "{policy:?}");
+                // the state just computed is never the one evicted
+                let before = computed(&counts, q as usize);
+                f.num_arcs(q);
+                assert_eq!(computed(&counts, q as usize), before, "{policy:?}");
+            }
+        }
+        let (f, counts) = counted(EvictionPolicy::None);
+        for q in 0..4 {
+            f.num_arcs(q);
+        }
+        assert_eq!(f.cache_stats().cached_states, 4);
+        f.num_arcs(0);
+        assert_eq!(computed(&counts, 0), 1);
     }
 }

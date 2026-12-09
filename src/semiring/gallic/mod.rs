@@ -11,17 +11,19 @@
 //!
 //! | Variant | Value | $`\oplus`$ | OpenFst |
 //! | --- | --- | --- | --- |
-//! | [`SetGallic`] (default) | a set of pairs, one per string | union; weights of one string added | `GALLIC` |
-//! | [`LeftGallic`] | one pair | longest common prefix, weights added | `GALLIC_LEFT` |
+//! | [`LeftGallic`] (default) | one pair | longest common prefix, weights added | `GALLIC_LEFT` (default) |
 //! | [`RightGallic`] | one pair | longest common suffix, weights added | `GALLIC_RIGHT` |
 //! | [`RestrictGallic`] | one pair | weights added; defined for equal strings | `GALLIC_RESTRICT` |
 //! | [`MinGallic`] | one pair | the pair with the better weight | `GALLIC_MIN` |
+//! | [`SetGallic`] | a set of pairs, one per string | union; weights of one string added | `GALLIC` |
 //!
-//! The one-pair variants implement [`GallicVariant`], which is also the
-//! extension point for a user-defined sum. [`UnionGallicWeight`] names the
-//! default form. The deprecated [`UnionGallic`] and [`StandardGallicWeight`]
-//! are the 0.3.0 names of [`LeftGallic`] and [`LeftGallicWeight`]: 0.3.0's
-//! default summed by longest common prefix.
+//! The default variant is [`LeftGallic`], the default of OpenFst's
+//! `GallicWeight` template, and [`StandardGallicWeight`] names the default
+//! form. The one-pair variants implement [`GallicVariant`], which is also
+//! the extension point for a user-defined sum. [`UnionGallicWeight`] names
+//! the set form, the one Gallic weight that keeps every string of a
+//! non-functional transducer. The deprecated [`UnionGallic`] is the 0.3.0
+//! name of [`LeftGallic`], whose sum it computed.
 //!
 //! The laws each variant satisfies are stated on the variant and checked
 //! by property tests in `tests/kernel/semiring_laws.rs`. OpenFst's Python
@@ -33,21 +35,22 @@
 //!
 //! ```
 //! use arcweight::prelude::*;
-//! use arcweight::semiring::gallic::{GallicWeight, LeftGallic, MinGallic};
+//! use arcweight::semiring::gallic::{GallicWeight, MinGallic, SetGallic};
 //!
-//! // the default: both strings are kept
-//! let a = GallicWeight::<TropicalWeight>::singleton(vec![1, 2], TropicalWeight::new(1.0));
-//! let b = GallicWeight::<TropicalWeight>::singleton(vec![1, 3], TropicalWeight::new(2.0));
+//! // the default, left: the longest common prefix
+//! type Left = GallicWeight<TropicalWeight>;
+//! let s = Left::from_labels(&[1, 2], TropicalWeight::new(1.0))
+//!     .plus(&Left::from_labels(&[1, 3], TropicalWeight::new(2.0)));
+//! assert_eq!(s.labels(), &[1]);
+//!
+//! // set: both strings are kept
+//! type Set = GallicWeight<TropicalWeight, SetGallic>;
+//! let a = Set::singleton(vec![1, 2], TropicalWeight::new(1.0));
+//! let b = Set::singleton(vec![1, 3], TropicalWeight::new(2.0));
 //! assert_eq!(
 //!     a.plus(&b).pairs(),
 //!     &[(vec![1, 2], TropicalWeight::new(1.0)), (vec![1, 3], TropicalWeight::new(2.0))]
 //! );
-//!
-//! // left: the longest common prefix
-//! type Left = GallicWeight<TropicalWeight, LeftGallic>;
-//! let s = Left::from_labels(&[1, 2], TropicalWeight::new(1.0))
-//!     .plus(&Left::from_labels(&[1, 3], TropicalWeight::new(2.0)));
-//! assert_eq!(s.labels(), &[1]);
 //!
 //! // min: the better pair
 //! type Best = GallicWeight<TropicalWeight, MinGallic>;
@@ -93,10 +96,7 @@ pub type RestrictGallicWeight<W> = GallicWeight<W, RestrictGallic>;
 /// [`GallicWeight`] with [`MinGallic`]: sum keeps the better pair.
 pub type MinGallicWeight<W> = GallicWeight<W, MinGallic>;
 
-/// The 0.3.0 name of [`LeftGallicWeight`] (0.3.0's default variant).
-#[deprecated(
-    since = "0.4.0",
-    note = "0.3.0's default Gallic weight summed by longest common prefix: use \
-            LeftGallicWeight<W>. The default GallicWeight<W> is now the union."
-)]
-pub type StandardGallicWeight<W> = GallicWeight<W, LeftGallic>;
+/// [`GallicWeight`] with its default variant, [`LeftGallic`].
+///
+/// The same type as [`LeftGallicWeight`] and as `GallicWeight<W>`.
+pub type StandardGallicWeight<W> = GallicWeight<W>;

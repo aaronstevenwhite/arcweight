@@ -67,7 +67,7 @@
 //!   relations of finite and infinite words. *Theoretical Computer Science*
 //!   108, 1 (1993), 45–82. <https://doi.org/10.1016/0304-3975(93)90230-Q>
 
-use crate::algorithms::structure::{accessible, coaccessible};
+use crate::algorithms::structure::{accessible, coaccessible, components};
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
 use crate::semiring::Semiring;
@@ -91,9 +91,9 @@ use std::collections::{HashMap, VecDeque};
 ///
 /// # Preconditions
 ///
-/// The trimmed transducer must have bounded delay. This is checked: a buffer
-/// longer than the number of states can only arise on a cycle that reads
-/// different numbers of input and output symbols.
+/// The trimmed transducer must have bounded delay. This is checked before
+/// the construction, in time linear in the size of the input: every cycle
+/// among the live states must read as many input symbols as output symbols.
 ///
 /// # Errors
 ///
@@ -101,8 +101,8 @@ use std::collections::{HashMap, VecDeque};
 ///
 /// # Complexity
 ///
-/// Linear in the size of the result; see the module documentation for its
-/// size.
+/// Linear in the size of the input (trimming and the delay check) plus the
+/// size of the result; see the module documentation for its size.
 pub fn synchronize<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring,
@@ -129,6 +129,7 @@ where
             return Ok(result);
         }
         let bound = acc.iter().zip(&coacc).filter(|(a, c)| **a && **c).count();
+        check_bounded_delay(fst, &live)?;
 
         let mut ids: HashMap<Key, StateId> = HashMap::new();
         let mut queue: VecDeque<Key> = VecDeque::new();
@@ -137,17 +138,14 @@ where
                       ids: &mut HashMap<Key, StateId>,
                       queue: &mut VecDeque<Key>|
          -> Result<StateId> {
-            if key.1.len() >= bound.max(1) || key.2.len() >= bound.max(1) {
-                return Err(Error::Precondition {
-                    algorithm: "synchronize",
-                    message: format!(
-                        "a buffer of {} symbols exceeds what a transducer with {bound} live states \
-                         and bounded delay can need: some cycle reads different numbers of input \
-                         and output symbols",
-                        key.1.len().max(key.2.len())
-                    ),
-                });
-            }
+            // With bounded delay the buffer after a path is the difference
+            // of its input and output lengths, reached by a simple path, so
+            // it is shorter than the number of live states.
+            debug_assert!(
+                key.1.len() < bound.max(1) && key.2.len() < bound.max(1),
+                "a buffer of {} symbols with {bound} live states and bounded delay",
+                key.1.len().max(key.2.len())
+            );
             if let Some(&id) = ids.get(&key) {
                 return Ok(id);
             }
@@ -218,6 +216,61 @@ where
         Ok(result)
     })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// Refuses a transducer whose live part has unbounded delay, in time linear
+/// in its size.
+///
+/// The delay is bounded exactly when every cycle among live states reads as
+/// many input symbols as output symbols. Every cycle lies in one strongly
+/// connected component, and the cycles of a component all balance exactly
+/// when the component has a potential: a number `d(q)` per state with
+/// `d(q') = d(q) + |a| - |b|` on every arc `q -a:b-> q'` inside it (`|a|` is
+/// 1 for a symbol, 0 for epsilon). A depth-first search per component
+/// assigns `d` along a spanning tree and checks every other arc.
+fn check_bounded_delay<W: Semiring, F: Fst<W>>(
+    fst: &F,
+    live: &impl Fn(StateId) -> bool,
+) -> Result<()> {
+    let comps = components(fst);
+    let n = fst.num_states();
+    let mut potential: Vec<Option<i64>> = vec![None; n];
+    let step = |a: &Arc<W>| i64::from(a.ilabel != 0) - i64::from(a.olabel != 0);
+    for root in 0..n as StateId {
+        if !live(root) || potential[root as usize].is_some() {
+            continue;
+        }
+        potential[root as usize] = Some(0);
+        let mut stack = vec![root];
+        while let Some(q) = stack.pop() {
+            let dq = potential[q as usize].unwrap_or_default();
+            for a in fst.arcs(q) {
+                let t = a.nextstate;
+                if comps.component[t as usize] != comps.component[q as usize] || !live(t) {
+                    continue;
+                }
+                let dt = dq + step(&a);
+                match potential[t as usize] {
+                    None => {
+                        potential[t as usize] = Some(dt);
+                        stack.push(t);
+                    }
+                    Some(d) if d == dt => {}
+                    Some(_) => {
+                        return Err(Error::Precondition {
+                            algorithm: "synchronize",
+                            message: format!(
+                                "unbounded delay: the arc {q} -{}:{}-> {t} lies on a cycle that \
+                                 reads different numbers of input and output symbols",
+                                a.ilabel, a.olabel
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A synchronization state: the source state (none after the end of a source

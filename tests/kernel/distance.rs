@@ -397,3 +397,154 @@ fn scheduler_faults_are_caught_over_random_machines() {
     scheduler_faults_are_detected();
     assert!(FAULTS_CAUGHT.load(std::sync::atomic::Ordering::Relaxed) > 0);
 }
+
+/// Bellman-Ford from several sources at once (`init[q]` is the value at
+/// `q` before any arc, `f64::INFINITY` for none): `None` when a negative
+/// cycle can be reached from a source, otherwise the shortest distances.
+fn multi_source_bellman_ford(
+    n: usize,
+    arcs: &[(usize, usize, f64)],
+    init: Vec<f64>,
+) -> Option<Vec<f64>> {
+    let mut d = init;
+    for _ in 0..=n {
+        let mut changed = false;
+        for &(u, v, w) in arcs {
+            if d[u] + w < d[v] {
+                d[v] = d[u] + w;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Some(d);
+        }
+    }
+    None
+}
+
+#[test]
+fn an_unreachable_negative_cycle_is_not_refused() {
+    // states 0 (start), 1, 2; arcs 1 -> 2 and 2 -> 1 of weight -1: no path
+    // from the start reaches the cycle, so the forward distances are one at
+    // the start and zero elsewhere; no final state, so every reverse
+    // distance is zero
+    let mut t = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        t.add_state();
+    }
+    t.set_start(0);
+    t.add_arc(1, Arc::new(1, 1, TropicalWeight::new(-1.0), 2));
+    t.add_arc(2, Arc::new(1, 1, TropicalWeight::new(-1.0), 1));
+    for o in all_options() {
+        let d = shortest_distance_with(&t, &o).unwrap_or_else(|e| panic!("{o:?}: {e}"));
+        let expected = match o.direction {
+            Direction::Forward => vec![
+                TropicalWeight::one(),
+                TropicalWeight::zero(),
+                TropicalWeight::zero(),
+            ],
+            Direction::Reverse => vec![TropicalWeight::zero(); 3],
+        };
+        assert_eq!(d, expected, "{o:?}");
+    }
+    // a final state at the start, still unreachable from the cycle: the
+    // reverse distances are one at the start and zero on the cycle
+    t.set_final(0, TropicalWeight::one());
+    for o in all_options()
+        .into_iter()
+        .filter(|o| o.direction == Direction::Reverse)
+    {
+        let d = shortest_distance_with(&t, &o).unwrap_or_else(|e| panic!("{o:?}: {e}"));
+        assert_eq!(
+            d,
+            vec![
+                TropicalWeight::one(),
+                TropicalWeight::zero(),
+                TropicalWeight::zero()
+            ],
+            "{o:?}"
+        );
+    }
+    // once the start reaches the cycle, forward distances diverge
+    t.add_arc(0, Arc::new(1, 1, TropicalWeight::new(0.0), 1));
+    for o in all_options()
+        .into_iter()
+        .filter(|o| o.direction == Direction::Forward)
+    {
+        let o = ShortestDistanceOptions {
+            max_relaxations: 10_000,
+            ..o
+        };
+        let r = shortest_distance_with(&t, &o);
+        assert!(matches!(r, Err(Error::Precondition { .. })), "{o:?}: {r:?}");
+    }
+    // and once the cycle reaches the final state, reverse distances do
+    t.add_arc(2, Arc::new(1, 1, TropicalWeight::new(0.0), 0));
+    for o in all_options()
+        .into_iter()
+        .filter(|o| o.direction == Direction::Reverse)
+    {
+        let o = ShortestDistanceOptions {
+            max_relaxations: 10_000,
+            ..o
+        };
+        let r = shortest_distance_with(&t, &o);
+        assert!(matches!(r, Err(Error::Precondition { .. })), "{o:?}: {r:?}");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// Tropical distances with negative weights: every method refuses
+    /// exactly when a negative cycle lies on a path from the start (forward)
+    /// or to a final state (reverse), and otherwise matches Bellman-Ford,
+    /// however many negative cycles lie off those paths.
+    #[test]
+    fn negative_cycles_are_refused_only_on_a_counted_path(
+        s in cyclic_spec(GenParams::default()),
+        shift in 1u8..=3,
+    ) {
+        // codes 1..=3 become weights 1 - shift ..= 3 - shift
+        let shifted = |c: u8| f64::from(c) - f64::from(shift);
+        let n = s.num_states;
+        let mut f = VectorFst::<TropicalWeight>::new();
+        for _ in 0..n {
+            f.add_state();
+        }
+        f.set_start(s.start as StateId);
+        let mut forward = Vec::new();
+        for &(src, il, ol, c, dst) in &s.arcs {
+            f.add_arc(src as StateId, Arc::new(il, ol, TropicalWeight::new(shifted(c) as f32), dst as StateId));
+            forward.push((src, dst, shifted(c)));
+        }
+        let mut finals = vec![f64::INFINITY; n];
+        for (q, w) in s.finals.iter().enumerate() {
+            if let Some(c) = w {
+                f.set_final(q as StateId, TropicalWeight::new(shifted(*c) as f32));
+                finals[q] = shifted(*c);
+            }
+        }
+        let mut init = vec![f64::INFINITY; n];
+        init[s.start] = 0.0;
+        let reverse: Vec<_> = forward.iter().map(|&(u, v, w)| (v, u, w)).collect();
+        for o in all_options() {
+            let o = ShortestDistanceOptions { max_relaxations: 100_000, ..o };
+            let expected = match o.direction {
+                Direction::Forward => multi_source_bellman_ford(n, &forward, init.clone()),
+                Direction::Reverse => multi_source_bellman_ford(n, &reverse, finals.clone()),
+            };
+            let got = shortest_distance_with(&f, &o);
+            match (expected, got) {
+                (None, Err(Error::Precondition { .. })) => {}
+                (Some(e), Ok(d)) => {
+                    for q in 0..n {
+                        let x = f64::from(*d[q].value());
+                        prop_assert!(e[q] == x || (e[q] - x).abs() < 1e-4, "{:?} state {}: {} / {}", o, q, e[q], x);
+                    }
+                }
+                (e, g) => prop_assert!(false, "{:?}: expected {:?}, got {:?}", o, e, g),
+            }
+        }
+    }
+}

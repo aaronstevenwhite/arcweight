@@ -6,14 +6,15 @@
 /// [`GallicWeight`](crate::semiring::gallic::GallicWeight); its sum kept the
 /// longest common prefix of the two strings and added the weights, exactly
 /// as [`LeftGallic`](super::LeftGallic) does, so the two were one variant
-/// under two names. The default is now
-/// [`SetGallic`](crate::semiring::gallic::SetGallic), OpenFst's union
-/// Gallic weight. `GallicWeight<W, UnionGallic>` keeps the 0.3.0 values and
-/// the 0.3.0 serialized layout; write `GallicWeight<W, LeftGallic>`.
+/// under two names. [`LeftGallic`](super::LeftGallic) is the default
+/// variant, and the variant whose sum is the union of sets of pairs
+/// (OpenFst's `GALLIC`) is [`SetGallic`](crate::semiring::gallic::SetGallic).
+/// `GallicWeight<W, UnionGallic>` keeps the 0.3.0 values and the 0.3.0
+/// serialized layout; write `GallicWeight<W>` or `GallicWeight<W, LeftGallic>`.
 #[deprecated(
     since = "0.4.0",
-    note = "UnionGallic summed by longest common prefix; that variant is LeftGallic. \
-            The default GallicWeight<W> is now the union (SetGallic)."
+    note = "UnionGallic summed by longest common prefix; that variant is LeftGallic, \
+            the default of GallicWeight<W>. The union of sets of pairs is SetGallic."
 )]
 pub type UnionGallic = super::LeftGallic;
 

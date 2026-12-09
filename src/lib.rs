@@ -50,7 +50,14 @@
 //! | `serde` | yes | serde for weights and the native binary format |
 //! | `fast-alloc` | no | the mimalloc global allocator |
 //! | `zero-copy` | no | the `rkyv` format and memory-mapped loading |
-//! | `gpu` | no | wgpu compute kernels in [`gpu`] |
+#![cfg_attr(
+    feature = "gpu",
+    doc = " | `gpu` | no | wgpu compute kernels in [`gpu`] |"
+)]
+#![cfg_attr(
+    not(feature = "gpu"),
+    doc = " | `gpu` | no | wgpu compute kernels in the `gpu` module |"
+)]
 //!
 //! ## Example
 //!
@@ -274,6 +281,19 @@ pub enum Error {
         algorithm: &'static str,
         /// Which tables differ.
         detail: String,
+    },
+
+    /// The GPU cannot run a request: no adapter, a device limit, a weight
+    /// encoding or method the kernels do not provide, or values past their
+    /// `f32` margin. The CPU path computes the same result;
+    /// [`Backend::GpuOrCpu`](algorithms::distance::Backend) falls back to it
+    /// on this error and on no other.
+    #[error("{algorithm}: the GPU cannot run this request: {reason}")]
+    GpuUnsupported {
+        /// The operation that refused.
+        algorithm: &'static str,
+        /// Why, naming the limit, encoding or method.
+        reason: String,
     },
 }
 

@@ -10,6 +10,45 @@ use crate::oracle::{self, Bool, Count, MinPlus, OArc, OMachine, OSemiring, Real}
 use arcweight::prelude::*;
 use proptest::prelude::*;
 
+/// A state generator that reads a stored machine's states in batches, for
+/// building a [`StreamingLazyFst`](arcweight::fst::StreamingLazyFst) that is
+/// the stored machine.
+#[derive(Debug)]
+pub struct Batches<W: Semiring>(pub VectorFst<W>);
+
+impl<W: Semiring> arcweight::fst::StateGenerator<W> for Batches<W> {
+    fn generate_batch(
+        &self,
+        start: StateId,
+        size: usize,
+    ) -> Vec<(StateId, arcweight::fst::LazyState<W>)> {
+        let end = (start as usize)
+            .saturating_add(size)
+            .min(self.0.num_states());
+        (start as usize..end)
+            .map(|q| (q as StateId, lazy_state(&self.0, q as StateId)))
+            .collect()
+    }
+
+    fn has_more_states(&self, state: StateId) -> bool {
+        (state as usize) < self.0.num_states()
+    }
+
+    fn estimated_size(&self) -> Option<usize> {
+        Some(self.0.num_states())
+    }
+
+    fn reset(&self) {}
+}
+
+/// State `q` of a stored machine as a lazy machine's state.
+pub fn lazy_state<W: Semiring>(f: &VectorFst<W>, q: StateId) -> arcweight::fst::LazyState<W> {
+    arcweight::fst::LazyState {
+        arcs: f.arcs(q).collect(),
+        final_weight: f.final_weight(q).cloned(),
+    }
+}
+
 /// A machine description with weight codes in `1..=3`.
 #[derive(Clone, Debug)]
 pub struct Spec {

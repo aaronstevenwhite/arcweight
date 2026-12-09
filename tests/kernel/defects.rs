@@ -1892,3 +1892,162 @@ fn g3_min_gallic_picks_the_better_weight_whatever_the_operand_order() {
     assert_eq!(c.plus(&d), d);
     assert_eq!(d.plus(&c), d);
 }
+
+// ---------------------------------------------------------------- KW-41
+
+/// Whether the live part of `spec` (states reachable from the start that
+/// reach a final state) has a cycle that reads different numbers of input
+/// and output symbols, by search over (state, input length minus output
+/// length) from every live state back to itself: independent of the
+/// library's component-potential check.
+fn unbounded_delay(spec: &Spec) -> bool {
+    let n = spec.num_states;
+    let reach = |from: Vec<usize>, forward: bool| {
+        let mut seen = vec![false; n];
+        let mut stack = from;
+        while let Some(q) = stack.pop() {
+            if std::mem::replace(&mut seen[q], true) {
+                continue;
+            }
+            for &(s, _, _, _, d) in &spec.arcs {
+                let (a, b) = if forward { (s, d) } else { (d, s) };
+                if a == q {
+                    stack.push(b);
+                }
+            }
+        }
+        seen
+    };
+    let acc = reach(vec![spec.start], true);
+    let finals: Vec<usize> = (0..n).filter(|&q| spec.finals[q].is_some()).collect();
+    let coacc = reach(finals, false);
+    let live = |q: usize| acc[q] && coacc[q];
+    let limit = 2 * n as i64 + 1;
+    (0..n).filter(|&q| live(q)).any(|q| {
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![(q, 0i64)];
+        while let Some((s, d)) = stack.pop() {
+            if !seen.insert((s, d)) {
+                continue;
+            }
+            for &(src, i, o, _, dst) in &spec.arcs {
+                if src != s || !live(dst) {
+                    continue;
+                }
+                let e = d + i64::from(i != 0) - i64::from(o != 0);
+                if dst == q && e != 0 {
+                    return true;
+                }
+                if e.abs() <= limit {
+                    stack.push((dst, e));
+                }
+            }
+        }
+        false
+    })
+}
+
+/// A cyclic transducer of `n` states whose labels are drawn independently
+/// on the two tapes, each epsilon with probability 1/10 (the benchmark input
+/// of KW-41: its delay is unbounded).
+fn independent_tapes(n: usize) -> VectorFst<TropicalWeight> {
+    let mut seed = 37u64;
+    let mut next = move |m: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % m
+    };
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..n {
+        f.add_state();
+    }
+    f.set_start(0);
+    for q in 0..n as StateId {
+        if next(10) == 0 {
+            f.set_final(q, TropicalWeight::one());
+        }
+        for _ in 0..4 {
+            let i = if next(10) == 0 {
+                0
+            } else {
+                1 + next(20) as u32
+            };
+            let o = if next(10) == 0 {
+                0
+            } else {
+                1 + next(20) as u32
+            };
+            let t = next(n as u64) as StateId;
+            f.add_arc(q, Arc::new(i, o, TropicalWeight::new(next(100) as f32), t));
+        }
+    }
+    f
+}
+
+#[test]
+fn kw41_synchronize_refuses_unbounded_delay_before_building() {
+    // 0 -1:eps-> 1 -eps:eps-> 0, 1 final: every turn reads one more input
+    // symbol than output symbols
+    let mut f = VectorFst::<TropicalWeight>::new();
+    f.add_state();
+    f.add_state();
+    f.set_start(0);
+    f.set_final(1, TropicalWeight::one());
+    f.add_arc(0, Arc::new(1, 0, TropicalWeight::one(), 1));
+    f.add_arc(1, Arc::new(0, 0, TropicalWeight::one(), 0));
+    let r: Result<VectorFst<TropicalWeight>> = synchronize(&f);
+    assert!(matches!(r, Err(Error::Precondition { .. })), "{r:?}");
+    // the benchmark's 5,000-state input: refused in linear time; the
+    // construction it replaces explored (state, buffer) pairs until a buffer
+    // reached 5,000 symbols, past 12 GB
+    let f = independent_tapes(5000);
+    let t = std::time::Instant::now();
+    let r: Result<VectorFst<TropicalWeight>> = synchronize(&f);
+    assert!(matches!(r, Err(Error::Precondition { .. })), "{r:?}");
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(30),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+fn check_synchronize_cyclic<W: Bridge>(spec: &Spec) -> TestResult {
+    let f = machines::build::<W>(spec);
+    let r: Result<VectorFst<W>> = synchronize(&f);
+    match (unbounded_delay(spec), r) {
+        (true, Err(Error::Precondition { .. })) => Ok(()),
+        (true, r) => Err(format!("unbounded delay accepted: {r:?}")),
+        (false, Err(e)) => Err(format!("bounded delay refused: {e}")),
+        (false, Ok(s)) => {
+            let t: VectorFst<W> = connect(&s).map_err(|e| e.to_string())?;
+            if !is_synchronized::<W>(&t) {
+                return Err(format!("result is not synchronized: {t:?}"));
+            }
+            // without eps:eps arcs every cycle reads a symbol, so the
+            // relation restricted to short strings is finite on both sides
+            if spec.arcs.iter().all(|&(_, i, o, _, _)| i != 0 || o != 0) {
+                let bound = 4;
+                let e =
+                    oracle::relation_bounded(&machines::spec_oracle::<W>(spec), bound, bound, 64);
+                let a =
+                    oracle::relation_bounded(&machines::to_oracle::<W, _>(&s), bound, bound, 64);
+                same::<W::O>("synchronize (cyclic)", &e, &a)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// On cyclic transducers, `synchronize` refuses exactly those whose live
+    /// part has unbounded delay, and otherwise gives a synchronized machine
+    /// with the same relation (on strings of at most four symbols a tape).
+    #[test]
+    fn kw41_synchronize_refuses_exactly_unbounded_delay(spec in cyclic_spec(GenParams::default())) {
+        check_synchronize_cyclic::<IntegerWeight>(&spec).map_err(TestCaseError::fail)?;
+        check_synchronize_cyclic::<TropicalWeight>(&spec).map_err(TestCaseError::fail)?;
+    }
+}

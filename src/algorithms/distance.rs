@@ -29,6 +29,7 @@
 //! | Forward or reverse distances with options | [`shortest_distance_with`] |
 //! | Distances of an acyclic machine (refuses cycles) | [`shortest_distance_acyclic`], [`shortest_distance_acyclic_reverse`] |
 //! | Distances as `f64` in the interchange encoding | [`shortest_distance_f64`] |
+//! | Distances on the CPU or the GPU | [`shortest_distance_on`], [`Backend`] |
 //!
 //! # Examples
 //!
@@ -277,11 +278,14 @@ pub fn shortest_distance<W: Semiring, F: Fst<W>>(fst: &F) -> Result<Vec<W>> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Precondition`] when a cyclic component diverges (a
-/// pivot whose closure diverges, such as a probability cycle of weight at
-/// least one or a negative tropical cycle), when [`DistanceMethod::Exact`]
-/// meets a pivot whose closure is unknown, or when the iterative method
-/// exceeds `max_relaxations` relaxations in a component.
+/// Returns [`Error::Precondition`] when a cyclic component on a counted
+/// path (forward: reachable from the start state; reverse: reaching a final
+/// state) diverges (a pivot whose closure diverges, such as a probability
+/// cycle of weight at least one or a negative tropical cycle), when
+/// [`DistanceMethod::Exact`] meets a pivot whose closure is unknown in such
+/// a component, or when the iterative method exceeds `max_relaxations`
+/// relaxations in a component. A component that no counted path enters
+/// has distance zero at every state, whatever its cycles weigh.
 ///
 /// # References
 ///
@@ -389,6 +393,10 @@ fn distances<W: Semiring, F: Fst<W>>(
             for &q in comp {
                 dist[q] = acc[q].clone();
             }
+        } else if comp.iter().all(|&q| Semiring::is_zero(&acc[q])) {
+            // No counted path enters the component (forward: from the start
+            // state; reverse: to a final state), so every distance in it is
+            // zero whatever its cycles weigh; `dist` already holds zero.
         } else {
             let closed = close_component(
                 comp,
@@ -654,6 +662,81 @@ pub fn is_acyclic<W: Semiring, F: Fst<W>>(fst: &F) -> bool {
 /// As for [`shortest_distance_with`].
 pub fn shortest_distance_auto<W: Semiring, F: Fst<W>>(fst: &F) -> Result<Vec<W>> {
     shortest_distance(fst)
+}
+
+/// Where a shortest-distance computation runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Backend {
+    /// The CPU: [`shortest_distance_with`].
+    #[default]
+    Cpu,
+    /// The GPU, through the process's shared context:
+    /// [`GpuContext::shortest_distance`](crate::gpu::GpuContext::shortest_distance).
+    /// Refuses with [`Error::GpuUnsupported`] when the GPU cannot run the
+    /// request.
+    #[cfg(feature = "gpu")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gpu")))]
+    Gpu,
+    /// The GPU when it can run the request, the CPU otherwise: on
+    /// [`Error::GpuUnsupported`] (no adapter, a device limit, a weight
+    /// encoding the kernels do not provide, [`DistanceMethod::Exact`] on a
+    /// cyclic machine) the CPU computes the result. Every other error is
+    /// returned.
+    #[cfg(feature = "gpu")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gpu")))]
+    GpuOrCpu,
+}
+
+/// Returns the forward or reverse shortest distances, computed on
+/// `backend`.
+///
+/// With [`Backend::Cpu`] this is [`shortest_distance_with`]. The GPU
+/// computes in `f32` with the precision stated at `GpuContext::path_sums`
+/// (module `gpu`, feature `gpu`), for weights in the tropical, log, and
+/// probability encodings.
+///
+/// # Errors
+///
+/// As for [`shortest_distance_with`] on the CPU, and as for
+/// `GpuContext::shortest_distance` on the GPU.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::distance::{Backend, ShortestDistanceOptions, shortest_distance_on};
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// let (s, t) = (f.add_state(), f.add_state());
+/// f.set_start(s);
+/// f.set_final(t, TropicalWeight::one());
+/// f.add_arc(s, Arc::new(1, 1, TropicalWeight::new(1.5), t));
+/// let d = shortest_distance_on(&f, &ShortestDistanceOptions::default(), Backend::Cpu)?;
+/// assert_eq!(d[1], TropicalWeight::new(1.5));
+/// # Ok(())
+/// # }
+/// ```
+pub fn shortest_distance_on<W: ArrayWeight, F: Fst<W>>(
+    fst: &F,
+    options: &ShortestDistanceOptions,
+    backend: Backend,
+) -> Result<Vec<W>> {
+    match backend {
+        Backend::Cpu => shortest_distance_with(fst, options),
+        #[cfg(feature = "gpu")]
+        Backend::Gpu => crate::gpu::GpuContext::shared()?.shortest_distance(fst, options),
+        #[cfg(feature = "gpu")]
+        Backend::GpuOrCpu => {
+            match crate::gpu::GpuContext::shared()
+                .and_then(|ctx| ctx.shortest_distance(fst, options))
+            {
+                Err(Error::GpuUnsupported { .. }) => shortest_distance_with(fst, options),
+                other => other,
+            }
+        }
+    }
 }
 
 /// Returns the distances as `f64` values in the semiring's interchange

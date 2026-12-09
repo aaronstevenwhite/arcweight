@@ -2,13 +2,16 @@
 //! its operation's rule gives it (OpenFst's conventions), and operations
 //! that identify two tapes refuse incompatible tables.
 
-use crate::machines::{GenParams, acyclic_spec, build, cyclic_spec};
+use crate::machines::{Batches, GenParams, acyclic_spec, build, cyclic_spec, lazy_state};
 use arcweight::algorithms::compose::{
     ComposeOptions, LazyCompose, Leaf, SequenceFilter, compose_bounded, compose_chain_materialize,
     compose_parallel, compose_with,
 };
 use arcweight::algorithms::*;
-use arcweight::fst::{CompactFst, ConstFst, DefaultCompactor};
+use arcweight::fst::{
+    CacheConfig, CompactFst, ConcurrentFst, ConstFst, CsrFst, DefaultCompactor, EvictingCacheFst,
+    LazyFstImpl, LazyStreamingConfig, StreamingLazyFst,
+};
 use arcweight::multitape::{MultiTapeFst, auto_intersect, join, join_with_options};
 use arcweight::prelude::*;
 use arcweight::utils::{SymbolTable, TapeSymbols, symbols_compatible};
@@ -123,6 +126,23 @@ proptest! {
         // the stored types keep tables too, and copying through them keeps them
         expect!("const", ConstFst::from_fst(&f).unwrap(), i, o);
         expect!("compact", CompactFst::<_, DefaultCompactor<_>>::from_fst(&f), i, o);
+        expect!("csr", CsrFst::from_fst(&f).unwrap(), i, o);
+        expect!("csr, no states", CsrFst::from_fst(&with_tables(V::new(), i.clone(), o.clone())).unwrap(), i, o);
+        let c = ConcurrentFst::from_fst(&f).unwrap();
+        expect!("concurrent clone", c.clone(), i, o);
+        expect!("concurrent", c, i, o);
+        expect!("optimized", arcweight::optimization::optimize_for_performance(&f), i, o);
+        let mut c = ConcurrentFst::<TropicalWeight>::new();
+        c.set_input_symbols(o.clone());
+        c.set_output_symbols(i.clone());
+        expect!("concurrent, set", c, o, i);
+        // the lazy types take theirs from the caller
+        let g = f.clone();
+        let lazy = LazyFstImpl::new(move |q: StateId| (q < g.num_states() as StateId).then(|| lazy_state(&g, q)), f.num_states());
+        expect!("lazy", lazy.with_symbols(i.clone(), o.clone()), i, o);
+        let streaming = StreamingLazyFst::new(Batches(f.clone()), LazyStreamingConfig::default(), CacheConfig::default());
+        expect!("streaming", streaming.with_symbols(i.clone(), o.clone()), i, o);
+        expect!("evicting cache", EvictingCacheFst::new(f.clone(), CacheConfig::default()), i, o);
         // encoding drops them (labels become codes) and decoding restores them
         let (e, codes) = encode(&f).unwrap();
         prop_assert!(e.input_symbols().is_none() && e.output_symbols().is_none());

@@ -2,17 +2,18 @@
 //!
 //! [`GallicWeight<W, V>`] has two forms, chosen by its variant `V`:
 //!
-//! - with [`SetGallic`] (the default), a finite set of (string, weight)
-//!   pairs whose sum is the union of the sets (OpenFst's `GALLIC`); its
-//!   methods are in [`super::union`];
-//! - with a [`GallicVariant`] ([`LeftGallic`](super::LeftGallic),
+//! - with a [`GallicVariant`] ([`LeftGallic`], the default,
 //!   [`RightGallic`](super::RightGallic),
 //!   [`RestrictGallic`](super::RestrictGallic),
 //!   [`MinGallic`](super::MinGallic), or a user variant), exactly one pair,
-//!   whose sum the variant defines.
+//!   whose sum the variant defines;
+//! - with [`SetGallic`], a finite set of (string, weight) pairs whose sum is
+//!   the union of the sets (OpenFst's `GALLIC`); its methods are in
+//!   [`super::union`].
 
 use super::union::SetGallic;
 use super::variant::GallicVariant;
+use super::variants::LeftGallic;
 use crate::fst::Label;
 use crate::semiring::Semiring;
 use core::fmt;
@@ -30,15 +31,16 @@ use num_traits::{One, Zero};
 ///
 /// | `V` | value | $`\oplus`$ | OpenFst |
 /// | --- | --- | --- | --- |
-/// | [`SetGallic`] (default) | a finite set of pairs, one per string | union; weights of equal strings added | `GALLIC` |
-/// | [`LeftGallic`](super::LeftGallic) | one pair | longest common prefix, weights added | `GALLIC_LEFT` |
+/// | [`LeftGallic`] (default) | one pair | longest common prefix, weights added | `GALLIC_LEFT` (default) |
 /// | [`RightGallic`](super::RightGallic) | one pair | longest common suffix, weights added | `GALLIC_RIGHT` |
 /// | [`RestrictGallic`](super::RestrictGallic) | one pair | weights added when the strings are equal | `GALLIC_RESTRICT` |
 /// | [`MinGallic`](super::MinGallic) | one pair | the pair with the better weight | `GALLIC_MIN` |
+/// | [`SetGallic`] | a finite set of pairs, one per string | union; weights of equal strings added | `GALLIC` |
 ///
-/// Zero is the empty set for [`SetGallic`] and the pair $`(\varepsilon,
-/// \bar 0)`$ for the one-pair variants; one is $`\{(\varepsilon, \bar 1)\}`$
-/// and $`(\varepsilon, \bar 1)`$. A pair whose weight is zero is zero: every
+/// The default variant is [`LeftGallic`], as OpenFst's `GallicWeight`
+/// template defaults to `GALLIC_LEFT`. Zero is the pair $`(\varepsilon,
+/// \bar 0)`$ for the one-pair variants and the empty set for [`SetGallic`];
+/// one is $`(\varepsilon, \bar 1)`$ and $`\{(\varepsilon, \bar 1)\}`$. A pair whose weight is zero is zero: every
 /// constructor and operation returns the canonical zero for it, so equal
 /// semiring elements compare equal.
 ///
@@ -60,7 +62,7 @@ use num_traits::{One, Zero};
 ///
 /// With the `serde` feature, a one-pair weight is the struct
 /// `GallicWeight { labels, weight }`, the layout 0.3.0 wrote for every
-/// variant. A set weight is the struct `GallicWeight { set_tag, pairs }` with
+/// variant, so a 0.3.0 value of the default reads back as the default. A set weight is the struct `GallicWeight { set_tag, pairs }` with
 /// `set_tag` equal to [`u64::MAX`], a value no label count can take, so a
 /// one-pair value is never read as a set or a set as a one pair: reading
 /// either as the other is an error.
@@ -69,20 +71,21 @@ use num_traits::{One, Zero};
 ///
 /// ```
 /// use arcweight::prelude::*;
-/// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+/// use arcweight::semiring::gallic::{GallicWeight, SetGallic};
 ///
-/// // the default variant keeps every string with its own weight
-/// let a = GallicWeight::<TropicalWeight>::singleton(vec![1, 2], TropicalWeight::new(1.0));
-/// let b = GallicWeight::<TropicalWeight>::singleton(vec![1, 3], TropicalWeight::new(2.0));
-/// let s = a.plus(&b);
-/// assert_eq!(s.pairs().len(), 2);
-///
-/// // the left variant keeps the longest common prefix and adds the weights
-/// let a = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(1.0));
-/// let b = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 3], TropicalWeight::new(2.0));
+/// // the default variant, left, keeps the longest common prefix and adds
+/// // the weights
+/// let a = GallicWeight::<TropicalWeight>::from_labels(&[1, 2], TropicalWeight::new(1.0));
+/// let b = GallicWeight::<TropicalWeight>::from_labels(&[1, 3], TropicalWeight::new(2.0));
 /// let s = a.plus(&b);
 /// assert_eq!(s.labels(), &[1]);
 /// assert_eq!(s.weight(), &TropicalWeight::new(1.0));
+///
+/// // the set variant keeps every string with its own weight
+/// let a = GallicWeight::<TropicalWeight, SetGallic>::singleton(vec![1, 2], TropicalWeight::new(1.0));
+/// let b = GallicWeight::<TropicalWeight, SetGallic>::singleton(vec![1, 3], TropicalWeight::new(2.0));
+/// let s = a.plus(&b);
+/// assert_eq!(s.pairs().len(), 2);
 /// ```
 ///
 /// # References
@@ -91,7 +94,7 @@ use num_traits::{One, Zero};
 ///     shortest-distance problems. *Journal of Automata, Languages and
 ///     Combinatorics* 7, 3, 321–350. <https://doi.org/10.25596/jalc-2002-321>
 #[derive(Clone, Debug)]
-pub struct GallicWeight<W: Semiring, V = SetGallic> {
+pub struct GallicWeight<W: Semiring, V = LeftGallic> {
     /// The pairs: exactly one for a [`GallicVariant`], the canonical set for
     /// [`SetGallic`].
     pub(crate) pairs: Vec<(Vec<Label>, W)>,
@@ -282,18 +285,18 @@ impl<W: Semiring, V: GallicVariant> GallicWeight<W, V> {
     /// Returns the set weight holding this pair (the empty set when the pair
     /// is zero).
     ///
-    /// This is how a value read as one pair, for example a 0.3.0 value of
-    /// the old default variant read as `GallicWeight<W, LeftGallic>`, becomes
-    /// a value of the default [`SetGallic`] variant.
+    /// This is how a value of a one-pair variant, for example a value read
+    /// from a file of the default variant, becomes a value of the
+    /// [`SetGallic`] variant.
     ///
     /// # Examples
     ///
     /// ```
-    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic, SetGallic};
     /// use arcweight::semiring::TropicalWeight;
     ///
     /// let p = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(2.0));
-    /// let s: GallicWeight<TropicalWeight> = p.into_union();
+    /// let s: GallicWeight<TropicalWeight, SetGallic> = p.into_union();
     /// assert_eq!(s.pairs(), &[(vec![1, 2], TropicalWeight::new(2.0))]);
     /// ```
     pub fn into_union(self) -> GallicWeight<W, SetGallic> {
@@ -543,9 +546,9 @@ mod serde_impls {
             let p = SetOwned::<W>::deserialize(d)?;
             if p.set_tag != SET_TAG {
                 return Err(D::Error::custom(
-                    "not a set Gallic weight: a one-pair value (the layout every 0.3.0 \
-                     Gallic weight has) reads as GallicWeight<W, LeftGallic>, and \
-                     into_union lifts it into a set",
+                    "not a set Gallic weight: a one-pair value (the layout of every \
+                     one-pair variant, and of every 0.3.0 Gallic weight) reads as \
+                     GallicWeight<W>, the left variant, and into_union lifts it into a set",
                 ));
             }
             Ok(Self::from_pairs(p.pairs))

@@ -126,10 +126,10 @@
 //!
 //! ## [`GallicWeight`] — Gallic Semiring
 //!
-//! Pairs label strings with weights. The default variant [`SetGallic`] holds
-//! a set of pairs whose sum is their union (OpenFst's `GALLIC`); the one-pair
-//! variants are [`LeftGallic`], [`RightGallic`], [`MinGallic`], and
-//! [`RestrictGallic`] (see [`gallic`]).
+//! Pairs label strings with weights. The one-pair variants are
+//! [`LeftGallic`] (the default, as in OpenFst), [`RightGallic`],
+//! [`MinGallic`], and [`RestrictGallic`]; [`SetGallic`] holds a set of pairs
+//! whose sum is their union (OpenFst's `GALLIC`) (see [`gallic`]).
 //!
 //! # Choosing a Semiring
 //!
@@ -230,9 +230,10 @@ pub(crate) fn normalize_float_text(s: &str) -> &str {
 pub type UnitWeight = BooleanWeight;
 
 // Re-export gallic types for convenience
+#[allow(deprecated)]
+pub use gallic::UnionGallic;
 pub use gallic::{
     GallicWeight, LeftGallic, LeftGallicWeight, MinGallic, MinGallicWeight, RestrictGallic,
-    RestrictGallicWeight, RightGallic, RightGallicWeight, SetGallic, UnionGallicWeight,
+    RestrictGallicWeight, RightGallic, RightGallicWeight, SetGallic, StandardGallicWeight,
+    UnionGallicWeight,
 };
-#[allow(deprecated)]
-pub use gallic::{StandardGallicWeight, UnionGallic};

@@ -73,7 +73,7 @@ fn bench_project_input_linear(c: &mut Criterion) {
 
         group.bench_function(format!("linear_{size}"), |b| {
             b.iter(|| {
-                let result: VectorFst<TropicalWeight> = project_input(black_box(&fst)).unwrap();
+                let result: VectorFst<TropicalWeight> = project(black_box(&fst), ProjectTape::Input).unwrap();
                 black_box(result)
             })
         });
@@ -90,7 +90,7 @@ fn bench_project_output_linear(c: &mut Criterion) {
 
         group.bench_function(format!("linear_{size}"), |b| {
             b.iter(|| {
-                let result: VectorFst<TropicalWeight> = project_output(black_box(&fst)).unwrap();
+                let result: VectorFst<TropicalWeight> = project(black_box(&fst), ProjectTape::Output).unwrap();
                 black_box(result)
             })
         });
@@ -107,7 +107,7 @@ fn bench_project_input_acceptor(c: &mut Criterion) {
 
         group.bench_function(format!("acceptor_{size}"), |b| {
             b.iter(|| {
-                let result: VectorFst<TropicalWeight> = project_input(black_box(&fst)).unwrap();
+                let result: VectorFst<TropicalWeight> = project(black_box(&fst), ProjectTape::Input).unwrap();
                 black_box(result)
             })
         });
@@ -124,7 +124,7 @@ fn bench_project_output_acceptor(c: &mut Criterion) {
 
         group.bench_function(format!("acceptor_{size}"), |b| {
             b.iter(|| {
-                let result: VectorFst<TropicalWeight> = project_output(black_box(&fst)).unwrap();
+                let result: VectorFst<TropicalWeight> = project(black_box(&fst), ProjectTape::Output).unwrap();
                 black_box(result)
             })
         });

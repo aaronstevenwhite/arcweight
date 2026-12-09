@@ -206,7 +206,7 @@
 mod binary_format;
 mod far;
 #[cfg(feature = "serde")]
-mod legacy_bincode;
+pub(crate) mod legacy_bincode;
 mod openfst_compat;
 mod text_format;
 

@@ -1390,3 +1390,266 @@ fn context_compactor_predicts_a_regular_step() {
         g.arcs(0).collect::<Vec<_>>()
     );
 }
+
+// === streaming construction and external storage (session 7) ===
+
+#[test]
+fn stream_construct_follows_a_path_of_plain_arcs() {
+    use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    // 0 -> 5 -> 2 -> 7: each arc leaves the state the previous one entered
+    // (0.3.0 put each arc on state `target - 1`: 4, 1 and 6)
+    let path = [(1, 5), (2, 2), (3, 7)];
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    let n = c
+        .stream_construct(
+            path.iter()
+                .map(|&(l, t)| Arc::new(l, l, TropicalWeight::one(), t)),
+            StreamingConfig {
+                chunk_size: 2,
+                ..StreamingConfig::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(n, 3);
+    assert_eq!(c.start(), Some(0));
+    assert_eq!(c.num_states(), 8);
+    let arcs = |q| {
+        c.arcs(q)
+            .map(|a| (a.ilabel, a.nextstate))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arcs(0), vec![(1, 5)]);
+    assert_eq!(arcs(5), vec![(2, 2)]);
+    assert_eq!(arcs(2), vec![(3, 7)]);
+    assert_eq!(arcs(4), vec![]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    #[test]
+    fn stream_construct_builds_the_streamed_arcs(
+        spec in cyclic_spec(formats_params()),
+        order in prop::collection::vec(0usize..6, 0..80),
+        chunk in 1usize..8,
+    ) {
+        use arcweight::fst::{CompactFst, LZ4Compactor, StreamingConfig};
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        // interleave the states' arc lists in a random order, each list in order
+        let mut lists: Vec<std::collections::VecDeque<Arc<TropicalWeight>>> =
+            (0..f.num_states() as StateId).map(|q| f.arcs(q).collect()).collect();
+        let mut items = Vec::new();
+        let mut order = order.into_iter();
+        while lists.iter().any(|l| !l.is_empty()) {
+            let k = order.next().unwrap_or(0) % lists.len();
+            let q = (k..k + lists.len()).map(|i| i % lists.len()).find(|&i| !lists[i].is_empty()).unwrap();
+            items.push((q as StateId, lists[q].pop_front().unwrap()));
+        }
+        let mut c = CompactFst::<TropicalWeight, LZ4Compactor<_>>::new();
+        let n = c.stream_construct(items, StreamingConfig { chunk_size: chunk, memory_limit: None, ..StreamingConfig::default() }).unwrap();
+        prop_assert_eq!(n, f.num_arcs_total());
+        prop_assert!(c.num_states() <= f.num_states());
+        for q in 0..f.num_states() as StateId {
+            let got: Vec<_> = if (q as usize) < c.num_states() { c.arcs(q).collect() } else { vec![] };
+            prop_assert_eq!(got, f.arcs(q).collect::<Vec<_>>());
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn temp_dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("arcweight-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(feature = "serde")]
+fn files_in(d: &std::path::Path) -> usize {
+    std::fs::read_dir(d).map(|r| r.count()).unwrap_or(0)
+}
+
+#[cfg(feature = "serde")]
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    #[test]
+    fn spilled_states_read_back_and_change_like_vector_machines(
+        spec in cyclic_spec(formats_params()),
+        edits in prop::collection::vec((0usize..6, 0usize..40, any::<bool>()), 0..6),
+    ) {
+        use arcweight::fst::{CompactFst, ContextCompactor, DefaultCompactor, LZ4Compactor};
+        let f = crate::machines::build::<TropicalWeight>(&spec);
+        let dir = temp_dir("spill");
+        fn run<C: arcweight::fst::Compactor<TropicalWeight> + Default + Clone>(
+            f: &VectorFst<TropicalWeight>,
+            dir: &std::path::Path,
+            edits: &[(usize, usize, bool)],
+        ) -> std::result::Result<(), String> {
+            let before = files_in(dir);
+            {
+                let mut c = CompactFst::<TropicalWeight, C>::from_fst(f);
+                c.enable_external_storage(dir).map_err(|e| e.to_string())?;
+                if files_in(dir) != before + 1 {
+                    return Err("no storage file".into());
+                }
+                let with_arcs = (0..f.num_states() as StateId).filter(|&q| f.num_arcs(q) > 0).count();
+                let n = c.spill_to_external_storage().map_err(|e| e.to_string())?;
+                if n != with_arcs || c.num_spilled_states() != with_arcs || c.num_elements() != 0 {
+                    return Err(format!("spilled {n} of {with_arcs}, {} elements left", c.num_elements()));
+                }
+                identical(f, &c)?;
+                for q in 0..f.num_states() as StateId {
+                    if c.arcs_slice(q) != &f.arcs(q).collect::<Vec<_>>()[..] {
+                        return Err(format!("state {q}: slice differs"));
+                    }
+                }
+                let shared = c.clone();
+                let mut g = f.clone();
+                for &(q, k, add) in edits {
+                    let q = (q % f.num_states()) as StateId;
+                    if add {
+                        let a = Arc::new(7, 9, TropicalWeight::new(0.5), q);
+                        g.add_arc(q, a.clone());
+                        c.add_arc(q, a);
+                    } else if g.num_arcs(q) > 0 {
+                        let k = k % g.num_arcs(q);
+                        g.delete_arc(q, k);
+                        c.delete_arc(q, k);
+                    }
+                }
+                identical(&g, &c)?;
+                c.spill_to_external_storage().map_err(|e| e.to_string())?;
+                identical(&g, &c)?;
+                drop(c);
+                identical(f, &shared)?;
+            }
+            if files_in(dir) != before {
+                return Err("storage file left behind".into());
+            }
+            Ok(())
+        }
+        run::<DefaultCompactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+        run::<LZ4Compactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+        run::<ContextCompactor<_>>(&f, &dir, &edits).map_err(TestCaseError::fail)?;
+    }
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn streaming_under_a_memory_limit_spills_or_refuses() {
+    use arcweight::fst::{AdaptiveConfig, CompactFst, DefaultCompactor, StreamingConfig};
+    let dir = temp_dir("stream");
+    let arcs: Vec<(StateId, Arc<TropicalWeight>)> = (0..2000u32)
+        .map(|k| {
+            (
+                k % 50,
+                Arc::new(
+                    k % 7 + 1,
+                    k % 5,
+                    TropicalWeight::new((k % 3) as f32),
+                    (k * 7) % 50,
+                ),
+            )
+        })
+        .collect();
+    let mut reference = VectorFst::<TropicalWeight>::new();
+    for _ in 0..50 {
+        reference.add_state();
+    }
+    for (q, a) in &arcs {
+        reference.add_arc(*q, a.clone());
+    }
+    let config = StreamingConfig {
+        chunk_size: 100,
+        memory_limit: Some(4_000),
+        ..StreamingConfig::default()
+    };
+    // without external storage the limit is refused, not exceeded silently
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    let e = c
+        .stream_construct(arcs.clone(), config.clone())
+        .unwrap_err();
+    assert!(e.to_string().contains("enable_external_storage"), "{e}");
+    // with it, states move to the file and the machine is the same
+    let mut c = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    c.enable_external_storage(&dir).unwrap();
+    c.stream_construct(arcs.clone(), config.clone()).unwrap();
+    assert!(c.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            c.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+    // enable_streaming applies the same check to add_arc
+    let mut d = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    d.enable_external_storage(&dir).unwrap();
+    d.enable_streaming(config.clone());
+    for _ in 0..50 {
+        d.add_state();
+    }
+    for (q, a) in &arcs {
+        d.add_arc(*q, a.clone());
+    }
+    assert!(d.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            d.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+    // adaptive compression with streaming does the same at its window
+    let mut a = CompactFst::<TropicalWeight, DefaultCompactor<_>>::new();
+    a.enable_external_storage(&dir).unwrap();
+    a.enable_adaptive_compression(AdaptiveConfig {
+        enable_streaming: true,
+        memory_limit: 4_000,
+        compression_threshold: 10.0,
+        analysis_window: 100,
+    });
+    for _ in 0..50 {
+        a.add_state();
+    }
+    for (q, x) in &arcs {
+        a.add_arc(*q, x.clone());
+    }
+    assert!(a.num_spilled_states() > 0);
+    for q in 0..50 {
+        assert_eq!(
+            a.arcs(q).collect::<Vec<_>>(),
+            reference.arcs(q).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn adaptive_compression_recompresses_at_its_window() {
+    use arcweight::fst::{AdaptiveConfig, CompactFst, LZ4Compactor};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let q = f.add_state();
+    f.set_start(q);
+    for _ in 0..16 {
+        for k in 0..8u32 {
+            f.add_arc(q, Arc::new(k + 1, k + 1, TropicalWeight::one(), q));
+        }
+    }
+    // built arc by arc, LZ4 stores literals; a threshold of 0 recompresses at
+    // every window, so references form as they would in from_fst
+    let mut c = CompactFst::<TropicalWeight, LZ4Compactor<_>>::new();
+    c.enable_adaptive_compression(AdaptiveConfig {
+        enable_streaming: false,
+        memory_limit: usize::MAX,
+        compression_threshold: 0.0,
+        analysis_window: 128,
+    });
+    c.add_state();
+    c.set_start(q);
+    for a in f.arcs(q) {
+        c.add_arc(q, a);
+    }
+    assert_eq!(
+        c.num_elements(),
+        CompactFst::<_, LZ4Compactor<_>>::from_fst(&f).num_elements()
+    );
+    assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+}

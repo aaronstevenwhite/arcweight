@@ -157,8 +157,8 @@ pub use compact_fst::{
     AdaptiveConfig, BitPackCompactor, CacheStats as CompactCacheStats, CompactArcIterator,
     CompactFst, Compactor, CompressionMode, ContextCompactor, ContextData, ContextElement,
     DefaultCompactor, DeltaCompactor, HuffmanCompactor, LZ4Compactor, LZ4Element, QuantizationMode,
-    QuantizedArc, QuantizedCompactor, RunLengthCompactor, RunLengthElement, StreamingConfig,
-    VarIntCompactor, WeightConverter,
+    QuantizedArc, QuantizedCompactor, RunLengthCompactor, RunLengthElement, StreamedArc,
+    StreamingConfig, VarIntCompactor, WeightConverter,
 };
 pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
 pub use const_fst::ConstFst;

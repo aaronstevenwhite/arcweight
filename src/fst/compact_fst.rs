@@ -448,7 +448,78 @@ pub struct CompactFst<W: Semiring, C: Compactor<W>> {
     cache: ArcCache<W>,
     /// input and output symbol tables
     symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
+    /// the file holding spilled states' arcs, when external storage is enabled
+    spill: Option<SpillStore<W>>,
+    /// the limits of `enable_streaming` and `enable_adaptive_compression`
+    limits: Limits,
     _phantom: PhantomData<W>,
+}
+
+/// Where spilled states' arcs are: a shared append-only file, one span per
+/// state, and the codec captured when the storage was enabled.
+#[derive(Clone)]
+struct SpillStore<W: Semiring> {
+    file: std::sync::Arc<SpillFile>,
+    /// per state: byte offset and length of its arcs in the file
+    spans: Vec<Option<(u64, u64)>>,
+    encode: fn(&[Arc<W>]) -> std::result::Result<Vec<u8>, String>,
+    decode: fn(&[u8]) -> std::result::Result<Vec<Arc<W>>, String>,
+}
+
+impl<W: Semiring> Debug for SpillStore<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SpillStore")
+            .field("path", &self.file.path)
+            .field(
+                "spilled",
+                &self.spans.iter().filter(|s| s.is_some()).count(),
+            )
+            .finish()
+    }
+}
+
+/// A temporary file, removed when the last machine sharing it is dropped.
+#[derive(Debug)]
+struct SpillFile {
+    path: std::path::PathBuf,
+    /// the open file and its length
+    file: std::sync::Mutex<(std::fs::File, u64)>,
+}
+
+impl Drop for SpillFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl SpillFile {
+    fn append(&self, bytes: &[u8]) -> std::io::Result<u64> {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut g = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let offset = g.1;
+        g.0.seek(SeekFrom::Start(offset))?;
+        g.0.write_all(bytes)?;
+        g.1 = offset + bytes.len() as u64;
+        Ok(offset)
+    }
+
+    fn read(&self, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut g = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        g.0.seek(SeekFrom::Start(offset))?;
+        let mut buf = vec![0; len as usize];
+        g.0.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+}
+
+/// The limits stored by [`CompactFst::enable_streaming`] and
+/// [`CompactFst::enable_adaptive_compression`].
+#[derive(Debug, Clone, Default)]
+struct Limits {
+    streaming: Option<StreamingConfig>,
+    adaptive: Option<AdaptiveConfig>,
+    arcs_since_check: usize,
 }
 
 /// The expanded arcs of each state, filled on first read and dropped by
@@ -745,7 +816,7 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
 /// // The DefaultCompactor will handle compression transparently
 /// // providing modest space savings with excellent compatibility
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DefaultCompactor<W: Semiring> {
     _phantom: PhantomData<W>,
 }
@@ -1290,7 +1361,7 @@ pub struct QuantizedArc {
 /// - Deterministic FSTs with sorted arc lists
 /// - Sequential state numbering patterns
 /// - Language model FSTs with incremental labels
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DeltaCompactor<W: Semiring> {
     _phantom: PhantomData<W>,
 }
@@ -1596,7 +1667,7 @@ fn decode_varint(bytes: &[u8]) -> u32 {
 /// assert_eq!(c.num_arcs(s), 26);
 /// assert!(c.arcs(s).eq(v.arcs(s)));
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RunLengthCompactor<W: Semiring> {
     /// tolerance within which weights group (zero: equal weights only)
     similarity_threshold: f32,
@@ -1806,7 +1877,7 @@ pub enum RunLengthElement<W: Semiring> {
 /// - Natural language FSTs (frequent letters/phonemes)
 /// - FSTs with highly skewed label usage
 /// - Large vocabulary FSTs with Zipfian distribution
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HuffmanCompactor<W: Semiring> {
     /// Frequency table for input labels
     ilabel_frequencies: HashMap<u32, u32>,
@@ -1974,7 +2045,7 @@ pub struct HuffmanElement<W: Semiring> {
 /// \[1\] Ziv, J. and Lempel, A. 1977. A universal algorithm for sequential
 ///     data compression. *IEEE Transactions on Information Theory* 23, 3,
 ///     337–343. <https://doi.org/10.1109/TIT.1977.1055714>
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LZ4Compactor<W: Semiring> {
     /// How far back, in arcs, a reference may start.
     dictionary_size: usize,
@@ -2164,7 +2235,7 @@ pub enum LZ4Element<W: Semiring> {
 /// assert!(matches!(e[2].data(), ContextData::RunLength { count: 8 }));
 /// assert_eq!(c.arcs(0).collect::<Vec<_>>(), f.arcs(0).collect::<Vec<_>>());
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ContextCompactor<W: Semiring> {
     /// How many arcs before an arc a delta may refer to (at least 1).
     context_size: usize,
@@ -2551,6 +2622,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             compactor: C::default(),
             cache: ArcCache::default(),
             symbols: [None, None],
+            spill: None,
+            limits: Limits::default(),
             _phantom: PhantomData,
         }
     }
@@ -2588,6 +2661,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             compactor,
             cache: ArcCache::default(),
             symbols: [None, None],
+            spill: None,
+            limits: Limits::default(),
             _phantom: PhantomData,
         }
     }
@@ -2728,6 +2803,21 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 
     /// Decodes `state`'s arcs in order.
     fn decode_state(&self, state: usize) -> Vec<Arc<W>> {
+        if let Some((sp, (offset, len))) = self
+            .spill
+            .as_ref()
+            .and_then(|sp| sp.spans[state].map(|span| (sp, span)))
+        {
+            let bytes = sp.file.read(offset, len).unwrap_or_else(|e| {
+                panic!(
+                    "cannot read external storage {}: {e}",
+                    sp.file.path.display()
+                )
+            });
+            return (sp.decode)(&bytes).unwrap_or_else(|e| {
+                panic!("corrupt external storage {}: {e}", sp.file.path.display())
+            });
+        }
         let mut out = Vec::with_capacity(self.states[state].num_arcs as usize);
         for e in self.elements(state) {
             for k in 0..self.compactor.arcs_in(e) {
@@ -2799,6 +2889,10 @@ pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
     k: u32,
     /// the arcs returned so far, kept only when the compactor reads them
     history: Vec<Arc<W>>,
+    /// decoded arcs to return before any element (a spilled state's arcs)
+    decoded: &'a [Arc<W>],
+    /// next decoded arc
+    dpos: usize,
     /// Phantom data for weight type constraints
     _phantom: PhantomData<W>,
 }
@@ -2811,6 +2905,8 @@ impl<'a, W: Semiring, C: Compactor<W>> CompactArcIterator<'a, W, C> {
             pos: 0,
             k: 0,
             history: Vec::new(),
+            decoded: &[],
+            dpos: 0,
             _phantom: PhantomData,
         }
     }
@@ -2821,6 +2917,7 @@ impl<W: Semiring, C: Compactor<W>> ArcIterator<W> for CompactArcIterator<'_, W, 
         self.pos = 0;
         self.k = 0;
         self.history.clear();
+        self.dpos = 0;
     }
 }
 
@@ -2828,6 +2925,10 @@ impl<W: Semiring, C: Compactor<W>> Iterator for CompactArcIterator<'_, W, C> {
     type Item = Arc<W>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(a) = self.decoded.get(self.dpos) {
+            self.dpos += 1;
+            return Some(a.clone());
+        }
         while let Some(e) = self.data.get(self.pos) {
             if self.k < self.compactor.arcs_in(e) {
                 let arc = self.compactor.expand_nth_after(e, self.k, &self.history);
@@ -2885,8 +2986,14 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
     }
 
     fn arcs(&self, state: StateId) -> Self::ArcIter<'_> {
-        let data = if (state as usize) < self.states.len() {
-            self.elements(state as usize)
+        let q = state as usize;
+        if q < self.states.len() && self.is_spilled(q) {
+            let mut it = CompactArcIterator::new(&[], &self.compactor);
+            it.decoded = self.arcs_slice(state);
+            return it;
+        }
+        let data = if q < self.states.len() {
+            self.elements(q)
         } else {
             &[]
         };
@@ -2935,6 +3042,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         // Add corresponding final weight slot
         self.final_weights.push(None);
         self.cache.entries.push(std::sync::OnceLock::new());
+        if let Some(sp) = &mut self.spill {
+            sp.spans.push(None);
+        }
 
         // Mark for potential recompression if we're growing significantly
         if self.states.len() % 1000 == 0 {
@@ -2949,6 +3059,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if state_idx >= self.states.len() {
             return; // Invalid state
         }
+        self.unspill(state_idx);
 
         // the one-arc element of the new arc goes after the state's elements
         let compact_arc = self.compactor.compact(&arc);
@@ -2970,6 +3081,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if self.data.len() > self.states.len() * 10 {
             self.maybe_recompress();
         }
+        self.check_limits();
     }
 
     fn set_start(&mut self, state: StateId) {
@@ -3001,6 +3113,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         if self.states[state_idx].num_arcs == 0 {
             return;
         }
+        if let Some(sp) = &mut self.spill {
+            sp.spans[state_idx] = None;
+        }
         self.splice_state(state_idx, Vec::new(), 0);
 
         // Consider recompression after bulk deletion
@@ -3018,6 +3133,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         }
 
         // decode the state's arcs, drop one, and store the rest again
+        self.unspill(state_idx);
         let mut arcs = self.decode_state(state_idx);
         arcs.remove(arc_idx);
         let mut elements = Vec::new();
@@ -3040,6 +3156,9 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         self.data.clear();
         self.final_weights.clear();
         self.cache.entries.clear();
+        if let Some(sp) = &mut self.spill {
+            sp.spans.clear();
+        }
         self.start = None;
         // Keep the compactor and properties but reset the data
     }
@@ -3074,9 +3193,11 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         for (q, state) in self.states.iter().enumerate() {
             // decode the state's arcs and store them again, letting the
             // compactor group them
-            let state_arcs = self.decode_state(q);
             let new_arcs_start = new_data.len() as u32;
-            self.compactor.compact_arcs(&state_arcs, &mut new_data);
+            if !self.is_spilled(q) {
+                let state_arcs = self.decode_state(q);
+                self.compactor.compact_arcs(&state_arcs, &mut new_data);
+            }
             new_states.push(CompactState {
                 final_weight_idx: state.final_weight_idx,
                 arcs_start: new_arcs_start,
@@ -3124,90 +3245,79 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.recompress_data();
     }
 
-    /// Enable adaptive compression with streaming support
+    /// Stores `config` and applies it as arcs are added through
+    /// [`MutableFst::add_arc`].
     ///
-    /// This method configures the FST for adaptive compression that automatically
-    /// selects the best compression strategy based on data characteristics and
-    /// supports streaming operations for very large datasets.
-    ///
-    /// # Adaptive Compression Features
-    ///
-    /// - **Dynamic Strategy Selection:** Chooses optimal compactor based on data patterns
-    /// - **Performance Monitoring:** Tracks compression ratio and access patterns  
-    /// - **Streaming Support:** Handles datasets larger than memory through chunks
-    /// - **Memory Management:** Automatic cache eviction and memory pressure handling
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - Configuration for adaptive compression behavior
+    /// Every `config.analysis_window` arcs added, the machine is
+    /// recompressed ([`force_recompress`](Self::force_recompress)) when its
+    /// [`compression_ratio`](Self::compression_ratio) is above
+    /// `config.compression_threshold`, so compactors that group arcs
+    /// ([`RunLengthCompactor`], [`LZ4Compactor`], [`ContextCompactor`]),
+    /// whose [`add_arc`](MutableFst::add_arc) appends one element per arc,
+    /// regroup them. With `config.enable_streaming`, `config.memory_limit`
+    /// is checked at the same points as
+    /// [`enable_streaming`](Self::enable_streaming) checks its limit. The
+    /// compactor type of a machine is fixed; which compactor suits a machine
+    /// best is measured by
+    /// [`analyze_compression_patterns`](Self::analyze_compression_patterns).
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, AdaptiveConfig};
-    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{AdaptiveConfig, CompactFst, RunLengthCompactor};
     ///
-    /// let config = AdaptiveConfig {
-    ///     enable_streaming: true,
-    ///     memory_limit: 100_000_000, // 100MB
-    ///     compression_threshold: 0.7,
-    ///     analysis_window: 1000,
-    /// };
-    ///
-    /// fst.enable_adaptive_compression(config);
+    /// let mut fst = CompactFst::<TropicalWeight, RunLengthCompactor<TropicalWeight>>::new();
+    /// fst.enable_adaptive_compression(AdaptiveConfig {
+    ///     enable_streaming: false,
+    ///     memory_limit: usize::MAX,
+    ///     compression_threshold: 0.0,
+    ///     analysis_window: 26,
+    /// });
+    /// let q = fst.add_state();
+    /// for k in 0..26 {
+    ///     fst.add_arc(q, Arc::new(k + 1, k + 1, TropicalWeight::one(), q));
+    /// }
+    /// // the 26th arc triggered the check, which regrouped the arcs into one run
+    /// assert_eq!(fst.num_elements(), 1);
     /// ```
     pub fn enable_adaptive_compression(&mut self, config: AdaptiveConfig) {
-        // In a full implementation, this would:
-        // 1. Analyze current data patterns
-        // 2. Select optimal compression strategy
-        // 3. Set up streaming infrastructure
-        // 4. Configure memory management policies
-
-        // For now, store the configuration for future use
-        let _ = config; // Placeholder to avoid unused variable warning
+        self.limits.adaptive = Some(config);
     }
 
-    /// Enable streaming compression for very large datasets
+    /// Stores `config` and applies its memory limit as arcs are added
+    /// through [`MutableFst::add_arc`].
     ///
-    /// This method configures the FST to handle datasets that exceed available
-    /// memory by processing data in chunks and using external storage when needed.
-    ///
-    /// # Streaming Features
-    ///
-    /// - **Chunk Processing:** Processes large FSTs in manageable chunks
-    /// - **External Storage:** Uses temporary files for intermediate results
-    /// - **Memory Pressure Handling:** Automatically manages memory usage
-    /// - **Progress Tracking:** Provides callbacks for long-running operations
-    ///
-    /// # Arguments
-    ///
-    /// * `config` - Configuration for streaming behavior
+    /// Every `config.chunk_size` arcs added, when `config.memory_limit` is
+    /// set and [`memory_bytes`](Self::memory_bytes) exceeds it, the machine
+    /// is recompressed and, if still above the limit and external storage
+    /// is enabled ([`enable_external_storage`](Self::enable_external_storage)),
+    /// its states are written to the storage file. Since
+    /// [`add_arc`](MutableFst::add_arc) cannot report an error, a limit that
+    /// cannot be met (no storage, or a write that fails) leaves the arcs in
+    /// memory, where they stay correct;
+    /// [`stream_construct`](Self::stream_construct) and
+    /// [`spill_to_external_storage`](Self::spill_to_external_storage) report
+    /// the same conditions as errors.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    ///
     /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    ///
-    /// let config = StreamingConfig {
-    ///     chunk_size: 10000,
-    ///     temp_dir: "/tmp/arcweight".to_string(),
-    ///     memory_limit: Some(500_000_000), // 500MB
-    ///     progress_callback: None,
-    /// };
-    ///
-    /// fst.enable_streaming(config);
+    /// fst.enable_streaming(StreamingConfig {
+    ///     chunk_size: 1_000,
+    ///     memory_limit: Some(500_000_000),
+    ///     ..StreamingConfig::default()
+    /// });
+    /// let q = fst.add_state();
+    /// fst.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+    /// assert_eq!(fst.num_arcs(q), 1);
     /// ```
     pub fn enable_streaming(&mut self, config: StreamingConfig) {
-        // In a full implementation, this would:
-        // 1. Set up temporary storage infrastructure
-        // 2. Configure chunk processing parameters
-        // 3. Initialize memory monitoring
-        // 4. Set up progress reporting
-
-        let _ = config; // Placeholder
+        self.limits.streaming = Some(config);
     }
 
     /// Analyze data patterns and recommend optimal compression strategy
@@ -3289,115 +3399,361 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         }
     }
 
-    /// Stream large FST construction with memory management
+    /// Adds a stream of arcs to the machine, chunk by chunk, keeping memory
+    /// under `config.memory_limit` by moving states to external storage.
     ///
-    /// This method allows constructing very large FSTs by processing input
-    /// data in streams, automatically managing memory pressure and using
-    /// external storage when needed.
+    /// Each item is a [`StreamedArc`]: `(source, arc)` adds `arc` to
+    /// `source`; a plain arc ([`StreamedArc::Next`]) leaves the state the
+    /// previous item's arc entered, and the first plain arc leaves the start
+    /// state (state 0, made the start, when there is none), so an iterator of
+    /// plain arcs is a path. States are created as needed for both ends of
+    /// every arc; the arcs of a state keep the order of the stream.
     ///
-    /// # Arguments
+    /// After every `config.chunk_size` items the progress callback receives
+    /// the number of items read, and when `config.memory_limit` is set and
+    /// [`memory_bytes`](Self::memory_bytes) exceeds it, the machine is
+    /// recompressed and, if still above the limit, its states are written
+    /// to external storage ([`spill_to_external_storage`](Self::spill_to_external_storage)).
     ///
-    /// * `input_stream` - Iterator over input arcs or states
-    /// * `config` - Streaming configuration
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// memory limit is exceeded and external storage is not enabled
+    /// ([`enable_external_storage`](Self::enable_external_storage)), and
+    /// when the storage cannot be written. The arcs read before the error
+    /// stay in the machine.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// # use arcweight::prelude::*;
-    /// # use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
-    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    ///
-    /// let config = StreamingConfig::default();
-    /// let large_input = (0..100).map(|i| {
-    ///     Arc::new(i, i, TropicalWeight::one(), i + 1)
-    /// });
-    ///
-    /// fst.stream_construct(large_input, config);
     /// ```
-    pub fn stream_construct<I>(&mut self, input_stream: I, config: StreamingConfig)
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::{CompactFst, DefaultCompactor, StreamingConfig};
+    ///
+    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// // a path of 100 arcs, 0 -> 1 -> ... -> 100
+    /// let path = (0..100).map(|i| Arc::new(i + 1, i + 1, TropicalWeight::one(), i + 1));
+    /// let config = StreamingConfig { memory_limit: None, ..StreamingConfig::default() };
+    /// assert_eq!(fst.stream_construct(path, config.clone())?, 100);
+    /// assert_eq!(fst.num_states(), 101);
+    ///
+    /// // arcs with their source states, in any order of states
+    /// let more = vec![(100, Arc::new(7, 7, TropicalWeight::one(), 0)), (3, Arc::new(8, 8, TropicalWeight::one(), 5))];
+    /// fst.stream_construct(more, config)?;
+    /// assert_eq!(fst.num_arcs(3), 2);
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn stream_construct<I, T>(
+        &mut self,
+        input_stream: I,
+        config: StreamingConfig,
+    ) -> crate::Result<usize>
     where
-        I: Iterator<Item = Arc<W>>,
+        I: IntoIterator<Item = T>,
+        T: Into<StreamedArc<W>>,
     {
-        let mut chunk = Vec::with_capacity(config.chunk_size);
-        let mut processed = 0;
-
-        for arc in input_stream {
-            chunk.push(arc);
-
-            if chunk.len() >= config.chunk_size {
-                self.process_chunk(&chunk, &config);
-                chunk.clear();
-                processed += config.chunk_size;
-
-                // Check memory pressure and potentially flush to external storage
-                if let Some(limit) = config.memory_limit {
-                    if self.estimated_memory_usage() > limit {
-                        self.flush_to_external_storage(&config);
-                    }
+        let chunk = config.chunk_size.max(1);
+        let mut previous_target: Option<StateId> = None;
+        let mut read = 0usize;
+        for item in input_stream {
+            let (source, arc) = match item.into() {
+                StreamedArc::From(source, arc) => (source, arc),
+                StreamedArc::Next(arc) => {
+                    let source = match previous_target.or(self.start) {
+                        Some(q) => q,
+                        None => {
+                            if self.states.is_empty() {
+                                self.add_state();
+                            }
+                            self.start = Some(0);
+                            0
+                        }
+                    };
+                    (source, arc)
                 }
-
-                // Report progress if callback provided
-                if let Some(ref callback) = config.progress_callback {
-                    callback(processed);
-                }
-            }
-        }
-
-        // Process remaining chunk
-        if !chunk.is_empty() {
-            self.process_chunk(&chunk, &config);
-        }
-    }
-
-    /// Process a chunk of arcs during streaming construction
-    fn process_chunk(&mut self, chunk: &[Arc<W>], _config: &StreamingConfig) {
-        // Group arcs by source state
-        let mut state_arcs: HashMap<StateId, Vec<Arc<W>>> = HashMap::new();
-
-        for arc in chunk {
-            // Assume source state is encoded in the arc somehow
-            // In practice, this would need proper state management
-            let source_state = arc.nextstate.saturating_sub(1);
-            state_arcs
-                .entry(source_state)
-                .or_default()
-                .push(arc.clone());
-        }
-
-        // Add arcs to states
-        for (state, arcs) in state_arcs {
-            // Ensure state exists
-            while self.states.len() <= state as usize {
+            };
+            let needed = source.max(arc.nextstate) as usize + 1;
+            while self.states.len() < needed {
                 self.add_state();
             }
-
-            // Add all arcs for this state
-            for arc in arcs {
-                self.add_arc(state, arc);
+            previous_target = Some(arc.nextstate);
+            self.add_arc_unchecked(source, arc);
+            read += 1;
+            if read % chunk == 0 {
+                if let Some(callback) = config.progress_callback {
+                    callback(read);
+                }
+                if let Some(limit) = config.memory_limit {
+                    self.relieve_memory(limit, true)?;
+                }
             }
+        }
+        if let Some(limit) = config.memory_limit {
+            self.relieve_memory(limit, true)?;
+        }
+        Ok(read)
+    }
+
+    /// Adds an arc without the limit checks of [`MutableFst::add_arc`].
+    fn add_arc_unchecked(&mut self, state: StateId, arc: Arc<W>) {
+        let limits = std::mem::take(&mut self.limits);
+        MutableFst::add_arc(self, state, arc);
+        self.limits = limits;
+    }
+
+    /// Recompresses, then spills, while the memory exceeds `limit`; with
+    /// `strict`, refuses when it stays above the limit for want of storage.
+    fn relieve_memory(&mut self, limit: usize, strict: bool) -> crate::Result<()> {
+        if self.memory_bytes() <= limit {
+            return Ok(());
+        }
+        self.clear_arc_cache();
+        self.force_recompress();
+        if self.memory_bytes() <= limit {
+            return Ok(());
+        }
+        if self.spill.is_some() {
+            self.spill_to_external_storage()?;
+        } else if strict {
+            return Err(crate::Error::InvalidOperation(format!(
+                "the machine takes {} bytes, over the memory limit of {limit}; call \
+                 enable_external_storage to move states to disk, or raise the limit",
+                self.memory_bytes()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Runs the checks of `enable_streaming` and `enable_adaptive_compression`
+    /// after an arc is added.
+    fn check_limits(&mut self) {
+        if self.limits.streaming.is_none() && self.limits.adaptive.is_none() {
+            return;
+        }
+        self.limits.arcs_since_check += 1;
+        let n = self.limits.arcs_since_check;
+        let mut limit = None;
+        if let Some(c) = &self.limits.streaming {
+            if n % c.chunk_size.max(1) == 0 {
+                limit = c.memory_limit;
+            }
+        }
+        let mut recompress = false;
+        if let Some(a) = &self.limits.adaptive {
+            if n % a.analysis_window.max(1) == 0 {
+                recompress = self.compression_ratio() > a.compression_threshold;
+                if a.enable_streaming {
+                    limit = Some(limit.map_or(a.memory_limit, |l| l.min(a.memory_limit)));
+                }
+            }
+        }
+        if recompress {
+            self.force_recompress();
+        }
+        if let Some(limit) = limit {
+            // add_arc cannot fail: a failed spill leaves the arcs in memory,
+            // where they are correct
+            let _ = self.relieve_memory(limit, false);
         }
     }
 
-    /// Flush data to external storage when memory pressure is high
-    fn flush_to_external_storage(&mut self, _config: &StreamingConfig) {
-        // In a full implementation, this would:
-        // 1. Serialize less frequently accessed states to disk
-        // 2. Keep only recently accessed states in memory
-        // 3. Set up memory-mapped access for external data
-        // 4. Update internal indices for external references
-
-        // For now, force recompression to reduce memory usage
-        self.force_recompress();
+    /// Returns the bytes the machine holds in memory: its compressed
+    /// storage ([`storage_bytes`](Self::storage_bytes)) plus the arcs in the
+    /// arc cache.
+    pub fn memory_bytes(&self) -> usize {
+        self.storage_bytes() + self.cache_stats().memory_usage
     }
 
-    /// Estimate current memory usage including all data structures
-    fn estimated_memory_usage(&self) -> usize {
-        std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.data)
-            + std::mem::size_of_val(&*self.final_weights)
-            + std::mem::size_of_val(&self.compactor)
+    /// Returns whether `state`'s arcs are in external storage.
+    fn is_spilled(&self, state: usize) -> bool {
+        self.spill
+            .as_ref()
+            .is_some_and(|sp| sp.spans.get(state).is_some_and(|s| s.is_some()))
+    }
+
+    /// Reads a spilled state's arcs back into memory.
+    fn unspill(&mut self, state: usize) {
+        if !self.is_spilled(state) {
+            return;
+        }
+        let arcs = self.decode_state(state);
+        if let Some(sp) = &mut self.spill {
+            sp.spans[state] = None;
+        }
+        let mut elements = Vec::new();
+        self.compactor.compact_arcs(&arcs, &mut elements);
+        self.splice_state(state, elements, arcs.len());
+    }
+
+    /// Returns whether external storage is enabled.
+    pub fn has_external_storage(&self) -> bool {
+        self.spill.is_some()
+    }
+
+    /// Returns the number of states whose arcs are in external storage.
+    pub fn num_spilled_states(&self) -> usize {
+        self.spill
+            .as_ref()
+            .map_or(0, |sp| sp.spans.iter().filter(|s| s.is_some()).count())
+    }
+
+    /// Writes the arcs of every state still held in memory to external
+    /// storage and drops their compressed elements; returns how many states
+    /// moved.
+    ///
+    /// Spilled states read as before: [`Fst::arcs`],
+    /// [`ExpandedFst::arcs_slice`] and the algorithms read them back from
+    /// the file through the arc cache (clear it with
+    /// [`clear_arc_cache`](Self::clear_arc_cache) to release that memory
+    /// again), and a change to a state's arcs reads them back into memory
+    /// first. Final weights stay in memory.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when
+    /// external storage is not enabled or the file cannot be written.
+    pub fn spill_to_external_storage(&mut self) -> crate::Result<usize> {
+        let Some(sp) = &self.spill else {
+            return Err(crate::Error::InvalidOperation(
+                "external storage is not enabled; call enable_external_storage first".into(),
+            ));
+        };
+        let (file, encode) = (sp.file.clone(), sp.encode);
+        let mut moved = 0;
+        for q in 0..self.states.len() {
+            if self.states[q].num_arcs == 0 || self.is_spilled(q) {
+                continue;
+            }
+            let arcs = self.decode_state(q);
+            let bytes = encode(&arcs).map_err(crate::Error::InvalidOperation)?;
+            let offset = file.append(&bytes).map_err(|e| {
+                crate::Error::InvalidOperation(format!(
+                    "cannot write external storage {}: {e}",
+                    file.path.display()
+                ))
+            })?;
+            if let Some(sp) = &mut self.spill {
+                sp.spans[q] = Some((offset, bytes.len() as u64));
+            }
+            moved += 1;
+        }
+        if moved > 0 {
+            // drop the spilled states' elements
+            let mut data = Vec::with_capacity(self.data.len());
+            let old = std::mem::take(&mut self.data);
+            let mut old = old.into_iter();
+            for q in 0..self.states.len() {
+                let n = self.states[q].num_elements as usize;
+                let start = data.len() as u32;
+                if self.is_spilled(q) {
+                    old.by_ref().take(n).for_each(drop);
+                    self.states[q].num_elements = 0;
+                } else {
+                    data.extend(old.by_ref().take(n));
+                }
+                self.states[q].arcs_start = start;
+            }
+            data.shrink_to_fit();
+            self.data = data;
+            self.clear_arc_cache();
+        }
+        Ok(moved)
+    }
+
+    /// Enables external storage: a new file in `dir` (created if missing)
+    /// that [`spill_to_external_storage`](Self::spill_to_external_storage),
+    /// [`stream_construct`](Self::stream_construct) and the limits of
+    /// [`enable_streaming`](Self::enable_streaming) write states' arcs to.
+    ///
+    /// The file holds the arcs in the crate's binary layout of the weight
+    /// type; it is shared by clones of the machine and removed when the last
+    /// of them is dropped. Enabling storage again starts a new file (states
+    /// already spilled are read back first).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// directory or the file cannot be created.
+    #[cfg(feature = "serde")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+    pub fn enable_external_storage(&mut self, dir: impl AsRef<std::path::Path>) -> crate::Result<()>
+    where
+        W: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        for q in 0..self.states.len() {
+            self.unspill(q);
+        }
+        let dir = dir.as_ref();
+        let io = |e: std::io::Error| {
+            crate::Error::InvalidOperation(format!(
+                "cannot create external storage in {}: {e}",
+                dir.display()
+            ))
+        };
+        std::fs::create_dir_all(dir).map_err(io)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!(
+            "arcweight-compact-{}-{nanos}-{n}.spill",
+            std::process::id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(io)?;
+        fn encode<W: Semiring + serde::Serialize>(
+            arcs: &[Arc<W>],
+        ) -> std::result::Result<Vec<u8>, String> {
+            crate::io::legacy_bincode::encode(arcs).map_err(|e| e.to_string())
+        }
+        fn decode<W: Semiring + serde::de::DeserializeOwned>(
+            bytes: &[u8],
+        ) -> std::result::Result<Vec<Arc<W>>, String> {
+            crate::io::legacy_bincode::decode::<Vec<Arc<W>>>(bytes)
+                .map(|(v, _)| v)
+                .map_err(|e| e.to_string())
+        }
+        self.spill = Some(SpillStore {
+            file: std::sync::Arc::new(SpillFile {
+                path,
+                file: std::sync::Mutex::new((file, 0)),
+            }),
+            spans: vec![None; self.states.len()],
+            encode: encode::<W>,
+            decode: decode::<W>,
+        });
+        Ok(())
     }
 }
+
+/// An item of [`CompactFst::stream_construct`]: an arc with its source
+/// state, or an arc that continues the path of the previous item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StreamedArc<W: Semiring> {
+    /// An arc leaving the state the previous item's arc entered (the start
+    /// state for the first item).
+    Next(Arc<W>),
+    /// An arc leaving the given state.
+    From(StateId, Arc<W>),
+}
+
+impl<W: Semiring> From<Arc<W>> for StreamedArc<W> {
+    fn from(arc: Arc<W>) -> Self {
+        StreamedArc::Next(arc)
+    }
+}
+
+impl<W: Semiring> From<(StateId, Arc<W>)> for StreamedArc<W> {
+    fn from((state, arc): (StateId, Arc<W>)) -> Self {
+        StreamedArc::From(state, arc)
+    }
+}
+
+impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {}
 
 /// Implementation of [`ExpandedFst`] for [`CompactFst`] by decompression on
 /// first read.
@@ -3659,7 +4015,10 @@ impl Default for AdaptiveConfig {
 pub struct StreamingConfig {
     /// Number of arcs to process in each chunk
     pub chunk_size: usize,
-    /// Temporary directory for external storage
+    /// Directory for external storage: pass it to
+    /// [`CompactFst::enable_external_storage`] (storage needs the weight's
+    /// serde bounds, which the streaming methods do not require, so they do
+    /// not create it themselves)
     pub temp_dir: String,
     /// Maximum memory usage before flushing to disk
     pub memory_limit: Option<usize>,

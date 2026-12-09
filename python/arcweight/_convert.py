@@ -63,8 +63,8 @@ def weight_convert(
     >>> fst.add_arc(s, 1, 1, 0.5, t)
     >>> fst.set_final(t)
     >>> log = weight_convert(fst, lambda p: -math.log(p), "log")
-    >>> log.semiring, round(log.arcs(0)[0].weight, 6), log.final_weight(t)
-    ('log', 0.693147, 0.0)
+    >>> log.semiring, round(log.arcs(0)[0].weight, 6), log.final_weight(t) == 0.0
+    ('log', 0.693147, True)
     """
     target = str(Semiring(semiring if semiring is not None else fst.semiring))
     source = fst.to_arrays()

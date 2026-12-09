@@ -41,6 +41,7 @@ pub mod lazy;
 pub mod machine;
 pub mod multitape;
 pub mod paths;
+pub mod plan;
 pub mod properties;
 pub mod provenance;
 pub mod structure;
@@ -70,6 +71,9 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<const_fst::PyConstFst>()?;
     m.add_class::<provenance::PyProvenanceArrays>()?;
     m.add_class::<provenance::PyStateMap>()?;
+    m.add_class::<structure::PyComposeStats>()?;
+    m.add_class::<plan::PyRecipe>()?;
+    m.add_class::<plan::PyPlan>()?;
     m.add_class::<provenance::PyComponents>()?;
     m.add_class::<multitape::PyMultiTapeFst>()?;
     m.add_class::<failure::PyFailureFst>()?;
@@ -140,6 +144,8 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(encode::encode, m)?,
         wrap_pyfunction!(encode::decode, m)?,
         wrap_pyfunction!(structure::compose_with_provenance, m)?,
+        wrap_pyfunction!(structure::compose_with_provenance_stats, m)?,
+        wrap_pyfunction!(plan::compile_plan, m)?,
         wrap_pyfunction!(structure::compose_chain, m)?,
         wrap_pyfunction!(structure::union_with_provenance, m)?,
         wrap_pyfunction!(structure::concat_with_provenance, m)?,

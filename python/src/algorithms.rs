@@ -7,7 +7,7 @@
 //! function it calls (linked from each docstring).
 
 use arcweight::algorithms::{ArcSortType, PruneConfig, RandGenConfig, ShortestPathConfig};
-use arcweight::prelude::{Fst, MutableFst, Result, Semiring, VectorFst};
+use arcweight::prelude::{Fst, Result, Semiring, VectorFst};
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -50,6 +50,10 @@ fn unary(
 /// max_states : int, optional
 ///     A state budget: :class:`BudgetExceededError` when the result would have more
 ///     states (``ComposeOptions.max_states``).
+/// max_work : int, optional
+///     A work budget: :class:`WorkBudgetExceededError` when the composition would examine
+///     more moves (matching arc pairs and single-sided epsilon moves offered to the
+///     filter; ``ComposeOptions.max_work``).
 ///
 /// Returns
 /// -------
@@ -79,13 +83,14 @@ fn unary(
 /// >>> compose(a, b).arcs(0)
 /// [Arc(ilabel=1, olabel=3, weight=0.75, nextstate=1)]
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None))]
 pub fn compose(
     py: Python<'_>,
     a: &PyFst,
     b: &PyFst,
     method: &str,
     max_states: Option<usize>,
+    max_work: Option<usize>,
 ) -> PyResult<PyFst> {
     use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
     use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
@@ -97,6 +102,7 @@ pub fn compose(
     )?;
     let options = ComposeOptions {
         max_states,
+        max_work,
         ..ComposeOptions::default()
     };
     let (ma, mb) = (&a.machine, &b.machine);

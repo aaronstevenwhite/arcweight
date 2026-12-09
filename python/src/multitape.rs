@@ -61,6 +61,31 @@ pub struct PyMultiTapeFst {
 }
 
 impl PyMultiTapeFst {
+    /// Wraps a machine with one symbol table (or `None`) per tape.
+    pub fn wrap(machine: MultiMachine, symbols: Vec<Option<Py<PySymbolTable>>>) -> Self {
+        PyMultiTapeFst { machine, symbols }
+    }
+
+    /// The wrapped machine.
+    pub fn machine_pub(&self) -> &MultiMachine {
+        &self.machine
+    }
+
+    /// The number of states.
+    pub fn num_states_pub(&self) -> usize {
+        with_tagged!(&self.machine, MultiMachine, f => f.num_states())
+    }
+
+    /// The number of tapes.
+    pub fn num_tapes_pub(&self) -> usize {
+        self.tapes()
+    }
+
+    /// Converts a two-tape `Fst`.
+    pub fn from_fst_pub(py: Python<'_>, fst: &PyFst) -> Self {
+        Self::from_fst(py, fst)
+    }
+
     fn check_state(&self, state: u32) -> PyResult<()> {
         let n = with_tagged!(&self.machine, MultiMachine, f => f.num_states());
         if (state as usize) < n {
@@ -363,7 +388,9 @@ impl PyMultiTapeFst {
                 Ok(match kind {
                     K::Tropical => MultiMachine::Tropical(MultiTapeFst::from_arrays_ref(view)?),
                     K::Log => MultiMachine::Log(MultiTapeFst::from_arrays_ref(view)?),
-                    K::Probability => MultiMachine::Probability(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Probability => {
+                        MultiMachine::Probability(MultiTapeFst::from_arrays_ref(view)?)
+                    }
                     K::Real => MultiMachine::Real(MultiTapeFst::from_arrays_ref(view)?),
                     K::Boolean => MultiMachine::Boolean(MultiTapeFst::from_arrays_ref(view)?),
                     K::Integer => MultiMachine::Integer(MultiTapeFst::from_arrays_ref(view)?),

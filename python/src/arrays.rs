@@ -12,7 +12,9 @@
 //! copy of the arc data. An array that is not C-contiguous is copied into a contiguous
 //! buffer first.
 
-use arcweight::interchange::{self, MachineArrays, MachineArraysRef, SCHEMA_VERSION, WeightEncoding};
+use arcweight::interchange::{
+    self, MachineArrays, MachineArraysRef, SCHEMA_VERSION, WeightEncoding,
+};
 use arcweight::utils::SymbolTable;
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -192,8 +194,12 @@ impl PyMachineArrays {
             Ok(s) => Slice::Borrowed(s),
             Err(_) => Slice::Owned(labels.as_array().iter().copied().collect()),
         };
-        let (finals, offsets, targets, weights) =
-            (slice1(&finals), slice1(&offsets), slice1(&targets), slice1(&weights));
+        let (finals, offsets, targets, weights) = (
+            slice1(&finals),
+            slice1(&offsets),
+            slice1(&targets),
+            slice1(&weights),
+        );
         let symbols: Vec<Option<SymbolTable>> = self
             .symbols
             .iter()

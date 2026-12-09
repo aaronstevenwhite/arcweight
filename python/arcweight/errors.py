@@ -17,6 +17,7 @@ __all__ = [
     "SemiringError",
     "StateError",
     "SymbolTableError",
+    "WorkBudgetExceededError",
 ]
 
 
@@ -41,7 +42,12 @@ class AlgorithmError(ArcWeightError, RuntimeError):
 
 
 class BudgetExceededError(AlgorithmError):
-    """A lazy expansion reached its state budget."""
+    """An expansion reached its state budget (``max_states``)."""
+
+
+class WorkBudgetExceededError(BudgetExceededError):
+    """An expansion reached its work budget (``max_work``): the number of moves it may
+    examine."""
 
 
 class FormatError(ArcWeightError, ValueError):

@@ -523,11 +523,28 @@ def test_randgen_on_a_machine_without_final_states():
     assert relation(aw.randgen(fst, 5, seed=7)) == {}
 
 
-# not strict: machines whose sampled walks end in final states pass
+def _accepting_strings(fst, max_arcs):
+    """The string pairs of accepting paths of at most ``max_arcs`` arcs, whatever their
+    weights (paths whose weights cancel in the relation are still paths)."""
+    zero = OPS[fst.semiring].zero
+    out, stack = set(), [(fst.start, (), (), 0)] if fst.start is not None else []
+    while stack:
+        q, i, o, d = stack.pop()
+        if fst.final_weight(q) != zero:
+            out.add((i, o))
+        if d < max_arcs:
+            for a in fst.arcs(q):
+                stack.append((a.nextstate, i + ((a.ilabel,) if a.ilabel else ()),
+                              o + ((a.olabel,) if a.olabel else ()), d + 1))
+    return out
+
+
 @settings(max_examples=100)
 @given(ALL.flatmap(machines))
 def test_randgen_samples_accepting_paths(fst):
-    support = set(relation(fst))
+    # uniform sampling (the default) picks paths, not strings: over signed semirings a
+    # sampled path's string may have weights that cancel in the relation
+    support = _accepting_strings(fst, 20)
     sample = aw.randgen(fst, 5, seed=7, max_length=20)
-    for key in relation(sample, 24):
+    for key in _accepting_strings(sample, 24):
         assert key in support

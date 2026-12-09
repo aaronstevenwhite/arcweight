@@ -7,8 +7,8 @@
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::compose::{
-    Leaf, LookaheadFilter, Provenance, SequenceFilter, compose_chain_materialize,
-    compose_with_provenance as core_compose,
+    ComposeStats, Leaf, LookaheadFilter, Provenance, SequenceFilter, compose_chain_materialize,
+    compose_with_provenance as core_compose, compose_with_provenance_stats as core_compose_stats,
 };
 use arcweight::algorithms::rational::{self, ProjectTape};
 use arcweight::algorithms::structure::{self, EpsilonTapes, StateMap};
@@ -94,6 +94,10 @@ macro_rules! binary_prov {
 ///     lookahead (see :func:`compose`).
 /// max_states : int, optional
 ///     A state budget (:class:`BudgetExceededError` when exceeded).
+/// max_work : int, optional
+///     A work budget: :class:`WorkBudgetExceededError` when the composition would examine
+///     more moves (matching arc pairs and single-sided epsilon moves offered to the
+///     filter; ``ComposeOptions.max_work``).
 ///
 /// Returns
 /// -------
@@ -120,13 +124,14 @@ macro_rules! binary_prov {
 /// >>> prov.arc_source_indices.tolist(), prov.arc_source_kinds.tolist()
 /// ([0, 0], [0, 0])
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None))]
 pub fn compose_with_provenance(
     py: Python<'_>,
     a: &PyFst,
     b: &PyFst,
     method: &str,
     max_states: Option<usize>,
+    max_work: Option<usize>,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     check_compatible(
         "compose_with_provenance",
@@ -136,6 +141,7 @@ pub fn compose_with_provenance(
     )?;
     let options = ComposeOptions {
         max_states,
+        max_work,
         ..ComposeOptions::default()
     };
     let seq = SequenceFilter::default();
@@ -158,6 +164,109 @@ pub fn compose_with_provenance(
         b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
     );
     Ok((out, arrays))
+}
+
+/// What a composition expanded: the states it created and the moves it examined, the
+/// quantities ``max_states`` and ``max_work`` bound
+/// (``arcweight::algorithms::compose::ComposeStats``).
+///
+/// Attributes
+/// ----------
+/// visited_states : int
+///     Composed states created, before any trimming.
+/// examined_arcs : int
+///     Moves examined: pairs of matching operand arcs and single-sided epsilon moves
+///     offered to the composition filter.
+#[pyclass(module = "arcweight", name = "ComposeStats", frozen, eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PyComposeStats {
+    #[pyo3(get)]
+    visited_states: usize,
+    #[pyo3(get)]
+    examined_arcs: usize,
+}
+
+impl From<ComposeStats> for PyComposeStats {
+    fn from(s: ComposeStats) -> Self {
+        PyComposeStats {
+            visited_states: s.visited_states,
+            examined_arcs: s.examined_arcs,
+        }
+    }
+}
+
+#[pymethods]
+impl PyComposeStats {
+    fn __repr__(&self) -> String {
+        format!(
+            "ComposeStats(visited_states={}, examined_arcs={})",
+            self.visited_states, self.examined_arcs
+        )
+    }
+}
+
+/// Composes two machines as :func:`compose_with_provenance` does and also returns what
+/// the composition expanded.
+///
+/// Parameters
+/// ----------
+/// a, b : Fst
+///     Machines over one semiring.
+/// max_states, max_work : int, optional
+///     The state and work budgets (see :func:`compose`).
+///
+/// Returns
+/// -------
+/// tuple of (Fst, ProvenanceArrays, ComposeStats)
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::compose::compose_with_provenance_stats`` with the
+/// epsilon-sequencing filter.
+///
+/// Examples
+/// --------
+/// >>> import arcweight as aw
+/// >>> a = aw.Fst(); _ = a.add_states(2); a.start = 0
+/// >>> a.add_arc(0, 1, 2, 1.0, 1); a.set_final(1)
+/// >>> b = aw.Fst(); _ = b.add_states(2); b.start = 0
+/// >>> b.add_arc(0, 2, 3, 1.0, 1); b.set_final(1)
+/// >>> _, _, stats = aw.compose_with_provenance_stats(a, b)
+/// >>> stats
+/// ComposeStats(visited_states=2, examined_arcs=1)
+#[pyfunction]
+#[pyo3(signature = (a, b, *, max_states = None, max_work = None))]
+pub fn compose_with_provenance_stats(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+    max_states: Option<usize>,
+    max_work: Option<usize>,
+) -> PyResult<(PyFst, PyProvenanceArrays, PyComposeStats)> {
+    check_compatible(
+        "compose_with_provenance_stats",
+        a.output_symbols.as_ref(),
+        b.input_symbols.as_ref(),
+        py,
+    )?;
+    let options = ComposeOptions {
+        max_states,
+        max_work,
+        ..ComposeOptions::default()
+    };
+    let mut stats = ComposeStats::default();
+    let (machine, arrays) = binary_prov!(py, a, b, "compose_with_provenance_stats", x, y => {
+        core_compose_stats(x, y, SequenceFilter::default(), &options).map(|(m, p, st)| {
+            stats = st;
+            (m, p)
+        })
+    });
+    let out = PyFst::wrap(
+        machine,
+        a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+        b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+    );
+    Ok((out, arrays, stats.into()))
 }
 
 macro_rules! chain_arm {
@@ -190,17 +299,20 @@ macro_rules! chain_arm {
 ///     At least one machine, all over one semiring.
 /// max_states : int, optional
 ///     A state budget for the result.
+/// max_work : int, optional
+///     A work budget for each composition node (:class:`WorkBudgetExceededError`).
 ///
 /// Notes
 /// -----
 /// Calls ``arcweight::algorithms::compose::compose_chain_materialize`` (nested on-demand
 /// expansion).
 #[pyfunction]
-#[pyo3(signature = (machines, *, max_states = None))]
+#[pyo3(signature = (machines, *, max_states = None, max_work = None))]
 pub fn compose_chain(
     py: Python<'_>,
     machines: Vec<PyRef<'_, PyFst>>,
     max_states: Option<usize>,
+    max_work: Option<usize>,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let Some(first) = machines.first() else {
         return Err(PyValueError::new_err(
@@ -217,6 +329,7 @@ pub fn compose_chain(
     }
     let options = ComposeOptions {
         max_states,
+        max_work,
         ..ComposeOptions::default()
     };
     use crate::weights::SemiringKind as K;

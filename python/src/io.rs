@@ -237,12 +237,16 @@ pub fn write_rkyv(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
     })
 }
 
-/// Reads every machine of a FAR archive into a ``dict`` from key to tropical machine.
+/// Reads every machine of a FAR archive into a ``dict`` from key to tropical machine, with
+/// keys in sorted order.
 #[pyfunction]
 pub fn read_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDict>> {
     let entries = py.detach(|| -> PyResult<Vec<(String, VectorFst<TropicalWeight>)>> {
         let mut reader = aio::open_far(&path).map_err(to_py_err)?;
-        let keys: Vec<String> = reader.list().into_iter().cloned().collect();
+        // the library lists keys in hash-map order; sort them so the result is
+        // deterministic (OpenFst FAR archives store keys in sorted order)
+        let mut keys: Vec<String> = reader.list().into_iter().cloned().collect();
+        keys.sort();
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let fst = reader.read(&key).map_err(to_py_err)?.ok_or_else(|| {
@@ -261,7 +265,7 @@ pub fn read_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDi
     Ok(dict)
 }
 
-/// Writes tropical machines to a FAR archive, in the iteration order of ``machines``.
+/// Writes tropical machines to a FAR archive.
 ///
 /// Parameters
 /// ----------

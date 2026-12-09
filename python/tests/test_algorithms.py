@@ -1,371 +1,451 @@
-"""Tests for algorithm bindings."""
+"""Algorithms compared with the enumeration oracle (``oracle.py``) and with hand-derived
+results.
+
+Every property test draws acyclic machines, so the oracle's enumeration is exact. Case
+counts are pinned per test. A test that fails because the Rust algorithm is wrong is
+marked ``xfail(strict=True)`` with a reference to the reproducer under "For the kernel
+worker" in the tooling progress log (KW-n), and is never weakened.
+"""
+
+from __future__ import annotations
+
+import math
 
 import pytest
-import arcweight
-
-
-class TestCoreOperations:
-    """Tests for core FST operations."""
-
-    def test_compose(self, composable_fst1, composable_fst2):
-        """Test FST composition."""
-        result = arcweight.compose(composable_fst1, composable_fst2)
-        assert result.num_states() > 0
-        # Composition: input 1 -> output 2 composed with input 2 -> output 3
-        # Result: input 1 -> output 3
-
-    def test_union(self, simple_fst, acceptor_fst):
-        """Test FST union."""
-        result = arcweight.union(simple_fst, acceptor_fst)
-        # Union creates a new start state
-        assert result.num_states() >= simple_fst.num_states()
-
-    def test_concat(self, simple_fst, acceptor_fst):
-        """Test FST concatenation."""
-        result = arcweight.concat(simple_fst, acceptor_fst)
-        # Concatenation connects final states of first to start of second
-        assert result.num_states() > 0
-
-    def test_closure(self, simple_fst):
-        """Test Kleene star (zero or more repetitions)."""
-        result = arcweight.closure(simple_fst)
-        # Closure adds a new start/final state
-        assert result.num_states() >= simple_fst.num_states()
-
-    def test_closure_plus(self, simple_fst):
-        """Test Kleene plus (one or more repetitions)."""
-        result = arcweight.closure_plus(simple_fst)
-        assert result.num_states() >= simple_fst.num_states()
-
-    def test_intersect(self, acceptor_fst):
-        """Test acceptor intersection."""
-        # Intersect with itself should give same language
-        result = arcweight.intersect(acceptor_fst, acceptor_fst)
-        assert result.num_states() > 0
-
-    def test_difference(self, acceptor_fst):
-        """Test acceptor difference."""
-        # Create a smaller acceptor
-        fst2 = arcweight.VectorFst()
-        s0 = fst2.add_state()
-        s1 = fst2.add_state()
-        fst2.set_start(s0)
-        fst2.set_final(s1, 0.0)
-        fst2.add_arc(s0, 1, 1, 0.5, s1)
-
-        result = arcweight.difference(acceptor_fst, fst2)
-        assert result.num_states() > 0
-
-
-class TestOptimizationAlgorithms:
-    """Tests for optimization algorithms."""
-
-    def test_minimize(self, branching_fst):
-        """Test FST minimization."""
-        result = arcweight.minimize(branching_fst)
-        # Minimized FST should exist and have valid structure
-        assert result.num_states() > 0
-
-    def test_minimize_hopcroft(self, branching_fst):
-        """Test Hopcroft's O(n log n) minimization."""
-        result = arcweight.minimize_hopcroft(branching_fst)
-        # Should produce equivalent result to standard minimize
-        assert result.num_states() > 0
-
-    def test_determinize(self, branching_fst):
-        """Test FST determinization."""
-        result = arcweight.determinize(branching_fst)
-        # Determinized FST should exist
-        assert result.num_states() > 0
-
-    def test_remove_epsilons(self, epsilon_fst):
-        """Test epsilon removal."""
-        result = arcweight.remove_epsilons(epsilon_fst)
-        # Check no epsilon arcs remain
-        for state in result.states():
-            for arc in result.arcs(state):
-                assert arc.ilabel() != 0 or arc.olabel() != 0
-
-    def test_connect(self, simple_fst):
-        """Test connecting FST (remove inaccessible states)."""
-        result = arcweight.connect(simple_fst)
-        # All states should be accessible
-        assert result.num_states() == simple_fst.num_states()
-
-
-class TestPathAlgorithms:
-    """Tests for path algorithms."""
-
-    def test_shortest_path(self, branching_fst):
-        """Test single shortest path."""
-        result = arcweight.shortest_path(branching_fst)
-        assert result.num_states() > 0
-
-    def test_shortest_path_n(self, branching_fst):
-        """Test n-shortest paths."""
-        result = arcweight.shortest_path(branching_fst, nshortest=2)
-        assert result.num_states() > 0
-
-    def test_shortest_path_single(self, branching_fst):
-        """Test optimized single shortest path."""
-        result = arcweight.shortest_path_single(branching_fst)
-        assert result.num_states() > 0
-
-    def test_shortest_distance(self, simple_fst):
-        """Test shortest distance computation."""
-        distances = arcweight.shortest_distance(simple_fst)
-        assert len(distances) == simple_fst.num_states()
-        assert distances[0] == pytest.approx(0.0)  # Start state
-
-    def test_shortest_distance_acyclic(self, simple_fst):
-        """Test O(V+E) shortest distance for acyclic FSTs."""
-        distances = arcweight.shortest_distance_acyclic(simple_fst)
-        assert len(distances) == simple_fst.num_states()
-
-    def test_shortest_distance_acyclic_cyclic_error(self, cyclic_fst):
-        """Test that acyclic algorithm fails on cyclic FST."""
-        with pytest.raises(Exception):
-            arcweight.shortest_distance_acyclic(cyclic_fst)
-
-    def test_shortest_distance_acyclic_reverse(self, simple_fst):
-        """Test reverse shortest distance for acyclic FSTs."""
-        distances = arcweight.shortest_distance_acyclic_reverse(simple_fst)
-        assert len(distances) == simple_fst.num_states()
-
-    def test_shortest_distance_auto(self, simple_fst):
-        """Test automatic algorithm selection."""
-        distances = arcweight.shortest_distance_auto(simple_fst)
-        assert len(distances) == simple_fst.num_states()
-
-    def test_shortest_distance_auto_cyclic(self, cyclic_fst):
-        """Test auto falls back to general algorithm for cyclic FSTs."""
-        distances = arcweight.shortest_distance_auto(cyclic_fst)
-        assert len(distances) == cyclic_fst.num_states()
-
-    def test_is_acyclic_true(self, simple_fst):
-        """Test acyclicity check on acyclic FST."""
-        assert arcweight.is_acyclic(simple_fst)
-
-    def test_is_acyclic_false(self, cyclic_fst):
-        """Test acyclicity check on cyclic FST."""
-        assert not arcweight.is_acyclic(cyclic_fst)
-
-    def test_randgen(self, branching_fst):
-        """Test random path generation."""
-        result = arcweight.randgen(branching_fst)
-        assert result.num_states() > 0
-
-
-class TestTransformationAlgorithms:
-    """Tests for transformation algorithms."""
-
-    def test_reverse(self, simple_fst):
-        """Test FST reversal."""
-        result = arcweight.reverse(simple_fst)
-        # Reversed FST should have same number of states (plus super-final)
-        assert result.num_states() >= simple_fst.num_states()
-
-    def test_project_input(self, transducer_fst):
-        """Test input projection."""
-        result = arcweight.project_input(transducer_fst)
-        for state in result.states():
-            for arc in result.arcs(state):
-                assert arc.ilabel() == arc.olabel()
-
-    def test_project_output(self, transducer_fst):
-        """Test output projection."""
-        result = arcweight.project_output(transducer_fst)
-        for state in result.states():
-            for arc in result.arcs(state):
-                assert arc.ilabel() == arc.olabel()
-
-    def test_synchronize(self, transducer_fst):
-        """Test transducer synchronization."""
-        result = arcweight.synchronize(transducer_fst)
-        assert result.num_states() > 0
-
-    def test_push_weights(self, branching_fst):
-        """Test weight pushing."""
-        result = arcweight.push_weights(branching_fst)
-        assert result.num_states() == branching_fst.num_states()
-
-    def test_push_labels(self, transducer_fst):
-        """Test label pushing."""
-        result = arcweight.push_labels(transducer_fst)
-        assert result.num_states() > 0
-
-
-class TestUtilityAlgorithms:
-    """Tests for utility algorithms."""
-
-    def test_prune(self, large_fst):
-        """Test pruning with threshold."""
-        result = arcweight.prune(large_fst, threshold=5.0)
-        # Pruned FST should have <= states
-        assert result.num_states() <= large_fst.num_states()
-
-    def test_state_sort_bfs(self, branching_fst):
-        """Test BFS state sorting."""
-        result = arcweight.state_sort(branching_fst, sort_type="bfs")
-        assert result.num_states() == branching_fst.num_states()
-
-    def test_state_sort_dfs(self, branching_fst):
-        """Test DFS state sorting."""
-        result = arcweight.state_sort(branching_fst, sort_type="dfs")
-        assert result.num_states() == branching_fst.num_states()
-
-    def test_state_sort_topological(self, simple_fst):
-        """Test topological state sorting."""
-        result = arcweight.state_sort(simple_fst, sort_type="topological")
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_topsort(self, simple_fst):
-        """Test topological sort."""
-        result = arcweight.topsort(simple_fst)
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_arc_sort_input(self, branching_fst):
-        """Test arc sorting by input label."""
-        result = arcweight.arc_sort(branching_fst, sort_type="input")
-        assert result.num_states() == branching_fst.num_states()
-
-    def test_arc_sort_output(self, branching_fst):
-        """Test arc sorting by output label."""
-        result = arcweight.arc_sort(branching_fst, sort_type="output")
-        assert result.num_states() == branching_fst.num_states()
-
-    def test_arc_sum(self, simple_fst):
-        """Test arc sum (combine parallel arcs)."""
-        result = arcweight.arc_sum(simple_fst)
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_arc_unique(self, simple_fst):
-        """Test arc unique (remove duplicate arcs)."""
-        result = arcweight.arc_unique(simple_fst)
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_weight_convert_identity(self, simple_fst):
-        """Test identity weight conversion."""
-        result = arcweight.weight_convert(simple_fst, converter_type="identity")
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_weight_convert_negate(self, simple_fst):
-        """Test weight negation."""
-        result = arcweight.weight_convert(simple_fst, converter_type="negate")
-        assert result.num_states() == simple_fst.num_states()
-
-
-class TestAdvancedAlgorithms:
-    """Tests for advanced algorithms."""
-
-    def test_reweight(self, simple_fst):
-        """Test reweighting with potentials."""
-        potentials = [0.0] * simple_fst.num_states()
-        result = arcweight.reweight(simple_fst, potentials)
-        assert result.num_states() == simple_fst.num_states()
-
-    def test_condense(self, cyclic_fst):
-        """Test SCC condensation."""
-        result = arcweight.condense(cyclic_fst)
-        assert result.num_states() > 0
-
-    def test_partition(self, branching_fst):
-        """Test state partitioning."""
-        partition = arcweight.partition(branching_fst)
-        assert len(partition) == branching_fst.num_states()
-
-    def test_isomorphic_same(self, simple_fst):
-        """Test isomorphism check on same FST."""
-        assert arcweight.isomorphic(simple_fst, simple_fst)
-
-    def test_isomorphic_different(self, simple_fst, branching_fst):
-        """Test isomorphism check on different FSTs."""
-        assert not arcweight.isomorphic(simple_fst, branching_fst)
-
-
-class TestEncodingDecoding:
-    """Tests for encoding/decoding algorithms."""
-
-    def test_encode_decode(self, simple_fst):
-        """Test encode and decode round-trip."""
-        encoded, table = arcweight.encode(simple_fst)
-        assert encoded.num_states() == simple_fst.num_states()
-        assert table.size() > 0
-
-        decoded = arcweight.decode(encoded, table)
-        assert decoded.num_states() == simple_fst.num_states()
-
-    def test_encode_table(self, simple_fst):
-        """Test EncodeTable operations."""
-        _, table = arcweight.encode(simple_fst)
-        # Table should have entries
-        assert table.size() > 0
-
-    def test_decode_linear_fst(self, simple_fst):
-        """Test decoding linear FST to path."""
-        # First get shortest path (which is linear)
-        linear = arcweight.shortest_path_single(simple_fst)
-        path = arcweight.decode_linear_fst(linear)
-        assert len(path.input_labels()) > 0
-
-    def test_decode_linear_fst_input(self, simple_fst):
-        """Test decoding linear FST input labels."""
-        linear = arcweight.shortest_path_single(simple_fst)
-        labels = arcweight.decode_linear_fst_input(linear)
-        assert len(labels) > 0
-
-    def test_decode_linear_fst_output(self, simple_fst):
-        """Test decoding linear FST output labels."""
-        linear = arcweight.shortest_path_single(simple_fst)
-        labels = arcweight.decode_linear_fst_output(linear)
-        assert len(labels) > 0
-
-
-class TestLookaheadComposition:
-    """Tests for lookahead composition."""
-
-    def test_compose_with_lookahead(self, composable_fst1, composable_fst2):
-        """Test composition with label lookahead."""
-        result = arcweight.compose_with_lookahead(composable_fst1, composable_fst2)
-        assert result.num_states() > 0
-
-
-class TestStreamingAlgorithms:
-    """Tests for streaming algorithms."""
-
-    def test_compose_bounded(self, composable_fst1, composable_fst2):
-        """Test bounded composition."""
-        result = arcweight.compose_bounded(composable_fst1, composable_fst2, max_states=100)
-        assert result.num_states() > 0
-
-
-class TestParallelAlgorithms:
-    """Tests for parallel algorithms (if available)."""
-
-    def test_compose_parallel(self, composable_fst1, composable_fst2):
-        """Test parallel composition."""
-        if not hasattr(arcweight, 'compose_parallel'):
-            pytest.skip("Parallel feature not enabled")
-        result = arcweight.compose_parallel(composable_fst1, composable_fst2)
-        assert result.num_states() > 0
-
-    def test_determinize_parallel(self, branching_fst):
-        """Test parallel determinization."""
-        if not hasattr(arcweight, 'determinize_parallel'):
-            pytest.skip("Parallel feature not enabled")
-        result = arcweight.determinize_parallel(branching_fst)
-        assert result.num_states() > 0
-
-    def test_minimize_parallel(self, branching_fst):
-        """Test parallel minimization."""
-        if not hasattr(arcweight, 'minimize_parallel'):
-            pytest.skip("Parallel feature not enabled")
-        result = arcweight.minimize_parallel(branching_fst)
-        assert result.num_states() > 0
-
-    def test_shortest_distance_parallel(self, large_fst):
-        """Test parallel shortest distance."""
-        if not hasattr(arcweight, 'shortest_distance_parallel'):
-            pytest.skip("Parallel feature not enabled")
-        distances = arcweight.shortest_distance_parallel(large_fst)
-        assert len(distances) == large_fst.num_states()
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import arcweight as aw
+from oracle import SEMIRINGS as OPS
+from oracle import assert_same_relation, close, compose_relations, relation, total_weight
+from strategies import SEMIRINGS, machines
+
+ALL = st.sampled_from(SEMIRINGS)
+
+
+def pairs(**kw):
+    return ALL.flatmap(lambda s: st.tuples(machines(s, **kw), machines(s, **kw)))
+
+
+def union_relations(semiring, a, b):
+    ops = OPS[semiring]
+    out = dict(a)
+    for k, w in b.items():
+        out[k] = ops.plus(out[k], w) if k in out else w
+    return {k: v for k, v in out.items() if v != ops.zero}
+
+
+def concat_relations(semiring, a, b):
+    ops = OPS[semiring]
+    out = {}
+    for (x1, y1), w1 in a.items():
+        for (x2, y2), w2 in b.items():
+            k = (x1 + x2, y1 + y2)
+            w = ops.times(w1, w2)
+            out[k] = ops.plus(out[k], w) if k in out else w
+    return {k: v for k, v in out.items() if v != ops.zero}
+
+
+# --- rational operations -------------------------------------------------------------
+
+
+@settings(max_examples=150)
+@given(pairs())
+def test_union_is_the_sum_of_relations(pair):
+    a, b = pair
+    s = a.semiring
+    assert_same_relation(s, relation(aw.union(a, b), 24), union_relations(s, relation(a), relation(b)))
+
+
+@settings(max_examples=150)
+@given(pairs())
+def test_concat_is_the_product_of_relations(pair):
+    a, b = pair
+    s = a.semiring
+    assert_same_relation(s, relation(aw.concat(a, b), 30), concat_relations(s, relation(a), relation(b)))
+
+
+@settings(max_examples=200)
+@given(pairs(epsilons=False))
+def test_compose_without_epsilons_matches_the_definition(pair):
+    a, b = pair
+    s = a.semiring
+    assert_same_relation(s, relation(aw.compose(a, b), 24), compose_relations(s, relation(a), relation(b)))
+
+
+def epsilon_composition_case():
+    """KW-7 reproducer: a = (1:0)(0:2) and b = (0:3)(2:4), tropical, all weights 1.
+
+    By definition a maps "1" to "2" with weight 2 and b maps "2" to "3 4" with weight 2,
+    so compose(a, b) maps "1" to "3 4" with weight 4, through exactly one path. A
+    composition without an epsilon filter creates several interleavings of the epsilon
+    moves; in the log or probability semiring their weights add up.
+    """
+    a = aw.Fst("probability")
+    a.add_states(3)
+    a.start = 0
+    a.add_arc(0, 1, 0, 0.5, 1)
+    a.add_arc(1, 0, 2, 0.5, 2)
+    a.set_final(2)
+    b = aw.Fst("probability")
+    b.add_states(3)
+    b.start = 0
+    b.add_arc(0, 0, 3, 0.5, 1)
+    b.add_arc(1, 2, 4, 0.5, 2)
+    b.set_final(2)
+    return a, b
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="KW-7: compose_default double-counts epsilon interleavings and emits a pair "
+    "outside the relation; see the tooling progress log",
+)
+def test_compose_with_epsilons_on_both_sides_counts_each_path_once():
+    a, b = epsilon_composition_case()
+    # one path of weight 0.5^4
+    expected = {((1,), (3, 4)): 0.0625}
+    assert_same_relation("probability", relation(aw.compose(a, b), 24), expected)
+
+
+@pytest.mark.xfail(strict=True, reason="KW-7: see test above")
+@settings(max_examples=200)
+@given(pairs())
+def test_compose_with_epsilons_matches_the_definition(pair):
+    a, b = pair
+    s = a.semiring
+    assert_same_relation(s, relation(aw.compose(a, b), 24), compose_relations(s, relation(a), relation(b)))
+
+
+@settings(max_examples=100)
+@given(pairs(acceptor=True, epsilons=False))
+def test_intersect_is_the_product_on_shared_strings(pair):
+    a, b = pair
+    s = a.semiring
+    ra, rb = relation(a), relation(b)
+    ops = OPS[s]
+    expected = {k: ops.times(ra[k], rb[k]) for k in ra.keys() & rb.keys()}
+    expected = {k: v for k, v in expected.items() if v != ops.zero}
+    assert_same_relation(s, relation(aw.intersect(a, b), 24), expected)
+
+
+# --- structural operations ------------------------------------------------------------
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_project_keeps_one_tape(fst):
+    s = fst.semiring
+    ops = OPS[s]
+    for tape, pick in (("input", 0), ("output", 1)):
+        expected = {}
+        for k, w in relation(fst).items():
+            key = (k[pick], k[pick])
+            expected[key] = ops.plus(expected[key], w) if key in expected else w
+        expected = {k: v for k, v in expected.items() if v != ops.zero}
+        assert_same_relation(s, relation(aw.project(fst, tape)), expected)
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_reverse_reverses_both_strings(fst):
+    # every selectable semiring has commutative times, so reversal keeps path weights
+    s = fst.semiring
+    expected = {(x[::-1], y[::-1]): w for (x, y), w in relation(fst).items()}
+    assert_same_relation(s, relation(aw.reverse(fst), 24), expected)
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_connect_preserves_the_relation_and_trims(fst):
+    result = aw.connect(fst)
+    assert_same_relation(fst.semiring, relation(result), relation(fst))
+    assert result.num_states <= fst.num_states
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_arc_sort_sorts_and_preserves_the_relation(fst):
+    for key, field in (("ilabel", 0), ("olabel", 1)):
+        result = aw.arc_sort(fst, key)
+        assert_same_relation(fst.semiring, relation(result), relation(fst))
+        for q in result.states():
+            labels = [a[field] for a in result.arcs(q)]
+            assert labels == sorted(labels)
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_topsort_orders_states_and_preserves_the_relation(fst):
+    result = aw.topsort(fst)
+    assert_same_relation(fst.semiring, relation(result), relation(fst))
+    for q in result.states():
+        assert all(a.nextstate > q for a in result.arcs(q))
+
+
+def test_topsort_refuses_a_cyclic_machine():
+    fst = aw.Fst()
+    fst.add_states(1)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 0)
+    with pytest.raises(aw.AlgorithmError):
+        aw.topsort(fst)
+
+
+def test_synchronize_keeps_parallel_epsilon_arcs():
+    # two epsilon arcs 0 -> 1, state 1 final with weight 0: the relation is {"": 0}
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 0, 0, 0.0, 1)
+    fst.add_arc(0, 0, 0, 0.0, 1)
+    fst.set_final(1)
+    assert relation(aw.synchronize(fst)) == {((), ()): 0.0}
+
+
+test_synchronize_keeps_parallel_epsilon_arcs = pytest.mark.xfail(
+    strict=True, reason="KW-9: synchronize returns an empty machine"
+)(test_synchronize_keeps_parallel_epsilon_arcs)
+
+
+@pytest.mark.xfail(strict=True, reason="KW-9: synchronize loses paths")
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_synchronize_preserves_the_relation(fst):
+    assert_same_relation(fst.semiring, relation(aw.synchronize(fst), 30), relation(fst))
+
+
+# --- path sums and search -------------------------------------------------------------
+
+
+@settings(max_examples=200)
+@given(ALL.flatmap(machines))
+def test_shortest_distance_is_the_path_sum(fst):
+    s = fst.semiring
+    ops = OPS[s]
+    d = aw.shortest_distance(fst)
+    assert d.shape == (fst.num_states,)
+    total = ops.zero
+    for q in fst.states():
+        total = ops.plus(total, ops.times(d[q].item(), fst.final_weight(q)))
+    assert close(s, total, total_weight(fst))
+
+
+SHORTEST_PATH_SEMIRINGS = [
+    "tropical",
+    "min",
+    "boolean",
+    pytest.param("max", marks=pytest.mark.xfail(strict=True, reason="KW-10: shortest_path ignores the max semiring's order")),
+]
+
+
+@pytest.mark.parametrize("semiring", SHORTEST_PATH_SEMIRINGS)
+@settings(max_examples=100)
+@given(data=st.data())
+def test_shortest_path_has_the_best_weight(semiring, data):
+    fst = data.draw(machines(semiring))
+    s = fst.semiring
+    best = total_weight(fst)
+    path = aw.shortest_path(fst)
+    if best == OPS[s].zero:
+        assert relation(path) == {}
+    else:
+        r = relation(path, 24)
+        assert len(r) == 1
+        assert close(s, next(iter(r.values())), best)
+
+
+def test_shortest_path_n_best_on_a_hand_built_machine():
+    # three strings with costs 1, 2, 3
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    for label, cost in ((1, 3.0), (2, 1.0), (3, 2.0)):
+        fst.add_arc(0, label, label, cost, 1)
+    fst.set_final(1)
+    r = relation(aw.shortest_path(fst, 2), 24)
+    assert r == {((2,), (2,)): 1.0, ((3,), (3,)): 2.0}
+
+
+@pytest.mark.parametrize("semiring", ["log", "probability", "integer"])
+def test_shortest_path_refuses_semirings_without_a_natural_order(semiring):
+    with pytest.raises(aw.SemiringError, match="naturally ordered"):
+        aw.shortest_path(aw.Fst(semiring))
+
+
+# --- optimization ---------------------------------------------------------------------
+
+
+DETERMINIZE_SEMIRINGS = [
+    "tropical",
+    "log",
+    # not strict: only some drawn machines expose the defect, so a run may pass
+    pytest.param("real", marks=pytest.mark.xfail(strict=False, reason="KW-17: determinize loses weight that cancels over signed reals")),
+]
+
+
+@pytest.mark.xfail(strict=True, reason="KW-17: determinize loses weight that cancels over signed reals")
+def test_determinize_real_epsilon_paths():
+    # eps/0.5 -> 2 (final -1); eps arcs into the non-final state 1, which has
+    # four 1:1/-1 self-loops; the only accepting path is the first: "" with weight -0.5
+    fst = aw.Fst("real")
+    fst.add_states(3)
+    fst.start = 0
+    fst.add_arc(0, 0, 0, 0.5, 2)
+    fst.add_arc(0, 0, 0, -1.0, 1)
+    fst.add_arc(0, 0, 0, 0.5, 1)
+    fst.add_arc(0, 0, 0, 0.5, 1)
+    for _ in range(4):
+        fst.add_arc(0, 1, 1, -1.0, 1)
+    fst.set_final(2, -1.0)
+    assert relation(aw.determinize(fst), 24) == {((), ()): -0.5}
+
+
+@pytest.mark.parametrize("semiring", DETERMINIZE_SEMIRINGS)
+@settings(max_examples=150)
+@given(data=st.data())
+def test_determinize_preserves_the_relation_of_acceptors(semiring, data):
+    fst = data.draw(machines(semiring, acceptor=True))
+    result = aw.determinize(fst)
+    assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
+    for q in result.states():
+        labels = [a.ilabel for a in result.arcs(q)]
+        assert len(labels) == len(set(labels)), "result is not deterministic"
+
+
+@settings(max_examples=150)
+@given(st.sampled_from(["tropical", "log", "real"]).flatmap(lambda s: machines(s, acceptor=True, epsilons=False)))
+def test_minimize_preserves_the_relation(fst):
+    result = aw.minimize(aw.determinize(fst))
+    assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
+
+
+@pytest.mark.xfail(strict=True, reason="KW-11: minimize adds states")
+def test_minimize_does_not_grow_a_single_final_state():
+    # one final state, no arcs: already minimal
+    fst = aw.Fst()
+    fst.add_state()
+    fst.start = 0
+    fst.set_final(0)
+    assert aw.minimize(fst).num_states == 1
+
+
+RMEPS_SEMIRINGS = [
+    "tropical",
+    "boolean",
+    pytest.param("probability", marks=pytest.mark.xfail(strict=True, reason="KW-16: remove_epsilons changes probability path sums")),
+]
+
+
+@pytest.mark.xfail(strict=True, reason="KW-16: remove_epsilons changes probability path sums")
+def test_remove_epsilons_on_an_epsilon_path_in_the_probability_semiring():
+    # 0 -eps/0.25-> 1, state 1 final with 0.25: the empty string has weight 0.0625
+    fst = aw.Fst("probability")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 0, 0, 0.25, 1)
+    fst.set_final(1, 0.25)
+    assert relation(aw.remove_epsilons(fst)) == {((), ()): 0.0625}
+
+
+@pytest.mark.parametrize("semiring", RMEPS_SEMIRINGS)
+@settings(max_examples=150)
+@given(data=st.data())
+def test_remove_epsilons_preserves_the_relation(semiring, data):
+    fst = data.draw(machines(semiring))
+    result = aw.remove_epsilons(fst)
+    assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
+    for q in result.states():
+        assert all(a.ilabel or a.olabel for a in result.arcs(q))
+
+
+PUSH_SEMIRINGS = [
+    "tropical",
+    "log",
+    pytest.param("real", marks=pytest.mark.xfail(strict=True, reason="KW-12: push_weights changes the relation over signed reals")),
+]
+
+
+@pytest.mark.parametrize("semiring", PUSH_SEMIRINGS)
+@settings(max_examples=100)
+@given(data=st.data())
+def test_push_weights_preserves_the_relation(semiring, data):
+    fst = data.draw(machines(semiring))
+    assert_same_relation(fst.semiring, relation(aw.push_weights(fst), 24), relation(fst))
+
+
+@settings(max_examples=100)
+@given(st.sampled_from(["tropical", "min", "max"]).flatmap(machines))
+def test_prune_with_infinite_threshold_preserves_the_relation(fst):
+    assert_same_relation(fst.semiring, relation(aw.prune(fst, math.inf), 24), relation(fst))
+
+
+def test_prune_removes_paths_worse_than_the_threshold():
+    # costs 1 and 5 to the final state; threshold 2 keeps only the cost-1 path
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(0, 2, 2, 5.0, 1)
+    fst.set_final(1)
+    assert relation(aw.prune(fst, 2.0)) == {((1,), (1,)): 1.0}
+
+
+@pytest.mark.xfail(strict=True, reason="KW-13: closure_plus drops the empty string")
+def test_closure_plus_keeps_the_empty_string():
+    # a = {"": 1}; a+ = {"": min(1, 2, ...)} = {"": 1}
+    fst = aw.Fst()
+    fst.add_state()
+    fst.start = 0
+    fst.set_final(0, 1.0)
+    assert relation(aw.closure(fst, plus=True), 8) == {((), ()): 1.0}
+
+
+@pytest.mark.xfail(strict=True, reason="KW-13: closure_plus drops the empty string")
+@settings(max_examples=50)
+@given(st.sampled_from(["tropical", "boolean"]).flatmap(lambda s: machines(s, max_states=3, max_arcs=3)))
+def test_closure_contains_the_empty_string_and_the_machine(fst):
+    # idempotent semirings with non-negative tropical weights: truncating the enumeration
+    # at 8 arcs drops only paths that cannot improve a weight, so the checks are exact
+    s = fst.semiring
+    ops = OPS[s]
+    star = relation(aw.closure(fst), 8)
+    plus = relation(aw.closure(fst, plus=True), 8)
+    # the empty pair has weight one in a*, plus whatever a itself gives it
+    assert ((), ()) in star
+    # every pair of a appears in a+ and a*
+    for key in relation(fst):
+        assert key in plus and key in star
+    # a* = one + a+ on the empty pair
+    if ((), ()) in plus:
+        assert close(s, star[((), ())], ops.plus(ops.one, plus[((), ())]))
+
+
+# --- isomorphism ------------------------------------------------------------------------
+
+
+def test_isomorphic_up_to_state_renumbering():
+    a = aw.Fst()
+    a.add_states(2)
+    a.start = 0
+    a.add_arc(0, 1, 1, 1.0, 1)
+    a.set_final(1)
+    b = aw.Fst()
+    b.add_states(2)
+    b.start = 1
+    b.add_arc(1, 1, 1, 1.0, 0)
+    b.set_final(0)
+    assert aw.isomorphic(a, b)
+    b.add_arc(0, 2, 2, 1.0, 0)
+    assert not aw.isomorphic(a, b)
+
+
+def test_operands_must_share_a_semiring():
+    with pytest.raises(aw.SemiringError, match="one semiring"):
+        aw.compose(aw.Fst("log"), aw.Fst("tropical"))
+
+
+@pytest.mark.parametrize("semiring", ["probability", "boolean", "integer", "min", "max"])
+def test_determinize_refuses_unsupported_semirings(semiring):
+    with pytest.raises(aw.SemiringError, match=semiring):
+        aw.determinize(aw.Fst(semiring))

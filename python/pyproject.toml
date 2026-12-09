@@ -53,6 +53,7 @@ locked = true
 [tool.pytest.ini_options]
 minversion = "8.3"
 testpaths = ["tests", "README.md"]
+pythonpath = ["tests"]
 addopts = [
     "--strict-markers",
     "--strict-config",

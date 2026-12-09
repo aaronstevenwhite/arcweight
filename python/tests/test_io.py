@@ -1,188 +1,99 @@
-"""Tests for I/O bindings."""
+"""File formats: lossless round trips and refusals."""
+
+from __future__ import annotations
 
 import pytest
-import tempfile
-import os
-import arcweight
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+import arcweight as aw
+from oracle import assert_same_relation, relation
+from strategies import SEMIRINGS, machines
+
+TEXT_READABLE = ["tropical", "probability", "real", "boolean", "integer"]
 
 
-class TestTextFormat:
-    """Tests for text format I/O."""
-
-    def test_write_and_read_text(self, simple_fst):
-        """Test writing and reading text format."""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
-            path = f.name
-
-        try:
-            arcweight.write_text(simple_fst, path)
-            assert os.path.exists(path)
-
-            loaded = arcweight.read_text(path)
-            assert loaded.num_states() == simple_fst.num_states()
-            assert loaded.start() == simple_fst.start()
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-
-    def test_text_format_preserves_structure(self, branching_fst):
-        """Test that text format preserves FST structure."""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as f:
-            path = f.name
-
-        try:
-            arcweight.write_text(branching_fst, path)
-            loaded = arcweight.read_text(path)
-
-            assert loaded.num_states() == branching_fst.num_states()
-            assert loaded.num_arcs_total() == branching_fst.num_arcs_total()
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
+@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(st.sampled_from(SEMIRINGS).flatmap(lambda s: machines(s, acyclic=False)))
+def test_binary_round_trip_is_exact(tmp_path, fst):
+    path = tmp_path / "m.bin"
+    aw.write_binary(fst, path)
+    assert aw.read_binary(path, fst.semiring) == fst
 
 
-class TestOpenFstFormat:
-    """Tests for OpenFST binary format I/O."""
-
-    def test_write_and_read_openfst(self, simple_fst):
-        """Test writing and reading OpenFST format."""
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.fst', delete=False) as f:
-            path = f.name
-
-        try:
-            arcweight.write_openfst(simple_fst, path)
-            assert os.path.exists(path)
-
-            loaded = arcweight.read_openfst(path)
-            assert loaded.num_states() == simple_fst.num_states()
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-
-    def test_openfst_format_preserves_weights(self, branching_fst):
-        """Test that OpenFST format preserves weights."""
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.fst', delete=False) as f:
-            path = f.name
-
-        try:
-            arcweight.write_openfst(branching_fst, path)
-            loaded = arcweight.read_openfst(path)
-
-            # Check arc weights are preserved
-            for state in range(loaded.num_states()):
-                orig_arcs = branching_fst.arcs(state)
-                load_arcs = loaded.arcs(state)
-                assert len(orig_arcs) == len(load_arcs)
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
+@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(st.sampled_from(TEXT_READABLE).flatmap(machines))
+def test_text_round_trip_preserves_the_relation(tmp_path, fst):
+    path = tmp_path / "m.txt"
+    aw.write_text(fst, path)
+    back = aw.read_text(path, fst.semiring)
+    assert_same_relation(fst.semiring, relation(back), relation(fst))
 
 
-class TestFarFormat:
-    """Tests for FAR (FST Archive) format."""
-
-    def test_create_and_read_far(self, simple_fst, branching_fst):
-        """Test creating and reading FAR archives."""
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.far', delete=False) as f:
-            path = f.name
-
-        try:
-            # Create FAR
-            writer = arcweight.create_far(path)
-            writer.add("fst1", simple_fst)
-            writer.add("fst2", branching_fst)
-            writer.finish()
-
-            # Read FAR
-            reader = arcweight.open_far(path)
-            names = reader.list()
-            assert "fst1" in names
-            assert "fst2" in names
-
-            fst1 = reader.read("fst1")
-            assert fst1 is not None
-            assert fst1.num_states() == simple_fst.num_states()
-
-            fst2 = reader.read("fst2")
-            assert fst2 is not None
-            assert fst2.num_states() == branching_fst.num_states()
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-
-    def test_far_reader_nonexistent(self):
-        """Test reading from FAR for nonexistent key."""
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.far', delete=False) as f:
-            path = f.name
-
-        fst = arcweight.VectorFst()
-        fst.add_state()
-
-        try:
-            writer = arcweight.create_far(path)
-            writer.add("exists", fst)
-            writer.finish()
-
-            reader = arcweight.open_far(path)
-            result = reader.read("nonexistent")
-            assert result is None
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
+@pytest.mark.parametrize("semiring", ["log", "min", "max"])
+def test_text_reading_is_refused_where_the_library_has_no_parser(tmp_path, semiring):
+    path = tmp_path / "m.txt"
+    path.write_text("0 1 1 1 0.5\n1\n")
+    with pytest.raises(aw.SemiringError):
+        aw.read_text(path, semiring)
 
 
-class TestRkyvFormat:
-    """Tests for rkyv zero-copy format (if available)."""
-
-    @pytest.fixture(autouse=True)
-    def check_feature(self):
-        """Skip if zero-copy feature not enabled."""
-        if not hasattr(arcweight, 'read_rkyv'):
-            pytest.skip("zero-copy feature not enabled")
-
-    def test_write_and_read_rkyv(self, simple_fst):
-        """Test writing and reading rkyv format."""
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.rkyv', delete=False) as f:
-            path = f.name
-
-        try:
-            arcweight.write_rkyv(simple_fst, path)
-            assert os.path.exists(path)
-
-            loaded = arcweight.read_rkyv(path)
-            assert loaded.num_states() == simple_fst.num_states()
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
-
-    def test_serialize_and_deserialize_rkyv(self, simple_fst):
-        """Test in-memory rkyv serialization."""
-        data = arcweight.serialize_rkyv(simple_fst)
-        assert isinstance(data, bytes)
-        assert len(data) > 0
-
-        loaded = arcweight.deserialize_rkyv(data)
-        assert loaded.num_states() == simple_fst.num_states()
-
-    def test_rkyv_preserves_structure(self, branching_fst):
-        """Test that rkyv preserves FST structure."""
-        data = arcweight.serialize_rkyv(branching_fst)
-        loaded = arcweight.deserialize_rkyv(data)
-
-        assert loaded.num_states() == branching_fst.num_states()
-        assert loaded.num_arcs_total() == branching_fst.num_arcs_total()
-        assert loaded.start() == branching_fst.start()
+@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(machines("tropical", acyclic=False))
+def test_openfst_round_trip_is_exact(tmp_path, fst):
+    path = tmp_path / "m.fst"
+    aw.write_openfst(fst, path)
+    assert aw.read_openfst(path) == fst
 
 
-class TestIOErrors:
-    """Tests for I/O error handling."""
+def test_openfst_refuses_other_semirings(tmp_path):
+    with pytest.raises(aw.SemiringError):
+        aw.write_openfst(aw.Fst("log"), tmp_path / "m.fst")
 
-    def test_read_nonexistent_file(self):
-        """Test reading from nonexistent file."""
-        with pytest.raises(Exception):
-            arcweight.read_text("/nonexistent/path/file.txt")
 
-    def test_write_to_invalid_path(self, simple_fst):
-        """Test writing to invalid path."""
-        with pytest.raises(Exception):
-            arcweight.write_text(simple_fst, "/nonexistent/directory/file.txt")
+@settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(st.sampled_from(["tropical", "log"]).flatmap(lambda s: machines(s, acyclic=False)))
+def test_rkyv_round_trip_is_exact(tmp_path, fst):
+    path = tmp_path / "m.rkyv"
+    aw.write_rkyv(fst, path)
+    assert aw.read_rkyv(path, fst.semiring) == fst
+
+
+@pytest.mark.xfail(strict=True, reason="KW-14: an empty machine reads back with start state u32::MAX")
+def test_far_round_trip_keeps_keys_in_order(tmp_path):
+    a, b = aw.Fst(), aw.Fst()
+    a.add_states(2)
+    a.start = 0
+    a.add_arc(0, 1, 2, 0.5, 1)
+    a.set_final(1)
+    path = tmp_path / "m.far"
+    aw.write_far(path, {"first": a, "second": b})
+    back = aw.read_far(path)
+    assert list(back) == ["first", "second"]
+    assert back["first"] == a
+    assert back["second"] == b
+
+
+def test_far_round_trip_of_machines_with_a_start_state(tmp_path):
+    a = aw.Fst()
+    a.add_states(2)
+    a.start = 0
+    a.add_arc(0, 1, 2, 0.5, 1)
+    a.set_final(1)
+    path = tmp_path / "m.far"
+    aw.write_far(path, {"first": a, "second": a.copy()})
+    back = aw.read_far(path)
+    assert list(back) == ["first", "second"]
+    assert back["first"] == a and back["second"] == a
+
+
+def test_missing_files_raise_file_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        aw.read_binary(tmp_path / "missing.bin")
+
+
+def test_garbage_is_a_format_error(tmp_path):
+    path = tmp_path / "junk.fst"
+    path.write_bytes(b"not an fst at all")
+    with pytest.raises(aw.FormatError):
+        aw.read_openfst(path)

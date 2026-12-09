@@ -1,0 +1,12 @@
+# cargo-nextest configuration (https://nexte.st/docs/configuration/).
+
+[profile.default]
+# A test that runs longer than 60 s is reported as slow; at 5 minutes it is killed.
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+# Report every failure, do not stop at the first one, and retry nothing: a flaky test
+# is a defect to fix, not to hide.
+fail-fast = false
+retries = 0
+failure-output = "immediate-final"

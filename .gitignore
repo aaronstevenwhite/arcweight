@@ -35,6 +35,7 @@ changelog-draft.md
 
 # Coverage and benchmark output
 lcov.info
+coverage-summary.json
 /target/criterion/
 
 # claude

@@ -93,9 +93,15 @@ deny:
 outdated:
     cargo update --dry-run --verbose
 
-# Line coverage, and the coverage floor of ci/coverage-floor.toml.
+# Line coverage, and the coverage floor of ci/coverage-floor.toml. The CI job's commands,
+# with the test run and the lcov report as two steps: on macOS a target directory on a FAT
+# or exFAT volume gets an AppleDouble `._` file beside every profile, which llvm-profdata
+# cannot read, so it refuses the whole merge; they are removed before the reports.
 coverage:
-    cargo llvm-cov nextest -p arcweight --all-features --locked --lcov --output-path lcov.info
+    rustup component add llvm-tools
+    cargo llvm-cov nextest -p arcweight --all-features --locked --profile ci --no-report
+    find "${CARGO_LLVM_COV_TARGET_DIR:-${CARGO_TARGET_DIR:-target}/llvm-cov-target}" -maxdepth 1 -name '._*.profraw' -delete
+    cargo llvm-cov report -p arcweight --lcov --output-path lcov.info
     cargo llvm-cov report -p arcweight --json --summary-only --output-path coverage-summary.json
     {{ ci_python }} ci/check_coverage_floor.py coverage-summary.json
 

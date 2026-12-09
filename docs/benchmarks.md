@@ -173,6 +173,10 @@ memory, OS and runner image, rustc), writes its table to the job summary and upl
 raw samples as an artifact. Tables from these runs are added here with the runner and the
 run they come from.
 
+On a pull request, the label `benchmark` runs the comparison, the before/after comparison
+of the pull request's base and head commits, and the crossover, once when the label is
+added and again on each push while the label stays.
+
 ### Before and after a change
 
 Given two commits (`before` and `after`, `workflow_dispatch`), `bench.yml` builds the

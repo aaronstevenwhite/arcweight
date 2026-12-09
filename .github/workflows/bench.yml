@@ -10,9 +10,14 @@
 #   macOS runners as reference machines; one job per runner, the three libraries
 #   interleaved (bench-compare/compare.py).
 # - `before-after`: two ArcWeight commits, built in one job and interleaved, on the same
-#   three runners; for kernel changes. Runs when both `before` and `after` are given.
+#   three runners; for kernel changes. Runs when both `before` and `after` are given, or
+#   on a pull request with the base and head commits.
 # - `crossover`: where each `*_parallel` function overtakes its sequential form, on the
 #   same three runners.
+#
+# On a pull request labelled `benchmark`, the last three jobs run with the dispatch's
+# default rounds when the label is added and on every push while it is there; adding any
+# other label runs no job.
 #
 # Every job of the last three records its machine (CPU model, cores, memory, OS image,
 # rustc), writes its tables to the job summary and uploads its raw samples. Their times
@@ -24,6 +29,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # opened, synchronize and reopened for CodSpeed; labeled for the `benchmark` label
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: "17 4 * * 1" # Mondays 04:17 UTC: wall clock, comparison and crossover
   workflow_dispatch:
@@ -52,7 +59,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # a label event has a group of its own, so that adding a label cancels no run
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'commits' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,7 +71,7 @@ env:
 jobs:
   codspeed:
     name: CodSpeed (instruction counts)
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -115,7 +123,7 @@ jobs:
 
   compare:
     name: Compare with rustfst and OpenFst (${{ matrix.os }})
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare) || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
     strategy:
       fail-fast: false
       matrix:
@@ -171,7 +179,7 @@ jobs:
 
   before-after:
     name: Before and after (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' && inputs.before != '' && inputs.after != ''
+    if: (github.event_name == 'workflow_dispatch' && inputs.before != '' && inputs.after != '') || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
     strategy:
       fail-fast: false
       matrix:
@@ -195,8 +203,9 @@ jobs:
       - name: Check out both commits
         # the harness and driver come from this run's commit; the library from each input
         env:
-          BEFORE: ${{ inputs.before }}
-          AFTER: ${{ inputs.after }}
+          # on a pull request, its base and head commits (fetched with the merge commit)
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.before }}
+          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.after }}
         run: |
           before=$(git rev-parse --verify "$BEFORE^{commit}")
           after=$(git rev-parse --verify "$AFTER^{commit}")
@@ -240,7 +249,7 @@ jobs:
 
   crossover:
     name: Parallel crossover (${{ matrix.os }})
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crossover)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crossover) || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
     strategy:
       fail-fast: false
       matrix:

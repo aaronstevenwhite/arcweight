@@ -38,7 +38,9 @@
 //!
 //! ## Native Binary Format
 //!
-//! A Rust-native binary format using serde/bincode for type-safe serialization.
+//! A Rust-native binary format using serde for type-safe serialization (weights in
+//! the fixed-width little-endian layout of `bincode`'s legacy configuration,
+//! implemented in the crate).
 //!
 //! - **Functions:** [`read_binary()`], [`write_binary()`] (requires `serde` feature)
 //! - **Features:** Type-safe, versioned, supports all semiring types
@@ -203,6 +205,8 @@
 
 mod binary_format;
 mod far;
+#[cfg(feature = "serde")]
+mod legacy_bincode;
 mod openfst_compat;
 mod text_format;
 

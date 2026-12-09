@@ -275,6 +275,39 @@ struct Edge<W> {
     w: W,
 }
 
+/// The propagation graph's edges by source, in flat arrays: the edges
+/// leaving `q` are `edges[list[i]]` for `i` in `start[q]..start[q + 1]`, in
+/// edge order.
+struct Graph<'a, W> {
+    edges: &'a [Edge<W>],
+    start: Vec<usize>,
+    list: Vec<usize>,
+}
+
+impl<'a, W> Graph<'a, W> {
+    fn new(n: usize, edges: &'a [Edge<W>]) -> Self {
+        let mut start = vec![0usize; n + 1];
+        for e in edges {
+            start[e.src + 1] += 1;
+        }
+        for q in 0..n {
+            start[q + 1] += start[q];
+        }
+        let mut fill = start.clone();
+        let mut list = vec![0usize; edges.len()];
+        for (i, e) in edges.iter().enumerate() {
+            list[fill[e.src]] = i;
+            fill[e.src] += 1;
+        }
+        Graph { edges, start, list }
+    }
+
+    /// The indices of the edges leaving `q`, in edge order.
+    fn out(&self, q: usize) -> &[usize] {
+        &self.list[self.start[q]..self.start[q + 1]]
+    }
+}
+
 /// Returns the forward distances with default options. See
 /// [`shortest_distance_with`].
 ///
@@ -410,28 +443,38 @@ fn distances<W: Semiring, F: Fst<W>>(
             c as usize
         }
     };
-    let mut members: Vec<Vec<usize>> = vec![Vec::new(); k];
+    // the states of each component, in flat arrays and increasing order
+    let mut member_start = vec![0usize; k + 1];
     for q in 0..n {
-        members[order_of(comps.component[q])].push(q);
+        member_start[order_of(comps.component[q]) + 1] += 1;
     }
-    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, e) in edges.iter().enumerate() {
-        out_edges[e.src].push(i);
+    for c in 0..k {
+        member_start[c + 1] += member_start[c];
     }
+    let mut fill = member_start.clone();
+    let mut member_list = vec![0usize; n];
+    for q in 0..n {
+        let c = order_of(comps.component[q]);
+        member_list[fill[c]] = q;
+        fill[c] += 1;
+    }
+    let graph = Graph::new(n, &edges);
 
     let mut acc = init;
     let mut dist = vec![W::zero(); n];
     let mut local = vec![usize::MAX; n];
-    for comp in &members {
+    for c in 0..k {
+        let comp = &member_list[member_start[c]..member_start[c + 1]];
         for (i, &q) in comp.iter().enumerate() {
             local[q] = i;
         }
-        let internal: Vec<usize> = comp
-            .iter()
-            .flat_map(|&q| out_edges[q].iter().copied())
-            .filter(|&i| local[edges[i].dst] != usize::MAX)
-            .collect();
-        if internal.is_empty() {
+        let cyclic = comp.iter().any(|&q| {
+            graph
+                .out(q)
+                .iter()
+                .any(|&i| local[edges[i].dst] != usize::MAX)
+        });
+        if !cyclic {
             for &q in comp {
                 dist[q] = acc[q].clone();
             }
@@ -440,10 +483,15 @@ fn distances<W: Semiring, F: Fst<W>>(
             // state; reverse: to a final state), so every distance in it is
             // zero whatever its cycles weigh; `dist` already holds zero.
         } else {
+            let internal: Vec<usize> = comp
+                .iter()
+                .flat_map(|&q| graph.out(q).iter().copied())
+                .filter(|&i| local[edges[i].dst] != usize::MAX)
+                .collect();
             let closed = close_component(
                 comp,
                 &local,
-                &edges,
+                &graph,
                 &internal,
                 &acc,
                 &extend,
@@ -459,7 +507,7 @@ fn distances<W: Semiring, F: Fst<W>>(
             if Semiring::is_zero(&dist[q]) {
                 continue;
             }
-            for &i in &out_edges[q] {
+            for &i in graph.out(q) {
                 let e = &edges[i];
                 if local[e.dst] == usize::MAX {
                     acc[e.dst] = acc[e.dst].plus(&extend(&dist[q], &e.w));
@@ -478,7 +526,7 @@ fn distances<W: Semiring, F: Fst<W>>(
 fn close_component<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    edges: &[Edge<W>],
+    graph: &Graph<'_, W>,
     internal: &[usize],
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
@@ -486,6 +534,7 @@ fn close_component<W: Semiring>(
     new_queue: Option<&mut (dyn FnMut(usize) -> Box<dyn DistanceQueue> + '_)>,
 ) -> Result<Vec<W>> {
     let m = comp.len();
+    let edges = graph.edges;
     let exact = match options.method {
         DistanceMethod::Exact => true,
         DistanceMethod::Iterative | DistanceMethod::ShortestFirst => false,
@@ -516,9 +565,7 @@ fn close_component<W: Semiring>(
         _ => false,
     };
     if shortest_first {
-        return Ok(close_shortest_first(
-            comp, local, edges, internal, acc, extend,
-        ));
+        return Ok(close_shortest_first(comp, local, graph, acc, extend));
     }
     if options.method == DistanceMethod::ShortestFirst {
         let why = if W::properties().path {
@@ -536,11 +583,11 @@ fn close_component<W: Semiring>(
     match new_queue {
         Some(make) => {
             let mut q = make(m);
-            close_iterative(comp, local, edges, internal, acc, extend, options, &mut *q)
+            close_iterative(comp, local, graph, internal, acc, extend, options, &mut *q)
         }
         None => {
             let mut q = options.queue.queue();
-            close_iterative(comp, local, edges, internal, acc, extend, options, &mut q)
+            close_iterative(comp, local, graph, internal, acc, extend, options, &mut q)
         }
     }
 }
@@ -620,100 +667,114 @@ fn close_exact<W: Semiring>(
 fn close_shortest_first<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    edges: &[Edge<W>],
-    internal: &[usize],
+    graph: &Graph<'_, W>,
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
 ) -> Vec<W> {
     let m = comp.len();
-    let mut out: Vec<Vec<usize>> = vec![Vec::new(); m];
-    for &i in internal {
-        out[local[edges[i].src]].push(i);
-    }
     let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut settled = vec![false; m];
-    let mut heap = BestFirst::default();
-    for (i, w) in d.iter().enumerate() {
-        if !Semiring::is_zero(w) {
-            heap.push(w.clone(), i);
+    let mut heap = BestFirst::new(m);
+    for i in 0..m {
+        if !Semiring::is_zero(&d[i]) {
+            heap.improved(i, &d);
         }
     }
-    while let Some((key, q)) = heap.pop() {
-        // a stale entry: the state was settled, or improved after the push
-        if settled[q] || key != d[q] {
-            continue;
-        }
+    while let Some(q) = heap.pop(&d) {
         settled[q] = true;
-        for &i in &out[q] {
-            let e = &edges[i];
+        for &i in graph.out(comp[q]) {
+            let e = &graph.edges[i];
             let v = local[e.dst];
-            if settled[v] {
+            if v == usize::MAX || settled[v] {
                 continue;
             }
             let better = d[v].plus(&extend(&d[q], &e.w));
             if better != d[v] {
-                d[v] = better.clone();
-                heap.push(better, v);
+                d[v] = better;
+                heap.improved(v, &d);
             }
         }
     }
     d
 }
 
-/// A binary heap of `(weight, state)` ordered by the semiring's natural
-/// order in a semiring with the path property: `a` comes before `b` when
-/// `a + b = a` and `a != b`. Ties keep no particular order.
-struct BestFirst<W> {
-    items: Vec<(W, usize)>,
+/// A binary heap of a component's states ordered by their distances in
+/// the natural order of a semiring with the path property: `a` comes
+/// before `b` when `a + b != b` (then `a + b = a`, since the sum is
+/// selective). Each state is in the heap at most once; an improved
+/// distance moves its state up.
+struct BestFirst {
+    heap: Vec<usize>,
+    /// The position of each state in `heap`, or `usize::MAX`.
+    pos: Vec<usize>,
 }
 
-impl<W> Default for BestFirst<W> {
-    fn default() -> Self {
-        BestFirst { items: Vec::new() }
-    }
-}
-
-impl<W: Semiring> BestFirst<W> {
-    fn before(a: &W, b: &W) -> bool {
-        a != b && a.plus(b) == *a
+impl BestFirst {
+    fn new(m: usize) -> Self {
+        BestFirst {
+            heap: Vec::new(),
+            pos: vec![usize::MAX; m],
+        }
     }
 
-    fn push(&mut self, w: W, q: usize) {
-        self.items.push((w, q));
-        let mut i = self.items.len() - 1;
+    fn before<W: Semiring>(d: &[W], a: usize, b: usize) -> bool {
+        d[a].plus(&d[b]) != d[b]
+    }
+
+    fn place(&mut self, i: usize, q: usize) {
+        self.heap[i] = q;
+        self.pos[q] = i;
+    }
+
+    /// Inserts `q`, or moves it up after its distance improved.
+    fn improved<W: Semiring>(&mut self, q: usize, d: &[W]) {
+        let mut i = if self.pos[q] == usize::MAX {
+            self.heap.push(q);
+            self.heap.len() - 1
+        } else {
+            self.pos[q]
+        };
         while i > 0 {
             let parent = (i - 1) / 2;
-            if Self::before(&self.items[i].0, &self.items[parent].0) {
-                self.items.swap(i, parent);
-                i = parent;
-            } else {
+            let p = self.heap[parent];
+            if !Self::before(d, q, p) {
                 break;
             }
+            self.place(i, p);
+            i = parent;
         }
+        self.place(i, q);
     }
 
-    fn pop(&mut self) -> Option<(W, usize)> {
-        let last = self.items.len().checked_sub(1)?;
-        self.items.swap(0, last);
-        let top = self.items.pop();
-        let n = self.items.len();
-        let mut i = 0;
-        loop {
-            let (l, r) = (2 * i + 1, 2 * i + 2);
-            let mut best = i;
-            if l < n && Self::before(&self.items[l].0, &self.items[best].0) {
-                best = l;
+    /// Removes and returns the state with the best distance.
+    fn pop<W: Semiring>(&mut self, d: &[W]) -> Option<usize> {
+        let top = *self.heap.first()?;
+        self.pos[top] = usize::MAX;
+        let last = self.heap.pop().expect("the heap is not empty");
+        let n = self.heap.len();
+        if n > 0 {
+            let mut i = 0;
+            loop {
+                let (l, r) = (2 * i + 1, 2 * i + 2);
+                let mut best = last;
+                let mut at = i;
+                if l < n && Self::before(d, self.heap[l], best) {
+                    best = self.heap[l];
+                    at = l;
+                }
+                if r < n && Self::before(d, self.heap[r], best) {
+                    at = r;
+                }
+                if at == i {
+                    break;
+                }
+                let child = self.heap[at];
+                self.place(i, child);
+                i = at;
             }
-            if r < n && Self::before(&self.items[r].0, &self.items[best].0) {
-                best = r;
-            }
-            if best == i {
-                break;
-            }
-            self.items.swap(i, best);
-            i = best;
+            self.place(i, last);
         }
-        top
+        Some(top)
     }
 }
 
@@ -722,7 +783,7 @@ impl<W: Semiring> BestFirst<W> {
 fn close_iterative<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    edges: &[Edge<W>],
+    graph: &Graph<'_, W>,
     internal: &[usize],
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
@@ -730,10 +791,7 @@ fn close_iterative<W: Semiring>(
     queue: &mut dyn DistanceQueue,
 ) -> Result<Vec<W>> {
     let m = comp.len();
-    let mut out: Vec<Vec<usize>> = vec![Vec::new(); m];
-    for &i in internal {
-        out[local[edges[i].src]].push(i);
-    }
+    let edges = graph.edges;
     let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut r: Vec<W> = d.clone();
     // d[q] = base[q] + r[q]: the distance when q was last popped (or zero
@@ -758,9 +816,12 @@ fn close_iterative<W: Semiring>(
         queued[q] = false;
         let rq = std::mem::replace(&mut r[q], W::zero());
         base[q] = d[q].clone();
-        for &i in &out[q] {
+        for &i in graph.out(comp[q]) {
             let e = &edges[i];
             let v = local[e.dst];
+            if v == usize::MAX {
+                continue;
+            }
             relaxations += 1;
             if relaxations > budget {
                 return Err(Error::Precondition {

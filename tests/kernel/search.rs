@@ -704,3 +704,28 @@ fn most_probable_path_ranks_in_64_bits() {
         assert!(masses.contains(&hi) && masses.contains(&lo));
     }
 }
+
+/// A chain of 200,000 states: the single-best search orders the states by
+/// a depth-first search, which once recursed per state and exhausted the
+/// stack of a test thread (2 MiB) on a chain this long; it keeps an
+/// explicit stack now.
+#[test]
+fn the_best_path_of_a_long_chain_is_found() {
+    let n = 200_000;
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..n {
+        f.add_state();
+    }
+    f.set_start(0);
+    for q in 0..n - 1 {
+        f.add_arc(
+            q as StateId,
+            Arc::new(1, 1, TropicalWeight::new(1.0), q as StateId + 1),
+        );
+    }
+    f.set_final((n - 1) as StateId, TropicalWeight::one());
+    let p: VectorFst<TropicalWeight> = shortest_path_single(&f).unwrap();
+    assert_eq!(p.num_states(), n);
+    let d = shortest_distance(&p).unwrap();
+    assert_eq!(d[n - 1], TropicalWeight::new((n - 1) as f32));
+}

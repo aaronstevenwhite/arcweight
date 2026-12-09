@@ -118,7 +118,6 @@
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
-use crate::properties::PropertyFlags;
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
 use crate::{Error, Result};
 use core::cmp::Ordering;
@@ -714,17 +713,33 @@ where
     let n = fst.num_states();
     // useful states: reachable from the start, and co-reachable from a final
     // state over reversed arcs.
+    // the predecessors of every state over the arcs of accessible states,
+    // in flat arrays: pred_start[t]..pred_start[t + 1] indexes preds
     let mut accessible = vec![false; n];
     let mut stack = vec![start];
     accessible[start as usize] = true;
-    let mut preds: Vec<Vec<StateId>> = vec![Vec::new(); n];
+    let mut pred_start = vec![0usize; n + 1];
     while let Some(q) = stack.pop() {
         for arc in fst.arcs(q) {
             let t = arc.nextstate;
-            preds[t as usize].push(q);
+            pred_start[t as usize + 1] += 1;
             if !accessible[t as usize] {
                 accessible[t as usize] = true;
                 stack.push(t);
+            }
+        }
+    }
+    for t in 0..n {
+        pred_start[t + 1] += pred_start[t];
+    }
+    let mut fill = pred_start.clone();
+    let mut preds = vec![0 as StateId; pred_start[n]];
+    for q in 0..n as StateId {
+        if accessible[q as usize] {
+            for arc in fst.arcs(q) {
+                let t = arc.nextstate as usize;
+                preds[fill[t]] = q;
+                fill[t] += 1;
             }
         }
     }
@@ -736,7 +751,7 @@ where
         }
     }
     while let Some(q) = stack.pop() {
-        for &p in &preds[q as usize] {
+        for &p in &preds[pred_start[q as usize]..pred_start[q as usize + 1]] {
             if !useful[p as usize] {
                 useful[p as usize] = true;
                 stack.push(p);
@@ -882,49 +897,42 @@ where
     F: Fst<W>,
 {
     let num_states = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Some(Vec::new());
+    };
+    // a depth-first search from the start state with an explicit stack of
+    // arc iterators, so a long chain cannot exhaust the call stack; states
+    // finish in the order a recursive search finishes them
     let mut visited = vec![false; num_states];
-    let mut rec_stack = vec![false; num_states];
+    let mut on_stack = vec![false; num_states];
     let mut order = Vec::with_capacity(num_states);
-
-    fn dfs<W2: Semiring, F2: Fst<W2>>(
-        fst: &F2,
-        state: StateId,
-        visited: &mut [bool],
-        rec_stack: &mut [bool],
-        order: &mut Vec<StateId>,
-    ) -> bool {
-        let idx = state as usize;
-        if rec_stack[idx] {
-            return false; // Cycle detected
-        }
-        if visited[idx] {
-            return true;
-        }
-
-        visited[idx] = true;
-        rec_stack[idx] = true;
-
-        for arc in fst.arcs(state) {
-            if !dfs(fst, arc.nextstate, visited, rec_stack, order) {
-                return false;
+    let mut stack: Vec<(StateId, F::ArcIter<'_>)> = Vec::new();
+    visited[start as usize] = true;
+    on_stack[start as usize] = true;
+    stack.push((start, fst.arcs(start)));
+    while let Some((state, arcs)) = stack.last_mut() {
+        match arcs.next() {
+            Some(arc) => {
+                let t = arc.nextstate;
+                if on_stack[t as usize] {
+                    return None; // a cycle
+                }
+                if !visited[t as usize] {
+                    visited[t as usize] = true;
+                    on_stack[t as usize] = true;
+                    stack.push((t, fst.arcs(t)));
+                }
+            }
+            None => {
+                let q = *state;
+                on_stack[q as usize] = false;
+                order.push(q);
+                stack.pop();
             }
         }
-
-        rec_stack[idx] = false;
-        order.push(state);
-        true
     }
-
-    // Start DFS from start state if available
-    if let Some(start) = fst.start() {
-        if !dfs(fst, start, &mut visited, &mut rec_stack, &mut order) {
-            return None; // Has cycle
-        }
-    }
-
     // states not reachable from the start lie on no path from it, so they
     // are left out (a cycle among them does not matter here)
-    // Reverse to get topological order
     order.reverse();
     Some(order)
 }
@@ -934,17 +942,15 @@ where
 /// For acyclic FSTs, we can compute shortest paths in linear time by:
 /// 1. Computing topological order
 /// 2. Processing states in topological order (single pass relaxation)
-fn shortest_path_acyclic<W, F>(fst: &F, start: StateId) -> Result<Option<Path<W>>>
+fn shortest_path_acyclic<W, F>(
+    fst: &F,
+    start: StateId,
+    topo_order: &[StateId],
+) -> Result<Option<Path<W>>>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    // Get topological order
-    let topo_order = match compute_topological_order(fst) {
-        Some(order) => order,
-        None => return Err(Error::Algorithm("FST has cycles".into())),
-    };
-
     let num_states = fst.num_states();
     let mut distance = vec![W::zero(); num_states];
     let mut parent: Vec<Option<(StateId, Arc<W>)>> = vec![None; num_states];
@@ -1028,19 +1034,12 @@ where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
 {
-    // Check if FST is acyclic
-    let props = fst.properties();
-    if props.has_property(PropertyFlags::ACYCLIC) {
-        // Use O(V+E) acyclic algorithm
-        shortest_path_acyclic(fst, start)
-    } else {
-        // Try computing topological order to detect acyclicity
-        if compute_topological_order(fst).is_some() {
-            shortest_path_acyclic(fst, start)
-        } else {
-            // Dijkstra or label correcting, by what the weights allow
-            best_path_cyclic(fst, start)
-        }
+    // one depth-first search decides: a topological order of the states
+    // reachable from the start (it stops at the first cycle it meets), or
+    // Dijkstra or label correcting by what the weights allow
+    match compute_topological_order(fst) {
+        Some(order) => shortest_path_acyclic(fst, start, &order),
+        None => best_path_cyclic(fst, start),
     }
 }
 

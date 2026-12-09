@@ -575,44 +575,62 @@ pub fn compute_properties<W: Semiring, F: Fst<W>>(fst: &F) -> FstProperties {
     let mut is_acceptor = true;
     let mut is_unweighted = true;
 
-    // For cycle detection, track states we've visited
-    let mut visited = HashSet::new();
-    let mut rec_stack = HashSet::new();
-
-    // DFS to check for cycles
-    fn has_cycle<W: Semiring, F: Fst<W>>(
+    // cycle detection by an iterative depth-first search with three colours
+    // (0 unvisited, 1 on the stack, 2 done); `roots` are searched in order,
+    // a state reached from an earlier root is not searched again, and the
+    // search runs to the end so that `color` marks every reached state.
+    fn find_cycle<W: Semiring, F: Fst<W>>(
         fst: &F,
-        state: StateId,
-        visited: &mut HashSet<StateId>,
-        rec_stack: &mut HashSet<StateId>,
+        roots: impl IntoIterator<Item = StateId>,
+        color: &mut [u8],
     ) -> bool {
-        visited.insert(state);
-        rec_stack.insert(state);
-
-        for arc in fst.arcs(state) {
-            if !visited.contains(&arc.nextstate) {
-                if has_cycle(fst, arc.nextstate, visited, rec_stack) {
-                    return true;
+        let mut cyclic = false;
+        for root in roots {
+            if color[root as usize] != 0 {
+                continue;
+            }
+            color[root as usize] = 1;
+            let mut stack: Vec<(StateId, Vec<StateId>)> =
+                vec![(root, fst.arcs(root).map(|a| a.nextstate).collect())];
+            while let Some((q, next)) = stack.last_mut() {
+                match next.pop() {
+                    Some(t) => match color[t as usize] {
+                        0 => {
+                            color[t as usize] = 1;
+                            let succ = fst.arcs(t).map(|a| a.nextstate).collect();
+                            stack.push((t, succ));
+                        }
+                        1 => cyclic = true,
+                        _ => {}
+                    },
+                    None => {
+                        color[*q as usize] = 2;
+                        stack.pop();
+                    }
                 }
-            } else if rec_stack.contains(&arc.nextstate) {
-                return true;
             }
         }
-
-        rec_stack.remove(&state);
-        false
+        cyclic
     }
 
-    // Start DFS from start state if it exists
-    let is_acyclic = if let Some(start_state) = fst.start() {
-        !has_cycle(fst, start_state, &mut visited, &mut rec_stack)
-    } else {
-        // No start state means no reachable states, so it's acyclic
-        true
+    // states reachable from the start, and whether a cycle is among them
+    let n = fst.num_states();
+    let mut color = vec![0u8; n];
+    let is_initial_acyclic = match fst.start() {
+        Some(start_state) => !find_cycle(fst, [start_state], &mut color),
+        // no start state means no reachable states
+        None => true,
     };
+    let visited: HashSet<StateId> = (0..n as StateId)
+        .filter(|&q| color[q as usize] != 0)
+        .collect();
+    // the whole state graph, the unreachable part included
+    let is_acyclic = is_initial_acyclic && !find_cycle(fst, fst.states(), &mut color);
+    // arcs go only from lower to higher state numbers
+    let is_top_sorted = fst.states().all(|q| fst.arcs(q).all(|a| a.nextstate > q));
 
     // Check if all states are accessible from start state
-    let accessible_states = visited.clone();
+    let accessible_states = visited;
     let is_accessible = if fst.start().is_some() {
         accessible_states.len() == fst.num_states()
     } else {
@@ -680,9 +698,13 @@ pub fn compute_properties<W: Semiring, F: Fst<W>>(fst: &F) -> FstProperties {
     props.set_property(PropertyFlags::CONNECTED, is_accessible && is_coaccessible);
     props.set_property(PropertyFlags::INPUT_DETERMINISTIC, is_input_deterministic);
     props.set_property(PropertyFlags::OUTPUT_DETERMINISTIC, is_output_deterministic);
-    props.set_property(PropertyFlags::FUNCTIONAL, is_functional);
-    props.set_property(PropertyFlags::INITIAL_ACYCLIC, is_acyclic);
-    props.set_property(PropertyFlags::TOP_SORTED, is_acyclic);
+    // functionality is decided only when the sufficient test holds; a
+    // failed test proves nothing, so the property stays unknown then
+    if is_functional {
+        props.set_property(PropertyFlags::FUNCTIONAL, true);
+    }
+    props.set_property(PropertyFlags::INITIAL_ACYCLIC, is_initial_acyclic);
+    props.set_property(PropertyFlags::TOP_SORTED, is_top_sorted);
     props.set_property(PropertyFlags::STRING, is_string);
 
     props
@@ -794,75 +816,21 @@ fn compute_determinism<W: Semiring, F: Fst<W>>(fst: &F) -> (bool, bool) {
     (is_input_deterministic, is_output_deterministic)
 }
 
-/// Compute functional property
+/// Returns whether the machine is known to be functional.
 ///
-/// An FST is functional if each input string has at most one corresponding output string.
-/// This is a conservative approximation - we check if the FST is both input-deterministic
-/// and has no epsilon cycles, which guarantees functionality.
+/// A machine is functional when each input string has at most one output
+/// string. The test is the sufficient condition that every state has at most
+/// one arc per input label and no arc reads epsilon on the input: then each
+/// input string labels at most one path. A machine that fails the test may
+/// still be functional, so [`compute_properties`] leaves the property
+/// unknown in that case rather than reporting it false.
 ///
 /// # Complexity
-/// - Time: O(|V| + |E|) due to determinism check (examines all arcs)
-/// - Space: O(|V|) for visited state tracking
+/// - Time: O(|V| + |E|)
+/// - Space: O(max out-degree)
 fn compute_functional<W: Semiring, F: Fst<W>>(fst: &F) -> bool {
-    // Simple approximation: functional if input deterministic and no epsilon cycles
     let (is_input_deterministic, _) = compute_determinism(fst);
-
-    if !is_input_deterministic {
-        return false;
-    }
-
-    // Check for epsilon cycles using a single-pass DFS
-    // This explores all reachable states once while checking for epsilon cycles
-    if let Some(start_state) = fst.start() {
-        let mut visited: std::collections::HashSet<StateId> = std::collections::HashSet::new();
-        let mut rec_stack: std::collections::HashSet<StateId> = std::collections::HashSet::new();
-
-        // Single-pass DFS that detects epsilon cycles
-        fn has_epsilon_cycle_dfs<W: Semiring, F: Fst<W>>(
-            fst: &F,
-            state: StateId,
-            visited: &mut std::collections::HashSet<StateId>,
-            rec_stack: &mut std::collections::HashSet<StateId>,
-        ) -> bool {
-            if !visited.insert(state) {
-                // Already fully explored this state
-                return false;
-            }
-
-            rec_stack.insert(state);
-
-            for arc in fst.arcs(state) {
-                // Check epsilon arcs for cycles
-                if arc.is_epsilon() {
-                    if rec_stack.contains(&arc.nextstate) {
-                        // Found epsilon cycle
-                        return true;
-                    }
-                    if !visited.contains(&arc.nextstate)
-                        && has_epsilon_cycle_dfs(fst, arc.nextstate, visited, rec_stack)
-                    {
-                        return true;
-                    }
-                }
-
-                // Also explore non-epsilon arcs to reach all states
-                // (but only check epsilon arcs for cycles)
-                if !arc.is_epsilon()
-                    && !visited.contains(&arc.nextstate)
-                    && has_epsilon_cycle_dfs(fst, arc.nextstate, visited, rec_stack)
-                {
-                    return true;
-                }
-            }
-
-            rec_stack.remove(&state);
-            false
-        }
-
-        !has_epsilon_cycle_dfs(fst, start_state, &mut visited, &mut rec_stack)
-    } else {
-        true // Empty FST is vacuously functional
-    }
+    is_input_deterministic && fst.states().all(|q| fst.arcs(q).all(|a| a.ilabel != 0))
 }
 
 #[cfg(test)]

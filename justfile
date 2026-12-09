@@ -122,3 +122,8 @@ workflows:
 release-prepare version:
     git cliff --unreleased --tag v{{ version }} --prepend CHANGELOG.md
     @echo "Edit CHANGELOG.md, commit it, then run: cargo release {{ version }} --execute"
+
+# Regenerate the migration guide from the capability maps (the Rust map is kept by the
+# kernel work; pass its path).
+migration-guide rust_map="capability-map.md":
+    python3 ci/migration_guide.py {{ rust_map }} docs/capability-map-python.md > docs/migration-0.4.md

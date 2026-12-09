@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Entries for the Python package, the build, and the release process. Entries for the
 library's algorithms are added by the kernel workstream. **Breaking** marks a change that
 requires code using 0.3.0 to change; `docs/capability-map-python.md` maps every 0.3.0
-Python entry point, feature and benchmark to its 0.4.0 form.
+Python entry point, feature and benchmark to its 0.4.0 form, and `docs/migration-0.4.md`
+lists every renamed or replaced Rust and Python item.
 
 ### Added
 

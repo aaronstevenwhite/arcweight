@@ -355,3 +355,7 @@ doc-scrape-examples = true
 name = "phonological_rules"
 path = "examples/phonological_rules.rs"
 doc-scrape-examples = true
+[[example]]
+name = "gpu_report"
+path = "examples/gpu_report.rs"
+required-features = ["gpu"]

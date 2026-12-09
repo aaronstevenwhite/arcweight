@@ -660,6 +660,37 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
         self.expand(element)
     }
 
+    /// Returns arc `k` of the group `element` stands for, given the arcs of
+    /// the same state decoded before it, in order (`previous` ends with arc
+    /// `k - 1` of this element when `k > 0`).
+    ///
+    /// Compactors whose elements refer to earlier arcs of the state
+    /// ([`LZ4Compactor`]'s references, [`ContextCompactor`]'s deltas and
+    /// predicted runs) decode here and return `true` from
+    /// [`reads_previous_arcs`](Compactor::reads_previous_arcs). The default
+    /// ignores `previous` and returns
+    /// [`expand_nth`](Compactor::expand_nth).
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        let _ = previous;
+        self.expand_nth(element, k)
+    }
+
+    /// Returns whether decoding reads earlier arcs of the state through
+    /// [`expand_nth_after`](Compactor::expand_nth_after). The default is
+    /// `false`; [`CompactArcIterator`] keeps the decoded arcs of the state
+    /// only when it is `true`.
+    fn reads_previous_arcs(&self) -> bool {
+        false
+    }
+
+    /// Returns the bytes `element` holds on the heap (for example the bytes
+    /// of a variable-length integer), which [`CompactFst::storage_bytes`]
+    /// adds to the elements' inline size. The default is 0.
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        let _ = element;
+        0
+    }
+
     /// Appends the elements for one state's arcs, in order, to `out`.
     ///
     /// Expanding the appended elements in order, each element `e` giving
@@ -1896,48 +1927,90 @@ pub struct HuffmanElement<W: Semiring> {
     nextstate: StateId,
 }
 
-/// LZ4-inspired compactor for FSTs with complex repetitive patterns
+/// Compactor that stores repeated runs of arcs as references to their
+/// earlier occurrence (LZ77 over a state's arcs, as LZ4 does over bytes).
 ///
-/// `LZ4Compactor` uses dictionary-based compression similar to LZ4,
-/// maintaining a sliding window of recent arcs and replacing duplicates
-/// with references to previous occurrences.
+/// Within one state's arc list, [`compact_arcs`](Compactor::compact_arcs)
+/// parses greedily from the left: at arc `i` it finds the longest earlier
+/// run `arcs[j..j + len] == arcs[i..i + len]` that starts at most
+/// `dictionary_size` arcs back (the run may overlap position `i`, as in
+/// LZ77, so a block repeated many times becomes one reference; on equal
+/// lengths the nearest start wins) and stores it as
+/// [`LZ4Element::Reference`] `{ offset: i - j, length: len }` when `len` is
+/// at least `min_match_length`; otherwise the arc is an
+/// [`LZ4Element::Literal`]. Decoding copies each referenced arc from
+/// `offset` positions before it. The encoding is lossless.
+/// [`MutableFst::add_arc`] appends a literal; references form when a
+/// state's storage is built ([`CompactFst::from_fst`],
+/// [`CompactFst::force_recompress`]).
 ///
-/// # Compression Approach
+/// # Complexity
 ///
-/// - Maintains a dictionary of recently seen arcs
-/// - Encodes duplicates as (offset, length) pairs
-/// - Particularly effective for FSTs with repeating substructures
+/// Compression of a state with `k` arcs: $`O(k \cdot d \cdot m)`$ for
+/// dictionary size `d` and match length `m`; decoding: $`O(k)`$.
 ///
-/// # Best Use Cases
+/// # Examples
 ///
-/// - FSTs with repeated subgraphs
-/// - Complex automata with recurring patterns
-/// - Large FSTs with structural redundancy
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::fst::{CompactFst, LZ4Compactor, LZ4Element};
+///
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// let q = f.add_state();
+/// f.set_start(q);
+/// for _ in 0..4 {
+///     f.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+///     f.add_arc(q, Arc::new(2, 2, TropicalWeight::one(), q));
+/// }
+/// let c = CompactFst::<_, LZ4Compactor<_>>::from_fst(&f);
+/// // two literals, then one reference repeating them three more times
+/// assert_eq!(c.num_elements(), 3);
+/// assert!(matches!(c.state_elements(q)[2], LZ4Element::Reference { offset: 2, length: 6 }));
+/// assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
+/// ```
+///
+/// # References
+///
+/// \[1\] Ziv, J. and Lempel, A. 1977. A universal algorithm for sequential
+///     data compression. *IEEE Transactions on Information Theory* 23, 3,
+///     337–343. <https://doi.org/10.1109/TIT.1977.1055714>
 #[derive(Debug)]
 pub struct LZ4Compactor<W: Semiring> {
-    /// Dictionary size for LZ4-style compression
-    #[allow(dead_code)]
+    /// How far back, in arcs, a reference may start.
     dictionary_size: usize,
-    /// Minimum match length for compression
-    #[allow(dead_code)]
+    /// The shortest run stored as a reference (at least 1).
     min_match_length: usize,
     _phantom: PhantomData<W>,
 }
 
 impl<W: Semiring> Default for LZ4Compactor<W> {
+    /// Returns a compactor with a window of 1,024 arcs and runs of at least
+    /// 4 arcs.
     fn default() -> Self {
-        Self::new(1024, 4) // 1KB dictionary, 4-arc minimum match
+        Self::new(1024, 4)
     }
 }
 
 impl<W: Semiring> LZ4Compactor<W> {
-    /// Create a new LZ4Compactor with the specified dictionary size and minimum match length
+    /// Returns a compactor whose references start at most
+    /// `dictionary_size` arcs back and cover at least `min_match_length`
+    /// arcs (a value of 0 is taken as 1).
     pub fn new(dictionary_size: usize, min_match_length: usize) -> Self {
         Self {
             dictionary_size,
-            min_match_length,
+            min_match_length: min_match_length.max(1),
             _phantom: PhantomData,
         }
+    }
+
+    /// Returns how far back, in arcs, a reference may start.
+    pub fn dictionary_size(&self) -> usize {
+        self.dictionary_size
+    }
+
+    /// Returns the shortest run stored as a reference.
+    pub fn min_match_length(&self) -> usize {
+        self.min_match_length
     }
 }
 
@@ -1945,20 +2018,23 @@ impl<W: Semiring> Compactor<W> for LZ4Compactor<W> {
     type Element = LZ4Element<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        // Simplified implementation - in practice would maintain dictionary
         LZ4Element::Literal(arc.clone())
     }
 
+    /// Returns the arc of a literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a reference, which only
+    /// [`expand_nth_after`](Compactor::expand_nth_after) can decode, and for
+    /// a weight literal.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         match element {
             LZ4Element::Literal(arc) => arc.clone(),
-            LZ4Element::Reference { base_arc, .. } => base_arc.clone(),
-            LZ4Element::WeightLiteral(_) => {
-                panic!("Cannot expand weight literal element as arc")
+            LZ4Element::Reference { .. } => {
+                panic!("an LZ4 reference decodes only after the arcs it refers to")
             }
-            LZ4Element::WeightReference { .. } => {
-                panic!("Cannot expand weight reference element as arc")
-            }
+            LZ4Element::WeightLiteral(_) => panic!("cannot expand a weight literal as an arc"),
         }
     }
 
@@ -1969,84 +2045,236 @@ impl<W: Semiring> Compactor<W> for LZ4Compactor<W> {
     fn expand_weight(&self, element: &Self::Element) -> W {
         match element {
             LZ4Element::Literal(arc) => arc.weight.clone(),
-            LZ4Element::Reference { base_arc, .. } => base_arc.weight.clone(),
             LZ4Element::WeightLiteral(weight) => weight.clone(),
-            LZ4Element::WeightReference { weight, .. } => weight.clone(),
+            LZ4Element::Reference { .. } => {
+                panic!("an LZ4 reference decodes only after the arcs it refers to")
+            }
+        }
+    }
+
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        match element {
+            LZ4Element::Reference { length, .. } => *length,
+            _ => 1,
+        }
+    }
+
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        match element {
+            LZ4Element::Reference { offset, .. } => {
+                previous[previous.len() - *offset as usize].clone()
+            }
+            _ => self.expand_nth(element, k),
+        }
+    }
+
+    fn reads_previous_arcs(&self) -> bool {
+        true
+    }
+
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        let mut i = 0;
+        while i < arcs.len() {
+            let (mut best, mut best_j) = (0, 0);
+            for j in i.saturating_sub(self.dictionary_size)..i {
+                let mut l = 0;
+                while i + l < arcs.len() && arcs[j + l] == arcs[i + l] {
+                    l += 1;
+                }
+                // on equal lengths the later (nearer) start wins
+                if l >= best {
+                    best = l;
+                    best_j = j;
+                }
+            }
+            if best >= self.min_match_length {
+                out.push(LZ4Element::Reference {
+                    offset: (i - best_j) as u32,
+                    length: best as u32,
+                });
+                i += best;
+            } else {
+                out.push(LZ4Element::Literal(arcs[i].clone()));
+                i += 1;
+            }
         }
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`LZ4Compactor`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum LZ4Element<W: Semiring> {
-    /// Literal arc (no compression)
+    /// One arc, stored as it is.
     Literal(Arc<W>),
-    /// Reference to previous arc
+    /// `length` arcs, each equal to the arc `offset` positions before it in
+    /// the same state (so a reference may repeat arcs it produces itself).
     Reference {
-        offset: u16,
-        length: u16,
-        base_arc: Arc<W>, // For reconstruction
+        /// Distance back, in arcs, to the first copied arc (at least 1).
+        offset: u32,
+        /// Number of arcs the reference stands for.
+        length: u32,
     },
-    /// Literal weight
+    /// A weight stored as it is (final weights).
     WeightLiteral(W),
-    /// Reference to previous weight
-    WeightReference {
-        offset: u16,
-        weight: W, // For reconstruction
-    },
 }
 
-/// Context-aware compactor that adapts to local patterns
+/// Compactor that encodes each arc relative to the arcs before it in its
+/// state, choosing per arc among an absolute, a delta and a predicted-run
+/// encoding.
 ///
-/// `ContextCompactor` analyzes local context around each arc and selects
-/// the most appropriate compression strategy dynamically.
+/// The context of arc `i` is the `context_size` arcs before it in its
+/// state. [`compact_arcs`](Compactor::compact_arcs) stores, from the left:
 ///
-/// # Compression Approach
+/// - [`ContextData::RunLength`] `{ count }` when the arc and the `count - 1`
+///   arcs after it each repeat the step (differences of input label, output
+///   label and target, with an equal weight) between the two arcs before it:
+///   the context predicts them;
+/// - otherwise [`ContextData::Delta`] `{ back, deltas, weight }`, the
+///   differences from the context arc `back` positions back that give the
+///   smallest encoding, with `weight` `None` when the weight equals that
+///   arc's, when every difference fits an `i16` and the delta's size is at
+///   most `1 - adaptation_threshold` times the absolute encoding's size;
+/// - otherwise [`ContextData::VarInt`], the arc's fields as
+///   variable-length integers and its weight.
 ///
-/// - Analyzes patterns in local neighborhoods
-/// - Switches between compression strategies based on context
-/// - Maintains adaptive dictionaries per context
-/// - Uses context prediction for better compression
+/// Sizes are counted in bytes: one per varint byte, two per difference, one
+/// for `back`, and the weight's size when a weight is stored. Every
+/// encoding is lossless; [`MutableFst::add_arc`] appends an absolute
+/// element and the context encodings form when a state's storage is built
+/// ([`CompactFst::from_fst`], [`CompactFst::force_recompress`]).
 ///
-/// # Best Use Cases
+/// # Examples
 ///
-/// - General-purpose compression with unknown data patterns
-/// - FSTs with varying local characteristics
-/// - Adaptive systems requiring optimal compression
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::fst::{CompactFst, ContextCompactor, ContextData};
+///
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// for _ in 0..11 {
+///     f.add_state();
+/// }
+/// f.set_start(0);
+/// for k in 0..10 {
+///     f.add_arc(0, Arc::new(1 + k, 1 + k, TropicalWeight::one(), 1 + k));
+/// }
+/// let c = CompactFst::<_, ContextCompactor<_>>::from_fst(&f);
+/// // absolute, delta from the first arc, then a run predicted by their step
+/// let e = c.state_elements(0);
+/// assert_eq!(e.len(), 3);
+/// assert!(matches!(e[2].data(), ContextData::RunLength { count: 8 }));
+/// assert_eq!(c.arcs(0).collect::<Vec<_>>(), f.arcs(0).collect::<Vec<_>>());
+/// ```
 #[derive(Debug)]
 pub struct ContextCompactor<W: Semiring> {
-    /// Size of context window for analysis
-    #[allow(dead_code)]
+    /// How many arcs before an arc a delta may refer to (at least 1).
     context_size: usize,
-    /// Adaptive switching threshold
-    #[allow(dead_code)]
+    /// The fraction of the absolute size a delta must save to be chosen.
     adaptation_threshold: f32,
-    /// Context-specific dictionaries
-    #[allow(dead_code)]
-    context_patterns: HashMap<Vec<u32>, CompressionMode>,
     _phantom: PhantomData<W>,
 }
 
 impl<W: Semiring> Default for ContextCompactor<W> {
+    /// Returns a compactor with a context of 4 arcs and threshold 0.2.
     fn default() -> Self {
-        Self::new(4, 0.2) // 4-arc context, 20% adaptation threshold
+        Self::new(4, 0.2)
     }
 }
 
 impl<W: Semiring> ContextCompactor<W> {
-    /// Create a new ContextCompactor with the specified context size and adaptation threshold
+    /// Returns a compactor whose deltas refer to one of the `context_size`
+    /// arcs before an arc (0 is taken as 1) and are chosen when they save at
+    /// least the fraction `adaptation_threshold` of the absolute size
+    /// (clamped to `[0, 1]`; NaN is taken as 0).
     pub fn new(context_size: usize, adaptation_threshold: f32) -> Self {
+        let t = if adaptation_threshold.is_nan() {
+            0.0
+        } else {
+            adaptation_threshold.clamp(0.0, 1.0)
+        };
         Self {
-            context_size,
-            adaptation_threshold,
-            context_patterns: HashMap::new(),
+            context_size: context_size.clamp(1, 255),
+            adaptation_threshold: t,
             _phantom: PhantomData,
         }
     }
 
-    #[allow(dead_code)]
-    fn analyze_context(&self, _context: &[Arc<W>]) -> CompressionMode {
-        // Simplified context analysis - would be more complex in practice
-        CompressionMode::VarInt
+    /// Returns how many arcs back a delta may refer to.
+    pub fn context_size(&self) -> usize {
+        self.context_size
+    }
+
+    /// Returns the fraction of the absolute size a delta must save.
+    pub fn adaptation_threshold(&self) -> f32 {
+        self.adaptation_threshold
+    }
+
+    fn varint_size(arc: &Arc<W>) -> usize {
+        encode_varint(arc.ilabel).len()
+            + encode_varint(arc.olabel).len()
+            + encode_varint(arc.nextstate).len()
+            + std::mem::size_of::<W>()
+    }
+
+    fn step(a: &Arc<W>, b: &Arc<W>) -> Option<[i16; 3]> {
+        let d = |x: u32, y: u32| i16::try_from(i64::from(y) - i64::from(x)).ok();
+        Some([
+            d(a.ilabel, b.ilabel)?,
+            d(a.olabel, b.olabel)?,
+            d(a.nextstate, b.nextstate)?,
+        ])
+    }
+
+    fn apply(a: &Arc<W>, d: [i16; 3], weight: W) -> Arc<W> {
+        let f = |x: u32, d: i16| (i64::from(x) + i64::from(d)) as u32;
+        Arc::new(
+            f(a.ilabel, d[0]),
+            f(a.olabel, d[1]),
+            weight,
+            f(a.nextstate, d[2]),
+        )
+    }
+
+    /// The mode the context selects for `arcs[i]` given the earlier arcs.
+    fn encode_one(&self, arcs: &[Arc<W>], i: usize) -> ContextElement<W> {
+        let arc = &arcs[i];
+        let absolute = Self::varint_size(arc) as f64;
+        let mut best: Option<(usize, ContextData<W>)> = None;
+        for back in 1..=self.context_size.min(i) {
+            let base = &arcs[i - back];
+            if let Some(deltas) = Self::step(base, arc) {
+                let weight = (base.weight != arc.weight).then(|| arc.weight.clone());
+                let size = 1 + 6 + weight.as_ref().map_or(0, |_| std::mem::size_of::<W>());
+                if best.as_ref().is_none_or(|(s, _)| size < *s) {
+                    best = Some((
+                        size,
+                        ContextData::Delta {
+                            back: back as u8,
+                            deltas,
+                            weight,
+                        },
+                    ));
+                }
+            }
+        }
+        match best {
+            Some((size, data))
+                if size as f64 <= (1.0 - f64::from(self.adaptation_threshold)) * absolute =>
+            {
+                ContextElement {
+                    mode: CompressionMode::Delta,
+                    data,
+                }
+            }
+            _ => ContextElement {
+                mode: CompressionMode::VarInt,
+                data: ContextData::VarInt {
+                    encoded_ilabel: encode_varint(arc.ilabel),
+                    encoded_olabel: encode_varint(arc.olabel),
+                    weight: arc.weight.clone(),
+                    encoded_nextstate: encode_varint(arc.nextstate),
+                },
+            },
+        }
     }
 }
 
@@ -2054,7 +2282,6 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
     type Element = ContextElement<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        // Simplified implementation - would analyze context in practice
         ContextElement {
             mode: CompressionMode::VarInt,
             data: ContextData::VarInt {
@@ -2066,6 +2293,12 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         }
     }
 
+    /// Returns the arc of an absolute element.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a delta or a run, which only
+    /// [`expand_nth_after`](Compactor::expand_nth_after) can decode.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
         match &element.data {
             ContextData::VarInt {
@@ -2079,8 +2312,7 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
                 weight.clone(),
                 decode_varint(encoded_nextstate),
             ),
-            ContextData::Delta { base_arc, .. } => base_arc.clone(),
-            ContextData::RunLength { base_arc, .. } => base_arc.clone(),
+            _ => panic!("a context delta or run decodes only after the arcs it refers to"),
         }
     }
 
@@ -2096,46 +2328,158 @@ impl<W: Semiring> Compactor<W> for ContextCompactor<W> {
         }
     }
 
+    /// Returns the weight of an absolute element.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a delta or a run.
     fn expand_weight(&self, element: &Self::Element) -> W {
         match &element.data {
             ContextData::VarInt { weight, .. } => weight.clone(),
-            ContextData::Delta { base_arc, .. } => base_arc.weight.clone(),
-            ContextData::RunLength { base_arc, .. } => base_arc.weight.clone(),
+            _ => panic!("a context delta or run decodes only after the arcs it refers to"),
+        }
+    }
+
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        match &element.data {
+            ContextData::RunLength { count } => *count,
+            _ => 1,
+        }
+    }
+
+    fn expand_nth_after(&self, element: &Self::Element, k: u32, previous: &[Arc<W>]) -> Arc<W> {
+        let n = previous.len();
+        match &element.data {
+            ContextData::VarInt { .. } => self.expand(element),
+            ContextData::Delta {
+                back,
+                deltas,
+                weight,
+            } => {
+                let base = &previous[n - *back as usize];
+                let w = weight.clone().unwrap_or_else(|| base.weight.clone());
+                Self::apply(base, *deltas, w)
+            }
+            ContextData::RunLength { .. } => {
+                let _ = k;
+                let (a, b) = (&previous[n - 2], &previous[n - 1]);
+                let step = Self::step(a, b).expect("a predicted run follows a step that fits");
+                Self::apply(b, step, b.weight.clone())
+            }
+        }
+    }
+
+    fn reads_previous_arcs(&self) -> bool {
+        true
+    }
+
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        match &element.data {
+            ContextData::VarInt {
+                encoded_ilabel,
+                encoded_olabel,
+                encoded_nextstate,
+                ..
+            } => encoded_ilabel.len() + encoded_olabel.len() + encoded_nextstate.len(),
+            _ => 0,
+        }
+    }
+
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        let mut i = 0;
+        while i < arcs.len() {
+            // a run predicted by the step between the two arcs before i
+            if i >= 2 {
+                if let Some(step) = Self::step(&arcs[i - 2], &arcs[i - 1]) {
+                    let mut count = 0;
+                    while i + count < arcs.len() {
+                        let prev = &arcs[i + count - 1];
+                        let next = &arcs[i + count];
+                        if next.weight == prev.weight && Self::step(prev, next) == Some(step) {
+                            count += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if count > 0 && arcs[i - 1].weight == arcs[i - 2].weight {
+                        out.push(ContextElement {
+                            mode: CompressionMode::RunLength,
+                            data: ContextData::RunLength {
+                                count: count as u32,
+                            },
+                        });
+                        i += count;
+                        continue;
+                    }
+                }
+            }
+            out.push(self.encode_one(arcs, i));
+            i += 1;
         }
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`ContextCompactor`]: the mode the context selected
+/// and the data in that mode.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ContextElement<W: Semiring> {
-    #[allow(dead_code)]
     mode: CompressionMode,
     data: ContextData<W>,
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+impl<W: Semiring> ContextElement<W> {
+    /// Returns the mode the context selected for this element.
+    pub fn mode(&self) -> &CompressionMode {
+        &self.mode
+    }
+
+    /// Returns the element's data.
+    pub fn data(&self) -> &ContextData<W> {
+        &self.data
+    }
+}
+
+/// An encoding mode of [`ContextCompactor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompressionMode {
+    /// Absolute fields as variable-length integers.
     VarInt,
+    /// Differences from an earlier arc of the state.
     Delta,
+    /// Arcs predicted by the step between the two arcs before them.
     RunLength,
+    /// Huffman codes ([`HuffmanCompactor`]); [`ContextCompactor`] does not
+    /// select it.
     Huffman,
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+/// The data of a [`ContextElement`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum ContextData<W: Semiring> {
+    /// One arc with absolute fields.
     VarInt {
+        /// Input label as a variable-length integer.
         encoded_ilabel: Vec<u8>,
+        /// Output label as a variable-length integer.
         encoded_olabel: Vec<u8>,
+        /// The arc's weight.
         weight: W,
+        /// Target state as a variable-length integer.
         encoded_nextstate: Vec<u8>,
     },
+    /// One arc as differences from the arc `back` positions before it.
     Delta {
-        base_arc: Arc<W>,
-        deltas: Vec<i16>,
+        /// Distance back to the base arc (1 to the context size).
+        back: u8,
+        /// Differences of input label, output label and target.
+        deltas: [i16; 3],
+        /// The weight when it differs from the base arc's.
+        weight: Option<W>,
     },
+    /// `count` arcs, each the previous arc plus the step between the two
+    /// arcs before the run, with the previous arc's weight.
     RunLength {
-        base_arc: Arc<W>,
+        /// Number of arcs the element stands for.
         count: u32,
     },
 }
@@ -2347,6 +2691,34 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.data.len()
     }
 
+    /// Returns the stored elements of `state`'s arcs, in order.
+    ///
+    /// Expanding them in order, each through
+    /// [`Compactor::expand_nth_after`] with the arcs before it, gives the
+    /// state's arcs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `state` is not a state of the machine.
+    pub fn state_elements(&self, state: StateId) -> &[C::Element] {
+        self.elements(state as usize)
+    }
+
+    /// Returns the bytes the compressed storage takes: the inline size of
+    /// every element, state record and final weight, plus the heap bytes
+    /// the compactor reports for each element ([`Compactor::heap_bytes`]).
+    /// The arc cache is not counted.
+    pub fn storage_bytes(&self) -> usize {
+        std::mem::size_of_val(&*self.data)
+            + std::mem::size_of_val(&*self.states)
+            + std::mem::size_of_val(&*self.final_weights)
+            + self
+                .data
+                .iter()
+                .map(|e| self.compactor.heap_bytes(e))
+                .sum::<usize>()
+    }
+
     /// The stored elements of `state`'s arcs.
     fn elements(&self, state: usize) -> &[C::Element] {
         let s = &self.states[state];
@@ -2359,7 +2731,8 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         let mut out = Vec::with_capacity(self.states[state].num_arcs as usize);
         for e in self.elements(state) {
             for k in 0..self.compactor.arcs_in(e) {
-                out.push(self.compactor.expand_nth(e, k));
+                let arc = self.compactor.expand_nth_after(e, k, &out);
+                out.push(arc);
             }
         }
         out
@@ -2424,14 +2797,30 @@ pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
     pos: usize,
     /// next arc within the current element
     k: u32,
+    /// the arcs returned so far, kept only when the compactor reads them
+    history: Vec<Arc<W>>,
     /// Phantom data for weight type constraints
     _phantom: PhantomData<W>,
+}
+
+impl<'a, W: Semiring, C: Compactor<W>> CompactArcIterator<'a, W, C> {
+    fn new(data: &'a [C::Element], compactor: &'a C) -> Self {
+        Self {
+            data,
+            compactor,
+            pos: 0,
+            k: 0,
+            history: Vec::new(),
+            _phantom: PhantomData,
+        }
+    }
 }
 
 impl<W: Semiring, C: Compactor<W>> ArcIterator<W> for CompactArcIterator<'_, W, C> {
     fn reset(&mut self) {
         self.pos = 0;
         self.k = 0;
+        self.history.clear();
     }
 }
 
@@ -2441,8 +2830,11 @@ impl<W: Semiring, C: Compactor<W>> Iterator for CompactArcIterator<'_, W, C> {
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(e) = self.data.get(self.pos) {
             if self.k < self.compactor.arcs_in(e) {
-                let arc = self.compactor.expand_nth(e, self.k);
+                let arc = self.compactor.expand_nth_after(e, self.k, &self.history);
                 self.k += 1;
+                if self.compactor.reads_previous_arcs() {
+                    self.history.push(arc.clone());
+                }
                 return Some(arc);
             }
             self.pos += 1;
@@ -2498,13 +2890,7 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
         } else {
             &[]
         };
-        CompactArcIterator {
-            data,
-            compactor: &self.compactor,
-            pos: 0,
-            k: 0,
-            _phantom: PhantomData,
-        }
+        CompactArcIterator::new(data, &self.compactor)
     }
 }
 
@@ -3729,13 +4115,7 @@ mod tests {
         let data: Vec<CompactElement<TropicalWeight>> = vec![];
         let compactor = DefaultCompactor::<TropicalWeight>::default();
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         assert_eq!(iter.next(), None);
         assert_eq!(iter.next(), None); // Should stay None
@@ -3754,13 +4134,7 @@ mod tests {
         let data = vec![compactor.compact(&arc1), compactor.compact(&arc2)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         // First arc
         let first = iter.next().unwrap();
@@ -3787,13 +4161,7 @@ mod tests {
         let data = vec![compactor.compact(&arc)];
 
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data,
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data, &compactor);
 
         // Consume the iterator
         assert!(iter.next().is_some());
@@ -3820,13 +4188,7 @@ mod tests {
         // Iterator for arcs 1-2 (middle range): a state's iterator holds its
         // own elements
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
-            CompactArcIterator {
-                data: &data[1..3],
-                compactor: &compactor,
-                pos: 0,
-                k: 0,
-                _phantom: PhantomData,
-            };
+            CompactArcIterator::new(&data[1..3], &compactor);
 
         // Should get arc 2 (index 1)
         let first = iter.next().unwrap();

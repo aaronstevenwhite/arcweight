@@ -457,12 +457,12 @@ jobs:
           - { name: macos-arm64, runner: macos-15 }
           - { name: macos-x86_64, runner: macos-15-intel }
           - { name: windows-x86_64, runner: windows-2025 }
-    env:
-      PYTHON_GIL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # PYTHON_GIL stays out of the job's environment: on macOS, setup-python's installer
+      # runs the GIL build too, and that build aborts when PYTHON_GIL is 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
         with:
@@ -479,6 +479,7 @@ jobs:
         shell: bash
         env:
           PYTHON: ${{ steps.python.outputs.python-path }}
+          PYTHON_GIL: "0"
         run: |
           "$PYTHON" -m pip install dist/*.whl --group python/pyproject.toml:test
           "$PYTHON" -c "import sys, arcweight; assert not sys._is_gil_enabled()"

@@ -110,7 +110,7 @@ fn bench_compose(c: &mut Criterion) {
     group.bench_function("linear_100x100", |b| {
         b.iter(|| {
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                compose(black_box(&fst1), black_box(&fst2)).unwrap();
             black_box(result);
         })
     });
@@ -118,7 +118,7 @@ fn bench_compose(c: &mut Criterion) {
     group.bench_function("linear_branching_100x50", |b| {
         b.iter(|| {
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&fst1), black_box(&fst3)).unwrap();
+                compose(black_box(&fst1), black_box(&fst3)).unwrap();
             black_box(result);
         })
     });

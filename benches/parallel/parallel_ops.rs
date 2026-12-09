@@ -44,7 +44,7 @@ pub fn bench_parallel_compose(c: &mut Criterion) {
     group.bench_function("parallel_compose_100x100", |b| {
         b.iter(|| {
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                compose(black_box(&fst1), black_box(&fst2)).unwrap();
             black_box(result);
         })
     });

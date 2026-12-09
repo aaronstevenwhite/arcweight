@@ -46,7 +46,7 @@ pub fn bench_composition_scaling(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("sequential", states), states, |b, _| {
             b.iter(|| {
                 let result: VectorFst<TropicalWeight> =
-                    compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                    compose(black_box(&fst1), black_box(&fst2)).unwrap();
                 black_box(result);
             })
         });
@@ -74,7 +74,7 @@ pub fn bench_composition_arc_density(c: &mut Criterion) {
             |b, _| {
                 b.iter(|| {
                     let result: VectorFst<TropicalWeight> =
-                        compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                        compose(black_box(&fst1), black_box(&fst2)).unwrap();
                     black_box(result);
                 })
             },
@@ -95,7 +95,7 @@ pub fn bench_composition_chain(c: &mut Criterion) {
     group.bench_function("two_way", |b| {
         b.iter(|| {
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                compose(black_box(&fst1), black_box(&fst2)).unwrap();
             black_box(result);
         })
     });
@@ -103,9 +103,9 @@ pub fn bench_composition_chain(c: &mut Criterion) {
     group.bench_function("three_way", |b| {
         b.iter(|| {
             let intermediate: VectorFst<TropicalWeight> =
-                compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                compose(black_box(&fst1), black_box(&fst2)).unwrap();
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&intermediate), black_box(&fst3)).unwrap();
+                compose(black_box(&intermediate), black_box(&fst3)).unwrap();
             black_box(result);
         })
     });

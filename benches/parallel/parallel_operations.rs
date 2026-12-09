@@ -47,7 +47,7 @@ pub fn bench_parallel_composition(c: &mut Criterion) {
         b.iter(|| {
             let fst1 = black_box(&small_fst);
             let fst2 = black_box(&small_fst);
-            let result: VectorFst<TropicalWeight> = compose_default(fst1, fst2).unwrap();
+            let result: VectorFst<TropicalWeight> = compose(fst1, fst2).unwrap();
             black_box(result);
         })
     });
@@ -56,7 +56,7 @@ pub fn bench_parallel_composition(c: &mut Criterion) {
         b.iter(|| {
             let fst1 = black_box(&medium_fst);
             let fst2 = black_box(&medium_fst);
-            let result: VectorFst<TropicalWeight> = compose_default(fst1, fst2).unwrap();
+            let result: VectorFst<TropicalWeight> = compose(fst1, fst2).unwrap();
             black_box(result);
         })
     });
@@ -65,7 +65,7 @@ pub fn bench_parallel_composition(c: &mut Criterion) {
         b.iter(|| {
             let fst1 = black_box(&large_fst);
             let fst2 = black_box(&large_fst);
-            let result: VectorFst<TropicalWeight> = compose_default(fst1, fst2).unwrap();
+            let result: VectorFst<TropicalWeight> = compose(fst1, fst2).unwrap();
             black_box(result);
         })
     });

@@ -104,7 +104,7 @@ pub fn bench_composition_locality_impact(c: &mut Criterion) {
             |b, _| {
                 b.iter(|| {
                     let result: VectorFst<TropicalWeight> =
-                        compose_default(black_box(&fst1), black_box(&fst2)).unwrap();
+                        compose(black_box(&fst1), black_box(&fst2)).unwrap();
                     black_box(result);
                 })
             },

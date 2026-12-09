@@ -65,7 +65,7 @@ pub fn bench_linear_composition(c: &mut Criterion) {
         b.iter(|| {
             let fst1 = black_box(&fst1).clone();
             let fst2 = black_box(&fst2).clone();
-            compose_default::<_, _, _, VectorFst<TropicalWeight>>(&fst1, &fst2).unwrap();
+            compose::<_, _, _, VectorFst<TropicalWeight>>(&fst1, &fst2).unwrap();
         })
     });
 
@@ -73,7 +73,7 @@ pub fn bench_linear_composition(c: &mut Criterion) {
         b.iter(|| {
             let fst3 = black_box(&fst3).clone();
             let fst4 = black_box(&fst4).clone();
-            compose_default::<_, _, _, VectorFst<TropicalWeight>>(&fst3, &fst4).unwrap();
+            compose::<_, _, _, VectorFst<TropicalWeight>>(&fst3, &fst4).unwrap();
         })
     });
 
@@ -93,8 +93,7 @@ pub fn bench_mixed_composition(c: &mut Criterion) {
         b.iter(|| {
             let linear_fst = black_box(&linear_fst1).clone();
             let branching_fst = black_box(&branching_fst1).clone();
-            compose_default::<_, _, _, VectorFst<TropicalWeight>>(&linear_fst, &branching_fst)
-                .unwrap();
+            compose::<_, _, _, VectorFst<TropicalWeight>>(&linear_fst, &branching_fst).unwrap();
         })
     });
 
@@ -102,8 +101,7 @@ pub fn bench_mixed_composition(c: &mut Criterion) {
         b.iter(|| {
             let linear_fst = black_box(&linear_fst2).clone();
             let branching_fst = black_box(&branching_fst2).clone();
-            compose_default::<_, _, _, VectorFst<TropicalWeight>>(&linear_fst, &branching_fst)
-                .unwrap();
+            compose::<_, _, _, VectorFst<TropicalWeight>>(&linear_fst, &branching_fst).unwrap();
         })
     });
 

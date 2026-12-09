@@ -3,7 +3,7 @@
 //! These benchmarks measure the performance of FST operations (composition, shortest path, etc.)
 //! when using different semiring types to understand the overhead of different weight types.
 
-use arcweight::algorithms::{ShortestPathConfig, compose_default, shortest_path};
+use arcweight::algorithms::{ShortestPathConfig, compose, shortest_path};
 use arcweight::prelude::*;
 use arcweight::semiring::{LogWeight, ProbabilityWeight, RealWeight, StringWeight};
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -226,7 +226,7 @@ fn bench_composition_by_semiring(c: &mut Criterion) {
     group.bench_function("tropical", |b| {
         b.iter(|| {
             let result: VectorFst<TropicalWeight> =
-                compose_default(black_box(&tropical_fst1), black_box(&tropical_fst2)).unwrap();
+                compose(black_box(&tropical_fst1), black_box(&tropical_fst2)).unwrap();
             black_box(result)
         })
     });
@@ -234,7 +234,7 @@ fn bench_composition_by_semiring(c: &mut Criterion) {
     group.bench_function("log", |b| {
         b.iter(|| {
             let result: VectorFst<LogWeight> =
-                compose_default(black_box(&log_fst1), black_box(&log_fst2)).unwrap();
+                compose(black_box(&log_fst1), black_box(&log_fst2)).unwrap();
             black_box(result)
         })
     });
@@ -242,7 +242,7 @@ fn bench_composition_by_semiring(c: &mut Criterion) {
     group.bench_function("probability", |b| {
         b.iter(|| {
             let result: VectorFst<ProbabilityWeight> =
-                compose_default(black_box(&prob_fst1), black_box(&prob_fst2)).unwrap();
+                compose(black_box(&prob_fst1), black_box(&prob_fst2)).unwrap();
             black_box(result)
         })
     });
@@ -250,7 +250,7 @@ fn bench_composition_by_semiring(c: &mut Criterion) {
     group.bench_function("boolean", |b| {
         b.iter(|| {
             let result: VectorFst<BooleanWeight> =
-                compose_default(black_box(&bool_fst1), black_box(&bool_fst2)).unwrap();
+                compose(black_box(&bool_fst1), black_box(&bool_fst2)).unwrap();
             black_box(result)
         })
     });

@@ -8,6 +8,7 @@ mod machines;
 mod oracle;
 mod provenance;
 
+mod chain;
 mod compose;
 mod golden;
 mod interchange;

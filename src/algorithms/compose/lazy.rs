@@ -176,51 +176,80 @@ where
     }
 
     /// Expands every state reachable from the start state and returns the
-    /// composed machine with its provenance.
+    /// composed machine with its provenance. States keep their numbers.
     ///
     /// # Errors
     ///
     /// Returns [`Error::BudgetExceeded`] when the budget is exceeded, and
     /// any error of the operands.
     pub fn materialize<M: MutableFst<W> + Default>(&self) -> Result<(M, Provenance)> {
-        let mut out = M::default();
-        let mut prov = Provenance::new(self.num_leaves, self.num_leaves - 1);
-        prov.set_reweighted(self.reweights);
-        let Some(start) = self.start()? else {
-            return Ok((out, prov));
-        };
-        let mut leaves = Vec::with_capacity(self.num_leaves);
-        let mut filters = Vec::with_capacity(self.num_leaves);
-        let mut refs = Vec::new();
-        let mut s: StateId = 0;
-        while (s as usize) < self.num_discovered() {
-            let e = self.expansion(s)?;
-            while out.num_states() < self.num_discovered() {
-                out.add_state();
-            }
-            leaves.clear();
-            filters.clear();
-            self.leaf_states(s, &mut leaves)?;
-            self.filter_states(s, &mut filters)?;
-            let mut finals = Vec::new();
-            self.final_leaves(s, &mut |l, q| finals.push((l, q)))?;
-            prov.push_state(&leaves, &filters, &mut finals);
-            if let Some(w) = &e.final_weight {
-                out.set_final(s, w.clone());
-            }
-            for (p, arc) in e.arcs.iter().enumerate() {
-                out.add_arc(s, arc.clone());
-                refs.clear();
-                self.arc_leaves(s, p as u32, &mut |l, r| {
-                    refs.push((l, WeightSource::Arc(r)))
-                })?;
-                prov.push_arc(&mut refs);
-            }
-            s += 1;
-        }
-        out.set_start(start);
-        Ok((out, prov))
+        let (m, mut p) = materialize_source(self)?;
+        p.set_reweighted(self.reweights);
+        Ok((m, p))
     }
+}
+
+/// Expands every state of `source` reachable from its start state, in
+/// breadth-first order, and returns the machine with its provenance over
+/// the source's leaves. Output states are numbered in that order, which for
+/// a [`LazyCompose`] is its own numbering.
+pub(crate) fn materialize_source<W, S, M>(source: &S) -> Result<(M, Provenance)>
+where
+    W: Semiring,
+    S: ArcSource<W> + ?Sized,
+    M: MutableFst<W> + Default,
+{
+    let n = source.num_leaves();
+    let mut out = M::default();
+    let mut prov = Provenance::new(n, n - 1);
+    let Some(start) = source.start()? else {
+        return Ok((out, prov));
+    };
+    let mut ids: rustc_hash::FxHashMap<StateId, StateId> = rustc_hash::FxHashMap::default();
+    let mut order = vec![start];
+    ids.insert(start, 0);
+    out.add_state();
+    let mut leaves = Vec::with_capacity(n);
+    let mut filters = Vec::with_capacity(n);
+    let mut refs = Vec::new();
+    let mut finals = Vec::new();
+    let mut i = 0;
+    while i < order.len() {
+        let q = order[i];
+        let s = i as StateId;
+        i += 1;
+        leaves.clear();
+        filters.clear();
+        finals.clear();
+        source.leaf_states(q, &mut leaves)?;
+        source.filter_states(q, &mut filters)?;
+        source.final_leaves(q, &mut |l, f| finals.push((l, f)))?;
+        prov.push_state(&leaves, &filters, &mut finals);
+        if let Some(w) = source.final_weight(q)? {
+            out.set_final(s, w);
+        }
+        let arcs = source.arcs(q)?;
+        for (p, arc) in arcs.iter().enumerate() {
+            let t = match ids.get(&arc.nextstate) {
+                Some(&t) => t,
+                None => {
+                    let t = order.len() as StateId;
+                    ids.insert(arc.nextstate, t);
+                    order.push(arc.nextstate);
+                    out.add_state();
+                    t
+                }
+            };
+            out.add_arc(s, Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), t));
+            refs.clear();
+            source.arc_leaves(q, p as u32, &mut |l, r| {
+                refs.push((l, WeightSource::Arc(r)))
+            })?;
+            prov.push_arc(&mut refs);
+        }
+    }
+    out.set_start(0);
+    Ok((out, prov))
 }
 
 impl<W, A, B, F> ArcSource<W> for LazyCompose<W, A, B, F>

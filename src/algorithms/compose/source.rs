@@ -142,3 +142,42 @@ pub(crate) fn reachable_states<W: Semiring, S: ArcSource<W>>(source: &S) -> Resu
     }
     Ok(order)
 }
+
+impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
+    fn start(&self) -> Result<Option<StateId>> {
+        (**self).start()
+    }
+
+    fn final_weight(&self, state: StateId) -> Result<Option<W>> {
+        (**self).final_weight(state)
+    }
+
+    fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>> {
+        (**self).arcs(state)
+    }
+
+    fn num_leaves(&self) -> usize {
+        (**self).num_leaves()
+    }
+
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
+        (**self).leaf_states(state, out)
+    }
+
+    fn filter_states(&self, state: StateId, out: &mut Vec<u32>) -> Result<()> {
+        (**self).filter_states(state, out)
+    }
+
+    fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
+        (**self).final_leaves(state, visit)
+    }
+
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()> {
+        (**self).arc_leaves(state, position, visit)
+    }
+}

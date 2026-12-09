@@ -74,6 +74,7 @@
 //!     *Proceedings of Interspeech 2009* (Brighton, UK, September 2009).
 //!     ISCA, 1203–1206. <https://doi.org/10.21437/Interspeech.2009-348>
 
+mod chain;
 mod engine;
 pub mod filter;
 mod lazy;
@@ -81,6 +82,7 @@ pub mod lookahead;
 mod provenance;
 mod source;
 
+pub use chain::{ComposeChain, compose_chain, compose_chain_materialize};
 pub use engine::MatcherKind;
 pub use filter::{
     AltSequenceFilter, ComposeFilter, MatchFilter, Move, NullFilter, SequenceFilter, StateView,

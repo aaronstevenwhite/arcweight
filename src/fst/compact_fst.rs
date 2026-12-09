@@ -3688,7 +3688,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         }
 
         // Mark for potential recompression if we're growing significantly
-        if self.states.len() % 1000 == 0 {
+        if self.states.len().is_multiple_of(1000) {
             self.maybe_recompress();
         }
 
@@ -4156,7 +4156,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             previous_target = Some(arc.nextstate);
             self.add_arc_unchecked(source, arc);
             read += 1;
-            if read % chunk == 0 {
+            if read.is_multiple_of(chunk) {
                 if let Some(callback) = config.progress_callback {
                     callback(read);
                 }
@@ -4211,13 +4211,13 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         let n = self.limits.arcs_since_check;
         let mut limit = None;
         if let Some(c) = &self.limits.streaming {
-            if n % c.chunk_size.max(1) == 0 {
+            if n.is_multiple_of(c.chunk_size.max(1)) {
                 limit = c.memory_limit;
             }
         }
         let mut recompress = false;
         if let Some(a) = &self.limits.adaptive {
-            if n % a.analysis_window.max(1) == 0 {
+            if n.is_multiple_of(a.analysis_window.max(1)) {
                 recompress = self.compression_ratio() > a.compression_threshold;
                 if a.enable_streaming {
                     limit = Some(limit.map_or(a.memory_limit, |l| l.min(a.memory_limit)));

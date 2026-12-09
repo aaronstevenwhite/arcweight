@@ -389,7 +389,7 @@ fn with_archive_alignment<T>(
     alignment: usize,
     read: impl FnOnce(&[u8]) -> Result<T>,
 ) -> Result<T> {
-    if bytes.as_ptr().addr() % alignment == 0 {
+    if bytes.as_ptr().addr().is_multiple_of(alignment) {
         read(bytes)
     } else {
         let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());

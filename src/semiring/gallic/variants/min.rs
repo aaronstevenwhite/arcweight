@@ -1,164 +1,64 @@
-//! Min Gallic semiring variant.
-//!
-//! This module provides the Min Gallic variant which selects the label sequence
-//! associated with the minimum weight: $`(s_1, w_1) \oplus (s_2, w_2) = (s_i, w_i)`$ where $`w_i = \min(w_1, w_2)`$.
-//!
-//! # References
-//!
-//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
-//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//! The min Gallic variant: the sum keeps the pair with the better weight.
 
 use crate::fst::Label;
 use crate::semiring::gallic::variant::GallicVariant;
 use crate::semiring::{Semiring, SemiringProperties};
+use core::cmp::Ordering;
 
-/// Min Gallic semiring variant.
+/// Selects the one-pair [`GallicWeight`](crate::semiring::gallic::GallicWeight)
+/// whose sum keeps the pair with the better weight (OpenFst's `GALLIC_MIN`).
 ///
-/// The Min Gallic variant implements optimization-based selection: the addition
-/// operation selects the label sequence associated with the minimum weight. This
-/// provides clean path-selection semantics for shortest-path algorithms.
+/// "Better" is the natural order of `W` ($`a \le b`$ iff $`a \oplus b = a`$,
+/// so the tropical minimum and the maximum of
+/// [`MaxWeight`](crate::semiring::MaxWeight)); pairs whose weights are equal
+/// are ordered by the military order of their strings (shorter first, then
+/// by labels), so the sum is the minimum of a total order on pairs and does
+/// not depend on the order of its operands:
 ///
-/// # Mathematical Definition
+/// ```math
+/// (s_1, w_1) \oplus (s_2, w_2) = \begin{cases}
+///   (s_1, w_1) & \text{if } w_1 < w_2, \text{ or } w_1 = w_2 \text{ and } s_1 \preceq s_2 \\
+///   (s_2, w_2) & \text{otherwise}
+/// \end{cases}
+/// ```
 ///
-/// For label sequences $`s_1, s_2`$ and weights $`w_1, w_2`$:
+/// When the sum of `W` selects neither operand (`W` has no path property,
+/// for example [`ProbabilityWeight`](crate::semiring::ProbabilityWeight)),
+/// there is no natural order and the pair with the smaller value in `W`'s
+/// [`PartialOrd`] is kept, ties again by string; such a sum is not a semiring
+/// sum of `W`, and OpenFst refuses `GALLIC_MIN` over it.
 ///
-/// | Operation | Definition |
-/// |-----------|------------|
-/// | $`(s_1, w_1) \oplus (s_2, w_2)`$ | $`\begin{cases} (s_1, w_1) & \text{if } w_1 \leq w_2 \\ (s_2, w_2) & \text{otherwise} \end{cases}`$ |
-/// | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
+/// # Laws
 ///
-/// Where:
-/// - $`\cdot`$ denotes label sequence concatenation
-/// - Weight comparison uses the underlying semiring's ordering
-/// - Tie-breaking is deterministic (first operand wins)
+/// When `W` has the path property: the sum is associative, commutative,
+/// idempotent, and selects one operand. Both distributive laws hold when
+/// `W`'s product is strictly monotone in the natural order on non-zero
+/// weights (tropical and log weights with finite values): the military
+/// order is kept by concatenation on either side. Checked by
+/// `tests/kernel/semiring_laws.rs` over tropical weights.
 ///
-/// # Algebraic Properties
+/// # Examples
 ///
-/// - **Path Semiring:** Selects one of the operands (path property)
-/// - **Idempotent:** $`a \oplus a = a`$
-/// - **Commutative:** With consistent tie-breaking
-/// - **Optimization-Friendly:** Natural for shortest-path algorithms
-///
-/// # Use Cases
-///
-/// ## Shortest Path with Label Tracking
-/// ```rust
+/// ```
 /// use arcweight::prelude::*;
 /// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
 ///
-/// type ShortestPathWeight = GallicWeight<TropicalWeight, MinGallic>;
+/// type Best = GallicWeight<TropicalWeight, MinGallic>;
+/// let a = Best::from_labels(&[1, 2], TropicalWeight::new(5.0));
+/// let b = Best::from_labels(&[3, 4], TropicalWeight::new(3.0));
+/// assert_eq!(a.plus(&b).labels(), &[3, 4]);
 ///
-/// // Path 1: labels [1, 2], cost 5.0
-/// let path1 = ShortestPathWeight::from_labels(&[1, 2], TropicalWeight::new(5.0));
+/// // a tie keeps the string first in the military order, whichever operand it is
+/// let c = Best::from_labels(&[9], TropicalWeight::new(3.0));
+/// assert_eq!(b.plus(&c).labels(), &[9]);
+/// assert_eq!(c.plus(&b).labels(), &[9]);
 ///
-/// // Path 2: labels [3, 4], cost 3.0
-/// let path2 = ShortestPathWeight::from_labels(&[3, 4], TropicalWeight::new(3.0));
-///
-/// // Selection: chooses path with minimum cost
-/// let best_path = path1.plus(&path2);
-/// assert_eq!(best_path.labels(), &[3, 4]); // Path 2 selected (lower cost)
-/// assert_eq!(*best_path.weight().value(), 3.0);
+/// // max weights: the natural order prefers the larger value
+/// type BestMax = GallicWeight<MaxWeight, MinGallic>;
+/// let x = BestMax::from_labels(&[1], MaxWeight::new(2.0));
+/// let y = BestMax::from_labels(&[2], MaxWeight::new(7.0));
+/// assert_eq!(x.plus(&y).labels(), &[2]);
 /// ```
-///
-/// ## Viterbi Decoding with State Sequence
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-/// use arcweight::semiring::{LogWeight, Semiring};
-///
-/// type ViterbiWeight = GallicWeight<LogWeight, MinGallic>;
-///
-/// // State sequence 1: [S0, S1, S2], log-prob -2.5
-/// let seq1 = ViterbiWeight::from_labels(&[0, 1, 2], LogWeight::from_probability(0.082));
-///
-/// // State sequence 2: [S0, S2, S3], log-prob -1.8
-/// let seq2 = ViterbiWeight::from_labels(&[0, 2, 3], LogWeight::from_probability(0.165));
-///
-/// // Viterbi: select most likely state sequence
-/// let best_seq = seq1.plus(&seq2);
-/// assert_eq!(best_seq.labels(), &[0, 2, 3]); // Higher probability sequence
-/// ```
-///
-/// ## Optimal Translation with Alignment
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type TranslationWeight = GallicWeight<TropicalWeight, MinGallic>;
-///
-/// // Translation 1: word IDs [100, 101, 102], score 2.5
-/// let trans1 = TranslationWeight::from_labels(&[100, 101, 102], TropicalWeight::new(2.5));
-///
-/// // Translation 2: word IDs [103, 104], score 1.8 (better!)
-/// let trans2 = TranslationWeight::from_labels(&[103, 104], TropicalWeight::new(1.8));
-///
-/// let best_translation = trans1.plus(&trans2);
-/// assert_eq!(best_translation.labels(), &[103, 104]);
-/// assert_eq!(*best_translation.weight().value(), 1.8);
-/// ```
-///
-/// ## Path Concatenation
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type PathWeight = GallicWeight<TropicalWeight, MinGallic>;
-///
-/// // Segment 1: labels [1, 2], cost 1.0
-/// let seg1 = PathWeight::from_labels(&[1, 2], TropicalWeight::new(1.0));
-///
-/// // Segment 2: labels [3, 4], cost 2.0
-/// let seg2 = PathWeight::from_labels(&[3, 4], TropicalWeight::new(2.0));
-///
-/// // Concatenation: labels join, costs add
-/// let full_path = seg1.times(&seg2);
-/// assert_eq!(full_path.labels(), &[1, 2, 3, 4]);
-/// assert_eq!(*full_path.weight().value(), 3.0);
-/// ```
-///
-/// # Algorithm Complexity
-///
-/// - **Plus operation**: O(1) - weight comparison only
-/// - **Times operation**: O(|s₁| + |s₂|) for concatenation
-/// - **Memory**: O(selected label count)
-///
-/// # Tie-Breaking
-///
-/// When weights are equal (w₁ == w₂), MinGallic chooses the first operand (s₁, w₁).
-/// This provides deterministic behavior essential for reproducible results.
-///
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type MinWeight = GallicWeight<TropicalWeight, MinGallic>;
-///
-/// let path1 = MinWeight::from_labels(&[1, 2], TropicalWeight::new(5.0));
-/// let path2 = MinWeight::from_labels(&[3, 4], TropicalWeight::new(5.0)); // Same weight!
-///
-/// let result = path1.plus(&path2);
-/// assert_eq!(result.labels(), &[1, 2]); // First operand wins tie
-/// ```
-///
-/// # Comparison with Other Variants
-///
-/// - **LeftGallic**: Computes LCP, MinGallic selects one path entirely
-/// - **RestrictGallic**: Requires matching labels, MinGallic allows any labels
-/// - **UnionGallic**: Keeps both alternatives, MinGallic chooses one
-///
-/// # Theoretical Background
-///
-/// MinGallic provides path-selection semantics compatible with shortest-path
-/// algorithms. The path property (selecting one operand) ensures that the
-/// semiring maintains optimization characteristics while tracking label sequences.
-///
-/// See: Mohri (2002) - "Semiring Frameworks and Algorithms for Shortest-Distance
-/// Problems"
-///
-/// # See Also
-///
-/// - [`LeftGallic`](super::LeftGallic) for prefix-based combination
-/// - [`RestrictGallic`](super::RestrictGallic) for functional constraints
-/// - [`UnionGallic`](super::UnionGallic) for keeping all alternatives
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MinGallic;
 
@@ -169,20 +69,25 @@ impl GallicVariant for MinGallic {
         labels2: &[Label],
         weight2: &W,
     ) -> (Vec<Label>, W) {
-        // Compare weights and select the minimum
-        match weight1.partial_cmp(weight2) {
-            Some(std::cmp::Ordering::Less) => {
-                // w1 < w2: choose first
-                (labels1.to_vec(), weight1.clone())
-            }
-            Some(std::cmp::Ordering::Greater) => {
-                // w2 < w1: choose second
-                (labels2.to_vec(), weight2.clone())
-            }
-            Some(std::cmp::Ordering::Equal) | None => {
-                // Tie or incomparable: choose first (deterministic tie-breaking)
-                (labels1.to_vec(), weight1.clone())
-            }
+        let sum = weight1.plus(weight2);
+        let (first_le, second_le) = (sum == *weight1, sum == *weight2);
+        let order = match (first_le, second_le) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (true, true) => Ordering::Equal,
+            // no natural order: the value order, as for weights without the path property
+            (false, false) => weight1.partial_cmp(weight2).unwrap_or(Ordering::Equal),
+        };
+        let order = order.then_with(|| {
+            labels1
+                .len()
+                .cmp(&labels2.len())
+                .then_with(|| labels1.cmp(labels2))
+        });
+        if order == Ordering::Greater {
+            (labels2.to_vec(), weight2.clone())
+        } else {
+            (labels1.to_vec(), weight1.clone())
         }
     }
 
@@ -190,17 +95,16 @@ impl GallicVariant for MinGallic {
         "Min"
     }
 
+    /// Left and right distributive as `W` is (see the laws above);
+    /// idempotent and a path semiring (the sum keeps one operand); not
+    /// commutative (strings concatenate).
     fn properties<W: Semiring>() -> SemiringProperties {
-        let weight_props = W::properties();
-
+        let w = W::properties();
         SemiringProperties {
-            left_semiring: true,
-            right_semiring: true,
-            // Min operation is commutative for weights with total order
-            commutative: weight_props.commutative,
-            // Min is idempotent: min(a, a) = a
+            left_semiring: w.left_semiring,
+            right_semiring: w.right_semiring,
+            commutative: false,
             idempotent: true,
-            // Path property: selects one of the operands
             path: true,
         }
     }
@@ -301,7 +205,15 @@ mod tests {
 
         assert!(props.left_semiring);
         assert!(props.right_semiring);
-        assert!(props.commutative); // Tropical is commutative
+        // 0.3.0 claimed a commutative product; strings concatenate:
+        // ([1], 1) times ([2], 1) reads 1 2, the other order 2 1
+        assert!(!props.commutative);
+        type G = crate::semiring::gallic::GallicWeight<TropicalWeight, MinGallic>;
+        let (a, b) = (
+            G::from_label(1, TropicalWeight::new(1.0)),
+            G::from_label(2, TropicalWeight::new(1.0)),
+        );
+        assert_ne!(a.times(&b), b.times(&a));
         assert!(props.idempotent); // Min is idempotent
         assert!(props.path); // Selects one operand
     }

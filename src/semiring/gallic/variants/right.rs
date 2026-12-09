@@ -114,15 +114,17 @@ impl GallicVariant for RightGallic {
         "Right"
     }
 
+    /// Right distributive when `W` is: $`\mathrm{lcs}(a, b) \cdot c =
+    /// \mathrm{lcs}(ac, bc)`$. Not left distributive: $`1 \cdot
+    /// \mathrm{lcs}(1, 2) = 1`$ while $`\mathrm{lcs}(11, 12) = \varepsilon`$.
+    /// Idempotent when `W` is; not commutative; not a path semiring.
     fn properties<W: Semiring>() -> SemiringProperties {
-        let _weight_props = W::properties();
-
+        let w = W::properties();
         SemiringProperties {
-            left_semiring: true,
-            right_semiring: true,
-            // LCS operation is not commutative
+            left_semiring: false,
+            right_semiring: w.right_semiring,
             commutative: false,
-            idempotent: false,
+            idempotent: w.idempotent,
             path: false,
         }
     }
@@ -207,10 +209,23 @@ mod tests {
     fn test_right_gallic_properties() {
         let props = RightGallic::properties::<TropicalWeight>();
 
-        assert!(props.left_semiring);
+        // 0.3.0 claimed left distributivity; the definition refutes it:
+        // (1, 1) times (lcs(1, 2), 1) is "1", but lcs(11, 12) is the empty string
+        assert!(!props.left_semiring);
+        type G = crate::semiring::gallic::GallicWeight<TropicalWeight, RightGallic>;
+        let one = TropicalWeight::new(1.0);
+        let (a, b, c) = (
+            G::from_label(1, one),
+            G::from_label(2, one),
+            G::from_label(1, one),
+        );
+        assert_eq!(c.times(&a.plus(&b)).labels(), &[1]);
+        assert!(c.times(&a).plus(&c.times(&b)).labels().is_empty());
         assert!(props.right_semiring);
         assert!(!props.commutative);
-        assert!(!props.idempotent);
+        // lcs(s, s) = s and tropical sum is idempotent (0.3.0 claimed otherwise)
+        assert!(props.idempotent);
+        assert_eq!(a.plus(&a), a);
         assert!(!props.path);
     }
 

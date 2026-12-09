@@ -147,18 +147,17 @@ impl GallicVariant for RestrictGallic {
         "Restrict"
     }
 
+    /// On its domain (summands with equal strings): distributive on each
+    /// side as `W` is, idempotent and a path semiring as `W` is; never
+    /// commutative (strings concatenate).
     fn properties<W: Semiring>() -> SemiringProperties {
-        let weight_props = W::properties();
-
+        let w = W::properties();
         SemiringProperties {
-            left_semiring: true,
-            right_semiring: true,
-            // Commutative when labels match (symmetric condition)
-            commutative: weight_props.commutative,
-            // Idempotent when weight is idempotent and labels match
-            idempotent: weight_props.idempotent,
-            // Path property inherited from weight when labels match
-            path: weight_props.path,
+            left_semiring: w.left_semiring,
+            right_semiring: w.right_semiring,
+            commutative: false,
+            idempotent: w.idempotent,
+            path: w.path,
         }
     }
 
@@ -282,8 +281,15 @@ mod tests {
 
         assert!(props.left_semiring);
         assert!(props.right_semiring);
-        // Tropical is commutative, so RestrictGallic inherits it
-        assert!(props.commutative);
+        // 0.3.0 claimed a commutative product (inherited from tropical);
+        // strings concatenate: ([1], 1) times ([2], 1) reads 1 2, the other order 2 1
+        assert!(!props.commutative);
+        type G = crate::semiring::gallic::GallicWeight<TropicalWeight, RestrictGallic>;
+        let (a, b) = (
+            G::from_label(1, TropicalWeight::new(1.0)),
+            G::from_label(2, TropicalWeight::new(1.0)),
+        );
+        assert_ne!(a.times(&b), b.times(&a));
         // Tropical is idempotent
         assert!(props.idempotent);
     }

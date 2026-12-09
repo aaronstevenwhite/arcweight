@@ -545,7 +545,7 @@ src/semiring/minmax.rs	`struct MaxWeight`	unchanged	MaxWeight	same name
 src/semiring/minmax.rs	`const NEG_INFINITY`	unchanged	NEG_INFINITY	same name
 src/semiring/minmax.rs	`const INFINITY`	unchanged	INFINITY	same name
 src/semiring/minmax.rs	`fn new`	unchanged	new	same name
-src/semiring/mod.rs	`mod gallic`	unchanged	gallic	same name
+src/semiring/mod.rs	`mod gallic`	changed	gallic	same name; default variant is now the union `SetGallic`
 src/semiring/probability.rs	`struct ProbabilityWeight`	unchanged	ProbabilityWeight	same name
 src/semiring/probability.rs	`fn new`	unchanged	new	same name
 src/semiring/product.rs	`struct ProductWeight`	unchanged	ProductWeight	same name
@@ -586,12 +586,12 @@ src/semiring/gallic/mod.rs	`mod variants`	unchanged	variants	same name
 src/semiring/gallic/mod.rs	`type LeftGallicWeight`	unchanged	LeftGallicWeight	same name
 src/semiring/gallic/mod.rs	`type RightGallicWeight`	unchanged	RightGallicWeight	same name
 src/semiring/gallic/mod.rs	`type RestrictGallicWeight`	unchanged	RestrictGallicWeight	same name
-src/semiring/gallic/mod.rs	`type MinGallicWeight`	unchanged	MinGallicWeight	same name
-src/semiring/gallic/mod.rs	`type StandardGallicWeight`	unchanged	StandardGallicWeight	same name
-src/semiring/gallic/variant.rs	`trait GallicVariant`	unchanged	GallicVariant	same name
+src/semiring/gallic/mod.rs	`type MinGallicWeight`	changed	MinGallicWeight	same name; sum fixed (natural order, ties by military order)
+src/semiring/gallic/mod.rs	`type StandardGallicWeight`	changed	StandardGallicWeight	same name, `#[deprecated]`, same 0.3.0 values (= `LeftGallicWeight`, since 0.3.0's default summed by longest common prefix)
+src/semiring/gallic/variant.rs	`trait GallicVariant`	unchanged	GallicVariant	same name, unchanged (the one-pair variants and user variants)
 src/semiring/gallic/variant.rs	`fn longest_common_prefix`	unchanged	longest_common_prefix	same name
 src/semiring/gallic/variant.rs	`fn longest_common_suffix`	unchanged	longest_common_suffix	same name
-src/semiring/gallic/weight.rs	`struct GallicWeight`	unchanged	GallicWeight	same name
+src/semiring/gallic/weight.rs	`struct GallicWeight`	changed	GallicWeight	same name; default variant `SetGallic` (union); one-pair API unchanged on every `GallicVariant`; `into_union` new
 src/semiring/gallic/weight.rs	`fn new`	unchanged	new	same name
 src/semiring/gallic/weight.rs	`fn from_labels`	unchanged	from_labels	same name
 src/semiring/gallic/weight.rs	`fn from_label`	unchanged	from_label	same name
@@ -605,11 +605,11 @@ src/semiring/gallic/weight.rs	`fn into_variant`	unchanged	into_variant	same name
 src/semiring/gallic/weight.rs	`fn map_labels`	unchanged	map_labels	same name
 src/semiring/gallic/weight.rs	`fn map_weight`	unchanged	map_weight	same name
 src/semiring/gallic/weight.rs	`fn map_both`	unchanged	map_both	same name
-src/semiring/gallic/variants/left.rs	`struct LeftGallic`	unchanged	LeftGallic	same name
+src/semiring/gallic/variants/left.rs	`struct LeftGallic`	changed	LeftGallic	same name; properties corrected (left distributive only, idempotent as `W`)
 src/semiring/gallic/variants/min.rs	`struct MinGallic`	unchanged	MinGallic	same name
-src/semiring/gallic/variants/restrict.rs	`struct RestrictGallic`	unchanged	RestrictGallic	same name
-src/semiring/gallic/variants/right.rs	`struct RightGallic`	unchanged	RightGallic	same name
-src/semiring/gallic/variants/union.rs	`struct UnionGallic`	changed	UnionGallic	same name (single-pair LCP sum, documented); OpenFst union Gallic is the new `UnionGallicWeight`
+src/semiring/gallic/variants/restrict.rs	`struct RestrictGallic`	changed	RestrictGallic	same name; not commutative (corrected)
+src/semiring/gallic/variants/right.rs	`struct RightGallic`	changed	RightGallic	same name; properties corrected (right distributive only)
+src/semiring/gallic/variants/union.rs	`struct UnionGallic`	replaced	LeftGallic	merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `SetGallic` (OpenFst `GALLIC`)
 Examples (8)	`examples/edit_distance.rs`	unchanged	examples/edit_distance.rs	
 Examples (8)	`examples/morphological_analyzer.rs`	unchanged	examples/morphological_analyzer.rs	
 Examples (8)	`examples/number_date_normalizer.rs`	unchanged	examples/number_date_normalizer.rs	

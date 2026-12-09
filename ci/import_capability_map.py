@@ -44,6 +44,9 @@ DROP = [
     r"\s*\(see (?:the )?kernel log\)",
     r";\s*see (?:the )?kernel log(?=\))",
     r";?\s*owner decision recorded[^;]*",
+    r"\s*\(owner's decision[^)]*\)",
+    r",?\s*owner's decision",
+    r"\bG\d+: ",
 ]
 
 

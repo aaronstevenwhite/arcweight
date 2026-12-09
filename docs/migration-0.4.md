@@ -196,6 +196,10 @@ also marked in `CHANGELOG.md`.
 
 - `struct SymbolTable`: same name; sparse keys (`add_symbol_with_key`, `available_key`, `name`, `iter`, `empty`).
 
+### src/semiring/mod.rs
+
+- `mod gallic`: same name; default variant is now the union `SetGallic`.
+
 ### src/semiring/string.rs
 
 - `struct StringWeight`: same name; explicit zero distinct from every string, `right_semiring` corrected to false.
@@ -204,9 +208,30 @@ also marked in `CHANGELOG.md`.
 
 - `trait NaturallyOrderedSemiring`: same name; gains `natural_cmp`/`natural_less`; no longer implemented by `RealWeight`/`ProductWeight` (not selective); the capability is reachable as `most_probable_path` (real, probability, log) and `lexicographic_shortest_path` / `LexicographicWeight` (product).
 
+### src/semiring/gallic/mod.rs
+
+- `type MinGallicWeight`: same name; sum fixed (natural order, ties by military order).
+- `type StandardGallicWeight`: same name, `#[deprecated]`, same 0.3.0 values (= `LeftGallicWeight`, since 0.3.0's default summed by longest common prefix).
+
+### src/semiring/gallic/weight.rs
+
+- `struct GallicWeight`: same name; default variant `SetGallic` (union); one-pair API unchanged on every `GallicVariant`; `into_union` new.
+
+### src/semiring/gallic/variants/left.rs
+
+- `struct LeftGallic`: same name; properties corrected (left distributive only, idempotent as `W`).
+
+### src/semiring/gallic/variants/restrict.rs
+
+- `struct RestrictGallic`: same name; not commutative (corrected).
+
+### src/semiring/gallic/variants/right.rs
+
+- `struct RightGallic`: same name; properties corrected (right distributive only).
+
 ### src/semiring/gallic/variants/union.rs
 
-- `struct UnionGallic`: same name (single-pair LCP sum, documented); OpenFst union Gallic is the new `UnionGallicWeight`.
+- `struct UnionGallic`: merged into `LeftGallic` (true duplicate: same sum, same claimed properties); the name stays as `#[deprecated] pub type UnionGallic = LeftGallic`, so `GallicWeight<W, UnionGallic>` keeps its 0.3.0 values and serialized layout; the default variant is `SetGallic` (OpenFst `GALLIC`).
 
 ## Python
 

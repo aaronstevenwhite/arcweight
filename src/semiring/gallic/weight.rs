@@ -1,15 +1,18 @@
-//! Gallic weight implementation combining labels with semiring weights.
+//! The Gallic weight type: label strings paired with weights of a semiring.
 //!
-//! This module implements the `GallicWeight` type that pairs label sequences
-//! with semiring weights for advanced FST composition operations.
+//! [`GallicWeight<W, V>`] has two forms, chosen by its variant `V`:
 //!
-//! # References
-//!
-//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
-//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//! - with [`SetGallic`] (the default), a finite set of (string, weight)
+//!   pairs whose sum is the union of the sets (OpenFst's `GALLIC`); its
+//!   methods are in [`super::union`];
+//! - with a [`GallicVariant`] ([`LeftGallic`](super::LeftGallic),
+//!   [`RightGallic`](super::RightGallic),
+//!   [`RestrictGallic`](super::RestrictGallic),
+//!   [`MinGallic`](super::MinGallic), or a user variant), exactly one pair,
+//!   whose sum the variant defines.
 
+use super::union::SetGallic;
 use super::variant::GallicVariant;
-use super::variants::UnionGallic;
 use crate::fst::Label;
 use crate::semiring::Semiring;
 use core::fmt;
@@ -17,541 +20,535 @@ use core::marker::PhantomData;
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
-/// Gallic weight combining a label sequence with a semiring weight.
+/// A weight that pairs label strings with weights of a semiring `W`.
 ///
-/// `GallicWeight` is a sophisticated semiring that pairs a sequence of labels
-/// (FST arc labels) with an arbitrary semiring weight. This enables advanced
-/// FST algorithms that need to track output labels as part of the weight structure,
-/// particularly in composition operations.
+/// A Gallic weight is an element of a semiring built from the string
+/// semiring over labels and `W` (Mohri 2002). The product of two pairs
+/// concatenates their strings and multiplies their weights:
+/// $`(s_1, w_1) \otimes (s_2, w_2) = (s_1 s_2, w_1 \otimes w_2)`$. The sum
+/// depends on the variant `V`:
 ///
-/// # Type Parameters
+/// | `V` | value | $`\oplus`$ | OpenFst |
+/// | --- | --- | --- | --- |
+/// | [`SetGallic`] (default) | a finite set of pairs, one per string | union; weights of equal strings added | `GALLIC` |
+/// | [`LeftGallic`](super::LeftGallic) | one pair | longest common prefix, weights added | `GALLIC_LEFT` |
+/// | [`RightGallic`](super::RightGallic) | one pair | longest common suffix, weights added | `GALLIC_RIGHT` |
+/// | [`RestrictGallic`](super::RestrictGallic) | one pair | weights added when the strings are equal | `GALLIC_RESTRICT` |
+/// | [`MinGallic`](super::MinGallic) | one pair | the pair with the better weight | `GALLIC_MIN` |
 ///
-/// - `W`: The underlying semiring weight type
-/// - `V`: The Gallic variant determining addition behavior (defaults to `UnionGallic`)
+/// Zero is the empty set for [`SetGallic`] and the pair $`(\varepsilon,
+/// \bar 0)`$ for the one-pair variants; one is $`\{(\varepsilon, \bar 1)\}`$
+/// and $`(\varepsilon, \bar 1)`$. A pair whose weight is zero is zero: every
+/// constructor and operation returns the canonical zero for it, so equal
+/// semiring elements compare equal.
 ///
-/// # Mathematical Structure
+/// One-pair weights have the constructors and accessors of a single pair
+/// ([`from_labels`](Self::from_labels), [`labels`](Self::labels),
+/// [`weight`](Self::weight), ...); set weights are built by
+/// [`singleton`](GallicWeight::singleton) and
+/// [`from_pairs`](GallicWeight::from_pairs) and read by
+/// [`pairs`](GallicWeight::pairs). [`into_union`](Self::into_union) lifts a
+/// pair into the set holding it.
 ///
-/// A Gallic weight $`(s, w)`$ consists of:
-/// - $`s \in \Sigma^*`$: A sequence of labels (`Vec<Label>`)
-/// - $`w \in K`$: A weight from semiring $`K`$
+/// # Laws
 ///
-/// Operations depend on the variant `V` (see [`GallicVariant`]):
-/// - **Addition ($`\oplus`$)**: Variant-specific label combination + weight addition
-/// - **Multiplication ($`\otimes`$)**: $`(s_1, w_1) \otimes (s_2, w_2) = (s_1 \cdot s_2, w_1 \otimes w_2)`$
+/// The laws each variant satisfies, and the domain where it satisfies them,
+/// are stated on the variant; `tests/kernel/semiring_laws.rs` checks them by
+/// property tests over the counting and tropical semirings.
 ///
-/// # Design Philosophy
+/// # Serialization
 ///
-/// This implementation demonstrates:
-/// 1. **Type-level variant selection**: Zero-cost abstraction via `PhantomData<V>`
-/// 2. **Modular behavior**: Each variant implements `GallicVariant` trait
-/// 3. **Full semiring compliance**: All axioms satisfied
-/// 4. **Ergonomic API**: Rich set of constructors and accessors
-/// 5. **Idiomatic Rust**: Leverages type system for compile-time guarantees
+/// With the `serde` feature, a one-pair weight is the struct
+/// `GallicWeight { labels, weight }`, the layout 0.3.0 wrote for every
+/// variant. A set weight is the struct `GallicWeight { set_tag, pairs }` with
+/// `set_tag` equal to [`u64::MAX`], a value no label count can take, so a
+/// one-pair value is never read as a set or a set as a one pair: reading
+/// either as the other is an error.
 ///
 /// # Examples
 ///
-/// ## Basic Usage
-///
-/// ```rust
+/// ```
 /// use arcweight::prelude::*;
 /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
 ///
-/// // Create with LeftGallic variant
-/// let weight = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(
-///     &[1, 2, 3],
-///     TropicalWeight::new(2.5)
-/// );
+/// // the default variant keeps every string with its own weight
+/// let a = GallicWeight::<TropicalWeight>::singleton(vec![1, 2], TropicalWeight::new(1.0));
+/// let b = GallicWeight::<TropicalWeight>::singleton(vec![1, 3], TropicalWeight::new(2.0));
+/// let s = a.plus(&b);
+/// assert_eq!(s.pairs().len(), 2);
 ///
-/// assert_eq!(weight.labels(), &[1, 2, 3]);
-/// assert_eq!(*weight.weight().value(), 2.5);
+/// // the left variant keeps the longest common prefix and adds the weights
+/// let a = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(1.0));
+/// let b = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 3], TropicalWeight::new(2.0));
+/// let s = a.plus(&b);
+/// assert_eq!(s.labels(), &[1]);
+/// assert_eq!(s.weight(), &TropicalWeight::new(1.0));
 /// ```
 ///
-/// ## Addition (Variant-Dependent)
+/// # References
 ///
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type PathWeight = GallicWeight<TropicalWeight, MinGallic>;
-///
-/// let path1 = PathWeight::from_labels(&[1, 2], TropicalWeight::new(5.0));
-/// let path2 = PathWeight::from_labels(&[3, 4], TropicalWeight::new(3.0));
-///
-/// // MinGallic selects minimum weight path
-/// let best = path1 + path2;
-/// assert_eq!(best.labels(), &[3, 4]); // Lower cost path
-/// assert_eq!(*best.weight().value(), 3.0);
-/// ```
-///
-/// ## Multiplication (Concatenation)
-///
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// let seg1 = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-///     &[1, 2],
-///     TropicalWeight::new(1.0)
-/// );
-/// let seg2 = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-///     &[3, 4],
-///     TropicalWeight::new(2.0)
-/// );
-///
-/// let concatenated = seg1 * seg2;
-/// assert_eq!(concatenated.labels(), &[1, 2, 3, 4]); // Concatenated
-/// assert_eq!(*concatenated.weight().value(), 3.0);  // 1.0 + 2.0
-/// ```
-///
-/// ## Using Different Variants
-///
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, LeftGallic, MinGallic, RestrictGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// // Left: Uses longest common prefix
-/// type LeftWeight = GallicWeight<TropicalWeight, LeftGallic>;
-///
-/// // Min: Selects minimum weight
-/// type MinWeight = GallicWeight<TropicalWeight, MinGallic>;
-///
-/// // Restrict: Requires identical labels
-/// type RestrictWeight = GallicWeight<TropicalWeight, RestrictGallic>;
-///
-/// // Different semantics for same operations
-/// let labels1 = vec![1, 2, 3];
-/// let labels2 = vec![1, 2, 4];
-/// let w = TropicalWeight::new(1.0);
-///
-/// let left1 = LeftWeight::from_labels(&labels1, w.clone());
-/// let left2 = LeftWeight::from_labels(&labels2, w.clone());
-/// assert_eq!((left1 + left2).labels(), &[1, 2]); // Common prefix
-///
-/// let min1 = MinWeight::from_labels(&labels1, TropicalWeight::new(5.0));
-/// let min2 = MinWeight::from_labels(&labels2, TropicalWeight::new(3.0));
-/// assert_eq!((min1 + min2).labels(), &[1, 2, 4]); // Min weight labels
-/// ```
-///
-/// # Type Aliases
-///
-/// Common variant combinations:
-///
-/// ```rust
-/// use arcweight::semiring::gallic::{
-///     GallicWeight, LeftGallic, RightGallic, MinGallic, RestrictGallic
-/// };
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type LeftGallicWeight<W> = GallicWeight<W, LeftGallic>;
-/// type RightGallicWeight<W> = GallicWeight<W, RightGallic>;
-/// type MinGallicWeight<W> = GallicWeight<W, MinGallic>;
-/// type RestrictGallicWeight<W> = GallicWeight<W, RestrictGallic>;
-///
-/// // Default variant is UnionGallic
-/// type SimpleGallic<W> = GallicWeight<W>; // UnionGallic implicit
-/// ```
-///
-/// # Thread Safety
-///
-/// `GallicWeight` is `Send + Sync` when the underlying weight `W` is `Send + Sync`,
-/// making it safe for concurrent FST operations.
-///
-/// # Performance Considerations
-///
-/// - **Label storage**: Uses `Vec<Label>` for flexibility
-/// - **Clone cost**: O(label_count + weight_clone)
-/// - **Plus cost**: Depends on variant (O(1) for MinGallic, O(n) for LeftGallic)
-/// - **Times cost**: O(|s₁| + |s₂|) for concatenation
-/// - **Memory**: Linear in label sequence length
-///
-/// # See Also
-///
-/// - [`GallicVariant`] trait for implementing custom variants
-/// - [`LeftGallic`](super::LeftGallic), [`MinGallic`](super::MinGallic), etc. for variant types
+/// \[1\] Mohri, M. 2002. Semiring frameworks and algorithms for
+///     shortest-distance problems. *Journal of Automata, Languages and
+///     Combinatorics* 7, 3, 321–350. <https://doi.org/10.25596/jalc-2002-321>
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct GallicWeight<W: Semiring, V: GallicVariant = UnionGallic> {
-    /// Sequence of labels accumulated through FST paths
-    pub(crate) labels: Vec<Label>,
+pub struct GallicWeight<W: Semiring, V = SetGallic> {
+    /// The pairs: exactly one for a [`GallicVariant`], the canonical set for
+    /// [`SetGallic`].
+    pub(crate) pairs: Vec<(Vec<Label>, W)>,
 
-    /// Semiring weight (cost, probability, etc.)
-    pub(crate) weight: W,
-
-    /// Zero-sized type parameter for variant selection
-    /// This enables compile-time dispatch with zero runtime cost
-    #[cfg_attr(feature = "serde", serde(skip))]
+    /// Selects the variant; zero-sized.
     _variant: PhantomData<V>,
 
-    /// The `(labels, weight value)` pair that [`Semiring::value`] returns,
-    /// built on first use.
-    #[cfg_attr(feature = "serde", serde(skip))]
+    /// The `(labels, weight value)` pair that [`Semiring::value`] returns for
+    /// a one-pair weight, built on first use.
     pub(crate) cached_value: std::sync::OnceLock<(Vec<Label>, W::Value)>,
 }
 
-// === Constructors ===
-
-impl<W: Semiring, V: GallicVariant> GallicWeight<W, V> {
-    /// Create a new Gallic weight from labels and weight
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
-    ///
-    /// let weight = GallicWeight::<TropicalWeight, LeftGallic>::new(
-    ///     vec![1, 2, 3],
-    ///     TropicalWeight::new(5.0)
-    /// );
-    /// ```
-    pub fn new(labels: Vec<Label>, weight: W) -> Self {
+impl<W: Semiring, V> GallicWeight<W, V> {
+    /// Builds a weight from pairs that are already in the form `V` requires.
+    pub(crate) fn from_raw(pairs: Vec<(Vec<Label>, W)>) -> Self {
         Self {
-            labels,
-            weight,
+            pairs,
             _variant: PhantomData,
             cached_value: std::sync::OnceLock::new(),
         }
     }
+}
 
-    /// Create from a label slice and weight
+// === one-pair weights ===
+
+impl<W: Semiring, V: GallicVariant> GallicWeight<W, V> {
+    /// Returns the pair of `labels` and `weight` (the canonical zero when
+    /// `weight` is zero).
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
     ///
-    /// let weight = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-    ///     &[1, 2, 3],
-    ///     TropicalWeight::new(2.0)
-    /// );
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::new(vec![1, 2, 3], TropicalWeight::new(5.0));
+    /// assert_eq!(w.labels(), &[1, 2, 3]);
+    /// // a zero weight makes the pair zero, whatever its string
+    /// let z = GallicWeight::<TropicalWeight, LeftGallic>::new(vec![4], TropicalWeight::zero());
+    /// assert!(z.labels().is_empty() && Semiring::is_zero(&z));
+    /// ```
+    pub fn new(labels: Vec<Label>, weight: W) -> Self {
+        if Semiring::is_zero(&weight) {
+            Self::from_raw(vec![(Vec::new(), weight)])
+        } else {
+            Self::from_raw(vec![(labels, weight)])
+        }
+    }
+
+    /// Returns the pair of a copy of `labels` and `weight`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::semiring::gallic::{GallicWeight, RightGallic};
+    /// use arcweight::semiring::TropicalWeight;
+    ///
+    /// let w = GallicWeight::<TropicalWeight, RightGallic>::from_labels(&[1, 2, 3], TropicalWeight::new(2.0));
+    /// assert_eq!(w.labels(), &[1, 2, 3]);
     /// ```
     pub fn from_labels(labels: &[Label], weight: W) -> Self {
         Self::new(labels.to_vec(), weight)
     }
 
-    /// Create from a single label and weight
+    /// Returns the pair of the one-label string `[label]` and `weight`.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let weight = GallicWeight::<TropicalWeight, MinGallic>::from_label(
-    ///     42,
-    ///     TropicalWeight::new(1.5)
-    /// );
-    /// assert_eq!(weight.labels(), &[42]);
+    /// let w = GallicWeight::<TropicalWeight, MinGallic>::from_label(42, TropicalWeight::new(1.5));
+    /// assert_eq!(w.labels(), &[42]);
     /// ```
     pub fn from_label(label: Label, weight: W) -> Self {
         Self::new(vec![label], weight)
     }
 
-    /// Create with empty label sequence
+    /// Returns the pair of the empty string and `weight`.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let weight = GallicWeight::<TropicalWeight, LeftGallic>::empty(
-    ///     TropicalWeight::new(3.0)
-    /// );
-    /// assert!(weight.labels().is_empty());
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::empty(TropicalWeight::new(3.0));
+    /// assert!(w.labels().is_empty());
     /// ```
     pub fn empty(weight: W) -> Self {
         Self::new(Vec::new(), weight)
     }
 
-    /// Get the label sequence
+    /// Returns the string of the pair.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// ```
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let weight = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-    ///     &[10, 20, 30],
-    ///     TropicalWeight::new(1.0)
-    /// );
-    /// assert_eq!(weight.labels(), &[10, 20, 30]);
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[10, 20], TropicalWeight::new(1.0));
+    /// assert_eq!(w.labels(), &[10, 20]);
     /// ```
     pub fn labels(&self) -> &[Label] {
-        &self.labels
+        &self.pairs[0].0
     }
 
-    /// Get the weight
+    /// Returns the weight of the pair.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
     /// use arcweight::semiring::{Semiring, TropicalWeight};
     ///
-    /// let weight = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(
-    ///     &[1, 2],
-    ///     TropicalWeight::new(5.5)
-    /// );
-    /// assert_eq!(*weight.weight().value(), 5.5);
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(5.5));
+    /// assert_eq!(*w.weight().value(), 5.5);
     /// ```
     pub fn weight(&self) -> &W {
-        &self.weight
+        &self.pairs[0].1
     }
 
-    /// Decompose into labels and weight
+    /// Returns the string and the weight of the pair.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
     /// use arcweight::semiring::{Semiring, TropicalWeight};
     ///
-    /// let gallic_weight = GallicWeight::<TropicalWeight, MinGallic>::from_labels(
-    ///     &[1, 2, 3],
-    ///     TropicalWeight::new(2.0)
-    /// );
-    /// let (labels, weight) = gallic_weight.into_parts();
+    /// let w = GallicWeight::<TropicalWeight, MinGallic>::from_labels(&[1, 2, 3], TropicalWeight::new(2.0));
+    /// let (labels, weight) = w.into_parts();
     /// assert_eq!(labels, vec![1, 2, 3]);
     /// assert_eq!(*weight.value(), 2.0);
     /// ```
-    pub fn into_parts(self) -> (Vec<Label>, W) {
-        (self.labels, self.weight)
+    pub fn into_parts(mut self) -> (Vec<Label>, W) {
+        self.pairs.swap_remove(0)
     }
 
-    /// Get a cloned copy of the label sequence
+    /// Returns a copy of the string of the pair.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// ```
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let weight = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-    ///     &[5, 6],
-    ///     TropicalWeight::new(1.0)
-    /// );
-    /// let labels_copy = weight.clone_labels();
-    /// assert_eq!(labels_copy, vec![5, 6]);
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[5, 6], TropicalWeight::new(1.0));
+    /// assert_eq!(w.clone_labels(), vec![5, 6]);
     /// ```
     pub fn clone_labels(&self) -> Vec<Label> {
-        self.labels.clone()
+        self.labels().to_vec()
     }
 
-    /// Get a cloned copy of the weight
+    /// Returns a copy of the weight of the pair.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
     /// use arcweight::semiring::{Semiring, TropicalWeight};
     ///
-    /// let weight = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(
-    ///     &[1],
-    ///     TropicalWeight::new(3.0)
-    /// );
-    /// let weight_copy = weight.clone_weight();
-    /// assert_eq!(*weight_copy.value(), 3.0);
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1], TropicalWeight::new(3.0));
+    /// assert_eq!(*w.clone_weight().value(), 3.0);
     /// ```
     pub fn clone_weight(&self) -> W {
-        self.weight.clone()
+        self.weight().clone()
     }
 
-    /// Convert to a different Gallic variant
+    /// Returns the same pair under another one-pair variant.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic, MinGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let left_weight = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(
-    ///     &[1, 2, 3],
-    ///     TropicalWeight::new(2.0)
-    /// );
-    ///
-    /// // Convert to MinGallic variant
-    /// let min_weight: GallicWeight<TropicalWeight, MinGallic> =
-    ///     left_weight.into_variant();
-    /// assert_eq!(min_weight.labels(), &[1, 2, 3]);
+    /// let left = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2, 3], TropicalWeight::new(2.0));
+    /// let min: GallicWeight<TropicalWeight, MinGallic> = left.into_variant();
+    /// assert_eq!(min.labels(), &[1, 2, 3]);
     /// ```
     pub fn into_variant<V2: GallicVariant>(self) -> GallicWeight<W, V2> {
-        GallicWeight::new(self.labels, self.weight)
+        GallicWeight::from_raw(self.pairs)
     }
 
-    /// Map a function over the labels
+    /// Returns the set weight holding this pair (the empty set when the pair
+    /// is zero).
+    ///
+    /// This is how a value read as one pair, for example a 0.3.0 value of
+    /// the old default variant read as `GallicWeight<W, LeftGallic>`, becomes
+    /// a value of the default [`SetGallic`] variant.
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-    /// use arcweight::semiring::{Semiring, TropicalWeight};
+    /// ```
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    /// use arcweight::semiring::TropicalWeight;
     ///
-    /// let weight = GallicWeight::<TropicalWeight, UnionGallic>::from_labels(
-    ///     &[1, 2, 3],
-    ///     TropicalWeight::new(1.0)
-    /// );
+    /// let p = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(2.0));
+    /// let s: GallicWeight<TropicalWeight> = p.into_union();
+    /// assert_eq!(s.pairs(), &[(vec![1, 2], TropicalWeight::new(2.0))]);
+    /// ```
+    pub fn into_union(self) -> GallicWeight<W, SetGallic> {
+        let (labels, weight) = self.into_parts();
+        GallicWeight::<W, SetGallic>::singleton(labels, weight)
+    }
+
+    /// Returns the pair with `f` applied to its string.
     ///
-    /// let doubled = weight.map_labels(|labels| {
-    ///     labels.iter().map(|&l| l * 2).collect()
-    /// });
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
+    /// use arcweight::semiring::TropicalWeight;
+    ///
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2, 3], TropicalWeight::new(1.0));
+    /// let doubled = w.map_labels(|labels| labels.iter().map(|&l| l * 2).collect());
     /// assert_eq!(doubled.labels(), &[2, 4, 6]);
     /// ```
     pub fn map_labels<F>(self, f: F) -> Self
     where
         F: FnOnce(Vec<Label>) -> Vec<Label>,
     {
-        Self::new(f(self.labels), self.weight)
+        let (labels, weight) = self.into_parts();
+        Self::new(f(labels), weight)
     }
 
-    /// Map a function over the weight
+    /// Returns the pair with `f` applied to its weight.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, LeftGallic};
     /// use arcweight::semiring::{Semiring, TropicalWeight};
     ///
-    /// let weight = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(
-    ///     &[1, 2],
-    ///     TropicalWeight::new(2.0)
-    /// );
-    ///
-    /// let doubled_weight = weight.map_weight(|w| w.times(&TropicalWeight::new(2.0)));
-    /// assert_eq!(*doubled_weight.weight().value(), 4.0);
+    /// let w = GallicWeight::<TropicalWeight, LeftGallic>::from_labels(&[1, 2], TropicalWeight::new(2.0));
+    /// let w = w.map_weight(|x| x.times(&TropicalWeight::new(2.0)));
+    /// assert_eq!(*w.weight().value(), 4.0);
     /// ```
     pub fn map_weight<F>(self, f: F) -> Self
     where
         F: FnOnce(W) -> W,
     {
-        Self::new(self.labels, f(self.weight))
+        let (labels, weight) = self.into_parts();
+        Self::new(labels, f(weight))
     }
 
-    /// Map functions over both labels and weight
+    /// Returns the pair with `f_labels` applied to its string and `f_weight`
+    /// to its weight.
     ///
     /// # Examples
     ///
-    /// ```rust
+    /// ```
     /// use arcweight::semiring::gallic::{GallicWeight, MinGallic};
     /// use arcweight::semiring::{Semiring, TropicalWeight};
     ///
-    /// let weight = GallicWeight::<TropicalWeight, MinGallic>::from_labels(
-    ///     &[1, 2],
-    ///     TropicalWeight::new(3.0)
-    /// );
-    ///
-    /// let modified = weight.map_both(
-    ///     |labels| labels.into_iter().rev().collect(),
-    ///     |w| w.times(&TropicalWeight::new(2.0))
-    /// );
-    /// assert_eq!(modified.labels(), &[2, 1]);
-    /// assert_eq!(*modified.weight().value(), 5.0);
+    /// let w = GallicWeight::<TropicalWeight, MinGallic>::from_labels(&[1, 2], TropicalWeight::new(3.0));
+    /// let w = w.map_both(|l| l.into_iter().rev().collect(), |x| x.times(&TropicalWeight::new(2.0)));
+    /// assert_eq!(w.labels(), &[2, 1]);
+    /// assert_eq!(*w.weight().value(), 5.0);
     /// ```
     pub fn map_both<F1, F2>(self, f_labels: F1, f_weight: F2) -> Self
     where
         F1: FnOnce(Vec<Label>) -> Vec<Label>,
         F2: FnOnce(W) -> W,
     {
-        Self::new(f_labels(self.labels), f_weight(self.weight))
+        let (labels, weight) = self.into_parts();
+        Self::new(f_labels(labels), f_weight(weight))
     }
 }
-
-// === Display ===
 
 impl<W: Semiring, V: GallicVariant> fmt::Display for GallicWeight<W, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "({:?}, {})", self.labels, self.weight)
+        write!(f, "({:?}, {})", self.labels(), self.weight())
     }
 }
 
-// === Equality and Ordering ===
+impl<W: Semiring, V: GallicVariant> Zero for GallicWeight<W, V>
+where
+    W::Value: Send + Sync,
+{
+    fn zero() -> Self {
+        Self::from_raw(vec![(Vec::new(), W::zero())])
+    }
 
-impl<W: Semiring, V: GallicVariant> PartialEq for GallicWeight<W, V> {
+    fn is_zero(&self) -> bool {
+        Semiring::is_zero(self.weight())
+    }
+}
+
+impl<W: Semiring, V: GallicVariant> One for GallicWeight<W, V>
+where
+    W::Value: Send + Sync,
+{
+    fn one() -> Self {
+        Self::new(Vec::new(), W::one())
+    }
+}
+
+impl<W, V> Add for GallicWeight<W, V>
+where
+    W: Semiring,
+    V: GallicVariant,
+    W::Value: Clone + Send + Sync,
+{
+    type Output = Self;
+
+    /// Returns the sum ([`Semiring::plus`]).
+    fn add(self, rhs: Self) -> Self {
+        Semiring::plus(&self, &rhs)
+    }
+}
+
+impl<W, V> Mul for GallicWeight<W, V>
+where
+    W: Semiring,
+    V: GallicVariant,
+    W::Value: Clone + Send + Sync,
+{
+    type Output = Self;
+
+    /// Returns the product ([`Semiring::times`]).
+    fn mul(self, rhs: Self) -> Self {
+        Semiring::times(&self, &rhs)
+    }
+}
+
+// === equality, order, hashing: on the pairs, for both forms ===
+
+impl<W: Semiring, V> PartialEq for GallicWeight<W, V> {
     fn eq(&self, other: &Self) -> bool {
-        self.labels == other.labels && self.weight == other.weight
+        self.pairs == other.pairs
     }
 }
 
-impl<W: Semiring, V: GallicVariant> Eq for GallicWeight<W, V> {}
+impl<W: Semiring, V> Eq for GallicWeight<W, V> {}
 
-impl<W: Semiring, V: GallicVariant> PartialOrd for GallicWeight<W, V> {
+impl<W: Semiring, V> PartialOrd for GallicWeight<W, V> {
+    /// Orders by the pairs lexicographically (for one pair: string first,
+    /// then weight).
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        // Lexicographic ordering: first by labels, then by weight
-        match self.labels.partial_cmp(&other.labels) {
-            Some(std::cmp::Ordering::Equal) => self.weight.partial_cmp(&other.weight),
-            other => other,
-        }
+        self.pairs.partial_cmp(&other.pairs)
     }
 }
 
 impl<W, V> Ord for GallicWeight<W, V>
 where
     W: Semiring + Ord,
-    V: GallicVariant,
 {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match self.labels.cmp(&other.labels) {
-            std::cmp::Ordering::Equal => self.weight.cmp(&other.weight),
-            other => other,
-        }
+        self.pairs.cmp(&other.pairs)
     }
 }
 
 impl<W, V> std::hash::Hash for GallicWeight<W, V>
 where
     W: Semiring + std::hash::Hash,
-    V: GallicVariant,
 {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.labels.hash(state);
-        self.weight.hash(state);
+        self.pairs.hash(state);
     }
 }
 
-// === Zero and One ===
+// === serialization ===
 
-impl<W: Semiring, V: GallicVariant> Zero for GallicWeight<W, V> {
-    fn zero() -> Self {
-        Self::new(Vec::new(), W::zero())
+#[cfg(feature = "serde")]
+mod serde_impls {
+    use super::{GallicVariant, GallicWeight, Label, Semiring, SetGallic};
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// The value `set_tag` holds in a serialized set weight.
+    const SET_TAG: u64 = u64::MAX;
+
+    // the layout 0.3.0 derived for `GallicWeight` (variant and cache skipped)
+    #[derive(Serialize)]
+    #[serde(rename = "GallicWeight")]
+    struct PairRef<'a, W> {
+        labels: &'a [Label],
+        weight: &'a W,
     }
 
-    fn is_zero(&self) -> bool {
-        Semiring::is_zero(&self.weight)
+    #[derive(Deserialize)]
+    #[serde(rename = "GallicWeight")]
+    struct PairOwned<W> {
+        labels: Vec<Label>,
+        weight: W,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename = "GallicWeight")]
+    struct SetRef<'a, W> {
+        set_tag: u64,
+        pairs: &'a [(Vec<Label>, W)],
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename = "GallicWeight")]
+    struct SetOwned<W> {
+        set_tag: u64,
+        pairs: Vec<(Vec<Label>, W)>,
+    }
+
+    impl<W, V> Serialize for GallicWeight<W, V>
+    where
+        W: Semiring + Serialize,
+        V: GallicVariant,
+    {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            PairRef {
+                labels: self.labels(),
+                weight: self.weight(),
+            }
+            .serialize(s)
+        }
+    }
+
+    impl<'de, W, V> Deserialize<'de> for GallicWeight<W, V>
+    where
+        W: Semiring + Deserialize<'de>,
+        V: GallicVariant,
+    {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            let p = PairOwned::<W>::deserialize(d)?;
+            Ok(Self::new(p.labels, p.weight))
+        }
+    }
+
+    impl<W> Serialize for GallicWeight<W, SetGallic>
+    where
+        W: Semiring + Serialize,
+    {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            SetRef {
+                set_tag: SET_TAG,
+                pairs: &self.pairs,
+            }
+            .serialize(s)
+        }
+    }
+
+    impl<'de, W> Deserialize<'de> for GallicWeight<W, SetGallic>
+    where
+        W: Semiring + Deserialize<'de>,
+    {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            let p = SetOwned::<W>::deserialize(d)?;
+            if p.set_tag != SET_TAG {
+                return Err(D::Error::custom(
+                    "not a set Gallic weight: a one-pair value (the layout every 0.3.0 \
+                     Gallic weight has) reads as GallicWeight<W, LeftGallic>, and \
+                     into_union lifts it into a set",
+                ));
+            }
+            Ok(Self::from_pairs(p.pairs))
+        }
     }
 }
-
-impl<W: Semiring, V: GallicVariant> One for GallicWeight<W, V> {
-    fn one() -> Self {
-        Self::new(Vec::new(), W::one())
-    }
-}
-
-// === Operator Overloads ===
-
-impl<W: Semiring, V: GallicVariant> Add for GallicWeight<W, V> {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        let (labels, weight) = V::plus(&self.labels, &self.weight, &rhs.labels, &rhs.weight);
-        Self::new(labels, weight)
-    }
-}
-
-impl<W: Semiring, V: GallicVariant> Mul for GallicWeight<W, V> {
-    type Output = Self;
-
-    fn mul(self, rhs: Self) -> Self::Output {
-        // Concatenate label sequences
-        let mut labels = self.labels;
-        labels.extend_from_slice(&rhs.labels);
-
-        // Multiply weights
-        let weight = self.weight.times(&rhs.weight);
-
-        Self::new(labels, weight)
-    }
-}
-
-// Continued in next message due to length...

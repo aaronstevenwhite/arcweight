@@ -129,6 +129,13 @@ lists every renamed or replaced Rust and Python item.
   (it returned the cost), the star of `+inf` is `0`, and the probability star of a negative
   value is `+inf`; `StarSemiring::star` is the total form of `closure`. Migration: none for
   well-defined closures; a divergent closure is now visible as an infinite mass.
+- **Breaking**, library: the default variant of `GallicWeight<W, V>` is `SetGallic`,
+  OpenFst's union Gallic weight (a set of (string, weight) pairs whose sum keeps every
+  string); 0.3.0's default summed single pairs by their longest common prefix, which is
+  `LeftGallic`. Migration: write `GallicWeight<W, LeftGallic>` (or `LeftGallicWeight<W>`)
+  for 0.3.0's behaviour; `UnionGallic` and `StandardGallicWeight` remain as deprecated
+  aliases with their 0.3.0 values; 0.3.0 files of the old default read as
+  `GallicWeight<W, LeftGallic>`. Gallic weights are not exposed in Python.
 - **Breaking**, library: `plan::Recipe::Condition` has a field `drop_tape`; struct literals
   add `drop_tape: false` for the previous behaviour.
 - **Breaking**, library: composition is exact in every semiring (the epsilon-sequencing

@@ -126,8 +126,10 @@
 //!
 //! ## [`GallicWeight`] — Gallic Semiring
 //!
-//! Combines label sequences with weights for FST composition and output tracking.
-//! Available variants: [`LeftGallic`], [`RightGallic`], [`MinGallic`], [`RestrictGallic`], [`UnionGallic`].
+//! Pairs label strings with weights. The default variant [`SetGallic`] holds
+//! a set of pairs whose sum is their union (OpenFst's `GALLIC`); the one-pair
+//! variants are [`LeftGallic`], [`RightGallic`], [`MinGallic`], and
+//! [`RestrictGallic`] (see [`gallic`]).
 //!
 //! # Choosing a Semiring
 //!
@@ -230,5 +232,7 @@ pub type UnitWeight = BooleanWeight;
 // Re-export gallic types for convenience
 pub use gallic::{
     GallicWeight, LeftGallic, LeftGallicWeight, MinGallic, MinGallicWeight, RestrictGallic,
-    RestrictGallicWeight, RightGallic, RightGallicWeight, StandardGallicWeight, UnionGallic,
+    RestrictGallicWeight, RightGallic, RightGallicWeight, SetGallic, UnionGallicWeight,
 };
+#[allow(deprecated)]
+pub use gallic::{StandardGallicWeight, UnionGallic};

@@ -30,6 +30,7 @@ use pyo3::prelude::*;
 pub mod algorithms;
 pub mod arrays;
 pub mod const_fst;
+pub mod convert;
 pub mod drawing;
 pub mod encode;
 pub mod errors;
@@ -38,6 +39,7 @@ pub mod failure;
 pub mod fst;
 pub mod io;
 pub mod lazy;
+pub mod lazy_replace;
 pub mod machine;
 pub mod multitape;
 pub mod paths;
@@ -68,6 +70,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<symbols::PySymbolTable>()?;
     m.add_class::<arrays::PyMachineArrays>()?;
     m.add_class::<lazy::PyLazyComposition>()?;
+    m.add_class::<lazy_replace::PyLazyReplace>()?;
     m.add_class::<const_fst::PyConstFst>()?;
     m.add_class::<provenance::PyProvenanceArrays>()?;
     m.add_class::<provenance::PyStateMap>()?;
@@ -142,6 +145,9 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(algorithms::condense, m)?,
         wrap_pyfunction!(algorithms::partition, m)?,
         wrap_pyfunction!(algorithms::replace, m)?,
+        wrap_pyfunction!(convert::convert_semiring, m)?,
+        wrap_pyfunction!(io::read_openfst_far, m)?,
+        wrap_pyfunction!(io::write_openfst_far, m)?,
         wrap_pyfunction!(paths::decode_linear_fst, m)?,
         wrap_pyfunction!(paths::decode_linear_fst_input, m)?,
         wrap_pyfunction!(paths::decode_linear_fst_output, m)?,

@@ -2,25 +2,78 @@
 
 use std::sync::Arc as Shared;
 
+use arcweight::algorithms::ComposeOptions;
+use arcweight::algorithms::ReplaceFst;
+use arcweight::algorithms::compose::SequenceFilter;
 use arcweight::prelude::*;
 use pyo3::prelude::*;
 
 use crate::errors::SemiringError;
 use crate::fst::PyFst;
+use crate::lazy_replace::{Grammar, PyLazyReplace};
 use crate::machine::Machine;
 use crate::symbols::{PySymbolTable, check_compatible};
 
+/// One operand of a lazy composition: a machine, or a grammar expanded on demand by
+/// ``arcweight::algorithms::LazyReplace`` with its own state budget.
 #[derive(Debug)]
-enum Operands {
-    Tropical(Shared<(VectorFst<TropicalWeight>, VectorFst<TropicalWeight>)>),
-    Log(Shared<(VectorFst<LogWeight>, VectorFst<LogWeight>)>),
-    Probability(Shared<(VectorFst<ProbabilityWeight>, VectorFst<ProbabilityWeight>)>),
-    Real(Shared<(VectorFst<RealWeight>, VectorFst<RealWeight>)>),
-    Boolean(Shared<(VectorFst<BooleanWeight>, VectorFst<BooleanWeight>)>),
-    Integer(Shared<(VectorFst<IntegerWeight>, VectorFst<IntegerWeight>)>),
-    Min(Shared<(VectorFst<MinWeight>, VectorFst<MinWeight>)>),
-    Max(Shared<(VectorFst<MaxWeight>, VectorFst<MaxWeight>)>),
+pub enum Operand<W: Semiring> {
+    Machine(VectorFst<W>),
+    Grammar(Shared<ReplaceFst<W>>, usize),
 }
+
+macro_rules! operand_enums {
+    ($($v:ident => $w:ty),*) => {
+        /// An operand over one of the selectable semirings.
+        #[derive(Debug)]
+        enum AnyOperand { $($v(Operand<$w>)),* }
+
+        #[derive(Debug)]
+        enum Operands { $($v(Shared<(Operand<$w>, Operand<$w>)>)),* }
+
+        impl AnyOperand {
+            fn name(&self) -> &'static str {
+                match self { $(AnyOperand::$v(_) => crate::weights::SemiringKind::$v.name()),* }
+            }
+        }
+
+        fn pair(a: AnyOperand, b: AnyOperand) -> PyResult<Operands> {
+            match (a, b) {
+                $((AnyOperand::$v(x), AnyOperand::$v(y)) => Ok(Operands::$v(Shared::new((x, y)))),)*
+                (x, y) => Err(SemiringError::new_err(format!(
+                    "LazyComposition needs operands over one semiring, got {} and {}",
+                    x.name(),
+                    y.name()
+                ))),
+            }
+        }
+
+        fn machine_operand(m: &Machine) -> AnyOperand {
+            match m { $(Machine::$v(f) => AnyOperand::$v(Operand::Machine(f.clone()))),* }
+        }
+
+        fn grammar_operand(g: &PyLazyReplace) -> AnyOperand {
+            match &g.grammar { $(Grammar::$v(r) => AnyOperand::$v(Operand::Grammar(r.clone(), g.max_states))),* }
+        }
+
+        macro_rules! expand_all {
+            ($ops:expr, $max:expr) => {
+                match $ops { $(Operands::$v(p) => expand_typed(p, $max).map(Machine::$v)),* }
+            };
+        }
+    };
+}
+
+operand_enums!(
+    Tropical => TropicalWeight,
+    Log => LogWeight,
+    Probability => ProbabilityWeight,
+    Real => RealWeight,
+    Boolean => BooleanWeight,
+    Integer => IntegerWeight,
+    Min => MinWeight,
+    Max => MaxWeight
+);
 
 /// The composition of two machines, expanded on demand.
 ///
@@ -36,8 +89,11 @@ enum Operands {
 ///
 /// Parameters
 /// ----------
-/// a, b : Fst
-///     Machines over one semiring; ``a``'s output tape is identified with ``b``'s input tape.
+/// a, b : Fst or LazyReplace
+///     Operands over one semiring; ``a``'s output tape is identified with ``b``'s input
+///     tape. A :class:`LazyReplace` operand is expanded only as far as the composition
+///     reads it, within its own ``max_states``, so a grammar whose machine is infinite
+///     composes with a machine that restricts it to a finite part.
 ///
 /// Examples
 /// --------
@@ -58,26 +114,32 @@ pub struct PyLazyComposition {
 /// The state and work budgets of an expansion.
 type Budget = (Option<usize>, Option<usize>);
 
+/// The input and output symbol tables of an operand.
+type Symbols = (Option<Py<PySymbolTable>>, Option<Py<PySymbolTable>>);
+
 fn expand_typed<W: Semiring>(
-    pair: &(VectorFst<W>, VectorFst<W>),
+    pair: &(Operand<W>, Operand<W>),
     budget: Budget,
 ) -> Result<VectorFst<W>> {
-    Ok(crate::structure::lazy_materialize(pair, budget)?.0)
-}
-
-macro_rules! expand_all {
-    ($ops:expr, $max:expr) => {
-        match $ops {
-            Operands::Tropical(p) => expand_typed(p, $max).map(Machine::Tropical),
-            Operands::Log(p) => expand_typed(p, $max).map(Machine::Log),
-            Operands::Probability(p) => expand_typed(p, $max).map(Machine::Probability),
-            Operands::Real(p) => expand_typed(p, $max).map(Machine::Real),
-            Operands::Boolean(p) => expand_typed(p, $max).map(Machine::Boolean),
-            Operands::Integer(p) => expand_typed(p, $max).map(Machine::Integer),
-            Operands::Min(p) => expand_typed(p, $max).map(Machine::Min),
-            Operands::Max(p) => expand_typed(p, $max).map(Machine::Max),
-        }
+    use arcweight::algorithms::compose::{LazyCompose, Leaf};
+    let options = ComposeOptions {
+        max_states: budget.0,
+        max_work: budget.1,
+        ..ComposeOptions::default()
     };
+    macro_rules! go {
+        ($a:expr, $b:expr) => {
+            LazyCompose::new($a, $b, SequenceFilter::default(), &options)?
+                .materialize::<VectorFst<W>>()
+                .map(|(f, _)| f)
+        };
+    }
+    match pair {
+        (Operand::Machine(a), Operand::Machine(b)) => go!(Leaf(a), Leaf(b)),
+        (Operand::Machine(a), Operand::Grammar(g, n)) => go!(Leaf(a), g.lazy(*n)?),
+        (Operand::Grammar(g, n), Operand::Machine(b)) => go!(g.lazy(*n)?, Leaf(b)),
+        (Operand::Grammar(g, n), Operand::Grammar(h, m)) => go!(g.lazy(*n)?, h.lazy(*m)?),
+    }
 }
 
 impl PyLazyComposition {
@@ -97,43 +159,32 @@ impl PyLazyComposition {
 #[pymethods]
 impl PyLazyComposition {
     #[new]
-    fn new(py: Python<'_>, a: &PyFst, b: &PyFst) -> PyResult<Self> {
-        check_compatible(
-            "LazyComposition",
-            a.output_symbols.as_ref(),
-            b.input_symbols.as_ref(),
-            py,
-        )?;
-        use Machine as M;
-        let operands = match (&a.machine, &b.machine) {
-            (M::Tropical(x), M::Tropical(y)) => {
-                Operands::Tropical(Shared::new((x.clone(), y.clone())))
-            }
-            (M::Log(x), M::Log(y)) => Operands::Log(Shared::new((x.clone(), y.clone()))),
-            (M::Probability(x), M::Probability(y)) => {
-                Operands::Probability(Shared::new((x.clone(), y.clone())))
-            }
-            (M::Real(x), M::Real(y)) => Operands::Real(Shared::new((x.clone(), y.clone()))),
-            (M::Boolean(x), M::Boolean(y)) => {
-                Operands::Boolean(Shared::new((x.clone(), y.clone())))
-            }
-            (M::Integer(x), M::Integer(y)) => {
-                Operands::Integer(Shared::new((x.clone(), y.clone())))
-            }
-            (M::Min(x), M::Min(y)) => Operands::Min(Shared::new((x.clone(), y.clone()))),
-            (M::Max(x), M::Max(y)) => Operands::Max(Shared::new((x.clone(), y.clone()))),
-            (x, y) => {
-                return Err(SemiringError::new_err(format!(
-                    "LazyComposition needs operands over one semiring, got {} and {}",
-                    x.kind().name(),
-                    y.kind().name()
-                )));
+    fn new(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let operand = |x: &Bound<'_, PyAny>| -> PyResult<(AnyOperand, Symbols)> {
+            if let Ok(f) = x.cast::<PyFst>() {
+                let f = f.borrow();
+                Ok((
+                    machine_operand(&f.machine),
+                    (
+                        f.input_symbols.as_ref().map(|t| t.clone_ref(py)),
+                        f.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+                    ),
+                ))
+            } else if let Ok(g) = x.cast::<PyLazyReplace>() {
+                Ok((grammar_operand(g.get()), (None, None)))
+            } else {
+                Err(pyo3::exceptions::PyTypeError::new_err(
+                    "LazyComposition operands must be Fst or LazyReplace",
+                ))
             }
         };
+        let (x, (a_in, a_out)) = operand(a)?;
+        let (y, (b_in, b_out)) = operand(b)?;
+        check_compatible("LazyComposition", a_out.as_ref(), b_in.as_ref(), py)?;
         Ok(PyLazyComposition {
-            operands,
-            input_symbols: a.input_symbols.as_ref().map(|t| t.clone_ref(py)),
-            output_symbols: b.output_symbols.as_ref().map(|t| t.clone_ref(py)),
+            operands: pair(x, y)?,
+            input_symbols: a_in,
+            output_symbols: b_out,
         })
     }
 
@@ -182,9 +233,15 @@ impl PyLazyComposition {
         use crate::structure::lazy_materialize as lm;
         macro_rules! arm {
             ($p:expr, $v:ident) => {{
-                let pair = $p;
+                let (Operand::Machine(a), Operand::Machine(b)) = $p else {
+                    return Err(crate::errors::InvalidMachineError::new_err(
+                        "expand_with_provenance needs two Fst operands: a LazyReplace operand \
+                         has no fixed arc numbering for provenance to refer to",
+                    ));
+                };
+                let pair = (a.clone(), b.clone());
                 let (f, prov) = py
-                    .detach(|| lm(pair, (max_states, max_work)))
+                    .detach(|| lm(&pair, (max_states, max_work)))
                     .map_err(crate::errors::to_py_err)?;
                 let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
                 (Machine::$v(f), arrays)

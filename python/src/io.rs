@@ -125,9 +125,12 @@ pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
     })
 }
 
-/// Reads an OpenFst binary file (``vector`` machine type) with its symbol tables.
+/// Reads an OpenFst binary file (``vector`` or ``const`` machine type) with its symbol
+/// tables.
 ///
 /// ``standard`` arcs give a tropical machine, ``log`` and ``log64`` arcs a log machine.
+/// Aligned ``const`` files (written with OpenFst's ``--fst_align``) are refused with a
+/// ``FormatError`` naming the flag.
 /// The files are OpenFst's own format: files written by OpenFst read here, and files
 /// written by :func:`write_openfst` read in OpenFst.
 ///
@@ -198,6 +201,132 @@ pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()>
                 aio::write_openfst_with_symbols(f, isyms.as_ref(), osyms.as_ref(), &mut w)
             }
             _ => unreachable!("checked above"),
+        }
+        .map_err(to_py_err)?;
+        w.flush().map_err(io_err)
+    })
+}
+
+/// Reads an OpenFst FAR archive (``sttable`` or ``stlist``, told apart by their magic
+/// numbers) into a ``dict`` from key to machine, in archive order (increasing key order for
+/// ``sttable``).
+///
+/// Entries are OpenFst ``vector`` or ``const`` machines; ``standard`` arcs give tropical
+/// machines, ``log`` and ``log64`` arcs log machines (one arc type per archive, as OpenFst
+/// writes them). Symbol tables stored in the entries are not read. This is OpenFst's
+/// container (``farcreate``, pynini's ``Far``); :func:`read_far` reads ArcWeight's own
+/// archive layout.
+///
+/// Raises
+/// ------
+/// FormatError
+///     If the file is not an OpenFst FAR archive, is truncated, holds unsorted
+///     ``sttable`` keys, or an entry is not a machine of a supported arc type.
+#[pyfunction]
+pub fn read_openfst_far<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDict>> {
+    let bytes = py.detach(|| std::fs::read(&path).map_err(io_err))?;
+    let entries = py
+        .detach(|| -> arcweight::Result<Vec<(String, Machine)>> {
+            match aio::read_openfst_far::<TropicalWeight, VectorFst<_>>(&bytes) {
+                Ok(v) => Ok(v
+                    .into_iter()
+                    .map(|(k, f)| (k, Machine::Tropical(f)))
+                    .collect()),
+                Err(first) => match aio::read_openfst_far::<LogWeight, VectorFst<_>>(&bytes) {
+                    Ok(v) => Ok(v.into_iter().map(|(k, f)| (k, Machine::Log(f))).collect()),
+                    Err(_) => Err(first),
+                },
+            }
+        })
+        .map_err(to_py_err)?;
+    let dict = PyDict::new(py);
+    for (key, machine) in entries {
+        dict.set_item(key, PyFst::wrap(machine, None, None))?;
+    }
+    Ok(dict)
+}
+
+/// Writes tropical (``standard`` arcs) or log (``log64`` arcs) machines as an OpenFst FAR
+/// archive that OpenFst and pynini read.
+///
+/// Parameters
+/// ----------
+/// path : str or os.PathLike
+/// machines : Mapping[str, Fst]
+///     Non-empty keys; all machines tropical or all log. For ``sttable`` the entries are
+///     written in increasing key order (the layout requires it); for ``stlist`` in the
+///     mapping's order.
+/// far_type : {"sttable", "stlist"}, default "sttable"
+///     OpenFst's two archive layouts (``sttable`` is OpenFst's default).
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If a machine is neither tropical nor log, or the machines mix the two.
+/// InvalidMachineError
+///     If a key is empty.
+/// ValueError
+///     If ``far_type`` is not ``"sttable"`` or ``"stlist"``.
+#[pyfunction]
+#[pyo3(signature = (path, machines, *, far_type = "sttable"))]
+pub fn write_openfst_far(
+    py: Python<'_>,
+    path: PathBuf,
+    machines: &Bound<'_, PyDict>,
+    far_type: &str,
+) -> PyResult<()> {
+    use arcweight::io::OpenFstFarType;
+    let far_type = match far_type {
+        "sttable" => OpenFstFarType::STTable,
+        "stlist" => OpenFstFarType::STList,
+        other => {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "unknown OpenFst FAR type {other:?} (\"sttable\" or \"stlist\")"
+            )));
+        }
+    };
+    let mut entries: Vec<(String, Machine)> = Vec::with_capacity(machines.len());
+    for (key, value) in machines.iter() {
+        let key: String = key.extract()?;
+        let fst = value.cast::<PyFst>()?.borrow();
+        if !matches!(fst.machine, Machine::Tropical(_) | Machine::Log(_)) {
+            return Err(SemiringError::new_err(format!(
+                "write_openfst_far is not defined for the {} semiring: OpenFst archives hold \
+                 tropical or log arcs",
+                fst.machine.kind().name()
+            )));
+        }
+        if let Some((_, first)) = entries.first()
+            && first.kind() != fst.machine.kind()
+        {
+            return Err(SemiringError::new_err(format!(
+                "write_openfst_far needs machines over one semiring, got {} and {}",
+                first.kind().name(),
+                fst.machine.kind().name()
+            )));
+        }
+        entries.push((key, fst.machine.clone()));
+    }
+    if far_type == OpenFstFarType::STTable {
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    py.detach(|| -> PyResult<()> {
+        let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
+        macro_rules! write_as {
+            ($v:ident) => {{
+                let typed: Vec<(&str, &VectorFst<_>)> = entries
+                    .iter()
+                    .map(|(k, m)| match m {
+                        Machine::$v(f) => (k.as_str(), f),
+                        _ => unreachable!("checked above"),
+                    })
+                    .collect();
+                aio::write_openfst_far(&typed, far_type, &mut w)
+            }};
+        }
+        match entries.first().map(|(_, m)| m.kind()) {
+            Some(SemiringKind::Log) => write_as!(Log),
+            _ => write_as!(Tropical),
         }
         .map_err(to_py_err)?;
         w.flush().map_err(io_err)

@@ -9,8 +9,9 @@
 //!
 //! Import borrows the NumPy buffers as slices (`interchange::MachineArraysRef`), validates
 //! them in place, and `interchange::from_arrays_ref` builds the machine's own storage: one
-//! copy of the arc data. An array that is not C-contiguous is copied into a contiguous
-//! buffer first.
+//! copy of the arc data, made holding the GIL so that no other Python thread writes to the
+//! buffers meanwhile. An array that is not C-contiguous is copied into a contiguous buffer
+//! first.
 
 use arcweight::interchange::{
     self, MachineArrays, MachineArraysRef, SCHEMA_VERSION, WeightEncoding,
@@ -388,12 +389,22 @@ pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
     PyMachineArrays::from_core(py, core, symbols)
 }
 
-/// Imports a two-tape machine (one copy: from the NumPy buffers into the machine).
+/// Runs `f` without releasing the GIL. Used while reading borrowed NumPy buffers: with the
+/// GIL released another Python thread could write to a buffer while it is read (NumPy does
+/// not lock its data), so the one copy from the buffers into the machine is made holding
+/// the GIL. On a free-threaded interpreter this protection does not exist (see the
+/// free-threading audit in the tooling log).
+pub fn holding_gil<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+/// Imports a two-tape machine (one copy: from the NumPy buffers into the machine, made
+/// holding the GIL; see [`holding_gil`]).
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
     use interchange::from_arrays_ref as build;
     let kind = a.kind()?;
     a.with_view(py, |view| {
-        py.detach(|| {
+        holding_gil(|| {
             Ok(match kind {
                 SemiringKind::Tropical => Machine::Tropical(build(view)?),
                 SemiringKind::Log => Machine::Log(build(view)?),

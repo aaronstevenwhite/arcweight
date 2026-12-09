@@ -102,7 +102,8 @@ symbol table per tape. Export moves the core crate's buffers into NumPy without 
 `MachineArrays.from_numpy` refuses an array of the wrong dtype or shape instead of
 converting it and validates the arrays in place; `Fst.from_arrays` and
 `MultiTapeFst.from_arrays` read the NumPy buffers without copying them (a non-contiguous
-array is copied once), validate them again, and copy the data once into the machine.
+array is copied once), validate them again, and copy the data once into the machine, holding the GIL so that no
+other thread writes to the buffers meanwhile.
 Provenance (`compose_with_provenance`, `compose_chain`, the `*_with_provenance` functions)
 and index maps (`connect_with_provenance`, `components`, `topological_order`) are NumPy
 arrays too.

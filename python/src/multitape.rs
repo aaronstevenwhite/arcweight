@@ -384,7 +384,7 @@ impl PyMultiTapeFst {
         use SemiringKind as K;
         let kind = arrays.kind()?;
         let machine = arrays.with_view(py, |view| {
-            py.detach(|| -> Result<MultiMachine> {
+            crate::arrays::holding_gil(|| -> Result<MultiMachine> {
                 Ok(match kind {
                     K::Tropical => MultiMachine::Tropical(MultiTapeFst::from_arrays_ref(view)?),
                     K::Log => MultiMachine::Log(MultiTapeFst::from_arrays_ref(view)?),

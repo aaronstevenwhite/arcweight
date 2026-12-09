@@ -123,7 +123,8 @@ fn values_arg<'py>(
 /// Returns the expectation of an additive path value: a path's value is the sum of
 /// ``values[i]`` over its arcs ``i`` (global arc indices).
 ///
-/// ``values`` is read in place (no copy) when it is a C-contiguous ``float64`` array.
+/// ``values`` is copied once (``A`` floats) before the GIL is released, so that another
+/// thread writing to the array during the computation cannot race with it.
 ///
 /// Calls ``arcweight::algorithms::expectation::expectation``.
 ///
@@ -143,7 +144,9 @@ fn values_arg<'py>(
 #[pyfunction(name = "expectation")]
 pub fn py_expectation(py: Python<'_>, fst: &PyFst, values: &Bound<'_, PyAny>) -> PyResult<f64> {
     let v = values_arg(values, fst.num_arcs_internal())?;
-    let slice = v.as_slice()?;
+    // copied holding the GIL: NumPy does not lock its buffer while the GIL is released
+    let owned: Vec<f64> = v.as_array().to_vec();
+    let slice = owned.as_slice();
     let m = &fst.machine;
     py.detach(|| with_machine!(m, f => expectation::expectation(f, slice)))
         .map_err(to_py_err)
@@ -168,7 +171,9 @@ pub fn py_expectation(py: Python<'_>, fst: &PyFst, values: &Bound<'_, PyAny>) ->
 #[pyfunction]
 pub fn variance(py: Python<'_>, fst: &PyFst, values: &Bound<'_, PyAny>) -> PyResult<f64> {
     let v = values_arg(values, fst.num_arcs_internal())?;
-    let slice = v.as_slice()?;
+    // copied holding the GIL: NumPy does not lock its buffer while the GIL is released
+    let owned: Vec<f64> = v.as_array().to_vec();
+    let slice = owned.as_slice();
     let m = &fst.machine;
     py.detach(|| with_machine!(m, f => expectation::variance(f, slice)))
         .map_err(to_py_err)

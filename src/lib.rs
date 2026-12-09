@@ -168,8 +168,6 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub mod algorithms;
 pub mod arc;
 pub mod fst;
-#[cfg(feature = "gpu")]
-pub mod gpu;
 pub mod io;
 #[macro_use]
 pub mod macros;

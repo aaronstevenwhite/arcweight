@@ -54,10 +54,6 @@ mimalloc = { version = "0.1", default-features = false, optional = true }
 rkyv = { version = "0.8", optional = true }
 memmap2 = { version = "0.9", optional = true }
 
-# GPU acceleration
-wgpu = { version = "24.0", optional = true }
-pollster = { version = "0.4", optional = true }
-bytemuck = { version = "1.25", features = ["derive"], optional = true }
 
 # development dependencies
 [dev-dependencies]
@@ -72,7 +68,6 @@ parallel = ["rayon"]
 serde = ["dep:serde", "bincode", "ordered-float/serde"]
 fast-alloc = ["mimalloc"]
 zero-copy = ["rkyv", "memmap2"]
-gpu = ["wgpu", "pollster", "bytemuck"]
 
 # Release profile optimizations for maximum performance
 [profile.release]

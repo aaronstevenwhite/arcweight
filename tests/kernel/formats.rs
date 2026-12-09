@@ -413,3 +413,44 @@ proptest! {
         }
     }
 }
+
+/// OpenFst's `const` files (`tests/golden/openfst_const.py` converts every
+/// golden machine that has a start state) hold the machines of the
+/// listings; an aligned header is refused.
+#[test]
+fn reads_const_files_written_by_openfst() {
+    let dir = golden_dir();
+    let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+    let mut seen = 0;
+    for name in index.lines() {
+        let path = dir.join(format!("{}.fst", name.replace("case_", "const_")));
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue; // pywrapfst cannot convert a machine without a start state
+        };
+        let l = parse(&std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap());
+        match l.arc_type.as_str() {
+            "standard" => check_case::<TropicalWeight>(&bytes, &l, |w| *w.value() as f64),
+            "log" | "log64" => check_case::<LogWeight>(&bytes, &l, |w| *w.value()),
+            t => panic!("unexpected arc type {t}"),
+        }
+        seen += 1;
+        // the same file with the aligned flag set is refused
+        let mut aligned = bytes.clone();
+        let flags_at = 4 + 4 + 5 + 4 + l.arc_type.len() + 4;
+        aligned[flags_at] |= 0x4;
+        let r = if l.arc_type == "standard" {
+            arcweight::io::read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(
+                &mut &aligned[..],
+            )
+            .map(|_| ())
+        } else {
+            arcweight::io::read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &aligned[..])
+                .map(|_| ())
+        };
+        assert!(
+            matches!(r, Err(Error::Serialization(m)) if m.contains("aligned")),
+            "{name}"
+        );
+    }
+    assert_eq!(seen, 37);
+}

@@ -23,9 +23,9 @@
 //!
 //! ```text
 //! +------------------+------------------+
-//! | Magic (4B)       | FST Type (8B)    |  Header
+//! | Magic (4B)       | FST Type (4B+n)  |  Header
 //! +------------------+------------------+
-//! | Arc Type (16B)   | Version (4B)     |
+//! | Arc Type (4B+n)  | Version (4B)     |
 //! +------------------+------------------+
 //! | Flags (4B)       | Properties (8B)  |
 //! +------------------+------------------+
@@ -33,7 +33,9 @@
 //! +------------------+------------------+
 //! | Num Arcs (8B)    |                  |
 //! +------------------+------------------+
-//! | State 0: final_weight (4B)         |  States
+//! | Symbol tables, when flagged        |
+//! +------------------------------------+
+//! | State 0: final_weight (4B or 8B)   |  States (vector)
 //! |          num_arcs (8B)             |
 //! |          arc_0 ... arc_n           |
 //! +------------------------------------+
@@ -44,26 +46,35 @@
 //! Each arc contains:
 //! - Input label (4 bytes, i32)
 //! - Output label (4 bytes, i32)
-//! - Weight (4 bytes, f32 for tropical)
+//! - Weight (4 bytes for `standard` and `log`, 8 for `log64`)
 //! - Next state (4 bytes, i32)
 //!
-//! ## Header Constants
+//! ## Header
 //!
 //! - **Magic number:** 2125659606
-//! - **FST type:** "vector" (null-padded to 8 bytes)
-//! - **Arc type:** "tropical" (null-padded to 16 bytes)
-//! - **Version:** 1
+//! - **FST type:** a length-prefixed string, `vector` (written and read)
+//!   or `const` (read)
+//! - **Arc type:** a length-prefixed string, `standard` ([`TropicalWeight`],
+//!   32-bit), `log` (32-bit) or `log64` (64-bit, [`LogWeight`])
+//! - **Version:** 2; flags for input and output symbol tables; the
+//!   properties written are `kExpanded | kMutable`
 //!
-//! # Current Limitations
+//! A `const` file holds, after the header and symbol tables, one record per
+//! state (final weight, first arc, arc count, input- and output-epsilon
+//! counts) and then every arc record, laid out as OpenFst's C++ structs.
+//!
+//! # Coverage
 //!
 //! | Feature | Status |
 //! |---------|--------|
-//! | Vector FSTs | Supported |
-//! | Const FSTs | Not supported |
-//! | Tropical semiring | Supported |
-//! | Log semiring | Not supported |
-//! | Symbol tables | Not supported |
-//! | Property flags | Written as 0 |
+//! | Vector machines | Read and written |
+//! | Const machines | Read |
+//! | Aligned files (`--fst_align`), compact machines | Refused with an error naming the cause |
+//! | Tropical (`standard`), log (`log`, `log64`) | Read; written as `standard` and `log64` |
+//! | Symbol tables | Read and written ([`read_openfst_with_symbols`], [`write_openfst_with_symbols`]) |
+//!
+//! Every case is checked against files OpenFst wrote and read
+//! (`tests/kernel/formats.rs`).
 //!
 //! # Examples
 //!
@@ -387,10 +398,11 @@ where
 /// # Errors
 ///
 /// Returns [`Error::Serialization`] for a wrong magic number, an fst type
-/// other than `vector` (OpenFst's `const` and compact types are converted
+/// other than `vector` and `const` (OpenFst's compact types are converted
 /// with `fstconvert --fst_type=vector`), an arc type that `W` cannot read,
-/// an aligned file, a state or arc count that is negative, or a start state
-/// or arc target out of range; [`Error::Io`] when reading fails.
+/// an aligned file (written with `--fst_align`), a state or arc count that
+/// is negative, or a start state, arc range or arc target out of range;
+/// [`Error::Io`] when reading fails.
 pub fn read_openfst<W, M, Reader>(reader: &mut Reader) -> Result<M>
 where
     W: OpenFstWeight,
@@ -421,9 +433,9 @@ where
     }
     let fst_type = read_string(reader)?;
     let arc_type = read_string(reader)?;
-    if fst_type != "vector" {
+    if fst_type != "vector" && fst_type != "const" {
         return bad(format!(
-            "fst type {fst_type:?} is not supported; convert it to \"vector\" first"
+            "fst type {fst_type:?} is not supported; convert it to \"vector\" or \"const\" first"
         ));
     }
     // whether `W` reads this arc type at all (asked of an empty reader, so a
@@ -434,15 +446,16 @@ where
             W::ARC_TYPE
         ));
     }
-    let _version = reader.read_i32::<LittleEndian>()?;
+    let version = reader.read_i32::<LittleEndian>()?;
     let flags = reader.read_i32::<LittleEndian>()?;
-    if flags & IS_ALIGNED != 0 {
-        return bad("aligned files are not supported".into());
+    // a const file of version 1 is aligned whatever its flags say
+    if flags & IS_ALIGNED != 0 || (fst_type == "const" && version == 1) {
+        return bad("aligned files are not supported; write them without --fst_align".into());
     }
     let _properties = reader.read_u64::<LittleEndian>()?;
     let start = reader.read_i64::<LittleEndian>()?;
     let num_states = reader.read_i64::<LittleEndian>()?;
-    let _num_arcs = reader.read_i64::<LittleEndian>()?;
+    let num_arcs = reader.read_i64::<LittleEndian>()?;
     if num_states < 0 {
         return bad(format!("negative state count {num_states}"));
     }
@@ -475,6 +488,10 @@ where
     if start >= 0 {
         fst.set_start(start as StateId);
     }
+    if fst_type == "const" {
+        read_const_body(reader, &mut fst, n, num_arcs, &arc_type, read_w)?;
+        return Ok((fst, isyms, osyms));
+    }
     for state in 0..n {
         let fw = read_w(reader)?;
         if !Semiring::is_zero(&fw) {
@@ -502,6 +519,74 @@ where
         }
     }
     Ok((fst, isyms, osyms))
+}
+
+/// Reads the body of an OpenFst `const` file: `n` state records (final
+/// weight, first arc, arc count, input- and output-epsilon counts, the
+/// counts as `u32`), then `num_arcs` arc records (input label, output
+/// label, weight, target), laid out as OpenFst's C++ structs: with a 64-bit
+/// weight the weight is 8-aligned and the arc record padded to 24 bytes.
+fn read_const_body<W, M, R>(
+    reader: &mut R,
+    fst: &mut M,
+    n: usize,
+    num_arcs: i64,
+    arc_type: &str,
+    read_w: impl Fn(&mut R) -> Result<W>,
+) -> Result<()>
+where
+    W: OpenFstWeight,
+    M: MutableFst<W>,
+    R: Read,
+{
+    let bad = |m: String| Err(Error::Serialization(m));
+    let wide = arc_type.ends_with("64");
+    if num_arcs < 0 {
+        return bad(format!("negative arc count {num_arcs}"));
+    }
+    let mut ranges = Vec::with_capacity(n);
+    for state in 0..n {
+        let fw = read_w(reader)?;
+        let pos = reader.read_u32::<LittleEndian>()? as i64;
+        let narcs = reader.read_u32::<LittleEndian>()? as i64;
+        let _niepsilons = reader.read_u32::<LittleEndian>()?;
+        let _noepsilons = reader.read_u32::<LittleEndian>()?;
+        if pos + narcs > num_arcs {
+            return bad(format!("arcs of state {state} out of range"));
+        }
+        if !Semiring::is_zero(&fw) {
+            fst.set_final(state as StateId, fw);
+        }
+        ranges.push((pos, narcs));
+    }
+    let mut arcs = Vec::with_capacity(num_arcs as usize);
+    for k in 0..num_arcs {
+        let ilabel = reader.read_i32::<LittleEndian>()?;
+        let olabel = reader.read_i32::<LittleEndian>()?;
+        let weight = read_w(reader)?;
+        let next = reader.read_i32::<LittleEndian>()?;
+        if wide {
+            let _padding = reader.read_u32::<LittleEndian>()?;
+        }
+        if ilabel < 0 || olabel < 0 {
+            return bad(format!("negative label in arc {k}"));
+        }
+        if next < 0 || next as usize >= n {
+            return bad(format!("arc target {next} out of range in arc {k}"));
+        }
+        arcs.push(Arc::new(
+            ilabel as u32,
+            olabel as u32,
+            weight,
+            next as StateId,
+        ));
+    }
+    for (state, &(pos, narcs)) in ranges.iter().enumerate() {
+        for a in &arcs[pos as usize..(pos + narcs) as usize] {
+            fst.add_arc(state as StateId, a.clone());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

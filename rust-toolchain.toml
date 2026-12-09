@@ -1,0 +1,8 @@
+# The toolchain used for development and for every CI job except the MSRV, Miri,
+# minimal-versions and docs.rs-emulation jobs, which name their toolchain explicitly.
+# Pinned so that a new stable release cannot change lint results under a pull request;
+# raised deliberately (see CONTRIBUTING.md, "Toolchain").
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

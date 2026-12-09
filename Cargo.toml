@@ -9,26 +9,48 @@ resolver = "3"
 # package reads it through maturin (`dynamic = ["version"]` in python/pyproject.toml).
 [workspace.package]
 version = "0.3.0"
-edition = "2021"
+edition = "2024"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
 license = "Apache-2.0"
-homepage = "https://github.com/aaronstevenwhite/arcweight"
 repository = "https://github.com/aaronstevenwhite/arcweight"
+
+# Lints for every crate in the workspace (each crate opts in with `[lints] workspace = true`).
+# Command-line `-D warnings` in CI turns every `warn` below into an error.
+#
+# Unsafe code policy: `unsafe` is allowed only where a measured benefit requires it
+# (SIMD kernels, CSR storage, rkyv archives, the concurrent machine); every unsafe block
+# carries a `// SAFETY:` comment stating its invariant, and that code is exercised under
+# Miri in CI. The Python bindings contain no unsafe code of their own.
+#
+# `missing_docs` and `missing_debug_implementations` stay as `#![warn(...)]` attributes in
+# `src/lib.rs`: a `[lints]` table applies to every target (tests, benches, examples), and
+# those lints are meant for the library's public API only.
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_html_tags = "deny"
+bare_urls = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 arcweight = { path = ".", default-features = false }
 pyo3 = "0.27"
-numpy = "0.27"
 
 [package]
 name = "arcweight"
 version.workspace = true
-edition.workspace = true
+# Stays on 2021 until the kernel branch migrates src/, tests/, benches/ and examples/;
+# that change replaces this line with `edition.workspace = true`.
+edition = "2021"
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 description = "Weighted finite-state transducers: semirings, construction, composition, optimization, and search"
 readme = "README.md"
@@ -45,18 +67,21 @@ include = [
     "/CHANGELOG.md",
 ]
 
+[lints]
+workspace = true
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+# Needed for `doc-scrape-examples = true` on the examples below.
+cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
 targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 # core dependencies
 thiserror = "2.0"
-anyhow = "1.0"
 num-traits = "0.2"
 ordered-float = { version = "5.1", features = ["std"] }
-indexmap = "2.13"
 rayon = { version = "1.11", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 bincode = { version = "2.0", optional = true, features = ["serde"] }
@@ -79,6 +104,7 @@ bytemuck = { version = "1.25", features = ["derive"], optional = true }
 
 # development dependencies
 [dev-dependencies]
+anyhow = "1.0.105"
 criterion = { version = "0.8.1", features = ["html_reports"] }
 proptest = "1.9"
 pretty_assertions = "1.4"

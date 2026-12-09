@@ -1116,10 +1116,7 @@ where
             }
 
             for weight in self.states.values_mut() {
-                match weight.divide(&min_weight) {
-                    Some(normalized) => *weight = normalized,
-                    None => return None,
-                }
+                *weight = weight.divide(&min_weight)?;
             }
 
             Some(min_weight)

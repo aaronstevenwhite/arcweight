@@ -103,6 +103,30 @@ def unsafe_modules() -> set[str]:
     return found
 
 
+def finding(output: str, location: str) -> bool:
+    """Tells whether Miri's output reports the known Stacked Borrows finding at a location.
+
+    Parameters
+    ----------
+    output : str
+        The output of a Miri run.
+    location : str
+        The source location (``crate-version/path:line:column``) the report must point to.
+
+    Returns
+    -------
+    bool
+        Whether an undefined-behaviour report with the Stacked Borrows message has that
+        location as its primary span (the ``-->`` line right after the message), not merely
+        as a frame of its backtrace.
+    """
+    pattern = (
+        r"error: Undefined Behavior: [^\n]*" + re.escape(STACKED_BORROWS)
+        + r"[^\n]*\n\s*--> \S*" + re.escape(location) + r"\b"
+    )
+    return re.search(pattern, output) is not None
+
+
 def main() -> int:
     if unsafe_modules() != set(MODULES):
         raise SystemExit(f"MODULES {sorted(MODULES)} differ from the modules with `unsafe` code {sorted(unsafe_modules())}")
@@ -119,7 +143,7 @@ def main() -> int:
         result = miri(STRICT, f"test(={name})")
         if result.returncode == 0:
             problems.append(f"Stacked Borrows: {name} passed; remove it from {KNOWN.name}")
-        elif STACKED_BORROWS not in result.stdout or location not in result.stdout:
+        elif not finding(result.stdout, location):
             problems.append(f"Stacked Borrows: {name} failed without the known finding at {location}")
     for problem in problems:
         print(problem)

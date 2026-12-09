@@ -85,7 +85,7 @@ use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::Semiring;
 
 #[cfg(feature = "parallel")]
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[cfg(feature = "parallel")]
 use std::sync::{Arc as StdArc, Mutex, RwLock};
 
@@ -944,31 +944,36 @@ where
 #[cfg(not(feature = "parallel"))]
 pub fn determinize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
 {
     crate::algorithms::determinize(fst)
 }
 
-/// Parallel minimization using partition refinement
+/// Merges the equivalent states of a deterministic machine by partition
+/// refinement, computing each round in parallel.
 ///
-/// This algorithm parallelizes Hopcroft's partition refinement algorithm
-/// by processing refinement blocks in parallel.
-///
-/// # Algorithm
-///
-/// 1. Initial partition: {final states} ∪ {non-final states}
-/// 2. Worklist contains blocks to be processed
-/// 3. Workers process blocks in parallel:
-///    - For each block B, split other blocks based on transitions into B
-///    - Add resulting smaller blocks to worklist
-/// 4. Build minimal FST from final partition
+/// Two states are equivalent when they have the same final weight and, for
+/// each input label, arcs with the same output label and weight into
+/// equivalent states. The rounds of Moore's refinement compute every state's
+/// signature (its block, final weight, and arcs with target blocks) in
+/// parallel and number the signatures in state order, so the result is the
+/// same for any number of threads. The partition reached is the coarsest,
+/// the one [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft)
+/// computes; arcs and weights are compared as they are (no weight pushing),
+/// so for a minimal weighted machine push weights first, or use
+/// [`minimize`](crate::algorithms::minimize()).
 ///
 /// # Complexity
 ///
-/// - **Time:** O(n log n / P) where n = number of states, P = processors
-/// - **Space:** O(n) for partition storage
+/// $`O(r (n + m))`$ work for `r` rounds (at most `n`), `n` states and `m`
+/// arcs, spread over the rayon pool within each round.
+///
+/// # Errors
+///
+/// None at present; the `Result` is kept for the shared signature with the
+/// other minimizations.
 #[cfg(feature = "parallel")]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
@@ -976,321 +981,123 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::hash::Hasher;
 
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(M::default());
-    }
-
-    // Initial partition: separate final and non-final states
-    let mut final_states: FxHashSet<StateId> = FxHashSet::default();
-    let mut non_final_states: FxHashSet<StateId> = FxHashSet::default();
-
-    // Collect final state weights for grouping
-    let mut final_weight_groups: FxHashMap<u64, Vec<StateId>> = FxHashMap::default();
-
-    for state in fst.states() {
-        if let Some(weight) = fst.final_weight(state) {
-            final_states.insert(state);
-            // Hash the weight for grouping (states with same final weight)
-            let weight_hash = {
-                use std::hash::Hasher;
-                let mut hasher = rustc_hash::FxHasher::default();
-                std::hash::Hash::hash(weight, &mut hasher);
-                hasher.finish()
-            };
-            final_weight_groups
-                .entry(weight_hash)
-                .or_default()
-                .push(state);
-        } else {
-            non_final_states.insert(state);
-        }
-    }
-
-    // Build initial partition
-    let mut partition: Vec<FxHashSet<StateId>> = Vec::new();
-
-    // Add final state groups
-    for (_hash, states) in final_weight_groups {
-        if !states.is_empty() {
-            partition.push(states.into_iter().collect());
-        }
-    }
-
-    // Add non-final states
-    if !non_final_states.is_empty() {
-        partition.push(non_final_states);
-    }
-
-    // Build reverse adjacency: for each state, list of (source_state, label) pairs
-    let reverse_adj: Vec<Vec<(StateId, crate::fst::Label)>> = {
-        let mut rev = vec![Vec::new(); num_states];
-        for state in fst.states() {
-            for arc in fst.arcs(state) {
-                rev[arc.nextstate as usize].push((state, arc.ilabel));
-            }
-        }
-        rev
-    };
-
-    // State to partition index mapping
-    let state_to_partition: StdArc<RwLock<Vec<usize>>> =
-        StdArc::new(RwLock::new(vec![0; num_states]));
-
-    // Update initial mapping
-    {
-        let mut map = state_to_partition.write().unwrap();
-        for (idx, block) in partition.iter().enumerate() {
-            for &state in block {
-                map[state as usize] = idx;
-            }
-        }
-    }
-
-    // Worklist of block indices to process
-    let worklist: StdArc<Mutex<Vec<usize>>> =
-        StdArc::new(Mutex::new((0..partition.len()).collect()));
-
-    // Partition storage with synchronization
-    let partition_storage: StdArc<RwLock<Vec<FxHashSet<StateId>>>> =
-        StdArc::new(RwLock::new(partition));
-
-    let refinement_done = std::sync::atomic::AtomicBool::new(false);
-    let active_workers = AtomicUsize::new(0);
-
-    // Parallel partition refinement
-    rayon::scope(|s| {
-        let num_threads = rayon::current_num_threads();
-
-        for _ in 0..num_threads {
-            let state_to_partition = StdArc::clone(&state_to_partition);
-            let worklist = StdArc::clone(&worklist);
-            let partition_storage = StdArc::clone(&partition_storage);
-            let reverse_adj = &reverse_adj;
-            let refinement_done = &refinement_done;
-            let active_workers = &active_workers;
-
-            s.spawn(move |_| {
-                loop {
-                    // Try to get work
-                    let block_idx = {
-                        let mut wl = worklist.lock().unwrap();
-                        wl.pop()
-                    };
-
-                    match block_idx {
-                        Some(idx) => {
-                            active_workers.fetch_add(1, Ordering::Relaxed);
-
-                            // Get the block to process
-                            let block: Vec<StateId> = {
-                                let parts = partition_storage.read().unwrap();
-                                if idx < parts.len() {
-                                    parts[idx].iter().copied().collect()
-                                } else {
-                                    Vec::new()
-                                }
-                            };
-
-                            if block.is_empty() {
-                                active_workers.fetch_sub(1, Ordering::Relaxed);
-                                continue;
-                            }
-
-                            // Find all states that can reach this block, grouped by label
-                            let mut predecessors_by_label: FxHashMap<
-                                crate::fst::Label,
-                                FxHashSet<StateId>,
-                            > = FxHashMap::default();
-
-                            for &target_state in &block {
-                                for &(source_state, label) in &reverse_adj[target_state as usize] {
-                                    predecessors_by_label
-                                        .entry(label)
-                                        .or_default()
-                                        .insert(source_state);
-                                }
-                            }
-
-                            // For each label, refine other blocks
-                            for (_label, predecessors) in predecessors_by_label {
-                                // Find blocks to split
-                                let blocks_to_check: Vec<usize> = {
-                                    let map = state_to_partition.read().unwrap();
-                                    let mut block_indices: FxHashSet<usize> = FxHashSet::default();
-                                    for &pred in &predecessors {
-                                        block_indices.insert(map[pred as usize]);
-                                    }
-                                    block_indices.into_iter().collect()
-                                };
-
-                                for check_idx in blocks_to_check {
-                                    // Get states in this block
-                                    let block_states: Vec<StateId> = {
-                                        let parts = partition_storage.read().unwrap();
-                                        if check_idx < parts.len() {
-                                            parts[check_idx].iter().copied().collect()
-                                        } else {
-                                            continue;
-                                        }
-                                    };
-
-                                    // Split: states that can reach target block vs those that can't
-                                    let can_reach: FxHashSet<StateId> = block_states
-                                        .iter()
-                                        .filter(|s| predecessors.contains(s))
-                                        .copied()
-                                        .collect();
-
-                                    let cannot_reach: FxHashSet<StateId> = block_states
-                                        .iter()
-                                        .filter(|s| !predecessors.contains(s))
-                                        .copied()
-                                        .collect();
-
-                                    // If both sets are non-empty, we have a split
-                                    if !can_reach.is_empty() && !cannot_reach.is_empty() {
-                                        // Lock ordering: always acquire partition_storage before state_to_partition
-                                        // to prevent deadlocks when multiple threads need both locks.
-                                        let mut parts = partition_storage.write().unwrap();
-                                        let mut map = state_to_partition.write().unwrap();
-
-                                        // Keep smaller set in original block, create new block for larger
-                                        let (keep, split) = if can_reach.len() <= cannot_reach.len()
-                                        {
-                                            (can_reach, cannot_reach)
-                                        } else {
-                                            (cannot_reach, can_reach)
-                                        };
-
-                                        // Update original block
-                                        if check_idx < parts.len() {
-                                            parts[check_idx] = keep;
-                                        }
-
-                                        // Create new block
-                                        let new_idx = parts.len();
-                                        parts.push(split.clone());
-
-                                        // Update state mapping
-                                        for &state in &split {
-                                            map[state as usize] = new_idx;
-                                        }
-
-                                        // Add new block to worklist
-                                        worklist.lock().unwrap().push(new_idx);
-                                    }
-                                }
-                            }
-
-                            active_workers.fetch_sub(1, Ordering::Relaxed);
-                        }
-                        None => {
-                            // No work available
-                            if active_workers.load(Ordering::Relaxed) == 0 {
-                                let wl = worklist.lock().unwrap();
-                                if wl.is_empty() {
-                                    refinement_done.store(true, Ordering::Relaxed);
-                                    break;
-                                }
-                            }
-
-                            if refinement_done.load(Ordering::Relaxed) {
-                                break;
-                            }
-
-                            std::thread::yield_now();
-                        }
-                    }
-                }
-            });
-        }
-    });
-
-    // Build minimal FST from final partition
-    let final_partition = partition_storage.read().unwrap();
-    let state_map = state_to_partition.read().unwrap();
-
+    // Moore's partition refinement: two states stay in one block while they
+    // agree on their final weight and on the multiset of (input label,
+    // output label, weight, target block) of their arcs. each round computes
+    // every state's signature in parallel and numbers the signatures in
+    // state order, so the result does not depend on the thread count. the
+    // partition reached is the coarsest one, as Hopcroft's algorithm finds.
+    let n = fst.num_states();
     let mut result = M::default();
-
-    // Create one state per non-empty partition block
-    let mut block_to_new_state: Vec<Option<StateId>> = vec![None; final_partition.len()];
-    let mut new_state_count = 0;
-
-    for (idx, block) in final_partition.iter().enumerate() {
-        if !block.is_empty() {
-            block_to_new_state[idx] = Some(result.add_state());
-            new_state_count += 1;
-        }
-    }
-
-    if new_state_count == 0 {
+    if n == 0 {
         return Ok(result);
     }
+    let hash_of = |w: &W| {
+        let mut h = rustc_hash::FxHasher::default();
+        w.hash(&mut h);
+        h.finish()
+    };
+    let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
+        .into_par_iter()
+        .map(|q| fst.arcs(q).collect())
+        .collect();
 
-    // Set start state
+    let mut block: Vec<usize> = {
+        let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
+        (0..n as StateId)
+            .map(|q| {
+                let l = ids.len();
+                *ids.entry(fst.final_weight(q)).or_insert(l)
+            })
+            .collect()
+    };
+    let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
+    loop {
+        type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
+        let sigs: Vec<Sig<'_, W>> = (0..n)
+            .into_par_iter()
+            .map(|q| {
+                let mut v: Vec<_> = arcs[q]
+                    .iter()
+                    .map(|a| {
+                        (
+                            a.ilabel,
+                            a.olabel,
+                            hash_of(&a.weight),
+                            block[a.nextstate as usize],
+                            &a.weight,
+                        )
+                    })
+                    .collect();
+                v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
+                (block[q], v)
+            })
+            .collect();
+        let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
+        let next: Vec<usize> = sigs
+            .iter()
+            .map(|sg| {
+                let l = ids.len();
+                *ids.entry(sg).or_insert(l)
+            })
+            .collect();
+        let count = ids.len();
+        drop(ids);
+        block = next;
+        if count == num_blocks {
+            break;
+        }
+        num_blocks = count;
+    }
+
+    // one state per block, with a representative's final weight and arcs.
+    let mut rep = vec![None; num_blocks];
+    for (q, &b) in block.iter().enumerate() {
+        if rep[b].is_none() {
+            rep[b] = Some(q as StateId);
+        }
+    }
+    for _ in 0..num_blocks {
+        result.add_state();
+    }
     if let Some(start) = fst.start() {
-        let start_block = state_map[start as usize];
-        if let Some(new_start) = block_to_new_state[start_block] {
-            result.set_start(new_start);
+        result.set_start(block[start as usize] as StateId);
+    }
+    for (b, r) in rep.iter().enumerate() {
+        let r = r.expect("every block has a state");
+        if let Some(w) = fst.final_weight(r) {
+            result.set_final(b as StateId, w.clone());
+        }
+        for a in &arcs[r as usize] {
+            result.add_arc(
+                b as StateId,
+                Arc::new(
+                    a.ilabel,
+                    a.olabel,
+                    a.weight.clone(),
+                    block[a.nextstate as usize] as StateId,
+                ),
+            );
         }
     }
-
-    // Add arcs and final weights (use representative state from each block)
-    for (idx, block) in final_partition.iter().enumerate() {
-        if block.is_empty() {
-            continue;
-        }
-
-        let new_state = match block_to_new_state[idx] {
-            Some(s) => s,
-            None => continue,
-        };
-
-        // Use first state as representative
-        let representative = *block.iter().next().unwrap();
-
-        // Set final weight if final
-        if let Some(weight) = fst.final_weight(representative) {
-            result.set_final(new_state, weight.clone());
-        }
-
-        // Add arcs (deduplicated)
-        let mut seen_arcs: FxHashSet<(crate::fst::Label, crate::fst::Label, StateId)> =
-            FxHashSet::default();
-
-        for arc in fst.arcs(representative) {
-            let target_block = state_map[arc.nextstate as usize];
-            if let Some(new_target) = block_to_new_state[target_block] {
-                let arc_key = (arc.ilabel, arc.olabel, new_target);
-                if seen_arcs.insert(arc_key) {
-                    result.add_arc(
-                        new_state,
-                        Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_target),
-                    );
-                }
-            }
-        }
-    }
-
     Ok(result)
 }
 
-/// Non-parallel fallback for minimize_parallel
+/// Minimizes a deterministic machine by partition refinement, without the
+/// `parallel` feature: the sequential partition refinement
+/// [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft), with the same
+/// bounds as the parallel form so that code compiles with and without the
+/// feature.
 #[cfg(not(feature = "parallel"))]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring
-        + std::hash::Hash
-        + Eq
-        + Ord
-        + crate::semiring::Reversible<Reverse = W>,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
+    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
 {
-    crate::algorithms::minimize(fst)
+    crate::algorithms::minimize_hopcroft(fst)
 }
 
 #[cfg(test)]

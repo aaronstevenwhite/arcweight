@@ -848,6 +848,52 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn replace_bounded_is_substitution_to_the_depth(
+        root in acyclic_spec(GenParams { max_label: 4, ..GenParams::default() }),
+        sub in acyclic_spec(GenParams { max_label: 4, max_states: 4, max_arcs: 5, ..GenParams::default() }),
+        depth in 0usize..4,
+    ) {
+        use arcweight::algorithms::{ReplaceFst, replace, replace_bounded};
+        // label 4 is the non-terminal of the rule `sub`, which may call itself.
+        let mut rules = std::collections::HashMap::new();
+        rules.insert(100, machines::build::<IntegerWeight>(&root));
+        rules.insert(4, machines::build::<IntegerWeight>(&sub));
+        // rel(level): the relation of `sub` called at nesting `level`; a call
+        // beyond `depth` contributes nothing.
+        let mut inner: Relation<oracle::Count> = Relation::new();
+        for _level in (1..=depth).rev() {
+            inner = substitute(&sub, 4, &inner);
+        }
+        let expected = substitute(&root, 4, &inner);
+        let grammar = ReplaceFst::new(100, rules);
+        let r: VectorFst<IntegerWeight> = replace_bounded(&grammar, depth).unwrap();
+        same::<oracle::Count>("replace_bounded", &expected, &rel::<IntegerWeight, _>(&r).map_err(TestCaseError::fail)?)
+            .map_err(TestCaseError::fail)?;
+        // the eager form refuses exactly the recursive grammars, and agrees
+        // with the bounded form at depth 1 otherwise.
+        let recursive = sub.arcs.iter().any(|a| a.1 == 4);
+        let calls = root.arcs.iter().any(|a| a.1 == 4);
+        prop_assert_eq!(grammar.cyclic_dependencies().is_some(), recursive && calls);
+        match replace::<IntegerWeight, VectorFst<_>>(&grammar) {
+            Ok(e) => {
+                prop_assert!(!(recursive && calls));
+                let b: VectorFst<IntegerWeight> = replace_bounded(&grammar, 1).unwrap();
+                same::<oracle::Count>("replace vs bounded", &rel::<IntegerWeight, _>(&b).map_err(TestCaseError::fail)?,
+                    &rel::<IntegerWeight, _>(&e).map_err(TestCaseError::fail)?).map_err(TestCaseError::fail)?;
+            }
+            Err(Error::Precondition { message, .. }) => {
+                prop_assert!(recursive && calls);
+                prop_assert!(message.contains("[100, 4, 4]") || message.contains("[4, 4]"), "{}", message);
+            }
+            Err(e) => prop_assert!(false, "unexpected error {e}"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- KW-22
 
 #[test]
@@ -1251,4 +1297,44 @@ fn d16_gallic_value_does_not_panic() {
     assert_eq!(x.value().0, vec![1, 2, 1]);
     x.plus_assign(&v);
     assert_eq!(x.value().0, vec![1]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+    // the parallel partition refinement agrees with the sequential one
+    // (state count) and keeps the relation, with and without the feature.
+    #[test]
+    fn minimize_parallel_equals_partition_refinement(spec in acyclic_spec(GenParams::default())) {
+        use arcweight::algorithms::parallel::minimize_parallel;
+        let f = machines::build::<TropicalWeight>(&spec.acceptor());
+        let d: VectorFst<TropicalWeight> = determinize(&f).unwrap();
+        let p: VectorFst<TropicalWeight> = minimize_parallel(&d).unwrap();
+        let h: VectorFst<TropicalWeight> = minimize_hopcroft(&d).unwrap();
+        // the coarsest partition by Moore refinement over accessible states:
+        // states agree on final weight and on the set of (labels, weight,
+        // target block) of their arcs.
+        let n = d.num_states();
+        let mut block: Vec<usize> = (0..n).map(|q| match d.final_weight(q as u32) {
+            Some(w) => 1 + (w.value().to_bits() as usize % 1_000_003), None => 0 }).collect();
+        loop {
+            let sigs: Vec<(usize, Vec<(u32, u32, u32, usize)>)> = (0..n).map(|q| {
+                let mut v: Vec<_> = d.arcs(q as u32).map(|a| (a.ilabel, a.olabel, a.weight.value().to_bits(), block[a.nextstate as usize])).collect();
+                v.sort(); v.dedup();
+                (block[q], v)
+            }).collect();
+            let mut ids = std::collections::BTreeMap::new();
+            let next: Vec<usize> = sigs.iter().map(|sg| { let l = ids.len(); *ids.entry(sg.clone()).or_insert(l) }).collect();
+            let stable = ids.len() == block.iter().collect::<std::collections::BTreeSet<_>>().len();
+            block = next;
+            if stable { break; }
+        }
+        let coarsest = block.iter().collect::<std::collections::BTreeSet<_>>().len();
+        prop_assert_eq!(h.num_states(), coarsest, "hopcroft");
+        prop_assert_eq!(p.num_states(), coarsest, "parallel");
+        same::<oracle::MinPlus>("minimize_hopcroft", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
+            &rel::<TropicalWeight, _>(&h).map_err(|e| TestCaseError::fail(format!("hopcroft: {e}")))?).map_err(TestCaseError::fail)?;
+        same::<oracle::MinPlus>("minimize_parallel", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
+            &rel::<TropicalWeight, _>(&p).map_err(|e| TestCaseError::fail(format!("parallel: {e} {d:?} {p:?}")))?).map_err(TestCaseError::fail)?;
+    }
 }

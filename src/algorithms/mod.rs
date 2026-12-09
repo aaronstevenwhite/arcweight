@@ -186,7 +186,7 @@ pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
 pub use compose::{
-    ComposeOptions, compose, compose_bounded, compose_parallel, compose_with,
+    ComposeOptions, compose, compose_bounded, compose_bounded_with, compose_parallel, compose_with,
     compose_with_provenance, intersect,
 };
 pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_output};
@@ -207,12 +207,15 @@ pub use partition::partition;
 pub use prune::{PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
-pub use replace::{ReplaceConfig, ReplaceFst, ReturnArcType, replace};
+pub use replace::{ReplaceConfig, ReplaceFst, ReturnArcType, replace, replace_bounded};
 pub use reweight::{ReweightType, reweight};
 pub use rmepsilon::{
     EpsilonProvenance, remove_epsilons, remove_epsilons_with, remove_epsilons_with_provenance,
 };
-pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
+pub use shortest_path::{
+    ShortestPathConfig, lexicographic_shortest_path, most_probable_path, shortest_path,
+    shortest_path_single,
+};
 pub use state_sort::{StateSortType, state_sort};
 pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;

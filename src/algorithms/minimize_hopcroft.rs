@@ -166,11 +166,10 @@ where
         return Ok(M::default());
     }
 
-    // Build reverse transition map: (target_state, label) -> source_states
-    let reverse_delta = build_reverse_delta(fst);
-
-    // Collect all labels
-    let all_labels = collect_all_labels(fst);
+    // the letters of the partition refinement are the (input label, output
+    // label, weight) triples of the arcs: two states are equivalent only if
+    // they agree on all three for every arc, not on the input label alone.
+    let (reverse_delta, all_labels) = build_reverse_delta(fst);
 
     // Initial partition: separate final from non-final states
     // Also separate states by final weight value for weighted FSTs
@@ -289,39 +288,30 @@ where
     build_minimized_fst(fst, &partition, &state_to_block)
 }
 
-/// Build reverse transition map: (target_state, label) -> `[source_states]`
-fn build_reverse_delta<W, F>(fst: &F) -> FxHashMap<(StateId, Label), Vec<StateId>>
+/// Builds the reverse transition map `(target, letter) -> sources` and the
+/// set of letters, a letter being an interned `(ilabel, olabel, weight)`.
+#[allow(clippy::type_complexity)]
+fn build_reverse_delta<W, F>(fst: &F) -> (FxHashMap<(StateId, Label), Vec<StateId>>, Vec<Label>)
 where
-    W: Semiring,
+    W: Semiring + Eq + std::hash::Hash,
     F: Fst<W>,
 {
     let mut reverse = FxHashMap::default();
+    let mut letters: FxHashMap<(Label, Label, W), Label> = FxHashMap::default();
 
     for state in 0..fst.num_states() as StateId {
         for arc in fst.arcs(state) {
-            let key = (arc.nextstate, arc.ilabel);
+            let n = letters.len() as Label;
+            let letter = *letters
+                .entry((arc.ilabel, arc.olabel, arc.weight.clone()))
+                .or_insert(n);
+            let key = (arc.nextstate, letter);
             reverse.entry(key).or_insert_with(Vec::new).push(state);
         }
     }
 
-    reverse
-}
-
-/// Collect all labels used in the FST
-fn collect_all_labels<W, F>(fst: &F) -> FxHashSet<Label>
-where
-    W: Semiring,
-    F: Fst<W>,
-{
-    let mut labels = FxHashSet::default();
-
-    for state in 0..fst.num_states() as StateId {
-        for arc in fst.arcs(state) {
-            labels.insert(arc.ilabel);
-        }
-    }
-
-    labels
+    let all = (0..letters.len() as Label).collect();
+    (reverse, all)
 }
 
 /// Create initial partition separating states by final weight

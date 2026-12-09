@@ -157,6 +157,75 @@ impl<W: Semiring> ReplaceFst<W> {
         }
     }
 
+    /// Returns a cycle of non-terminals that call each other, among the
+    /// rules reachable from the root, or `None` when the grammar is not
+    /// recursive.
+    ///
+    /// A rule depends on the non-terminals that label the input side of its
+    /// arcs and have rules. The grammar is recursive exactly when this
+    /// dependency graph has a cycle reachable from the root; [`replace`]
+    /// refuses such a grammar and [`replace_bounded`] expands it to a depth.
+    /// This is OpenFst's `ReplaceUtil::CyclicDependencies`, with the cycle
+    /// returned.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use arcweight::prelude::*;
+    /// use arcweight::algorithms::ReplaceFst;
+    /// use std::collections::HashMap;
+    ///
+    /// let mut a = VectorFst::<TropicalWeight>::new();
+    /// let (s0, s1) = (a.add_state(), a.add_state());
+    /// a.set_start(s0);
+    /// a.set_final(s1, TropicalWeight::one());
+    /// a.add_arc(s0, Arc::new(7, 7, TropicalWeight::one(), s1)); // A calls A
+    /// let grammar = ReplaceFst::new(7, HashMap::from([(7, a)]));
+    /// assert_eq!(grammar.cyclic_dependencies(), Some(vec![7, 7]));
+    /// ```
+    pub fn cyclic_dependencies(&self) -> Option<Vec<Label>> {
+        // depth-first search with colours over the reachable rules.
+        fn visit<W: Semiring>(
+            nt: Label,
+            rules: &HashMap<Label, VectorFst<W>>,
+            colour: &mut HashMap<Label, u8>,
+            path: &mut Vec<Label>,
+        ) -> Option<Vec<Label>> {
+            colour.insert(nt, 1);
+            path.push(nt);
+            let mut called: Vec<Label> = rules[&nt]
+                .states()
+                .flat_map(|q| rules[&nt].arcs(q).map(|a| a.ilabel).collect::<Vec<_>>())
+                .filter(|l| rules.contains_key(l))
+                .collect();
+            called.sort_unstable();
+            called.dedup();
+            for c in called {
+                match colour.get(&c).copied().unwrap_or(0) {
+                    1 => {
+                        let i = path.iter().position(|&x| x == c).expect("on the path");
+                        let mut cycle = path[i..].to_vec();
+                        cycle.push(c);
+                        return Some(cycle);
+                    }
+                    0 => {
+                        if let Some(cycle) = visit(c, rules, colour, path) {
+                            return Some(cycle);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            path.pop();
+            colour.insert(nt, 2);
+            None
+        }
+        if !self.rules.contains_key(&self.root) {
+            return None;
+        }
+        visit(self.root, &self.rules, &mut HashMap::new(), &mut Vec::new())
+    }
+
     /// Create a simple replace FST with just a root
     pub fn simple(root: Label) -> Self {
         Self {
@@ -209,12 +278,102 @@ where
     M: MutableFst<W> + Default,
 {
     let mut result = M::default();
-    let Some(root_fst) = replace_fst.rules.get(&replace_fst.root) else {
+    if !replace_fst.rules.contains_key(&replace_fst.root) {
         let s0 = result.add_state();
         result.set_start(s0);
         result.set_final(s0, W::one());
         return Ok(result);
-    };
+    }
+    if replace_fst.config.enable_cycle_detection {
+        if let Some(cycle) = replace_fst.cyclic_dependencies() {
+            return Err(crate::Error::Precondition {
+                algorithm: "replace",
+                message: format!(
+                    "the rules call each other in a cycle {cycle:?}; a recursive grammar has no \
+                     finite-state expansion in general (replace_bounded expands it to a depth)"
+                ),
+            });
+        }
+    }
+    expand_root(replace_fst, result, None)
+}
+
+/// Returns the machine of every derivation of the grammar whose calls are
+/// nested at most `max_depth` deep.
+///
+/// The root rule is at depth 0, and a call made from a rule at depth `d` is
+/// at depth `d + 1`. This is [`replace`] with every non-terminal arc at
+/// depth `max_depth + 1` dropped, so the weighted relation is the sum over
+/// the derivations of nesting depth at most `max_depth`: for a
+/// non-recursive grammar whose depth is at most `max_depth` it equals
+/// [`replace`]'s, and for a recursive grammar it is the part of the
+/// context-free relation those derivations give. Recursive grammars are
+/// accepted; `config.enable_cycle_detection` and `config.max_depth` are not
+/// consulted.
+///
+/// OpenFst's eager `Replace` has no counterpart for recursive grammars
+/// (`ReplaceUtil::CyclicDependencies` reports them as unexpandable); its
+/// delayed `ReplaceFst` explores them on demand, which corresponds to this
+/// expansion for the paths of bounded depth.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{ReplaceFst, replace, replace_bounded};
+/// use std::collections::HashMap;
+///
+/// // S -> a S b | (empty): the language of a^n b^n, which is not regular.
+/// let mut s = VectorFst::<BooleanWeight>::new();
+/// let q: Vec<_> = (0..4).map(|_| s.add_state()).collect();
+/// s.set_start(q[0]);
+/// s.set_final(q[0], BooleanWeight::one());
+/// s.set_final(q[3], BooleanWeight::one());
+/// s.add_arc(q[0], Arc::new(1, 1, BooleanWeight::one(), q[1]));
+/// s.add_arc(q[1], Arc::new(100, 100, BooleanWeight::one(), q[2]));
+/// s.add_arc(q[2], Arc::new(2, 2, BooleanWeight::one(), q[3]));
+/// let grammar = ReplaceFst::new(100, HashMap::from([(100, s)]));
+///
+/// // calls nested at most two deep: "", "a b", and "a a b b".
+/// let m: VectorFst<BooleanWeight> = replace_bounded(&grammar, 2)?;
+/// let mut strings: Vec<Vec<u32>> = m
+///     .paths_iter()
+///     .map(|p| p.input_labels().into_iter().filter(|&l| l != 0).collect())
+///     .collect();
+/// strings.sort();
+/// assert_eq!(strings, vec![vec![], vec![1, 1, 2, 2], vec![1, 2]]);
+/// // the eager expansion refuses the recursive grammar.
+/// assert!(replace::<BooleanWeight, VectorFst<_>>(&grammar).is_err());
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// Errors of epsilon removal when `config.remove_epsilon` is set.
+///
+/// # Complexity
+///
+/// Linear in the size of the result, which holds one copy of each rule per
+/// call path of depth at most `max_depth`: up to $`b^{d}`$ copies for a
+/// rule with `b` non-terminal arcs and depth `d`.
+pub fn replace_bounded<W, M>(replace_fst: &ReplaceFst<W>, max_depth: usize) -> Result<M>
+where
+    W: Semiring + Clone,
+    M: MutableFst<W> + Default,
+{
+    let result = M::default();
+    if !replace_fst.rules.contains_key(&replace_fst.root) {
+        return replace(replace_fst);
+    }
+    expand_root(replace_fst, result, Some(max_depth))
+}
+
+fn expand_root<W, M>(replace_fst: &ReplaceFst<W>, mut result: M, bound: Option<usize>) -> Result<M>
+where
+    W: Semiring + Clone,
+    M: MutableFst<W> + Default,
+{
+    let root_fst = &replace_fst.rules[&replace_fst.root];
     let mut stack = vec![replace_fst.root];
     let map = expand(
         root_fst,
@@ -222,6 +381,7 @@ where
         &replace_fst.rules,
         &mut stack,
         &replace_fst.config,
+        bound,
     )?;
     if let Some(start) = root_fst.start() {
         result.set_start(map[start as usize]);
@@ -246,6 +406,7 @@ fn expand<W, M>(
     rules: &HashMap<Label, VectorFst<W>>,
     stack: &mut Vec<Label>,
     config: &ReplaceConfig,
+    bound: Option<usize>,
 ) -> Result<Vec<StateId>>
 where
     W: Semiring + Clone,
@@ -263,7 +424,13 @@ where
                 );
                 continue;
             };
-            if config.enable_cycle_detection && stack.contains(&arc.ilabel) {
+            if let Some(d) = bound {
+                // the call would be at nesting depth stack.len(): beyond the
+                // bound its derivations are not part of the result.
+                if stack.len() > d {
+                    continue;
+                }
+            } else if config.enable_cycle_detection && stack.contains(&arc.ilabel) {
                 return Err(crate::Error::Precondition {
                     algorithm: "replace",
                     message: format!(
@@ -273,7 +440,7 @@ where
                     ),
                 });
             }
-            if stack.len() >= config.max_depth {
+            if bound.is_none() && stack.len() >= config.max_depth {
                 return Err(crate::Error::Precondition {
                     algorithm: "replace",
                     message: format!("maximum replacement depth {} exceeded", config.max_depth),
@@ -285,7 +452,7 @@ where
                 continue;
             };
             stack.push(arc.ilabel);
-            let sub = expand(rule, result, rules, stack, config)?;
+            let sub = expand(rule, result, rules, stack, config, bound)?;
             stack.pop();
             let (il, ol) = match config.return_arc_type {
                 ReturnArcType::Epsilon => (0, 0),

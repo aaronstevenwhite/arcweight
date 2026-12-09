@@ -180,7 +180,7 @@ use core::hash::Hash;
 /// // Note: No single semiring in ArcWeight implements all required traits simultaneously
 ///
 /// // For DivisibleSemiring operations (determinization, minimization)
-/// fn optimize_divisible_fst<W: DivisibleSemiring + std::hash::Hash + Eq + Ord>(
+/// fn optimize_divisible_fst<W: DivisibleSemiring + std::hash::Hash + Eq + Ord + arcweight::semiring::Reversible<Reverse = W>>(
 ///     fst: &VectorFst<W>
 /// ) -> Result<VectorFst<W>> {
 ///     let connected: VectorFst<W> = connect(fst)?;

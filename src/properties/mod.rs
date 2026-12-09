@@ -85,7 +85,7 @@
 //! use arcweight::prelude::*;
 //! use arcweight::properties::*;
 //!
-//! fn optimize_fst<W: StarSemiring + DivisibleSemiring + std::hash::Hash + Eq + Ord>(
+//! fn optimize_fst<W: StarSemiring + DivisibleSemiring + std::hash::Hash + Eq + Ord + arcweight::semiring::Reversible<Reverse = W>>(
 //!     fst: &VectorFst<W>
 //! ) -> Result<VectorFst<W>> {
 //!     let props = compute_properties(fst);

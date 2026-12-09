@@ -1738,3 +1738,158 @@ fn h1_huffman_codes_are_optimal_prefix_codes_that_decode() {
     let total: u64 = codes.iter().map(|c| u64::from(c.1) * c.2).sum();
     assert_eq!(total, optimal);
 }
+
+/// The machines the compression figures in the `CompactFst` documentation
+/// are measured on (deterministic; 64-bit targets).
+fn named_compression_machines() -> Vec<(&'static str, VectorFst<TropicalWeight>)> {
+    let mut x: u64 = 1;
+    let mut next = move |n: u64| {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) % n
+    };
+    // a trie of 2,000 pseudo-random words of 3 to 8 letters over 26 labels
+    let mut trie = VectorFst::<TropicalWeight>::new();
+    let root = trie.add_state();
+    trie.set_start(root);
+    let mut children: std::collections::HashMap<(StateId, u32), StateId> = Default::default();
+    for _ in 0..2000 {
+        let len = 3 + next(6);
+        let mut q = root;
+        for _ in 0..len {
+            let l = 1 + next(26) as u32;
+            q = match children.get(&(q, l)) {
+                Some(&r) => r,
+                None => {
+                    let r = trie.add_state();
+                    trie.add_arc(q, Arc::new(l, l, TropicalWeight::one(), r));
+                    children.insert((q, l), r);
+                    r
+                }
+            };
+        }
+        trie.set_final(q, TropicalWeight::one());
+    }
+    // 1,000 states, 5 arcs each, labels below 1,000, weights 0 to 9
+    let mut random = VectorFst::<TropicalWeight>::new();
+    for _ in 0..1000 {
+        random.add_state();
+    }
+    random.set_start(0);
+    for q in 0..1000 {
+        for _ in 0..5 {
+            let (i, o, w, t) = (1 + next(999), 1 + next(999), next(10), next(1000));
+            random.add_arc(
+                q,
+                Arc::new(
+                    i as u32,
+                    o as u32,
+                    TropicalWeight::new(w as f32),
+                    t as StateId,
+                ),
+            );
+        }
+    }
+    // a one-state edit transducer over 30 symbols: identity 0, substitution,
+    // deletion and insertion 1
+    let mut edit = VectorFst::<TropicalWeight>::new();
+    let e = edit.add_state();
+    edit.set_start(e);
+    edit.set_final(e, TropicalWeight::one());
+    for a in 1..=30u32 {
+        for b in 1..=30u32 {
+            edit.add_arc(
+                e,
+                Arc::new(a, b, TropicalWeight::new(if a == b { 0.0 } else { 1.0 }), e),
+            );
+        }
+        edit.add_arc(e, Arc::new(a, 0, TropicalWeight::new(1.0), e));
+        edit.add_arc(e, Arc::new(0, a, TropicalWeight::new(1.0), e));
+    }
+    vec![("trie", trie), ("random", random), ("edit", edit)]
+}
+
+/// Measures `CompactFst::compression_ratio` of every compactor on the named
+/// machines; these are the figures the documentation states.
+#[test]
+fn compression_ratios_of_the_named_machines() {
+    use arcweight::fst::{
+        BitPackCompactor, CompactFst, ContextCompactor, DefaultCompactor, DeltaCompactor,
+        HuffmanCompactor, LZ4Compactor, RunLengthCompactor, VarIntCompactor,
+    };
+    let mut table = Vec::new();
+    for (name, f) in named_compression_machines() {
+        let mut h = HuffmanCompactor::new();
+        h.analyze_fst(&f);
+        let huffman = copy_into(&f, CompactFst::with_compactor(h));
+        let row = [
+            (
+                "default",
+                CompactFst::<_, DefaultCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "bitpack",
+                copy_into(
+                    &f,
+                    CompactFst::with_compactor(BitPackCompactor::new(10, 10, 12)),
+                )
+                .compression_ratio(),
+            ),
+            (
+                "delta",
+                CompactFst::<_, DeltaCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "varint",
+                CompactFst::<_, VarIntCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "runlength",
+                CompactFst::<_, RunLengthCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            ("huffman", huffman.compression_ratio()),
+            (
+                "lz4",
+                CompactFst::<_, LZ4Compactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+            (
+                "context",
+                CompactFst::<_, ContextCompactor<_>>::from_fst(&f).compression_ratio(),
+            ),
+        ];
+        println!(
+            "{name} ({} states, {} arcs): {:?}",
+            f.num_states(),
+            f.num_arcs_total(),
+            row.iter()
+                .map(|(n, r)| format!("{n} {r:.3}"))
+                .collect::<Vec<_>>()
+        );
+        table.push((name, row));
+    }
+    // the figures stated in the module documentation of `CompactFst`
+    let documented: [(&str, [f64; 8]); 3] = [
+        (
+            "trie",
+            [0.330, 0.248, 0.330, 0.770, 0.472, 0.578, 0.330, 0.825],
+        ),
+        (
+            "random",
+            [0.889, 0.472, 0.889, 3.168, 1.737, 2.139, 0.889, 3.411],
+        ),
+        (
+            "edit",
+            [1.240, 0.497, 1.240, 5.141, 0.367, 3.469, 1.240, 1.506],
+        ),
+    ];
+    for ((name, row), (dname, d)) in table.iter().zip(documented) {
+        assert_eq!(*name, dname);
+        for ((c, r), e) in row.iter().zip(d) {
+            assert!(
+                (r - e).abs() < 0.0005,
+                "{name} {c}: measured {r:.4}, documented {e}"
+            );
+        }
+    }
+}

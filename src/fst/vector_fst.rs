@@ -53,6 +53,23 @@ struct VectorState<W: Semiring> {
     arcs: ArcVec<W>,
 }
 
+/// Returns the bytes a [`VectorFst`] with the given arc counts per state
+/// holds: one state record per state (with room for its first arcs inline)
+/// and, for a state with more arcs than fit inline, all its arcs on the heap.
+pub(crate) fn vector_fst_bytes<W: Semiring>(arcs_per_state: impl Iterator<Item = usize>) -> usize {
+    let inline = ARC_INLINE_CAPACITY;
+    arcs_per_state
+        .map(|k| {
+            std::mem::size_of::<VectorState<W>>()
+                + if k > inline {
+                    k * std::mem::size_of::<Arc<W>>()
+                } else {
+                    0
+                }
+        })
+        .sum()
+}
+
 impl<W: Semiring> Default for VectorState<W> {
     fn default() -> Self {
         Self {

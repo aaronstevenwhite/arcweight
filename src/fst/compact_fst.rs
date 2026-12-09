@@ -25,8 +25,35 @@
 //!
 //! # Available Compactors
 //!
-//! - [`DefaultCompactor`]: Enum-based storage (10-30% compression)
-//! - [`BitPackCompactor`]: Bit-packing for small alphabets (50-70% compression)
+//! - [`DefaultCompactor`]: one enum element per arc
+//! - [`BitPackCompactor`]: labels and targets packed into fixed bit widths
+//!
+//! ## Measured size
+//!
+//! [`CompactFst::compression_ratio`] of each compactor (compact storage over
+//! the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst);
+//! below 1 is smaller), measured by the test
+//! `tests/kernel/formats.rs::compression_ratios_of_the_named_machines` on
+//! 64-bit targets with tropical weights. The machines: a trie of 2,000
+//! pseudo-random words of 3 to 8 letters (7,640 states, 7,639 arcs), a random
+//! machine of 1,000 states with 5 arcs each (labels below 1,000), and a
+//! one-state edit transducer over 30 symbols (960 arcs).
+//!
+//! | compactor | trie | random | edit |
+//! | --- | --- | --- | --- |
+//! | [`DefaultCompactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`BitPackCompactor`] (10, 10, 12 bits) | 0.248 | 0.472 | 0.497 |
+//! | [`DeltaCompactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`VarIntCompactor`] | 0.770 | 3.168 | 5.141 |
+//! | [`RunLengthCompactor`] | 0.472 | 1.737 | 0.367 |
+//! | [`HuffmanCompactor`] (codes from the machine) | 0.578 | 2.139 | 3.469 |
+//! | [`LZ4Compactor`] | 0.330 | 0.889 | 1.240 |
+//! | [`ContextCompactor`] | 0.825 | 3.411 | 1.506 |
+//!
+//! Most of the trie's saving comes from its one-arc states, which a
+//! [`VectorFst`](crate::fst::VectorFst) stores in a record with room for
+//! eight arcs. The varint, Huffman and context compactors keep each encoded
+//! field in its own heap allocation, which costs more than the field saves.
 //! - [`QuantizedCompactor`]: Weight quantization (lossy, high compression)
 //! - [`VarIntCompactor`]: Variable-length integer encoding
 //! - [`DeltaCompactor`]: Delta encoding for sequential patterns
@@ -71,7 +98,7 @@ use std::collections::HashMap;
 /// |-----------|----------------|-----------------|-------|
 /// | Arc Access | O(1) + decompression | Minimal | Requires decompression per access |
 /// | State Access | O(1) | Fixed per state | Direct indexing into state array |
-/// | Memory Usage | ~40-70% of VectorFst | Depends on compactor | Significant savings |
+/// | Memory Usage | 0.25 to 5.1 times a VectorFst's, by compactor and machine | Depends on compactor | See the measured table in the module docs |
 /// | Construction | O(V + E) | Temporary spike | One-time compression cost |
 /// | Cache Performance | Variable | Excellent | Compressed data fits in cache |
 ///
@@ -188,7 +215,7 @@ use std::collections::HashMap;
 ///     // Input would be a large VectorFst with millions of entries
 /// ) -> CompactFst<LogWeight, DefaultCompactor<LogWeight>> {
 ///     // The compaction process would convert from VectorFst
-///     // Achieving 40-60% memory reduction for large dictionaries
+///     // a trie stores in a third of a VectorFst's memory (measured, module docs)
 ///     let compact_dict = CompactFst::new();
 ///     
 ///     // Compressed dict can fit in memory where uncompressed cannot
@@ -799,7 +826,8 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
 ///
 /// # Performance Characteristics
 ///
-/// - **Compression Ratio:** Moderate (typically 10-30% space savings)
+/// - **Compression Ratio:** measured 0.330 (trie), 0.889 (random machine) and
+///   1.240 (one-state edit transducer) of a `VectorFst` (module docs)
 /// - **Decompression Speed:** Fast (simple enum matching)
 /// - **Memory Layout:** Cache-friendly with unified data array
 /// - **Overhead:** Minimal per-element tagging cost
@@ -1501,20 +1529,29 @@ impl<W: Semiring> DeltaCompactor<W> {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`DeltaCompactor`].
+#[derive(Debug, Clone, PartialEq)]
 pub enum DeltaElement<W: Semiring> {
-    /// First arc or reset point with absolute values
+    /// An arc with absolute fields.
     Absolute {
+        /// Input label.
         ilabel: u32,
+        /// Output label.
         olabel: u32,
+        /// Weight.
         weight: W,
+        /// Target state.
         nextstate: u32,
     },
-    /// Subsequent arc with delta values
+    /// An arc as differences from a base arc.
     Delta {
+        /// Difference of the input label.
         ilabel_delta: i16,
+        /// Difference of the output label.
         olabel_delta: i16,
+        /// Weight.
         weight: W,
+        /// Difference of the target state.
         nextstate_delta: i16,
     },
 }
@@ -1580,12 +1617,20 @@ impl<W: Semiring> Compactor<W> for VarIntCompactor<W> {
         }
     }
 
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        element.encoded_ilabel.len()
+            + element.encoded_olabel.len()
+            + element.encoded_nextstate.len()
+    }
+
     fn expand_weight(&self, element: &Self::Element) -> W {
         element.weight.clone()
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`VarIntCompactor`]: the arc's labels and target as
+/// variable-length integers, and its weight.
+#[derive(Debug, Clone, PartialEq)]
 pub struct VarIntElement<W: Semiring> {
     encoded_ilabel: Vec<u8>,
     encoded_olabel: Vec<u8>,
@@ -1877,6 +1922,12 @@ pub enum RunLengthElement<W: Semiring> {
 /// - Natural language FSTs (frequent letters/phonemes)
 /// - FSTs with highly skewed label usage
 /// - Large vocabulary FSTs with Zipfian distribution
+///
+/// # References
+///
+/// \[1\] Huffman, D. A. 1952. A method for the construction of
+///     minimum-redundancy codes. *Proceedings of the IRE* 40, 9, 1098–1101.
+///     <https://doi.org/10.1109/JRPROC.1952.273898>
 #[derive(Clone, Debug)]
 pub struct HuffmanCompactor<W: Semiring> {
     /// Frequency table for input labels
@@ -1924,11 +1975,13 @@ impl<W: Semiring> HuffmanCompactor<W> {
             }
         }
 
-        // Build Huffman trees and encoding tables
+        self.rebuild_codes();
+    }
+
+    /// Builds the codes and decoding tables from the frequency tables.
+    fn rebuild_codes(&mut self) {
         self.ilabel_codes = build_huffman_codes(&self.ilabel_frequencies);
         self.olabel_codes = build_huffman_codes(&self.olabel_frequencies);
-
-        // Build decoding tables
         self.ilabel_decode = self.ilabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
         self.olabel_decode = self.olabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
     }
@@ -2581,7 +2634,7 @@ pub enum ContextData<W: Semiring> {
     },
 }
 
-/// Returns a Huffman code (Huffman 1952) for the symbols of `frequencies`:
+/// Returns a Huffman code (see [`HuffmanCompactor`]) for the symbols of `frequencies`:
 /// the two least frequent subtrees are merged until one tree is left (ties
 /// broken by the smaller symbol, so the code is deterministic), and each
 /// symbol's code is its path from the root, 0 for the first child. A single
@@ -3269,19 +3322,23 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.data.shrink_to_fit();
     }
 
-    /// Get compression ratio as a diagnostic metric
+    /// Returns the size of the compressed storage relative to the arcs and
+    /// states uncompressed.
     ///
-    /// Returns the ratio of compressed size to estimated uncompressed size.
-    /// Lower values indicate better compression efficiency.
+    /// The numerator is [`storage_bytes`](Self::storage_bytes) (elements
+    /// with their heap bytes, state records, final weights); the denominator
+    /// is the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst):
+    /// one state record per state, which holds up to eight arcs inline, and
+    /// the arcs of states with more than eight on the heap. Below 1 the
+    /// compact form is smaller. Spilled states count only their records.
+    /// Measured values for named machines are in the module documentation.
     pub fn compression_ratio(&self) -> f64 {
-        let compressed_size = std::mem::size_of_val(&*self.data)
-            + std::mem::size_of_val(&*self.states)
-            + std::mem::size_of_val(&*self.final_weights);
+        let compressed_size = self.storage_bytes();
 
-        // Estimate uncompressed size (rough approximation)
-        let total_arcs: usize = self.states.iter().map(|s| s.num_arcs as usize).sum();
-        let estimated_uncompressed = self.states.len() * std::mem::size_of::<StateId>()
-            + total_arcs * std::mem::size_of::<Arc<W>>();
+        // the same machine as a VectorFst
+        let estimated_uncompressed = super::vector_fst::vector_fst_bytes::<W>(
+            self.states.iter().map(|s| s.num_arcs as usize),
+        );
 
         if estimated_uncompressed == 0 {
             1.0
@@ -3417,29 +3474,63 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         let _total_labels = label_distribution.values().sum::<u32>() as f64;
         let unique_labels = label_distribution.len();
 
-        let recommended_strategy = if unique_labels < 256 && avg_arcs_per_state > 50.0 {
-            CompressionStrategy::Huffman // Good for skewed distributions
-        } else if avg_arcs_per_state < 10.0 {
-            CompressionStrategy::VarInt // Good for sparse FSTs
-        } else if total_arcs > 10000 {
-            CompressionStrategy::LZ4 // Good for large repetitive patterns
-        } else {
-            CompressionStrategy::Default // Safe fallback
-        };
-
-        // Estimate compression ratio based on strategy
-        let expected_ratio = match recommended_strategy {
-            CompressionStrategy::Huffman => 0.4,   // 60% compression
-            CompressionStrategy::VarInt => 0.6,    // 40% compression
-            CompressionStrategy::LZ4 => 0.5,       // 50% compression
-            CompressionStrategy::RunLength => 0.3, // 70% compression (if applicable)
-            CompressionStrategy::Context => 0.35,  // 65% compression
-            CompressionStrategy::Default => 0.8,   // 20% compression
-        };
+        // measure every strategy on this machine's arcs
+        let arcs: Vec<Vec<Arc<W>>> = (0..self.states.len())
+            .map(|q| self.decode_state(q))
+            .collect();
+        fn measure<W: Semiring, D: Compactor<W>>(arcs: &[Vec<Arc<W>>], compactor: D) -> f64 {
+            let mut c = CompactFst::<W, D>::with_compactor(compactor);
+            for _ in 0..arcs.len() {
+                MutableFst::add_state(&mut c);
+            }
+            for (q, a) in arcs.iter().enumerate() {
+                for arc in a {
+                    MutableFst::add_arc(&mut c, q as StateId, arc.clone());
+                }
+            }
+            c.force_recompress();
+            c.compression_ratio()
+        }
+        let mut huffman = HuffmanCompactor::<W>::new();
+        for a in arcs.iter().flatten() {
+            *huffman.ilabel_frequencies.entry(a.ilabel).or_insert(0) += 1;
+            *huffman.olabel_frequencies.entry(a.olabel).or_insert(0) += 1;
+        }
+        huffman.rebuild_codes();
+        let ratios = vec![
+            (
+                CompressionStrategy::Default,
+                measure(&arcs, DefaultCompactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::VarInt,
+                measure(&arcs, VarIntCompactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::RunLength,
+                measure(&arcs, RunLengthCompactor::<W>::default()),
+            ),
+            (CompressionStrategy::Huffman, measure(&arcs, huffman)),
+            (
+                CompressionStrategy::LZ4,
+                measure(&arcs, LZ4Compactor::<W>::default()),
+            ),
+            (
+                CompressionStrategy::Context,
+                measure(&arcs, ContextCompactor::<W>::default()),
+            ),
+        ];
+        let (recommended_strategy, expected_ratio) = ratios
+            .iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .cloned()
+            .expect("six strategies");
+        let _ = avg_arcs_per_state;
 
         CompressionAnalysis {
             recommended_strategy,
             expected_ratio,
+            ratios,
             current_ratio: self.compression_ratio(),
             data_characteristics: DataCharacteristics {
                 total_states: self.states.len(),
@@ -4091,8 +4182,8 @@ impl Default for StreamingConfig {
     }
 }
 
-/// Compression strategy recommendations
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A compactor [`CompactFst::analyze_compression_patterns`] measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompressionStrategy {
     /// Default enumerated compression
     Default,
@@ -4108,13 +4199,20 @@ pub enum CompressionStrategy {
     Context,
 }
 
-/// Analysis results for compression pattern detection
+/// What [`CompactFst::analyze_compression_patterns`] measured: the ratio of
+/// every strategy on the machine, the smallest, and the machine's label
+/// statistics.
 #[derive(Debug, Clone)]
 pub struct CompressionAnalysis {
     /// Recommended compression strategy
     pub recommended_strategy: CompressionStrategy,
-    /// Expected compression ratio with recommended strategy
+    /// The measured [`CompactFst::compression_ratio`] of the recommended
+    /// strategy on this machine
     pub expected_ratio: f64,
+    /// The measured ratio of every strategy on this machine, in the order
+    /// default, varint, run-length, Huffman (codes from this machine's
+    /// labels), LZ4, context; the recommended strategy has the smallest
+    pub ratios: Vec<(CompressionStrategy, f64)>,
     /// Current compression ratio
     pub current_ratio: f64,
     /// Detailed data characteristics
@@ -4123,7 +4221,8 @@ pub struct CompressionAnalysis {
     pub memory_usage: usize,
 }
 
-/// Detailed characteristics of FST data for compression analysis
+/// Label and arc statistics of a machine, reported by
+/// [`CompactFst::analyze_compression_patterns`].
 #[derive(Debug, Clone)]
 pub struct DataCharacteristics {
     /// Total number of states

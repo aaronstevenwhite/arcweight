@@ -128,14 +128,9 @@ fn reads_files_written_by_openfst() {
     assert_eq!(seen, 40);
 }
 
-/// Writes every golden machine back with this crate's writer into
-/// `ARCWEIGHT_OPENFST_OUT` when that variable is set, so that
-/// `tests/golden/openfst_files.py --check DIR` can have OpenFst read them.
-#[test]
-fn writes_files_for_openfst_to_read() {
-    let Some(out) = std::env::var_os("ARCWEIGHT_OPENFST_OUT") else {
-        return;
-    };
+/// Writes every golden machine back with this crate's OpenFst writer into
+/// `out`, one `case_N.fst` per golden file.
+fn write_golden_machines(out: &std::path::Path) {
     let dir = golden_dir();
     let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
     for name in index.lines() {
@@ -151,8 +146,151 @@ fn writes_files_for_openfst_to_read() {
                 read_openfst_with_symbols(&mut &bytes[..]).unwrap();
             write_openfst_with_symbols(&f, i.as_ref(), o.as_ref(), &mut buf).unwrap();
         }
-        std::fs::write(PathBuf::from(&out).join(format!("{name}.fst")), buf).unwrap();
+        std::fs::write(out.join(format!("{name}.fst")), buf).unwrap();
     }
+}
+
+/// Writes this crate's FAR archives of the golden machines into `out`: per
+/// arc type, one `sttable` and one `stlist` archive, keyed by file name.
+fn write_golden_archives(out: &std::path::Path) {
+    use arcweight::io::{OpenFstFarType, read_openfst, write_openfst_far};
+    fn one<W: OpenFstWeight>(arc_type: &str, out: &std::path::Path) {
+        let dir = golden_dir();
+        let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+        let mut names: Vec<&str> = index
+            .lines()
+            .filter(|n| {
+                parse(&std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap()).arc_type
+                    == arc_type
+            })
+            .collect();
+        names.sort();
+        let machines: Vec<VectorFst<W>> = names
+            .iter()
+            .map(|n| {
+                let bytes = std::fs::read(dir.join(format!("{n}.fst"))).unwrap();
+                read_openfst(&mut &bytes[..]).unwrap()
+            })
+            .collect();
+        let entries: Vec<(&str, &VectorFst<W>)> =
+            names.iter().copied().zip(machines.iter()).collect();
+        for (far_type, tag) in [
+            (OpenFstFarType::STTable, "sttable"),
+            (OpenFstFarType::STList, "stlist"),
+        ] {
+            let mut buf = Vec::new();
+            write_openfst_far(&entries, far_type, &mut buf).unwrap();
+            std::fs::write(out.join(format!("far_{arc_type}_{tag}.far")), buf).unwrap();
+        }
+    }
+    one::<TropicalWeight>("standard", out);
+    one::<LogWeight>("log", out);
+    one::<LogWeight>("log64", out);
+}
+
+/// Writes every golden machine back with this crate's writer into
+/// `ARCWEIGHT_OPENFST_OUT` when that variable is set, so that
+/// `tests/golden/openfst_files.py --check DIR` can have OpenFst read them.
+#[test]
+fn writes_files_for_openfst_to_read() {
+    let Some(out) = std::env::var_os("ARCWEIGHT_OPENFST_OUT") else {
+        return;
+    };
+    write_golden_machines(std::path::Path::new(&out));
+}
+
+/// The Python interpreter that can import OpenFst's bindings (`pywrapfst`,
+/// shipped with pynini): `ARCWEIGHT_PYNINI_PYTHON` if set, else `python3`.
+/// `None` when that interpreter lacks them, unless `ARCWEIGHT_REQUIRE_OPENFST`
+/// is set, which makes their absence a failure.
+fn openfst_python() -> Option<std::ffi::OsString> {
+    let python = std::env::var_os("ARCWEIGHT_PYNINI_PYTHON").unwrap_or_else(|| "python3".into());
+    let ok = std::process::Command::new(&python)
+        .args(["-I", "-c", "import pywrapfst"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if ok {
+        return Some(python);
+    }
+    assert!(
+        std::env::var_os("ARCWEIGHT_REQUIRE_OPENFST").is_none(),
+        "ARCWEIGHT_REQUIRE_OPENFST is set but {python:?} cannot import pywrapfst"
+    );
+    eprintln!(
+        "OpenFst check skipped: {python:?} cannot import pywrapfst \
+         (set ARCWEIGHT_PYNINI_PYTHON to an interpreter with pynini)"
+    );
+    None
+}
+
+/// OpenFst itself reads the files and the FAR archives this crate writes:
+/// every golden machine written back with [`write_openfst_with_symbols`],
+/// and every archive of them in both FAR layouts, read by `pywrapfst` and
+/// compared entry by entry with the machine OpenFst wrote
+/// (`tests/golden/openfst_files.py --check`, `openfst_far.py --check`).
+/// Skips with a printed reason when no interpreter with pynini is found.
+#[test]
+fn openfst_reads_files_and_archives_this_crate_writes() {
+    let Some(python) = openfst_python() else {
+        return;
+    };
+    let out = std::env::temp_dir().join(format!("arcweight-openfst-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    write_golden_machines(&out);
+    write_golden_archives(&out);
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    for (script, expect) in [
+        (
+            "openfst_files.py",
+            "OpenFst read all 40 files written by arcweight",
+        ),
+        (
+            "openfst_far.py",
+            "OpenFst read 6 archives (80 entries, far types stlist sttable) written by arcweight",
+        ),
+    ] {
+        let o = std::process::Command::new(&python)
+            .arg("-I")
+            .arg(golden.join(script))
+            .arg("--check")
+            .arg(golden_dir())
+            .arg(&out)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            o.status.success(),
+            "{script} --check failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(stdout.trim(), expect, "{script}");
+    }
+    // the check is not vacuous: an archive whose entries carry the wrong
+    // machines (each name paired with the next machine) fails it
+    let mut far = std::fs::read(out.join("far_standard_stlist.far")).unwrap();
+    let entries: Vec<(String, VectorFst<TropicalWeight>)> =
+        arcweight::io::read_openfst_far(&far).unwrap();
+    let rotated: Vec<(&str, &VectorFst<TropicalWeight>)> = (0..entries.len())
+        .map(|i| (entries[i].0.as_str(), &entries[(i + 1) % entries.len()].1))
+        .collect();
+    far.clear();
+    arcweight::io::write_openfst_far(&rotated, arcweight::io::OpenFstFarType::STList, &mut far)
+        .unwrap();
+    std::fs::write(out.join("far_standard_stlist.far"), far).unwrap();
+    let o = std::process::Command::new(&python)
+        .arg("-I")
+        .arg(golden.join("openfst_far.py"))
+        .arg("--check")
+        .arg(golden_dir())
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        !o.status.success(),
+        "a wrong archive passed the OpenFst check"
+    );
+    std::fs::remove_dir_all(&out).unwrap();
 }
 
 #[test]

@@ -117,8 +117,11 @@ results differ prints `DIFFER`; it is a bug report, not a timing.
 
 ```sh
 cd bench-compare && cargo run --release            # ArcWeight and rustfst
-python -I bench-compare/openfst_bench.py           # OpenFst, needs `pip install pynini==2.1.7`
+python -I bench-compare/openfst_bench.py           # OpenFst, with an interpreter that has pynini
 ```
+
+pynini 2.1.7 installs from PyPI on Linux x86_64 and from conda-forge elsewhere, macOS
+included; `CONTRIBUTING.md`, "OpenFst checks", gives both commands.
 
 All three compositions return the untrimmed machine (rustfst with `connect: false`,
 OpenFst with `connect=False`). The OpenFst column includes the cost of one call from

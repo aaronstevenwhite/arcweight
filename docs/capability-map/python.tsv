@@ -1,0 +1,140 @@
+section	item	status	form	note
+Python API	`function compose`	changed	compose	`compose(a, b)` (method "default": exact epsilon-sequencing filter)
+Python API	`function minimize`	changed	minimize	`minimize(fst)`
+Python API	`function determinize`	changed	determinize	`determinize(fst)`
+Python API	`function union`	changed	union	`union(a, b)`; with provenance `union_with_provenance`
+Python API	`function concat`	changed	concat	`concat(a, b)`; `concat_with_provenance`
+Python API	`function reverse`	changed	reverse	`reverse(fst)`; `reverse_with_provenance`
+Python API	`function shortest_path`	changed	shortest_path	`shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights
+Python API	`function shortest_path_single`	replaced	shortest_path	`shortest_path(fst, method="single")`
+Python API	`function closure`	changed	closure	`closure(fst)`; `closure_with_provenance`
+Python API	`function closure_plus`	replaced	closure	`closure(fst, plus=True)`
+Python API	`function minimize_hopcroft`	replaced	minimize	`minimize(fst, method="hopcroft")`
+Python API	`function shortest_distance_acyclic`	replaced	shortest_distance	`shortest_distance(fst, method="acyclic")`
+Python API	`function shortest_distance_acyclic_reverse`	replaced	shortest_distance	`shortest_distance(fst, method="acyclic", reverse=True)`
+Python API	`function shortest_distance_auto`	replaced	shortest_distance	`shortest_distance(fst, method="auto")`
+Python API	`function is_acyclic`	changed	is_acyclic	`is_acyclic(fst)`
+Python API	`function intersect`	changed	intersect	`intersect(a, b)`
+Python API	`function difference`	changed	difference	`difference(a, b)`
+Python API	`function remove_epsilons`	changed	remove_epsilons	`remove_epsilons(fst)`
+Python API	`function connect`	changed	connect	`connect(fst)`; `connect_with_provenance` (with `StateMap`)
+Python API	`function shortest_distance`	changed	shortest_distance	`shortest_distance(fst)` (NumPy array in the semiring dtype)
+Python API	`function randgen`	changed	randgen	`randgen(fst, n, seed=, max_length=, weighted=)`
+Python API	`function project_input`	replaced	project	`project(fst, "input")`; `project_with_provenance`
+Python API	`function project_output`	replaced	project	`project(fst, "output")`
+Python API	`function synchronize`	changed	synchronize	`synchronize(fst)`
+Python API	`function push_weights`	changed	push_weights	`push_weights(fst)`
+Python API	`function push_labels`	changed	push_labels	`push_labels(fst)`
+Python API	`function prune`	changed	prune	`prune(fst, threshold)`
+Python API	`function state_sort`	changed	state_sort	`state_sort(fst, order)`
+Python API	`function topsort`	changed	topsort	`topsort(fst)`; `topsort_with_provenance`
+Python API	`function weight_convert`	changed	weight_convert	`weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold
+Python API	`function reweight`	changed	reweight	`reweight(fst, potentials, to)`
+Python API	`function condense`	changed	condense	`condense(fst)`; also `components(fst)`
+Python API	`function partition`	changed	partition	`partition(fst)` (NumPy `uint32`)
+Python API	`function encode`	changed	encode	`encode(fst)`
+Python API	`function decode`	changed	decode	`decode(fst, table)`
+Python API	`class PyEncodeTable`	replaced	EncodeTable	`EncodeTable`
+Python API	`function decode_linear_fst`	changed	decode_linear_fst	`decode_linear_fst(fst)`
+Python API	`function decode_linear_fst_input`	changed	decode_linear_fst_input	`decode_linear_fst_input(fst)`
+Python API	`function decode_linear_fst_output`	changed	decode_linear_fst_output	`decode_linear_fst_output(fst)`
+Python API	`function compose_with_lookahead`	replaced	compose	`compose(a, b, method="lookahead")`
+Python API	`function compose_bounded`	changed	compose_bounded	`compose_bounded(a, b, max_states)` truncates as 0.3.0 did and now also returns whether the result is complete and the expansion statistics (`(Fst, bool, ComposeStats)`); `compose(a, b, max_states=n)` is the refusing form
+Python API	`function arc_sort`	changed	arc_sort	`arc_sort(fst, by)`
+Python API	`function arc_sum`	changed	arc_sum	`arc_sum(fst)`
+Python API	`function arc_unique`	changed	arc_unique	`arc_unique(fst)`
+Python API	`function isomorphic`	changed	isomorphic	`isomorphic(a, b)`
+Python API	`function replace`	changed	replace	`replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion
+Python API	`function compose_parallel`	replaced	compose	`compose(a, b, method="parallel")`
+Python API	`function determinize_parallel`	replaced	determinize	`determinize(fst, parallel=True)`
+Python API	`function minimize_parallel`	replaced	minimize	`minimize(fst, parallel=True)`
+Python API	`function shortest_distance_parallel`	replaced	shortest_distance	`shortest_distance(fst, method="parallel")`
+Python API	`class PyArc`	replaced	Arc	`Arc` (NamedTuple with `epsilon`, `is_epsilon*`)
+Python API	`class PyVectorFst`	replaced	Fst	`Fst(semiring)` (every semiring; methods kept, `num_arcs(state)` is `num_arcs_of`)
+Python API	`class PyConstFst`	replaced	ConstFst	`ConstFst` / `Fst.to_const`
+Python API	`class PyFstProperties`	replaced	FstProperties	`FstProperties` / `Fst.properties`
+Python API	`class PyFailureFst`	replaced	FailureFst	`FailureFst`
+Python API	`class PyFarReader`	replaced	FarReader	`FarReader` (`open_far`), and `read_far`
+Python API	`class PyFarWriter`	replaced	FarWriter	`FarWriter` (`create_far`), and `write_far`
+Python API	`function open_far_py`	replaced	open_far	`open_far(path)`
+Python API	`function create_far_py`	replaced	create_far	`create_far(path)`
+Python API	`function read_text_py`	replaced	read_text	`read_text(path, semiring)`
+Python API	`function write_text_py`	replaced	write_text	`write_text(fst, path)`
+Python API	`function read_openfst_py`	replaced	read_openfst	`read_openfst(path)` (OpenFst `vector` and `const` files, `standard`, `log` and `log64` arcs, with symbol tables); OpenFst FAR archives by `read_openfst_far`
+Python API	`function write_openfst_py`	replaced	write_openfst	`write_openfst(fst, path)` (tropical and log machines with symbol tables); OpenFst FAR archives by `write_openfst_far(path, machines, far_type=)`
+Python API	`function read_rkyv_py`	replaced	read_rkyv	`read_rkyv(path, semiring)`
+Python API	`function write_rkyv_py`	replaced	write_rkyv	`write_rkyv(fst, path)`
+Python API	`function serialize_rkyv_py`	replaced	serialize_rkyv	`serialize_rkyv(fst)`
+Python API	`function deserialize_rkyv_py`	replaced	deserialize_rkyv	`deserialize_rkyv(data, semiring)`
+Python API	`class PyTropicalWeight`	replaced	TropicalWeight	`TropicalWeight`
+Python API	`class PyBooleanWeight`	replaced	BooleanWeight	`BooleanWeight`
+Python API	`class PyLogWeight`	replaced	LogWeight	`LogWeight`
+Python API	`class PyProbabilityWeight`	replaced	ProbabilityWeight	`ProbabilityWeight`
+Python API	`class PyRealWeight`	replaced	RealWeight	`RealWeight`
+Python API	`class PyIntegerWeight`	replaced	IntegerWeight	`IntegerWeight`
+Python API	`class PyStringWeight`	replaced	StringWeight	`StringWeight`
+Python API	`class PyMinWeight`	replaced	MinWeight	`MinWeight`
+Python API	`class PyMaxWeight`	replaced	MaxWeight	`MaxWeight`
+Python API	`class PySymbolTable`	replaced	SymbolTable	`SymbolTable` (one per tape; `add`, `id`, `symbol`, `keys`, `has_label`, `clear`, `in`, `len`)
+Python API	`class PyFstPath`	replaced	FstPath	`FstPath` / `Fst.paths`
+Python API	`function draw_fst_py`	replaced	draw_fst	`draw_fst(fst, config, input_symbols=, output_symbols=)`
+Python API	`function draw_fst_default_py`	replaced	draw_fst	`draw_fst(fst)` (default `DrawingConfig`)
+Python API	`class PyDrawingConfig`	replaced	DrawingConfig	`DrawingConfig`
+Cargo features	`default`	changed	default	`default = ["parallel", "serde"]`, unchanged
+Cargo features	`parallel`	changed	parallel	`parallel`, unchanged (Rayon variants: `compose(method="parallel")`, ...)
+Cargo features	`serde`	changed	serde	`serde`, unchanged (the native binary format writes the same bytes as 0.3.0; its weight encoding is the crate's own since bincode was replaced,)
+Cargo features	`fast-alloc`	changed	fast-alloc	`fast-alloc`: exports `arcweight::FastAlloc`; installed by the benches, examples and the Python extension, never by the library
+Cargo features	`zero-copy`	changed	zero-copy	`zero-copy`, unchanged (rkyv, memory-mapped loading)
+Cargo features	`gpu`	changed	gpu	`gpu`, kept (restored; wgpu 24)
+Benchmarks	`benches/algorithms/acyclic_shortest_path.rs`	changed	optimization/shortest_distance_acyclic	`benches/suite/` group `optimization/shortest_distance_acyclic`
+Benchmarks	`benches/algorithms/hopcroft_minimization.rs`	changed	optimization/minimize_hopcroft	`benches/suite/` group `optimization/minimize_hopcroft`
+Benchmarks	`benches/algorithms/parallel_composition.rs`	changed	parallel/compose	`benches/suite/` group `parallel/compose`
+Benchmarks	`benches/cache/prefetching.rs`	changed	storage/prefetch-sequential-sum	`benches/suite/` group `storage/prefetch-sequential-sum`
+Benchmarks	`benches/cache/state_reordering.rs`	changed	locality/*	`benches/suite/` group `locality/*`
+Benchmarks	`benches/core/basic_operations.rs`	changed	construction/*	`benches/suite/` group `construction/*`
+Benchmarks	`benches/core/closure_ops.rs`	changed	rational/closure	`benches/suite/` group `rational/closure`
+Benchmarks	`benches/core/composition.rs`	changed	compose/*	`benches/suite/` group `compose/*`
+Benchmarks	`benches/core/concat.rs`	changed	rational/concat	`benches/suite/` group `rational/concat`
+Benchmarks	`benches/core/creation.rs`	changed	construction/build	`benches/suite/` group `construction/build`
+Benchmarks	`benches/core/determinization.rs`	changed	determinize/*	`benches/suite/` group `determinize/*`
+Benchmarks	`benches/core/difference.rs`	changed	structure/difference	`benches/suite/` group `structure/difference`
+Benchmarks	`benches/core/epsilon_removal.rs`	changed	remove_epsilons/*	`benches/suite/` group `remove_epsilons/*`
+Benchmarks	`benches/core/intersect.rs`	changed	structure/intersect	`benches/suite/` group `structure/intersect`
+Benchmarks	`benches/core/minimization.rs`	changed	minimize/*	`benches/suite/` group `minimize/*`
+Benchmarks	`benches/core/projection.rs`	changed	structure/project_input	`benches/suite/` group `structure/project_input`
+Benchmarks	`benches/core/reverse.rs`	changed	structure/reverse	`benches/suite/` group `structure/reverse`
+Benchmarks	`benches/core/shortest_distance.rs`	changed	shortest_distance/*	`benches/suite/` group `shortest_distance/*`
+Benchmarks	`benches/core/shortest_path.rs`	changed	shortest_path/*	`benches/suite/` group `shortest_path/*`
+Benchmarks	`benches/core/sorting.rs`	changed	structure/arc_sort-ilabel, structure/state_sort-dfs	`benches/suite/` group `structure/arc_sort-ilabel, structure/state_sort-dfs`
+Benchmarks	`benches/core/synchronize.rs`	changed	structure/synchronize	`benches/suite/` group `structure/synchronize`
+Benchmarks	`benches/core/union.rs`	changed	rational/union	`benches/suite/` group `rational/union`
+Benchmarks	`benches/fst_types/fst_type_comparison.rs`	changed	storage/traverse/*, storage/convert/*	`benches/suite/` group `storage/traverse/*, storage/convert/*`
+Benchmarks	`benches/fst_types/mod.rs`	changed	benches/suite/main.rs	module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`
+Benchmarks	`benches/hashing/hashmap_comparison.rs`	changed	hashing/state-table/*	`benches/suite/` group `hashing/state-table/*`
+Benchmarks	`benches/io/binary_format.rs`	changed	io/write_binary, io/read_binary	`benches/suite/` group `io/write_binary, io/read_binary`
+Benchmarks	`benches/io/deserialization.rs`	changed	io/read_binary, io/read_text, io/rkyv-deserialize	`benches/suite/` group `io/read_binary, io/read_text, io/rkyv-deserialize`
+Benchmarks	`benches/io/serialization.rs`	changed	io/write_binary, io/write_text, io/rkyv-serialize	`benches/suite/` group `io/write_binary, io/write_text, io/rkyv-serialize`
+Benchmarks	`benches/main.rs`	changed	benches/suite/main.rs	module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`
+Benchmarks	`benches/memory/arc_storage.rs`	changed	storage/traverse/*	`benches/suite/` group `storage/traverse/*`
+Benchmarks	`benches/memory/memory_operations.rs`	changed	construction/clone	`benches/suite/` group `construction/clone`
+Benchmarks	`benches/memory/memory_usage.rs`	changed	construction/build	`benches/suite/` group `construction/build`
+Benchmarks	`benches/memory/state_management.rs`	changed	construction/delete_arcs	`benches/suite/` group `construction/delete_arcs`
+Benchmarks	`benches/memory_layout/smallvec_arcs.rs`	changed	storage/traverse/vector	`benches/suite/` group `storage/traverse/vector`
+Benchmarks	`benches/optimization/connect.rs`	changed	structure/connect	`benches/suite/` group `structure/connect`
+Benchmarks	`benches/optimization/epsilon_removal.rs`	changed	remove_epsilons/*	`benches/suite/` group `remove_epsilons/*`
+Benchmarks	`benches/optimization/minimization.rs`	changed	minimize/*	`benches/suite/` group `minimize/*`
+Benchmarks	`benches/optimization/optimization.rs`	changed	optimization/determinize-minimize	`benches/suite/` group `optimization/determinize-minimize`
+Benchmarks	`benches/optimization/prune.rs`	changed	optimization/prune	`benches/suite/` group `optimization/prune`
+Benchmarks	`benches/optimization/weight_pushing.rs`	changed	optimization/push_weights	`benches/suite/` group `optimization/push_weights`
+Benchmarks	`benches/parallel/arc_processing.rs`	changed	parallel/arc-transform	`benches/suite/` group `parallel/arc-transform`
+Benchmarks	`benches/parallel/parallel_operations.rs`	changed	parallel/*	`benches/suite/` group `parallel/*`
+Benchmarks	`benches/parallel/parallel_ops.rs`	changed	parallel/compose, parallel/shortest_distance	`benches/suite/` group `parallel/compose, parallel/shortest_distance`
+Benchmarks	`benches/parallel/parallel_processing.rs`	changed	parallel/determinize, parallel/minimize	`benches/suite/` group `parallel/determinize, parallel/minimize`
+Benchmarks	`benches/parallel/parallel_state_processing.rs`	changed	parallel/shortest_distance	`benches/suite/` group `parallel/shortest_distance`
+Benchmarks	`benches/parallel/state_processing.rs`	changed	parallel/arc-transform	`benches/suite/` group `parallel/arc-transform`
+Benchmarks	`benches/parallel/weight_processing.rs`	changed	semiring/*-simd, parallel/arc-transform	`benches/suite/` group `semiring/*-simd, parallel/arc-transform`
+Benchmarks	`benches/semirings/mod.rs`	changed	benches/suite/main.rs	module file of the 0.3.0 suite (registered the other files); its role is `benches/suite/main.rs`
+Benchmarks	`benches/semirings/semiring_fst_ops.rs`	changed	semiring-shortest_distance/*	`benches/suite/` group `semiring-shortest_distance/*`
+Benchmarks	`benches/semirings/semiring_operations.rs`	changed	semiring/plus/*, semiring/times/*	`benches/suite/` group `semiring/plus/*, semiring/times/*`
+Benchmarks	`benches/serialization/rkyv_zerocopy.rs`	changed	io/rkyv-serialize, io/rkyv-access, io/rkyv-deserialize	`benches/suite/` group `io/rkyv-serialize, io/rkyv-access, io/rkyv-deserialize`
+Benchmarks	`benches/simd/weight_operations.rs`	changed	semiring/plus/tropical-simd, semiring/plus/log-simd	`benches/suite/` group `semiring/plus/tropical-simd, semiring/plus/log-simd`

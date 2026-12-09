@@ -1,0 +1,620 @@
+section	item	status	form	note
+src/lib.rs	`mod algorithms`	unchanged	algorithms	same name
+src/lib.rs	`mod arc`	unchanged	arc	same name
+src/lib.rs	`mod fst`	unchanged	fst	same name
+src/lib.rs	`mod gpu`	unchanged	gpu	same name
+src/lib.rs	`mod io`	unchanged	io	same name
+src/lib.rs	`mod macros`	unchanged	macros	same name
+src/lib.rs	`mod optimization`	unchanged	optimization	same name
+src/lib.rs	`mod properties`	unchanged	properties	same name
+src/lib.rs	`mod semiring`	unchanged	semiring	same name
+src/lib.rs	`mod utils`	unchanged	utils	same name
+src/lib.rs	`mod prelude`	unchanged	prelude	same name
+src/lib.rs	`enum Error`	unchanged	Error	same name
+src/lib.rs	`type Result`	unchanged	Result	same name
+src/macros.rs	`macro fst`	unchanged	fst	same name
+src/macros.rs	`macro symt`	unchanged	symt	same name
+src/macros.rs	`macro fst_path`	unchanged	fst_path	same name
+src/optimization/cache_optimization.rs	`struct CacheMetadata`	unchanged	CacheMetadata	same name
+src/optimization/cache_optimization.rs	`enum AccessPattern`	unchanged	AccessPattern	same name
+src/optimization/cache_optimization.rs	`fn analyze`	unchanged	analyze	same name
+src/optimization/cache_optimization.rs	`fn optimal_prefetch_distance`	unchanged	optimal_prefetch_distance	same name
+src/optimization/cache_optimization.rs	`fn is_cache_friendly`	unchanged	is_cache_friendly	same name
+src/optimization/cache_optimization.rs	`fn recommendations`	unchanged	recommendations	same name
+src/optimization/cache_optimization.rs	`enum OptimizationRecommendation`	unchanged	OptimizationRecommendation	same name
+src/optimization/cache_optimization.rs	`mod layout_optimization`	unchanged	layout_optimization	same name
+src/optimization/cache_optimization.rs	`fn reorder_for_locality`	unchanged	reorder_for_locality	same name
+src/optimization/cache_optimization.rs	`fn optimize_arc_layout`	unchanged	optimize_arc_layout	same name
+src/optimization/cache_optimization.rs	`fn analyze_packing`	unchanged	analyze_packing	same name
+src/optimization/cache_optimization.rs	`struct PackingAnalysis`	unchanged	PackingAnalysis	same name
+src/optimization/cache_optimization.rs	`mod cache_aware_iteration`	unchanged	cache_aware_iteration	same name
+src/optimization/cache_optimization.rs	`struct CacheAwareStateIterator`	unchanged	CacheAwareStateIterator	same name
+src/optimization/cache_optimization.rs	`fn new`	unchanged	new	same name
+src/optimization/cache_optimization.rs	`fn process_cache_aware`	unchanged	process_cache_aware	same name
+src/optimization/memory_pool.rs	`struct ArcPool`	unchanged	ArcPool	same name
+src/optimization/memory_pool.rs	`struct PoolStats`	unchanged	PoolStats	same name
+src/optimization/memory_pool.rs	`fn new`	unchanged	new	same name
+src/optimization/memory_pool.rs	`fn with_capacity`	unchanged	with_capacity	same name
+src/optimization/memory_pool.rs	`fn get_arc`	unchanged	get_arc	same name
+src/optimization/memory_pool.rs	`fn return_arc`	unchanged	return_arc	same name
+src/optimization/memory_pool.rs	`fn stats`	unchanged	stats	same name
+src/optimization/memory_pool.rs	`fn clear`	unchanged	clear	same name
+src/optimization/memory_pool.rs	`fn preallocate`	unchanged	preallocate	same name
+src/optimization/memory_pool.rs	`fn hit_rate`	unchanged	hit_rate	same name
+src/optimization/memory_pool.rs	`fn miss_rate`	unchanged	miss_rate	same name
+src/optimization/memory_pool.rs	`fn is_performing_well`	unchanged	is_performing_well	same name
+src/optimization/memory_pool.rs	`type SharedArcPool`	unchanged	SharedArcPool	same name
+src/optimization/memory_pool.rs	`struct BatchArcAllocator`	unchanged	BatchArcAllocator	same name
+src/optimization/memory_pool.rs	`fn new`	unchanged	new	same name
+src/optimization/memory_pool.rs	`fn with_config`	unchanged	with_config	same name
+src/optimization/memory_pool.rs	`fn allocate_batch`	unchanged	allocate_batch	same name
+src/optimization/memory_pool.rs	`fn return_batch`	unchanged	return_batch	same name
+src/optimization/memory_pool.rs	`fn clear`	unchanged	clear	same name
+src/optimization/mod.rs	`mod cache_optimization`	unchanged	cache_optimization	same name
+src/optimization/mod.rs	`mod memory_pool`	unchanged	memory_pool	same name
+src/optimization/mod.rs	`mod simd_ops`	unchanged	simd_ops	same name
+src/optimization/mod.rs	`fn optimize_for_performance`	unchanged	optimize_for_performance	same name
+src/optimization/mod.rs	`struct OptimizedFst`	unchanged	OptimizedFst	same name
+src/optimization/mod.rs	`fn new`	unchanged	new	same name
+src/optimization/mod.rs	`fn arcs_optimized`	unchanged	arcs_optimized	same name
+src/optimization/mod.rs	`fn bulk_arc_transform`	unchanged	bulk_arc_transform	same name
+src/optimization/mod.rs	`struct OptimizedArcIterator`	unchanged	OptimizedArcIterator	same name
+src/optimization/mod.rs	`fn bulk_transform_arcs`	unchanged	bulk_transform_arcs	same name
+src/optimization/simd_ops.rs	`trait SimdOps`	unchanged	SimdOps	same name
+src/optimization/simd_ops.rs	`mod vectorized_arcs`	unchanged	vectorized_arcs	same name
+src/optimization/simd_ops.rs	`fn parallel_transform`	unchanged	parallel_transform	same name
+src/optimization/simd_ops.rs	`fn batch_weight_operation`	unchanged	batch_weight_operation	same name
+src/optimization/simd_ops.rs	`fn simd_sort_by_weight`	unchanged	simd_sort_by_weight	same name
+src/optimization/simd_ops.rs	`mod prefetch`	unchanged	prefetch	same name
+src/optimization/simd_ops.rs	`fn prefetch_cache_line`	unchanged	prefetch_cache_line	same name
+src/optimization/simd_ops.rs	`fn prefetch_sequential`	unchanged	prefetch_sequential	same name
+src/optimization/simd_ops.rs	`fn prefetch_strided`	unchanged	prefetch_strided	same name
+src/optimization/simd_ops.rs	`fn get_simd_level`	unchanged	get_simd_level	same name
+src/optimization/simd_ops.rs	`fn sse_only`	unchanged	sse_only	same name, unchanged (target-feature-gated module)
+src/optimization/simd_ops.rs	`fn avx2`	unchanged	avx2	same name, unchanged (target-feature-gated module)
+src/optimization/simd_ops.rs	`fn avx512`	unchanged	avx512	same name, unchanged (target-feature-gated module)
+src/fst/cache_fst.rs	`struct CacheFst`	unchanged	CacheFst	same name
+src/fst/cache_fst.rs	`fn new`	unchanged	new	same name
+src/fst/cache_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
+src/fst/cache_fst.rs	`fn cached_states_count`	unchanged	cached_states_count	same name
+src/fst/cache_fst.rs	`struct CacheArcIterator`	unchanged	CacheArcIterator	same name
+src/fst/compact_fst.rs	`struct CompactFst`	changed	CompactFst	same name; arcs stored as compactor elements that may each hold several arcs; `arcs_slice` returns the decoded arcs, cached per state; new `num_elements`
+src/fst/compact_fst.rs	`trait Compactor`	changed	Compactor	same name; new defaulted methods `arcs_in`, `expand_nth`, `compact_arcs` (an element may hold a group of arcs); existing implementations unchanged
+src/fst/compact_fst.rs	`struct DefaultCompactor`	unchanged	DefaultCompactor	same name
+src/fst/compact_fst.rs	`enum CompactElement`	unchanged	CompactElement	same name
+src/fst/compact_fst.rs	`struct BitPackCompactor`	unchanged	BitPackCompactor	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`trait WeightConverter`	unchanged	WeightConverter	same name
+src/fst/compact_fst.rs	`struct QuantizedCompactor`	changed	QuantizedCompactor	same name; three reserved codes (+inf, -inf, NaN; -inf used to come back as +inf), `levels` 4..=65,536 (was 2..), range checked (`min < max`, finite, `min > 0` logarithmic), new `try_new`
+src/fst/compact_fst.rs	`enum QuantizationMode`	unchanged	QuantizationMode	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`struct QuantizedArc`	changed	QuantizedArc	same name, now re-exported at `fst::QuantizedArc` (was unnameable)
+src/fst/compact_fst.rs	`struct DeltaCompactor`	unchanged	DeltaCompactor	same name
+src/fst/compact_fst.rs	`fn compute_delta`	unchanged	compute_delta	same name
+src/fst/compact_fst.rs	`fn apply_delta`	unchanged	apply_delta	same name
+src/fst/compact_fst.rs	`enum DeltaElement`	unchanged	DeltaElement	same name
+src/fst/compact_fst.rs	`struct VarIntCompactor`	unchanged	VarIntCompactor	same name
+src/fst/compact_fst.rs	`struct VarIntElement`	unchanged	VarIntElement	same name
+src/fst/compact_fst.rs	`struct RunLengthCompactor`	changed	RunLengthCompactor	same name; run-length encoding implemented (runs of constant label/target steps with grouped weights; 0.3.0 stored every arc alone); `similarity_threshold` implemented as the weight grouping tolerance, default 0 (lossless; the 0.3.0 default 0.1 had no effect); new `try_new`, `similarity_threshold`
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`enum RunLengthElement`	changed	RunLengthElement	same name; `Run` gains `ilabel_step`, `olabel_step`, `nextstate_step` (breaking for literals); now re-exported at `fst::RunLengthElement` (was unnameable)
+src/fst/compact_fst.rs	`struct HuffmanCompactor`	unchanged	HuffmanCompactor	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`fn analyze_fst`	unchanged	analyze_fst	same name
+src/fst/compact_fst.rs	`struct HuffmanElement`	unchanged	HuffmanElement	same name
+src/fst/compact_fst.rs	`struct LZ4Compactor`	unchanged	LZ4Compactor	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`enum LZ4Element`	unchanged	LZ4Element	same name
+src/fst/compact_fst.rs	`struct ContextCompactor`	unchanged	ContextCompactor	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`struct ContextElement`	unchanged	ContextElement	same name
+src/fst/compact_fst.rs	`enum CompressionMode`	unchanged	CompressionMode	same name
+src/fst/compact_fst.rs	`enum ContextData`	unchanged	ContextData	same name
+src/fst/compact_fst.rs	`fn new`	unchanged	new	same name
+src/fst/compact_fst.rs	`fn with_compactor`	unchanged	with_compactor	same name
+src/fst/compact_fst.rs	`fn from_fst`	unchanged	from_fst	same name
+src/fst/compact_fst.rs	`fn set_final_weight`	unchanged	set_final_weight	same name
+src/fst/compact_fst.rs	`fn add_state`	unchanged	add_state	same name
+src/fst/compact_fst.rs	`struct CompactArcIterator`	unchanged	CompactArcIterator	same name
+src/fst/compact_fst.rs	`fn compression_ratio`	unchanged	compression_ratio	same name
+src/fst/compact_fst.rs	`fn force_recompress`	unchanged	force_recompress	same name
+src/fst/compact_fst.rs	`fn enable_adaptive_compression`	unchanged	enable_adaptive_compression	same name
+src/fst/compact_fst.rs	`fn enable_streaming`	unchanged	enable_streaming	same name
+src/fst/compact_fst.rs	`fn analyze_compression_patterns`	unchanged	analyze_compression_patterns	same name
+src/fst/compact_fst.rs	`fn stream_construct`	unchanged	stream_construct	same name
+src/fst/compact_fst.rs	`fn expanded_arcs`	changed	expanded_arcs	same name, unchanged behaviour (decodes runs)
+src/fst/compact_fst.rs	`fn expanded_arcs_cached`	changed	expanded_arcs_cached	same name; reads through the real per-state cache (0.3.0: no cache)
+src/fst/compact_fst.rs	`fn prefetch_arcs`	changed	prefetch_arcs	same name; fills the cache (0.3.0: decoded and discarded)
+src/fst/compact_fst.rs	`fn clear_arc_cache`	changed	clear_arc_cache	same name; receiver `&self` -> `&mut self` (breaking: cached slices borrow the cache); drops the cache (0.3.0: no-op)
+src/fst/compact_fst.rs	`fn cache_stats`	changed	cache_stats	same name; real hits, misses, size, bytes (0.3.0: zeros)
+src/fst/compact_fst.rs	`fn set_prefetching`	changed	set_prefetching	same name; decoding a state also decodes its arcs' targets (0.3.0: no-op)
+src/fst/compact_fst.rs	`fn batch_expand_arcs`	unchanged	batch_expand_arcs	same name
+src/fst/compact_fst.rs	`fn supports_efficient_expansion`	unchanged	supports_efficient_expansion	same name
+src/fst/compact_fst.rs	`struct CacheStats`	changed	CacheStats	same name, also re-exported as `fst::CompactCacheStats` (the compact one was unnameable; `fst::CacheStats` is the lazy one)
+src/fst/compact_fst.rs	`fn hit_rate`	unchanged	hit_rate	same name
+src/fst/compact_fst.rs	`fn is_performing_well`	unchanged	is_performing_well	same name
+src/fst/compact_fst.rs	`struct AdaptiveConfig`	unchanged	AdaptiveConfig	same name
+src/fst/compact_fst.rs	`struct StreamingConfig`	unchanged	StreamingConfig	same name
+src/fst/compact_fst.rs	`enum CompressionStrategy`	unchanged	CompressionStrategy	same name
+src/fst/compact_fst.rs	`struct CompressionAnalysis`	unchanged	CompressionAnalysis	same name
+src/fst/compact_fst.rs	`struct DataCharacteristics`	unchanged	DataCharacteristics	same name
+src/fst/concurrent_fst.rs	`struct ConcurrentFst`	unchanged	ConcurrentFst	same name
+src/fst/concurrent_fst.rs	`fn new`	unchanged	new	same name
+src/fst/concurrent_fst.rs	`fn with_capacity`	unchanged	with_capacity	same name
+src/fst/concurrent_fst.rs	`fn from_fst`	unchanged	from_fst	same name
+src/fst/concurrent_fst.rs	`fn add_state`	unchanged	add_state	same name
+src/fst/concurrent_fst.rs	`fn add_states`	unchanged	add_states	same name
+src/fst/concurrent_fst.rs	`fn set_start`	unchanged	set_start	same name
+src/fst/concurrent_fst.rs	`fn set_final`	unchanged	set_final	same name
+src/fst/concurrent_fst.rs	`fn delete_final`	unchanged	delete_final	same name
+src/fst/concurrent_fst.rs	`fn add_arc`	unchanged	add_arc	same name
+src/fst/concurrent_fst.rs	`fn add_arcs`	unchanged	add_arcs	same name
+src/fst/concurrent_fst.rs	`fn clear_arcs`	unchanged	clear_arcs	same name
+src/fst/concurrent_fst.rs	`fn total_arcs`	unchanged	total_arcs	same name
+src/fst/concurrent_fst.rs	`fn is_final`	unchanged	is_final	same name
+src/fst/concurrent_fst.rs	`fn get_final_weight`	unchanged	get_final_weight	same name
+src/fst/concurrent_fst.rs	`fn get_arcs`	unchanged	get_arcs	same name
+src/fst/const_fst.rs	`struct ConstFst`	unchanged	ConstFst	same name
+src/fst/const_fst.rs	`fn from_fst`	unchanged	from_fst	same name
+src/fst/const_fst.rs	`struct ConstArcIterator`	unchanged	ConstArcIterator	same name
+src/fst/conversion.rs	`fn convert_to_vector`	unchanged	convert_to_vector	same name
+src/fst/conversion.rs	`fn convert_to_const`	unchanged	convert_to_const	same name
+src/fst/conversion.rs	`fn convert_to_compact`	unchanged	convert_to_compact	same name
+src/fst/conversion.rs	`fn convert_to_compact_with`	unchanged	convert_to_compact_with	same name
+src/fst/conversion.rs	`fn convert_to_cache`	unchanged	convert_to_cache	same name
+src/fst/conversion.rs	`fn convert_to_evicting_cache`	unchanged	convert_to_evicting_cache	same name
+src/fst/conversion.rs	`fn convert_to_lazy`	unchanged	convert_to_lazy	same name
+src/fst/conversion.rs	`struct BatchConverter`	unchanged	BatchConverter	same name
+src/fst/conversion.rs	`fn convert_all_to_const`	unchanged	convert_all_to_const	same name
+src/fst/conversion.rs	`fn convert_all_to_vector`	unchanged	convert_all_to_vector	same name
+src/fst/conversion.rs	`fn convert_all_to_compact`	unchanged	convert_all_to_compact	same name
+src/fst/conversion.rs	`enum ConversionStrategy`	unchanged	ConversionStrategy	same name
+src/fst/conversion.rs	`enum ConvertedFst`	unchanged	ConvertedFst	same name
+src/fst/conversion.rs	`struct BoxedArcIterator`	unchanged	BoxedArcIterator	same name
+src/fst/conversion.rs	`fn auto_convert`	unchanged	auto_convert	same name
+src/fst/conversion.rs	`struct ConversionMetrics`	unchanged	ConversionMetrics	same name
+src/fst/conversion.rs	`fn estimate_conversion_metrics`	unchanged	estimate_conversion_metrics	same name
+src/fst/csr_fst.rs	`struct CsrFst`	unchanged	CsrFst	same name
+src/fst/csr_fst.rs	`fn new`	unchanged	new	same name
+src/fst/csr_fst.rs	`fn from_fst`	unchanged	from_fst	same name
+src/fst/csr_fst.rs	`fn ilabels_slice`	unchanged	ilabels_slice	same name
+src/fst/csr_fst.rs	`fn olabels_slice`	unchanged	olabels_slice	same name
+src/fst/csr_fst.rs	`fn weights_slice`	unchanged	weights_slice	same name
+src/fst/csr_fst.rs	`fn nextstates_slice`	unchanged	nextstates_slice	same name
+src/fst/csr_fst.rs	`fn state_ilabels`	unchanged	state_ilabels	same name
+src/fst/csr_fst.rs	`fn state_olabels`	unchanged	state_olabels	same name
+src/fst/csr_fst.rs	`fn state_weights`	unchanged	state_weights	same name
+src/fst/csr_fst.rs	`fn state_nextstates`	unchanged	state_nextstates	same name
+src/fst/csr_fst.rs	`fn total_arcs`	unchanged	total_arcs	same name
+src/fst/csr_fst.rs	`fn prefetch_state`	unchanged	prefetch_state	same name
+src/fst/csr_fst.rs	`fn memory_usage`	unchanged	memory_usage	same name
+src/fst/csr_fst.rs	`struct CsrArcIterator`	unchanged	CsrArcIterator	same name
+src/fst/csr_fst.rs	`mod simd`	unchanged	simd	same name
+src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`	unchanged	find_arcs_by_ilabel_avx2	same name (`pub unsafe fn`), unchanged
+src/fst/csr_fst.rs	`fn min_weight_avx2`	unchanged	min_weight_avx2	same name (`pub unsafe fn`), unchanged
+src/fst/csr_fst.rs	`fn sum_weights_avx2`	unchanged	sum_weights_avx2	same name (`pub unsafe fn`), unchanged
+src/fst/failure_fst.rs	`struct FailureFst`	unchanged	FailureFst	same name
+src/fst/failure_fst.rs	`struct FailureArcIterator`	unchanged	FailureArcIterator	same name
+src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`	unchanged	FailureMatchingArcIterator	same name
+src/fst/failure_fst.rs	`fn new`	unchanged	new	same name
+src/fst/failure_fst.rs	`fn set_failure`	unchanged	set_failure	same name
+src/fst/failure_fst.rs	`fn failure_state`	unchanged	failure_state	same name
+src/fst/failure_fst.rs	`fn arcs_matching`	unchanged	arcs_matching	same name
+src/fst/lazy_compose_fst.rs	`struct LazyComposeFst`	replaced	LazyCompose	redundant with `algorithms::compose::LazyCompose` (on-demand expansion with cache, budget, provenance; exact filters)
+src/fst/lazy_compose_fst.rs	`fn new`	unchanged	new	same name
+src/fst/lazy_compose_fst.rs	`fn num_computed_states`	replaced	num_discovered	redundant with `LazyCompose::num_discovered`
+src/fst/lazy_compose_fst.rs	`fn num_cached_states`	replaced	num_discovered	redundant with `LazyCompose::num_discovered` (every discovered state's expansion is cached once read)
+src/fst/lazy_compose_fst.rs	`fn state_pair`	replaced	leaf_states	redundant with `ArcSource::leaf_states` on `LazyCompose`
+src/fst/lazy_compose_fst.rs	`fn clear_arc_cache`	unchanged	clear_arc_cache	same name
+src/fst/lazy_compose_fst.rs	`struct LazyComposeArcIterator`	replaced	arcs	redundant with `ArcSource::arcs` (returns a borrowed slice)
+src/fst/lazy_fst.rs	`struct LazyFstImpl`	unchanged	LazyFstImpl	same name
+src/fst/lazy_fst.rs	`struct CacheConfig`	unchanged	CacheConfig	same name
+src/fst/lazy_fst.rs	`enum EvictionPolicy`	unchanged	EvictionPolicy	same name
+src/fst/lazy_fst.rs	`struct LazyStreamingConfig`	unchanged	LazyStreamingConfig	same name
+src/fst/lazy_fst.rs	`trait StateGenerator`	unchanged	StateGenerator	same name
+src/fst/lazy_fst.rs	`trait MemoryMappedProvider`	unchanged	MemoryMappedProvider	same name
+src/fst/lazy_fst.rs	`struct LazyState`	unchanged	LazyState	same name
+src/fst/lazy_fst.rs	`fn new_with_config`	unchanged	new_with_config	same name
+src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
+src/fst/lazy_fst.rs	`fn final_weight_ref`	unchanged	final_weight_ref	same name
+src/fst/lazy_fst.rs	`fn final_weight_owned`	unchanged	final_weight_owned	same name
+src/fst/lazy_fst.rs	`fn update_cache_config`	unchanged	update_cache_config	same name
+src/fst/lazy_fst.rs	`fn cache_stats`	unchanged	cache_stats	same name
+src/fst/lazy_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
+src/fst/lazy_fst.rs	`fn set_start_state`	unchanged	set_start_state	same name
+src/fst/lazy_fst.rs	`fn enable_streaming`	unchanged	enable_streaming	same name
+src/fst/lazy_fst.rs	`fn new_streaming`	unchanged	new_streaming	same name
+src/fst/lazy_fst.rs	`fn checkpoint`	unchanged	checkpoint	same name
+src/fst/lazy_fst.rs	`fn estimated_memory_usage`	unchanged	estimated_memory_usage	same name
+src/fst/lazy_fst.rs	`fn needs_checkpoint`	unchanged	needs_checkpoint	same name
+src/fst/lazy_fst.rs	`struct CacheStats`	unchanged	CacheStats	same name
+src/fst/lazy_fst.rs	`struct LazyArcIterator`	unchanged	LazyArcIterator	same name
+src/fst/lazy_fst.rs	`struct StreamingLazyFst`	unchanged	StreamingLazyFst	same name
+src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
+src/fst/lazy_fst.rs	`fn reset_streaming`	unchanged	reset_streaming	same name
+src/fst/lazy_fst.rs	`fn streaming_stats`	unchanged	streaming_stats	same name
+src/fst/lazy_fst.rs	`struct StreamingStats`	unchanged	StreamingStats	same name
+src/fst/lazy_fst.rs	`struct EvictingCacheFst`	unchanged	EvictingCacheFst	same name
+src/fst/lazy_fst.rs	`struct CachePerformanceStats`	unchanged	CachePerformanceStats	same name
+src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
+src/fst/lazy_fst.rs	`fn with_default_config`	unchanged	with_default_config	same name
+src/fst/lazy_fst.rs	`fn cache_stats`	unchanged	cache_stats	same name
+src/fst/lazy_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
+src/fst/lazy_fst.rs	`fn update_cache_config`	unchanged	update_cache_config	same name
+src/fst/lazy_fst.rs	`fn inner`	unchanged	inner	same name
+src/fst/lazy_fst.rs	`fn performance_stats`	unchanged	performance_stats	same name
+src/fst/lazy_fst.rs	`struct EvictingCacheArcIterator`	unchanged	EvictingCacheArcIterator	same name
+src/fst/traits.rs	`type StateId`	unchanged	StateId	same name
+src/fst/traits.rs	`type Label`	unchanged	Label	same name
+src/fst/traits.rs	`const NO_STATE_ID`	unchanged	NO_STATE_ID	same name
+src/fst/traits.rs	`const NO_LABEL`	unchanged	NO_LABEL	same name
+src/fst/traits.rs	`trait Fst`	changed	Fst	same name; gains defaulted `input_symbols`/`output_symbols`; laws
+src/fst/traits.rs	`trait MutableFst`	changed	MutableFst	same name; gains defaulted `set_input_symbols`/`set_output_symbols`; laws
+src/fst/traits.rs	`trait ExpandedFst`	unchanged	ExpandedFst	same name
+src/fst/traits.rs	`trait LazyFst`	unchanged	LazyFst	same name
+src/fst/vector_fst.rs	`struct VectorFst`	unchanged	VectorFst	same name
+src/fst/vector_fst.rs	`fn new`	unchanged	new	same name
+src/fst/vector_fst.rs	`fn with_capacity`	unchanged	with_capacity	same name
+src/fst/vector_fst.rs	`fn compute_properties`	unchanged	compute_properties	same name
+src/fst/vector_fst.rs	`struct VectorArcIterator`	unchanged	VectorArcIterator	same name
+src/properties/traits.rs	`struct PropertyFlags`	unchanged	PropertyFlags	same name
+src/properties/traits.rs	`struct FstProperties`	unchanged	FstProperties	same name
+src/properties/traits.rs	`const ACCEPTOR`	unchanged	ACCEPTOR	same name
+src/properties/traits.rs	`const NO_EPSILONS`	unchanged	NO_EPSILONS	same name
+src/properties/traits.rs	`const EPSILONS`	unchanged	EPSILONS	same name
+src/properties/traits.rs	`const NO_INPUT_EPSILONS`	unchanged	NO_INPUT_EPSILONS	same name
+src/properties/traits.rs	`const I_EPSILONS`	unchanged	I_EPSILONS	same name
+src/properties/traits.rs	`const NO_OUTPUT_EPSILONS`	unchanged	NO_OUTPUT_EPSILONS	same name
+src/properties/traits.rs	`const O_EPSILONS`	unchanged	O_EPSILONS	same name
+src/properties/traits.rs	`const INPUT_DETERMINISTIC`	unchanged	INPUT_DETERMINISTIC	same name
+src/properties/traits.rs	`const I_DETERMINISTIC`	unchanged	I_DETERMINISTIC	same name
+src/properties/traits.rs	`const OUTPUT_DETERMINISTIC`	unchanged	OUTPUT_DETERMINISTIC	same name
+src/properties/traits.rs	`const FUNCTIONAL`	unchanged	FUNCTIONAL	same name
+src/properties/traits.rs	`const UNAMBIGUOUS`	unchanged	UNAMBIGUOUS	same name
+src/properties/traits.rs	`const ACCESSIBLE`	unchanged	ACCESSIBLE	same name
+src/properties/traits.rs	`const COACCESSIBLE`	unchanged	COACCESSIBLE	same name
+src/properties/traits.rs	`const CONNECTED`	unchanged	CONNECTED	same name
+src/properties/traits.rs	`const CYCLIC`	unchanged	CYCLIC	same name
+src/properties/traits.rs	`const ACYCLIC`	unchanged	ACYCLIC	same name
+src/properties/traits.rs	`const INITIAL_ACYCLIC`	unchanged	INITIAL_ACYCLIC	same name
+src/properties/traits.rs	`const TOP_SORTED`	unchanged	TOP_SORTED	same name
+src/properties/traits.rs	`const INPUT_SORTED`	unchanged	INPUT_SORTED	same name
+src/properties/traits.rs	`const OUTPUT_SORTED`	unchanged	OUTPUT_SORTED	same name
+src/properties/traits.rs	`const WEIGHTED`	unchanged	WEIGHTED	same name
+src/properties/traits.rs	`const UNWEIGHTED`	unchanged	UNWEIGHTED	same name
+src/properties/traits.rs	`const STRING`	unchanged	STRING	same name
+src/properties/traits.rs	`fn is_known`	unchanged	is_known	same name
+src/properties/traits.rs	`fn has_property`	unchanged	has_property	same name
+src/properties/traits.rs	`fn contains`	unchanged	contains	same name
+src/properties/traits.rs	`fn set_property`	unchanged	set_property	same name
+src/properties/traits.rs	`fn invalidate_all`	unchanged	invalidate_all	same name
+src/properties/traits.rs	`fn compute_properties`	unchanged	compute_properties	same name
+src/gpu/mod.rs	`const REDUCE_MIN`	unchanged	REDUCE_MIN	same name
+src/gpu/mod.rs	`const REDUCE_SUM`	unchanged	REDUCE_SUM	same name
+src/gpu/mod.rs	`const ELEMENTWISE_MIN`	unchanged	ELEMENTWISE_MIN	same name
+src/gpu/mod.rs	`const ELEMENTWISE_ADD`	unchanged	ELEMENTWISE_ADD	same name
+src/gpu/mod.rs	`const ELEMENTWISE_MUL`	unchanged	ELEMENTWISE_MUL	same name
+src/gpu/mod.rs	`const LOG_SUM_EXP`	unchanged	LOG_SUM_EXP	same name
+src/gpu/mod.rs	`const BATCH_WEIGHT_SCALE`	unchanged	BATCH_WEIGHT_SCALE	same name
+src/gpu/mod.rs	`const PREFIX_SUM`	unchanged	PREFIX_SUM	same name
+src/gpu/mod.rs	`struct GpuContext`	unchanged	GpuContext	same name
+src/gpu/mod.rs	`fn new`	unchanged	new	same name
+src/gpu/mod.rs	`fn adapter_info`	unchanged	adapter_info	same name
+src/gpu/mod.rs	`fn device`	unchanged	device	same name
+src/gpu/mod.rs	`fn queue`	unchanged	queue	same name
+src/gpu/mod.rs	`fn create_weight_buffer`	unchanged	create_weight_buffer	same name
+src/gpu/mod.rs	`fn reduce_min_gpu`	unchanged	reduce_min_gpu	same name
+src/gpu/mod.rs	`fn reduce_sum_gpu`	unchanged	reduce_sum_gpu	same name
+src/gpu/mod.rs	`fn reduce_min`	unchanged	reduce_min	same name
+src/gpu/mod.rs	`fn reduce_sum`	unchanged	reduce_sum	same name
+src/gpu/mod.rs	`fn read_buffer`	unchanged	read_buffer	same name
+src/gpu/mod.rs	`fn elementwise_min_gpu`	unchanged	elementwise_min_gpu	same name
+src/gpu/mod.rs	`fn elementwise_min`	unchanged	elementwise_min	same name
+src/gpu/mod.rs	`fn elementwise_add_gpu`	unchanged	elementwise_add_gpu	same name
+src/gpu/mod.rs	`fn elementwise_add`	unchanged	elementwise_add	same name
+src/gpu/mod.rs	`fn elementwise_mul_gpu`	unchanged	elementwise_mul_gpu	same name
+src/gpu/mod.rs	`fn elementwise_mul`	unchanged	elementwise_mul	same name
+src/gpu/mod.rs	`fn log_sum_exp_gpu`	unchanged	log_sum_exp_gpu	same name
+src/gpu/mod.rs	`fn batch_reduce_min`	unchanged	batch_reduce_min	same name
+src/gpu/mod.rs	`struct GpuWeightBuffer`	unchanged	GpuWeightBuffer	same name
+src/gpu/mod.rs	`fn len`	unchanged	len	same name
+src/gpu/mod.rs	`fn is_empty`	unchanged	is_empty	same name
+src/gpu/mod.rs	`fn is_gpu_available`	unchanged	is_gpu_available	same name
+src/arc/mod.rs	`struct Arc`	unchanged	Arc	same name
+src/arc/mod.rs	`fn new`	unchanged	new	same name
+src/arc/mod.rs	`fn epsilon`	unchanged	epsilon	same name
+src/arc/mod.rs	`fn is_epsilon_input`	unchanged	is_epsilon_input	same name
+src/arc/mod.rs	`fn is_epsilon_output`	unchanged	is_epsilon_output	same name
+src/arc/mod.rs	`fn is_epsilon`	unchanged	is_epsilon	same name
+src/arc/mod.rs	`trait ArcIterator`	unchanged	ArcIterator	same name
+src/io/binary_format.rs	`fn write_binary`	changed	write_binary	same name; weights in bincode's legacy layout through the in-crate `io::legacy_bincode`, bytes identical to 0.3.0
+src/io/binary_format.rs	`fn read_binary`	changed	read_binary	same name; refuses trailing bytes in a weight record
+src/io/far.rs	`struct FarReader`	unchanged	FarReader	same name
+src/io/far.rs	`fn new`	unchanged	new	same name
+src/io/far.rs	`fn list`	changed	list	same name; sorted listing
+src/io/far.rs	`fn read`	unchanged	read	same name
+src/io/far.rs	`struct FarWriter`	unchanged	FarWriter	same name
+src/io/far.rs	`fn new`	unchanged	new	same name
+src/io/far.rs	`fn add`	unchanged	add	same name
+src/io/far.rs	`fn finish`	unchanged	finish	same name
+src/io/far.rs	`fn open_far`	unchanged	open_far	same name
+src/io/far.rs	`fn create_far`	unchanged	create_far	same name
+src/io/mod.rs	`mod rkyv_format`	unchanged	rkyv_format	same name
+src/io/openfst_compat.rs	`fn write_openfst`	changed	write_openfst	same name; real OpenFst `vector` format, generic over `io::OpenFstWeight` (breaking turbofish), plus `write_openfst_with_symbols`; writes the machine's own symbol tables
+src/io/openfst_compat.rs	`fn read_openfst`	changed	read_openfst	same name; real OpenFst `vector` format with validation, plus `read_openfst_with_symbols`; reads `const` and aligned files and gives the machine the file's tables
+src/io/rkyv_format.rs	`struct RkyvArcF32`	unchanged	RkyvArcF32	same name
+src/io/rkyv_format.rs	`struct RkyvStateF32`	unchanged	RkyvStateF32	same name
+src/io/rkyv_format.rs	`struct RkyvFstF32`	unchanged	RkyvFstF32	same name
+src/io/rkyv_format.rs	`struct RkyvArcF64`	unchanged	RkyvArcF64	same name
+src/io/rkyv_format.rs	`struct RkyvStateF64`	unchanged	RkyvStateF64	same name
+src/io/rkyv_format.rs	`struct RkyvFstF64`	unchanged	RkyvFstF64	same name
+src/io/rkyv_format.rs	`fn serialize_tropical_fst`	unchanged	serialize_tropical_fst	same name
+src/io/rkyv_format.rs	`fn deserialize_tropical_fst`	unchanged	deserialize_tropical_fst	same name
+src/io/rkyv_format.rs	`fn access_archived_tropical_fst`	unchanged	access_archived_tropical_fst	same name
+src/io/rkyv_format.rs	`fn serialize_log_fst`	unchanged	serialize_log_fst	same name
+src/io/rkyv_format.rs	`fn deserialize_log_fst`	unchanged	deserialize_log_fst	same name
+src/io/rkyv_format.rs	`fn access_archived_log_fst`	unchanged	access_archived_log_fst	same name
+src/io/rkyv_format.rs	`fn write_tropical_rkyv`	unchanged	write_tropical_rkyv	same name
+src/io/rkyv_format.rs	`fn read_tropical_rkyv`	unchanged	read_tropical_rkyv	same name
+src/io/rkyv_format.rs	`fn write_log_rkyv`	unchanged	write_log_rkyv	same name
+src/io/rkyv_format.rs	`fn read_log_rkyv`	unchanged	read_log_rkyv	same name
+src/io/rkyv_format.rs	`struct MmapTropicalFst`	unchanged	MmapTropicalFst	same name
+src/io/rkyv_format.rs	`fn open`	unchanged	open	same name
+src/io/rkyv_format.rs	`fn archived`	unchanged	archived	same name
+src/io/rkyv_format.rs	`fn num_states`	unchanged	num_states	same name
+src/io/rkyv_format.rs	`fn start`	unchanged	start	same name
+src/io/rkyv_format.rs	`fn as_bytes`	unchanged	as_bytes	same name
+src/io/rkyv_format.rs	`fn to_vector_fst`	unchanged	to_vector_fst	same name
+src/io/rkyv_format.rs	`struct MmapLogFst`	unchanged	MmapLogFst	same name
+src/io/rkyv_format.rs	`fn open`	unchanged	open	same name
+src/io/rkyv_format.rs	`fn archived`	unchanged	archived	same name
+src/io/rkyv_format.rs	`fn num_states`	unchanged	num_states	same name
+src/io/rkyv_format.rs	`fn start`	unchanged	start	same name
+src/io/rkyv_format.rs	`fn to_vector_fst`	unchanged	to_vector_fst	same name
+src/io/text_format.rs	`fn write_text`	unchanged	write_text	same name
+src/io/text_format.rs	`fn read_text`	unchanged	read_text	same name
+src/algorithms/arc_sort.rs	`enum ArcSortType`	unchanged	ArcSortType	same name
+src/algorithms/arc_sort.rs	`fn arc_sort`	unchanged	arc_sort	same name
+src/algorithms/arc_sum.rs	`fn arc_sum`	unchanged	arc_sum	same name
+src/algorithms/arc_unique.rs	`fn arc_unique`	unchanged	arc_unique	same name
+src/algorithms/closure.rs	`fn closure`	changed	closure	same name, `algorithms::rational::closure` (StarSemiring bound dropped)
+src/algorithms/closure.rs	`fn closure_plus`	changed	closure_plus	same name, `algorithms::rational::closure_plus` (fixed, D5)
+src/algorithms/compose.rs	`trait ComposeFilter`	changed	ComposeFilter	same name, redesigned trait `compose::ComposeFilter` (sees moves and state view; laws stated); user filters still supported
+src/algorithms/compose.rs	`struct DefaultComposeFilter`	replaced	SequenceFilter	redundant with `compose::SequenceFilter` (the default; the old filter was stateless and inexact)
+src/algorithms/compose.rs	`fn compose`	changed	compose	same name, `algorithms::compose` (default filter); filter argument moved to `compose_with`
+src/algorithms/compose.rs	`fn compose_default`	replaced	compose	redundant with `algorithms::compose` (default filter)
+src/algorithms/compose.rs	`fn compose_sorted`	replaced	compose_with	redundant with `compose_with(.., ComposeOptions { matcher: MatcherKind::Sorted, .. })`
+src/algorithms/compose_lookahead.rs	`trait LookaheadComposeFilter`	replaced	ComposeFilter	redundant with `compose::ComposeFilter` (one filter trait; lookahead is a wrapper `LookaheadFilter`)
+src/algorithms/compose_lookahead.rs	`struct LabelLookaheadFilter`	replaced	LookaheadFilter	redundant with `compose::LookaheadFilter` (exact label reachability through epsilon paths)
+src/algorithms/compose_lookahead.rs	`struct LabelPairLookaheadFilter`	replaced	LookaheadFilter	redundant with `compose::LookaheadFilter` (reachability is exact, so a depth bound is not needed)
+src/algorithms/compose_lookahead.rs	`fn new`	unchanged	new	same name
+src/algorithms/compose_lookahead.rs	`fn with_max_depth`	replaced	new	redundant with `LookaheadFilter::new` (exact, unbounded depth); recorded in the migration guide
+src/algorithms/compose_lookahead.rs	`struct MatcherLookaheadFilter`	replaced	PredicateFilter	redundant with `compose::PredicateFilter` (closure over each move, wraps any filter)
+src/algorithms/compose_lookahead.rs	`fn new`	unchanged	new	same name
+src/algorithms/compose_lookahead.rs	`fn compose_with_lookahead`	replaced	compose_with	redundant with `compose_with(.., LookaheadFilter::new(..), ..)`
+src/algorithms/concat.rs	`fn concat`	changed	concat	same name, `algorithms::rational::concat`; plus provenance form
+src/algorithms/condense.rs	`fn condense`	restored	condense	restored as `algorithms::condense` (`structure::condense`), the weighted condensation, plus `structure::components` + `Components::condensation` for the DAG
+src/algorithms/connect.rs	`fn connect`	changed	connect	same name, `algorithms::structure::connect`; plus provenance and `StateMap`
+src/algorithms/decode.rs	`fn decode_linear_fst`	unchanged	decode_linear_fst	same name
+src/algorithms/decode.rs	`fn decode_linear_fst_input`	unchanged	decode_linear_fst_input	same name
+src/algorithms/decode.rs	`fn decode_linear_fst_output`	unchanged	decode_linear_fst_output	same name
+src/algorithms/determinize.rs	`fn determinize`	changed	determinize	same name; zero subset entries dropped
+src/algorithms/difference.rs	`fn difference`	changed	difference	same name; complement by unweighted subset construction with epsilon closure, empty alphabet allowed, bound unchanged
+src/algorithms/encode.rs	`struct EncodeTable`	unchanged	EncodeTable	same name
+src/algorithms/encode.rs	`fn new`	unchanged	new	same name
+src/algorithms/encode.rs	`fn encode`	changed	encode	same name; final weights encoded via a superfinal state
+src/algorithms/encode.rs	`fn decode`	changed	decode	same name; folds superfinal arcs back into final weights
+src/algorithms/encode.rs	`fn size`	unchanged	size	same name
+src/algorithms/encode.rs	`fn encode`	unchanged	encode	same name
+src/algorithms/encode.rs	`fn decode`	unchanged	decode	same name
+src/algorithms/intersect.rs	`fn intersect`	changed	intersect	same name, `algorithms::compose::intersect` (exact; refuses non-acceptors)
+src/algorithms/isomorphic.rs	`fn isomorphic`	unchanged	isomorphic	same name
+src/algorithms/minimize.rs	`fn minimize`	changed	minimize	same name; epsilon removal before each determinization
+src/algorithms/minimize_hopcroft.rs	`fn minimize_hopcroft`	changed	minimize_hopcroft	same name; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n)
+src/algorithms/mod.rs	`mod parallel`	unchanged	parallel	same name
+src/algorithms/parallel.rs	`fn map_weights_parallel`	unchanged	map_weights_parallel	same name
+src/algorithms/parallel.rs	`fn map_weights_parallel`	unchanged	map_weights_parallel	same name
+src/algorithms/parallel.rs	`fn parallel_state_map`	unchanged	parallel_state_map	same name
+src/algorithms/parallel.rs	`fn parallel_state_map`	unchanged	parallel_state_map	same name
+src/algorithms/parallel.rs	`fn collect_arcs_parallel`	unchanged	collect_arcs_parallel	same name
+src/algorithms/parallel.rs	`fn collect_arcs_parallel`	unchanged	collect_arcs_parallel	same name
+src/algorithms/parallel.rs	`fn parallel_relax_arcs`	unchanged	parallel_relax_arcs	same name
+src/algorithms/parallel.rs	`fn compose_parallel`	changed	compose_parallel	identical to serial
+src/algorithms/parallel.rs	`fn compose_parallel`	changed	compose_parallel	identical to serial
+src/algorithms/parallel.rs	`fn shortest_distance_parallel`	changed	shortest_distance_parallel	same name; rewritten: layers of the condensation in parallel, exact in every semiring
+src/algorithms/parallel.rs	`fn shortest_distance_parallel`	changed	shortest_distance_parallel	same name; rewritten: layers of the condensation in parallel, exact in every semiring
+src/algorithms/parallel.rs	`fn delta_stepping_shortest_distance`	changed	delta_stepping_shortest_distance	same name; rewritten as Meyer-Sanders with growable buckets, refuses non-idempotent semirings and negative weights
+src/algorithms/parallel.rs	`fn delta_stepping_shortest_distance`	unchanged	delta_stepping_shortest_distance	same name (non-parallel fallback to `shortest_distance`)
+src/algorithms/parallel.rs	`fn determinize_parallel`	changed	determinize_parallel	same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering
+src/algorithms/parallel.rs	`fn determinize_parallel`	changed	determinize_parallel	same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering
+src/algorithms/parallel.rs	`fn minimize_parallel`	changed	minimize_parallel	same name; parallel partition refinement, bounds `Semiring + Hash + Eq + Send + Sync` in both forms
+src/algorithms/parallel.rs	`fn minimize_parallel` (without `parallel`)	changed	minimize_hopcroft	same bounds as the parallel form; runs `minimize_hopcroft` (0.3.0 ran Brzozowski `minimize`, a different algorithm with different bounds)
+src/algorithms/partition.rs	`fn partition`	unchanged	partition	same name
+src/algorithms/project.rs	`fn project_input`	replaced	project	redundant with `project(fst, ProjectTape::Input)`
+src/algorithms/project.rs	`fn project_output`	replaced	project	redundant with `project(fst, ProjectTape::Output)`
+src/algorithms/prune.rs	`struct PruneConfig`	unchanged	PruneConfig	same name
+src/algorithms/prune.rs	`fn prune`	unchanged	prune	same name
+src/algorithms/push.rs	`struct PushConfig`	changed	PushConfig	same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation
+src/algorithms/push.rs	`fn push`	changed	push	same name; rewritten over `shortest_distance_with` with OpenFst start handling; refuses non-commutative semirings and cancelling potentials
+src/algorithms/push.rs	`fn push_weights`	changed	push_weights	same name; as `push`
+src/algorithms/push.rs	`fn push_labels`	changed	push_labels	same name; implemented (was a copy of the input): longest-common-prefix label pushing
+src/algorithms/randgen.rs	`struct RandGenConfig`	changed	RandGenConfig	same name and fields; `weighted` and `seed` now implemented
+src/algorithms/randgen.rs	`fn randgen`	changed	randgen	same name; exact weighted sampling with backward masses, seeded SplitMix64, walks end final
+src/algorithms/replace.rs	`struct ReplaceConfig`	unchanged	ReplaceConfig	same name
+src/algorithms/replace.rs	`enum ReturnArcType`	changed	ReturnArcType	same name, now re-exported at `algorithms::ReturnArcType` (was unreachable)
+src/algorithms/replace.rs	`struct ReplaceFst`	unchanged	ReplaceFst	same name
+src/algorithms/replace.rs	`fn new`	unchanged	new	same name
+src/algorithms/replace.rs	`fn with_config`	unchanged	with_config	same name
+src/algorithms/replace.rs	`fn simple`	unchanged	simple	same name
+src/algorithms/replace.rs	`fn replace`	changed	replace	same name; nested final states no longer final, non-terminal removed from both tapes, right-linear (tail-call) recursion expanded, other recursion refused naming the cycle and the non-tail call, and expanded to a nesting depth by `replace_bounded`
+src/algorithms/replace.rs	`fn validate_grammar`	unchanged	validate_grammar	same name
+src/algorithms/replace.rs	`fn from_string_rules`	unchanged	from_string_rules	same name
+src/algorithms/reverse.rs	`fn reverse`	changed	reverse	same name, `algorithms::rational::reverse` (OpenFst numbering; refuses non-commutative)
+src/algorithms/reweight.rs	`enum ReweightType`	unchanged	ReweightType	same name
+src/algorithms/reweight.rs	`fn reweight`	changed	reweight	same name; OpenFst start-weight handling, commutativity checked
+src/algorithms/rmepsilon.rs	`fn remove_epsilons`	changed	remove_epsilons	same name; rewritten over `shortest_distance_with`, bound `Semiring`; plus `remove_epsilons_with`, `remove_epsilons_with_provenance`
+src/algorithms/shortest_distance.rs	`fn shortest_distance`	changed	shortest_distance	same name, `algorithms::distance::shortest_distance` (component-wise; exact or iterative closure; refuses divergence; no start state gives zeros, 0.3.0 erred)
+src/algorithms/shortest_distance_acyclic.rs	`fn shortest_distance_acyclic`	changed	shortest_distance_acyclic	same name, `algorithms::distance::shortest_distance_acyclic` (refuses cyclic input)
+src/algorithms/shortest_distance_acyclic.rs	`fn shortest_distance_acyclic_reverse`	changed	shortest_distance_acyclic_reverse	same name, `algorithms::distance::shortest_distance_acyclic_reverse`
+src/algorithms/shortest_distance_acyclic.rs	`fn is_acyclic`	changed	is_acyclic	same name, `algorithms::distance::is_acyclic`
+src/algorithms/shortest_distance_acyclic.rs	`fn shortest_distance_auto`	changed	shortest_distance_auto	same name, `algorithms::distance::shortest_distance_auto` (same as `shortest_distance`, which is already structure-driven)
+src/algorithms/shortest_path.rs	`struct ShortestPathConfig`	unchanged	ShortestPathConfig	same name
+src/algorithms/shortest_path.rs	`fn shortest_path`	changed	shortest_path	same name; Yen's k-shortest loopless paths rewritten, `unique` compares strings with epsilons dropped; through tropical costs -ln m(w), original weights kept) and `lexicographic_shortest_path` (product weights, through `LexicographicWeight`)
+src/algorithms/shortest_path.rs	`fn shortest_path_single`	unchanged	shortest_path_single	same name (shortest_path with n = 1)
+src/algorithms/state_sort.rs	`enum StateSortType`	unchanged	StateSortType	same name
+src/algorithms/state_sort.rs	`fn state_sort`	unchanged	state_sort	same name
+src/algorithms/streaming.rs	`struct StreamingShortestPath`	unchanged	StreamingShortestPath	same name
+src/algorithms/streaming.rs	`fn new`	unchanged	new	same name
+src/algorithms/streaming.rs	`fn process_next`	unchanged	process_next	same name
+src/algorithms/streaming.rs	`fn compose_bounded`	changed	compose_bounded	same name, `algorithms::compose_bounded` returns `(machine, complete)`; empty operands give the empty machine (0.3.0: error)
+src/algorithms/synchronize.rs	`fn synchronize`	changed	synchronize	same name; rewritten as Mohri/OpenFst construction, unbounded delay refused
+src/algorithms/topsort.rs	`fn topsort`	changed	topsort	same name, `algorithms::structure::topsort` (refuses cyclic input; 0.3.0 renumbered cyclic input in a non-topological order); `topological_order` returns the order
+src/algorithms/union.rs	`fn union`	changed	union	same name, moved to `algorithms::rational::union` (re-exported); plus `union_with_provenance`
+src/algorithms/weight_convert.rs	`fn weight_convert`	unchanged	weight_convert	same name
+src/utils/drawing.rs	`struct DrawingConfig`	unchanged	DrawingConfig	same name
+src/utils/drawing.rs	`fn draw_fst`	unchanged	draw_fst	same name
+src/utils/drawing.rs	`fn draw_fst_default`	unchanged	draw_fst_default	same name
+src/utils/encode.rs	`enum EncodeType`	unchanged	EncodeType	same name
+src/utils/encode.rs	`struct EncodeMapper`	unchanged	EncodeMapper	same name
+src/utils/encode.rs	`fn new`	unchanged	new	same name
+src/utils/encode.rs	`fn encode_type`	unchanged	encode_type	same name
+src/utils/encode.rs	`fn size`	unchanged	size	same name
+src/utils/encode.rs	`fn encode`	unchanged	encode	same name
+src/utils/encode.rs	`fn decode`	unchanged	decode	same name
+src/utils/encode.rs	`fn input_symbols`	unchanged	input_symbols	same name
+src/utils/encode.rs	`fn output_symbols`	unchanged	output_symbols	same name
+src/utils/path_iter.rs	`struct FstPath`	unchanged	FstPath	same name
+src/utils/path_iter.rs	`fn input_labels`	unchanged	input_labels	same name
+src/utils/path_iter.rs	`fn output_labels`	unchanged	output_labels	same name
+src/utils/path_iter.rs	`fn io_pairs`	unchanged	io_pairs	same name
+src/utils/path_iter.rs	`struct PathsIterator`	changed	PathsIterator	same name; yields paths through final states, threshold in natural order
+src/utils/path_iter.rs	`fn new`	unchanged	new	same name
+src/utils/path_iter.rs	`fn with_max_paths`	unchanged	with_max_paths	same name
+src/utils/path_iter.rs	`fn with_weight_threshold`	unchanged	with_weight_threshold	same name
+src/utils/path_iter.rs	`struct StringPathsIterator`	unchanged	StringPathsIterator	same name
+src/utils/path_iter.rs	`fn new`	unchanged	new	same name
+src/utils/path_iter.rs	`fn with_max_paths`	unchanged	with_max_paths	same name
+src/utils/path_iter.rs	`struct StringPath`	unchanged	StringPath	same name
+src/utils/path_iter.rs	`trait PathIterExt`	unchanged	PathIterExt	same name
+src/utils/queue.rs	`trait Queue`	unchanged	Queue	same name
+src/utils/queue.rs	`struct FifoQueue`	unchanged	FifoQueue	same name
+src/utils/queue.rs	`fn new`	unchanged	new	same name
+src/utils/queue.rs	`fn size`	unchanged	size	same name
+src/utils/queue.rs	`fn front`	unchanged	front	same name
+src/utils/queue.rs	`fn back`	unchanged	back	same name
+src/utils/queue.rs	`struct LifoQueue`	unchanged	LifoQueue	same name
+src/utils/queue.rs	`fn new`	unchanged	new	same name
+src/utils/queue.rs	`fn size`	unchanged	size	same name
+src/utils/queue.rs	`struct StateQueue`	unchanged	StateQueue	same name
+src/utils/queue.rs	`fn new`	unchanged	new	same name
+src/utils/queue.rs	`fn enqueue_with_priority`	unchanged	enqueue_with_priority	same name
+src/utils/queue.rs	`fn size`	unchanged	size	same name
+src/utils/queue.rs	`struct TopOrderQueue`	unchanged	TopOrderQueue	same name
+src/utils/queue.rs	`fn from_order`	unchanged	from_order	same name
+src/utils/queue.rs	`fn new`	unchanged	new	same name
+src/utils/symbol_table.rs	`struct SymbolTable`	changed	SymbolTable	same name; sparse keys (`add_symbol_with_key`, `available_key`, `name`, `iter`, `empty`)
+src/utils/symbol_table.rs	`fn new`	unchanged	new	same name
+src/utils/symbol_table.rs	`fn add_symbol`	unchanged	add_symbol	same name
+src/utils/symbol_table.rs	`fn find`	unchanged	find	same name
+src/utils/symbol_table.rs	`fn find_id`	unchanged	find_id	same name
+src/utils/symbol_table.rs	`fn len`	unchanged	len	same name
+src/utils/symbol_table.rs	`fn size`	unchanged	size	same name
+src/utils/symbol_table.rs	`fn find_symbol`	unchanged	find_symbol	same name
+src/utils/symbol_table.rs	`fn find_key`	unchanged	find_key	same name
+src/utils/symbol_table.rs	`fn contains_symbol`	unchanged	contains_symbol	same name
+src/utils/symbol_table.rs	`fn contains_key`	unchanged	contains_key	same name
+src/utils/symbol_table.rs	`fn clear`	unchanged	clear	same name
+src/utils/symbol_table.rs	`fn symbols`	unchanged	symbols	same name
+src/utils/symbol_table.rs	`fn keys`	unchanged	keys	same name
+src/utils/symbol_table.rs	`fn is_empty`	unchanged	is_empty	same name
+src/semiring/boolean.rs	`struct BooleanWeight`	unchanged	BooleanWeight	same name
+src/semiring/boolean.rs	`fn new`	unchanged	new	same name
+src/semiring/integer.rs	`struct IntegerWeight`	unchanged	IntegerWeight	same name
+src/semiring/integer.rs	`fn new`	unchanged	new	same name
+src/semiring/integer.rs	`fn value`	unchanged	value	same name (`pub const fn`), unchanged
+src/semiring/log.rs	`struct LogWeight`	unchanged	LogWeight	same name
+src/semiring/log.rs	`const INFINITY`	unchanged	INFINITY	same name
+src/semiring/log.rs	`fn new`	unchanged	new	same name
+src/semiring/log.rs	`fn from_probability`	unchanged	from_probability	same name
+src/semiring/log.rs	`fn to_probability`	unchanged	to_probability	same name
+src/semiring/minmax.rs	`struct MinWeight`	unchanged	MinWeight	same name
+src/semiring/minmax.rs	`const INFINITY`	unchanged	INFINITY	same name
+src/semiring/minmax.rs	`const NEG_INFINITY`	unchanged	NEG_INFINITY	same name
+src/semiring/minmax.rs	`fn new`	unchanged	new	same name
+src/semiring/minmax.rs	`struct MaxWeight`	unchanged	MaxWeight	same name
+src/semiring/minmax.rs	`const NEG_INFINITY`	unchanged	NEG_INFINITY	same name
+src/semiring/minmax.rs	`const INFINITY`	unchanged	INFINITY	same name
+src/semiring/minmax.rs	`fn new`	unchanged	new	same name
+src/semiring/mod.rs	`mod gallic`	unchanged	gallic	same name
+src/semiring/probability.rs	`struct ProbabilityWeight`	unchanged	ProbabilityWeight	same name
+src/semiring/probability.rs	`fn new`	unchanged	new	same name
+src/semiring/product.rs	`struct ProductWeight`	unchanged	ProductWeight	same name
+src/semiring/product.rs	`fn new`	unchanged	new	same name
+src/semiring/product.rs	`fn from_values`	unchanged	from_values	same name
+src/semiring/product.rs	`fn components`	unchanged	components	same name
+src/semiring/product.rs	`fn into_components`	unchanged	into_components	same name
+src/semiring/product.rs	`fn map_first`	unchanged	map_first	same name
+src/semiring/product.rs	`fn map_second`	unchanged	map_second	same name
+src/semiring/product.rs	`fn map_both`	unchanged	map_both	same name
+src/semiring/real.rs	`struct RealWeight`	unchanged	RealWeight	same name
+src/semiring/real.rs	`fn new`	unchanged	new	same name
+src/semiring/real.rs	`fn from_int`	unchanged	from_int	same name
+src/semiring/real.rs	`fn from_fraction`	unchanged	from_fraction	same name
+src/semiring/real.rs	`fn as_f64`	unchanged	as_f64	same name
+src/semiring/real.rs	`fn is_infinite`	unchanged	is_infinite	same name
+src/semiring/real.rs	`fn is_nan`	unchanged	is_nan	same name
+src/semiring/real.rs	`fn abs`	unchanged	abs	same name
+src/semiring/real.rs	`fn sqrt`	unchanged	sqrt	same name
+src/semiring/real.rs	`fn pow`	unchanged	pow	same name
+src/semiring/string.rs	`struct StringWeight`	changed	StringWeight	same name; explicit zero distinct from every string, `right_semiring` corrected to false
+src/semiring/string.rs	`const EMPTY`	unchanged	EMPTY	same name
+src/semiring/string.rs	`fn from_bytes`	unchanged	from_bytes	same name
+src/semiring/string.rs	`fn from_string`	unchanged	from_string	same name
+src/semiring/string.rs	`fn to_string`	unchanged	to_string	same name
+src/semiring/string.rs	`fn as_bytes`	unchanged	as_bytes	same name
+src/semiring/traits.rs	`trait Semiring`	unchanged	Semiring	same name
+src/semiring/traits.rs	`struct SemiringProperties`	unchanged	SemiringProperties	same name
+src/semiring/traits.rs	`trait DivisibleSemiring`	unchanged	DivisibleSemiring	same name
+src/semiring/traits.rs	`trait StarSemiring`	unchanged	StarSemiring	same name
+src/semiring/traits.rs	`trait NaturallyOrderedSemiring`	changed	NaturallyOrderedSemiring	same name; gains `natural_cmp`/`natural_less`; no longer implemented by `RealWeight`/`ProductWeight` (not selective); the capability is reachable as `most_probable_path` (real, probability, log) and `lexicographic_shortest_path` / `LexicographicWeight` (product)
+src/semiring/traits.rs	`trait InvertibleSemiring`	unchanged	InvertibleSemiring	same name
+src/semiring/tropical.rs	`struct TropicalWeight`	unchanged	TropicalWeight	same name
+src/semiring/tropical.rs	`const INFINITY`	unchanged	INFINITY	same name
+src/semiring/tropical.rs	`fn new`	unchanged	new	same name
+src/semiring/gallic/mod.rs	`mod variant`	unchanged	variant	same name
+src/semiring/gallic/mod.rs	`mod variants`	unchanged	variants	same name
+src/semiring/gallic/mod.rs	`type LeftGallicWeight`	unchanged	LeftGallicWeight	same name
+src/semiring/gallic/mod.rs	`type RightGallicWeight`	unchanged	RightGallicWeight	same name
+src/semiring/gallic/mod.rs	`type RestrictGallicWeight`	unchanged	RestrictGallicWeight	same name
+src/semiring/gallic/mod.rs	`type MinGallicWeight`	unchanged	MinGallicWeight	same name
+src/semiring/gallic/mod.rs	`type StandardGallicWeight`	unchanged	StandardGallicWeight	same name
+src/semiring/gallic/variant.rs	`trait GallicVariant`	unchanged	GallicVariant	same name
+src/semiring/gallic/variant.rs	`fn longest_common_prefix`	unchanged	longest_common_prefix	same name
+src/semiring/gallic/variant.rs	`fn longest_common_suffix`	unchanged	longest_common_suffix	same name
+src/semiring/gallic/weight.rs	`struct GallicWeight`	unchanged	GallicWeight	same name
+src/semiring/gallic/weight.rs	`fn new`	unchanged	new	same name
+src/semiring/gallic/weight.rs	`fn from_labels`	unchanged	from_labels	same name
+src/semiring/gallic/weight.rs	`fn from_label`	unchanged	from_label	same name
+src/semiring/gallic/weight.rs	`fn empty`	unchanged	empty	same name
+src/semiring/gallic/weight.rs	`fn labels`	unchanged	labels	same name
+src/semiring/gallic/weight.rs	`fn weight`	unchanged	weight	same name
+src/semiring/gallic/weight.rs	`fn into_parts`	unchanged	into_parts	same name
+src/semiring/gallic/weight.rs	`fn clone_labels`	unchanged	clone_labels	same name
+src/semiring/gallic/weight.rs	`fn clone_weight`	unchanged	clone_weight	same name
+src/semiring/gallic/weight.rs	`fn into_variant`	unchanged	into_variant	same name
+src/semiring/gallic/weight.rs	`fn map_labels`	unchanged	map_labels	same name
+src/semiring/gallic/weight.rs	`fn map_weight`	unchanged	map_weight	same name
+src/semiring/gallic/weight.rs	`fn map_both`	unchanged	map_both	same name
+src/semiring/gallic/variants/left.rs	`struct LeftGallic`	unchanged	LeftGallic	same name
+src/semiring/gallic/variants/min.rs	`struct MinGallic`	unchanged	MinGallic	same name
+src/semiring/gallic/variants/restrict.rs	`struct RestrictGallic`	unchanged	RestrictGallic	same name
+src/semiring/gallic/variants/right.rs	`struct RightGallic`	unchanged	RightGallic	same name
+src/semiring/gallic/variants/union.rs	`struct UnionGallic`	changed	UnionGallic	same name (single-pair LCP sum, documented); OpenFst union Gallic is the new `UnionGallicWeight`
+Examples (8)	`examples/edit_distance.rs`	unchanged	examples/edit_distance.rs	
+Examples (8)	`examples/morphological_analyzer.rs`	unchanged	examples/morphological_analyzer.rs	
+Examples (8)	`examples/number_date_normalizer.rs`	unchanged	examples/number_date_normalizer.rs	
+Examples (8)	`examples/phonological_rules.rs`	unchanged	examples/phonological_rules.rs	
+Examples (8)	`examples/pronunciation_lexicon.rs`	unchanged	examples/pronunciation_lexicon.rs	
+Examples (8)	`examples/spell_checking.rs`	unchanged	examples/spell_checking.rs	
+Examples (8)	`examples/string_alignment.rs`	unchanged	examples/string_alignment.rs	
+Examples (8)	`examples/transliteration.rs`	unchanged	examples/transliteration.rs	

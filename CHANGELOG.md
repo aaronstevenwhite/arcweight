@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries for the Python package, the build, and the release process. Entries for the
 library's algorithms are added by the kernel workstream. **Breaking** marks a change that
-requires code using 0.3.0 to change; `docs/capability-map-python.md` maps every 0.3.0
-Python entry point, feature and benchmark to its 0.4.0 form, and `docs/migration-0.4.md`
+requires code using 0.3.0 to change; `docs/capability-map/` maps every 0.3.0
+Rust item, example, Python entry point, feature and benchmark to its 0.4.0 form, and `docs/migration-0.4.md`
 lists every renamed or replaced Rust and Python item.
 
 ### Added
@@ -79,6 +79,10 @@ lists every renamed or replaced Rust and Python item.
 - Wheels for Linux aarch64 and musllinux, macOS x86_64 and arm64, and Windows, each an
   abi3 wheel for CPython 3.11 and later, smoke-tested before upload.
 - `arcweight::FastAlloc` (with `fast-alloc`): mimalloc for binaries that opt in.
+- The capability maps (`docs/capability-map/rust.tsv`, `python.tsv`): every public item,
+  example, Python entry point, Cargo feature and benchmark of 0.3.0 with its status, 0.4.0
+  form and migration note; `docs/migration-0.4.md` is generated from them and CI checks
+  that it is current and that every form exists in the documentation or the stubs.
 - A benchmark suite with seeded inputs (`benches/suite`), CodSpeed instruction-count
   benchmarks on pull requests, and an on-demand comparison with rustfst and OpenFst.
 

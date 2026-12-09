@@ -202,6 +202,10 @@ jobs:
         run: |
           cargo rdme install-rust-toolchain-for-intralinks
           cargo rdme --check
+      - name: Every 0.3.0 item maps to a documented 0.4.0 item
+        run: |
+          cargo doc -p arcweight --all-features --no-deps --locked
+          python3 ci/check_capability_map.py --docs target/doc
 
   # Not part of `ci-ok`: an external site that is down for an hour must not block a
   # merge. A failure here is still a red check, and the scheduled workflow repeats it.
@@ -231,7 +235,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 ci/check_test_markers.py
-      # Every 0.3.0 Python, feature and benchmark capability maps to its 0.4.0 form.
+      # Every 0.3.0 item has a row in docs/capability-map/, its Python, feature, benchmark
+      # and example forms exist, and docs/migration-0.4.md is what the maps generate (the
+      # Rust forms are checked against the built documentation in the docs job).
       - run: python3 ci/check_capability_map.py
 
   msrv:

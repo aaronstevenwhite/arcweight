@@ -1,0 +1,43 @@
+# 0.3.0 items that are `pub` inside a private module and not re-exported, so they had no
+# path outside the crate in 0.3.0 and have none in 0.4.0 (they do not appear in the built
+# documentation). ci/check_capability_map.py --docs accepts these rows without a
+# documented form; each still maps to its 0.4.0 source item. section<TAB>item
+src/optimization/simd_ops.rs	`fn get_simd_level`
+src/optimization/simd_ops.rs	`fn sse_only`
+src/optimization/simd_ops.rs	`fn avx2`
+src/optimization/simd_ops.rs	`fn avx512`
+src/fst/cache_fst.rs	`struct CacheArcIterator`
+src/fst/compact_fst.rs	`enum CompactElement`
+src/fst/compact_fst.rs	`enum DeltaElement`
+src/fst/compact_fst.rs	`struct VarIntElement`
+src/fst/compact_fst.rs	`struct HuffmanElement`
+src/fst/compact_fst.rs	`enum LZ4Element`
+src/fst/compact_fst.rs	`struct ContextElement`
+src/fst/compact_fst.rs	`enum CompressionMode`
+src/fst/compact_fst.rs	`enum ContextData`
+src/fst/compact_fst.rs	`enum CompressionStrategy`
+src/fst/compact_fst.rs	`struct CompressionAnalysis`
+src/fst/compact_fst.rs	`struct DataCharacteristics`
+src/fst/const_fst.rs	`struct ConstArcIterator`
+src/fst/conversion.rs	`struct BoxedArcIterator`
+src/fst/csr_fst.rs	`struct CsrArcIterator`
+src/fst/csr_fst.rs	`mod simd`
+src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`
+src/fst/csr_fst.rs	`fn min_weight_avx2`
+src/fst/csr_fst.rs	`fn sum_weights_avx2`
+src/fst/failure_fst.rs	`struct FailureArcIterator`
+src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`
+src/fst/lazy_fst.rs	`struct LazyArcIterator`
+src/fst/lazy_fst.rs	`struct CachePerformanceStats`
+src/fst/lazy_fst.rs	`struct EvictingCacheArcIterator`
+src/fst/vector_fst.rs	`struct VectorArcIterator`
+src/gpu/mod.rs	`const REDUCE_MIN`
+src/gpu/mod.rs	`const REDUCE_SUM`
+src/gpu/mod.rs	`const ELEMENTWISE_MIN`
+src/gpu/mod.rs	`const ELEMENTWISE_ADD`
+src/gpu/mod.rs	`const ELEMENTWISE_MUL`
+src/gpu/mod.rs	`const LOG_SUM_EXP`
+src/gpu/mod.rs	`const BATCH_WEIGHT_SCALE`
+src/gpu/mod.rs	`const PREFIX_SUM`
+src/algorithms/replace.rs	`fn validate_grammar`
+src/algorithms/replace.rs	`fn from_string_rules`

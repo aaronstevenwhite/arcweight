@@ -124,7 +124,13 @@ release-prepare version:
     git cliff --unreleased --tag v{{ version }} --output changelog-draft.md
     @echo "Merge changelog-draft.md into CHANGELOG.md as the [{{ version }}] section, delete the draft, commit, then run: cargo release {{ version }} --execute"
 
-# Regenerate the migration guide from the capability maps (the Rust map is kept by the
-# kernel work; pass its path).
-migration-guide rust_map="capability-map.md":
-    python3 ci/migration_guide.py {{ rust_map }} docs/capability-map-python.md > docs/migration-0.4.md
+# Regenerate the migration guide from the capability maps in docs/capability-map/.
+migration-guide:
+    python3 ci/migration_guide.py > docs/migration-0.4.md
+
+# Re-import a capability map kept as a Markdown list (kind: rust or python), then
+# regenerate the migration guide and check the maps.
+import-capability-map kind map:
+    python3 ci/import_capability_map.py {{ kind }} {{ map }}
+    python3 ci/migration_guide.py > docs/migration-0.4.md
+    python3 ci/check_capability_map.py

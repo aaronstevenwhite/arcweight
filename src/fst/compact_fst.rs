@@ -1883,14 +1883,14 @@ pub struct HuffmanCompactor<W: Semiring> {
     ilabel_frequencies: HashMap<u32, u32>,
     /// Frequency table for output labels
     olabel_frequencies: HashMap<u32, u32>,
-    /// Huffman encoding table for input labels
-    ilabel_codes: HashMap<u32, Vec<u8>>,
-    /// Huffman encoding table for output labels
-    olabel_codes: HashMap<u32, Vec<u8>>,
-    /// Huffman decoding table for input labels
-    ilabel_decode: HashMap<Vec<u8>, u32>,
-    /// Huffman decoding table for output labels
-    olabel_decode: HashMap<Vec<u8>, u32>,
+    /// Huffman code (bits, length) of each input label
+    ilabel_codes: HashMap<u32, (u64, u8)>,
+    /// Huffman code (bits, length) of each output label
+    olabel_codes: HashMap<u32, (u64, u8)>,
+    /// input label of each code
+    ilabel_decode: HashMap<(u64, u8), u32>,
+    /// output label of each code
+    olabel_decode: HashMap<(u64, u8), u32>,
     _phantom: PhantomData<W>,
 }
 
@@ -1929,11 +1929,36 @@ impl<W: Semiring> HuffmanCompactor<W> {
         self.olabel_codes = build_huffman_codes(&self.olabel_frequencies);
 
         // Build decoding tables
-        for (label, code) in &self.ilabel_codes {
-            self.ilabel_decode.insert(code.clone(), *label);
+        self.ilabel_decode = self.ilabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
+        self.olabel_decode = self.olabel_codes.iter().map(|(l, c)| (*c, *l)).collect();
+    }
+
+    /// Returns the Huffman code of input label `label` as `(bits, length)`,
+    /// the code's bits in the low `length` bits, most significant first;
+    /// `None` for a label [`analyze_fst`](Self::analyze_fst) has not seen.
+    pub fn ilabel_code(&self, label: u32) -> Option<(u64, u8)> {
+        self.ilabel_codes.get(&label).copied()
+    }
+
+    /// Returns the Huffman code of output label `label`, as
+    /// [`ilabel_code`](Self::ilabel_code) does for input labels.
+    pub fn olabel_code(&self, label: u32) -> Option<(u64, u8)> {
+        self.olabel_codes.get(&label).copied()
+    }
+
+    fn encode_label(codes: &HashMap<u32, (u64, u8)>, label: u32) -> LabelCode {
+        match codes.get(&label) {
+            Some(&(bits, len)) => LabelCode::Huffman { bits, len },
+            None => LabelCode::Raw(encode_varint(label)),
         }
-        for (label, code) in &self.olabel_codes {
-            self.olabel_decode.insert(code.clone(), *label);
+    }
+
+    fn decode_label(decode: &HashMap<(u64, u8), u32>, code: &LabelCode) -> u32 {
+        match code {
+            LabelCode::Huffman { bits, len } => *decode
+                .get(&(*bits, *len))
+                .expect("a Huffman code made by this compactor"),
+            LabelCode::Raw(bytes) => decode_varint(bytes),
         }
     }
 }
@@ -1942,47 +1967,38 @@ impl<W: Semiring> Compactor<W> for HuffmanCompactor<W> {
     type Element = HuffmanElement<W>;
 
     fn compact(&self, arc: &Arc<W>) -> Self::Element {
-        let encoded_ilabel = self
-            .ilabel_codes
-            .get(&arc.ilabel)
-            .cloned()
-            .unwrap_or_else(|| encode_varint(arc.ilabel));
-        let encoded_olabel = self
-            .olabel_codes
-            .get(&arc.olabel)
-            .cloned()
-            .unwrap_or_else(|| encode_varint(arc.olabel));
-
         HuffmanElement {
-            encoded_ilabel,
-            encoded_olabel,
+            encoded_ilabel: Self::encode_label(&self.ilabel_codes, arc.ilabel),
+            encoded_olabel: Self::encode_label(&self.olabel_codes, arc.olabel),
             weight: arc.weight.clone(),
             nextstate: arc.nextstate,
         }
     }
 
     fn expand(&self, element: &Self::Element) -> Arc<W> {
-        let ilabel = self
-            .ilabel_decode
-            .get(&element.encoded_ilabel)
-            .copied()
-            .unwrap_or_else(|| decode_varint(&element.encoded_ilabel));
-        let olabel = self
-            .olabel_decode
-            .get(&element.encoded_olabel)
-            .copied()
-            .unwrap_or_else(|| decode_varint(&element.encoded_olabel));
-
-        Arc::new(ilabel, olabel, element.weight.clone(), element.nextstate)
+        Arc::new(
+            Self::decode_label(&self.ilabel_decode, &element.encoded_ilabel),
+            Self::decode_label(&self.olabel_decode, &element.encoded_olabel),
+            element.weight.clone(),
+            element.nextstate,
+        )
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
         HuffmanElement {
-            encoded_ilabel: vec![0],
-            encoded_olabel: vec![0],
+            encoded_ilabel: LabelCode::Raw(vec![0]),
+            encoded_olabel: LabelCode::Raw(vec![0]),
             weight: weight.clone(),
             nextstate: 0,
         }
+    }
+
+    fn heap_bytes(&self, element: &Self::Element) -> usize {
+        let raw = |c: &LabelCode| match c {
+            LabelCode::Raw(b) => b.len(),
+            LabelCode::Huffman { .. } => 0,
+        };
+        raw(&element.encoded_ilabel) + raw(&element.encoded_olabel)
     }
 
     fn expand_weight(&self, element: &Self::Element) -> W {
@@ -1990,12 +2006,22 @@ impl<W: Semiring> Compactor<W> for HuffmanCompactor<W> {
     }
 }
 
-#[derive(Debug, Clone)]
+/// A stored element of [`HuffmanCompactor`]: the labels as Huffman codes
+/// (or as variable-length integers for labels without a code), the weight
+/// and the target state.
+#[derive(Debug, Clone, PartialEq)]
 pub struct HuffmanElement<W: Semiring> {
-    encoded_ilabel: Vec<u8>,
-    encoded_olabel: Vec<u8>,
+    encoded_ilabel: LabelCode,
+    encoded_olabel: LabelCode,
     weight: W,
     nextstate: StateId,
+}
+
+/// A label as a Huffman code or as a variable-length integer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LabelCode {
+    Huffman { bits: u64, len: u8 },
+    Raw(Vec<u8>),
 }
 
 /// Compactor that stores repeated runs of arcs as references to their
@@ -2555,26 +2581,54 @@ pub enum ContextData<W: Semiring> {
     },
 }
 
-// Helper function for building Huffman codes
-fn build_huffman_codes(frequencies: &HashMap<u32, u32>) -> HashMap<u32, Vec<u8>> {
+/// Returns a Huffman code (Huffman 1952) for the symbols of `frequencies`:
+/// the two least frequent subtrees are merged until one tree is left (ties
+/// broken by the smaller symbol, so the code is deterministic), and each
+/// symbol's code is its path from the root, 0 for the first child. A single
+/// symbol gets the one-bit code 0. A code of length `d` needs a total
+/// frequency of at least the Fibonacci number `F(d + 2)`, so codes fit the
+/// 64 bits they are stored in while fewer than `F(66)`, about `2.8e13`,
+/// labels are counted (asserted).
+fn build_huffman_codes(frequencies: &HashMap<u32, u32>) -> HashMap<u32, (u64, u8)> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut symbols: Vec<(u32, u32)> = frequencies.iter().map(|(&l, &n)| (l, n)).collect();
+    symbols.sort_unstable();
     let mut codes = HashMap::new();
-
-    // Simplified Huffman implementation - assign codes based on frequency
-    let mut sorted_items: Vec<_> = frequencies.iter().collect();
-    sorted_items.sort_by(|a, b| b.1.cmp(a.1)); // Sort by frequency descending
-
-    for (i, &(&label, _)) in sorted_items.iter().enumerate() {
-        // Simple encoding: more frequent items get shorter codes
-        let code_length = (i / 2 + 1).min(8); // Max 8 bits
-        let mut code = vec![0u8; code_length];
-        let mut val = i;
-        for bit in code.iter_mut().take(code_length) {
-            *bit = (val & 1) as u8;
-            val >>= 1;
+    match symbols.len() {
+        0 => return codes,
+        1 => {
+            codes.insert(symbols[0].0, (0, 1));
+            return codes;
         }
-        codes.insert(label, code);
+        _ => {}
     }
-
+    // nodes: leaves first, then merged nodes with their two children
+    let mut children: Vec<Option<(usize, usize)>> = vec![None; symbols.len()];
+    let mut heap: BinaryHeap<Reverse<(u64, usize)>> = symbols
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, n))| Reverse((u64::from(n), i)))
+        .collect();
+    while heap.len() > 1 {
+        let Reverse((a, i)) = heap.pop().expect("two nodes");
+        let Reverse((b, j)) = heap.pop().expect("two nodes");
+        children.push(Some((i, j)));
+        heap.push(Reverse((a + b, children.len() - 1)));
+    }
+    let mut stack = vec![(children.len() - 1, 0u64, 0u8)];
+    while let Some((node, bits, len)) = stack.pop() {
+        match children[node] {
+            Some((l, r)) => {
+                assert!(len < 63, "a Huffman code longer than 63 bits");
+                stack.push((l, bits << 1, len + 1));
+                stack.push((r, (bits << 1) | 1, len + 1));
+            }
+            None => {
+                codes.insert(symbols[node].0, (bits, len));
+            }
+        }
+    }
     codes
 }
 

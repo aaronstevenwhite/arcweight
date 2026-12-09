@@ -1653,3 +1653,88 @@ fn adaptive_compression_recompresses_at_its_window() {
     );
     assert_eq!(c.arcs(q).collect::<Vec<_>>(), f.arcs(q).collect::<Vec<_>>());
 }
+
+/// H1: Huffman codes built from a machine's label frequencies decode every
+/// label (0.3.0 gave labels 14 and 270 in frequency order the same code),
+/// form a prefix-free code with Kraft sum one, and have the optimal total
+/// length: the sum of the merged weights of Huffman's construction, here
+/// computed independently with a min-heap of frequencies.
+#[test]
+fn h1_huffman_codes_are_optimal_prefix_codes_that_decode() {
+    use arcweight::fst::{CompactFst, HuffmanCompactor};
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..30 {
+        f.add_state();
+    }
+    f.set_start(0);
+    let mut x: u64 = 12345;
+    for k in 0..3000u32 {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        // skewed labels over 600 symbols
+        let r = (x >> 33) as u32;
+        let label = 1 + (r % 600).min(r % 37 + (k % 3) * 200);
+        f.add_arc(
+            k % 30,
+            Arc::new(label, label % 50, TropicalWeight::one(), (k * 7) % 30),
+        );
+    }
+    let mut h = HuffmanCompactor::<TropicalWeight>::new();
+    h.analyze_fst(&f);
+    let mut c = CompactFst::with_compactor(h.clone());
+    for _ in 0..30 {
+        c.add_state();
+    }
+    c.set_start(0);
+    for q in 0..30 {
+        for a in f.arcs(q) {
+            c.add_arc(q, a);
+        }
+    }
+    for q in 0..30 {
+        assert_eq!(
+            c.arcs(q).collect::<Vec<_>>(),
+            f.arcs(q).collect::<Vec<_>>(),
+            "state {q}"
+        );
+    }
+    let mut freq: HashMap<u32, u64> = HashMap::new();
+    for q in 0..30 {
+        for a in f.arcs(q) {
+            *freq.entry(a.ilabel).or_insert(0) += 1;
+        }
+    }
+    let codes: Vec<(u64, u8, u64)> = freq
+        .iter()
+        .map(|(&l, &n)| {
+            let (bits, len) = h.ilabel_code(l).expect("every analysed label has a code");
+            (bits, len, n)
+        })
+        .collect();
+    // prefix-free: no code is a prefix of another
+    for (i, a) in codes.iter().enumerate() {
+        for b in &codes[i + 1..] {
+            let m = a.1.min(b.1);
+            assert!(
+                a.1 == 0 || b.1 == 0 || (a.0 >> (a.1 - m)) != (b.0 >> (b.1 - m)),
+                "prefix"
+            );
+        }
+    }
+    // Kraft sum one (a complete code) for two or more symbols
+    let kraft: f64 = codes.iter().map(|c| 0.5f64.powi(i32::from(c.1))).sum();
+    assert!((kraft - 1.0).abs() < 1e-12, "Kraft sum {kraft}");
+    // optimal: total length equals the sum of merged weights
+    let mut heap: BinaryHeap<Reverse<u64>> = freq.values().map(|&n| Reverse(n)).collect();
+    let mut optimal = 0;
+    while heap.len() > 1 {
+        let (Reverse(a), Reverse(b)) = (heap.pop().unwrap(), heap.pop().unwrap());
+        optimal += a + b;
+        heap.push(Reverse(a + b));
+    }
+    let total: u64 = codes.iter().map(|c| u64::from(c.1) * c.2).sum();
+    assert_eq!(total, optimal);
+}

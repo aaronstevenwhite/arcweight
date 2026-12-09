@@ -2348,7 +2348,11 @@ fn openfst_reads_tropical64_files_this_crate_writes() {
                 f.delete_arcs(0);
                 for (k, a) in arcs.into_iter().enumerate() {
                     let v = *a.weight.value();
-                    let w = Tropical64Weight::new(if k == 0 { v.next_up() } else { v });
+                    let w = Tropical64Weight::new(if k == 0 {
+                        f64::from_bits(v.to_bits() + 1)
+                    } else {
+                        v
+                    });
                     f.add_arc(0, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
                 }
             }

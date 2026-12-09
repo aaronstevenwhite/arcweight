@@ -66,7 +66,7 @@ use num_traits::Zero;
 ///
 /// | Semiring | Plus Operation | Times Operation |
 /// |----------|----------------|-----------------|
-/// | Tropical | SIMD min | SIMD add |
+/// | Tropical (`f32`, [`Tropical64Weight`](crate::semiring::Tropical64Weight)) | SIMD min | SIMD add |
 /// | Log | SIMD log-sum-exp | SIMD add |
 ///
 /// # Performance
@@ -750,10 +750,14 @@ mod tropical_simd {
         result: &mut [TropicalWeight],
     ) {
         unsafe {
-            use std::arch::x86_64::{_mm_add_ps, _mm_loadu_ps, _mm_storeu_ps};
+            use std::arch::x86_64::{
+                _mm_add_ps, _mm_and_ps, _mm_andnot_ps, _mm_cmpeq_ps, _mm_loadu_ps, _mm_or_ps,
+                _mm_set1_ps, _mm_storeu_ps,
+            };
 
             let len = left.len();
             let simd_len = len & !3;
+            let inf = _mm_set1_ps(f32::INFINITY);
 
             for i in (0..simd_len).step_by(4) {
                 let left_array = [
@@ -771,7 +775,13 @@ mod tropical_simd {
 
                 let left_vals = _mm_loadu_ps(left_array.as_ptr());
                 let right_vals = _mm_loadu_ps(right_array.as_ptr());
-                let sum_vals = _mm_add_ps(left_vals, right_vals);
+                // the zero (+inf) annihilates: +inf where either lane is +inf,
+                // so +inf times -inf is +inf, not NaN
+                let zero = _mm_or_ps(_mm_cmpeq_ps(left_vals, inf), _mm_cmpeq_ps(right_vals, inf));
+                let sum_vals = _mm_or_ps(
+                    _mm_and_ps(zero, inf),
+                    _mm_andnot_ps(zero, _mm_add_ps(left_vals, right_vals)),
+                );
 
                 let mut result_array = [0.0f32; 4];
                 _mm_storeu_ps(result_array.as_mut_ptr(), sum_vals);
@@ -934,10 +944,14 @@ mod tropical_simd {
         result: &mut [TropicalWeight],
     ) {
         unsafe {
-            use std::arch::x86_64::{_mm256_add_ps, _mm256_loadu_ps, _mm256_storeu_ps};
+            use std::arch::x86_64::{
+                _CMP_EQ_OQ, _mm256_add_ps, _mm256_blendv_ps, _mm256_cmp_ps, _mm256_loadu_ps,
+                _mm256_or_ps, _mm256_set1_ps, _mm256_storeu_ps,
+            };
 
             let len = left.len();
             let simd_len = len & !7;
+            let inf = _mm256_set1_ps(f32::INFINITY);
 
             for i in (0..simd_len).step_by(8) {
                 let left_array = [
@@ -963,7 +977,12 @@ mod tropical_simd {
 
                 let left_vals = _mm256_loadu_ps(left_array.as_ptr());
                 let right_vals = _mm256_loadu_ps(right_array.as_ptr());
-                let sum_vals = _mm256_add_ps(left_vals, right_vals);
+                // the zero (+inf) annihilates (see `simd_times_sse`)
+                let zero = _mm256_or_ps(
+                    _mm256_cmp_ps::<_CMP_EQ_OQ>(left_vals, inf),
+                    _mm256_cmp_ps::<_CMP_EQ_OQ>(right_vals, inf),
+                );
+                let sum_vals = _mm256_blendv_ps(_mm256_add_ps(left_vals, right_vals), inf, zero);
 
                 let mut result_array = [0.0f32; 8];
                 _mm256_storeu_ps(result_array.as_mut_ptr(), sum_vals);
@@ -1136,7 +1155,10 @@ mod tropical_simd {
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
     ) {
-        use std::arch::x86_64::{_mm512_add_ps, _mm512_loadu_ps, _mm512_storeu_ps};
+        use std::arch::x86_64::{
+            _CMP_EQ_OQ, _mm512_add_ps, _mm512_cmp_ps_mask, _mm512_loadu_ps, _mm512_mask_blend_ps,
+            _mm512_set1_ps, _mm512_storeu_ps,
+        };
 
         let len = left.len();
         let simd_len = len & !15;
@@ -1153,7 +1175,11 @@ mod tropical_simd {
             let left_vals = unsafe { _mm512_loadu_ps(left_array.as_ptr()) };
             // SAFETY: `right_array` is a local array of 16 f32, the width of one load.
             let right_vals = unsafe { _mm512_loadu_ps(right_array.as_ptr()) };
-            let sum_vals = _mm512_add_ps(left_vals, right_vals);
+            // the zero (+inf) annihilates (see `simd_times_sse`)
+            let inf = _mm512_set1_ps(f32::INFINITY);
+            let zero = _mm512_cmp_ps_mask::<_CMP_EQ_OQ>(left_vals, inf)
+                | _mm512_cmp_ps_mask::<_CMP_EQ_OQ>(right_vals, inf);
+            let sum_vals = _mm512_mask_blend_ps(zero, _mm512_add_ps(left_vals, right_vals), inf);
 
             let mut result_array = [0.0f32; 16];
             // SAFETY: `result_array` is a local array of 16 f32, the width of one store.
@@ -1506,11 +1532,615 @@ mod log_simd {
     }
 }
 
+/// SIMD implementation for [`Tropical64Weight`](crate::semiring::Tropical64Weight)
+/// with runtime dispatch: 2 lanes (SSE2), 4 (AVX2), 8 (AVX-512, when the
+/// crate is compiled with `avx512f`). Every lane follows the semiring's own
+/// rule: plus is the minimum with NaN above every value (the order of
+/// `OrderedFloat`), times is `+inf` when either operand is `+inf` (the zero
+/// annihilates, so `+inf` times `-inf` is `+inf`) and the sum otherwise.
+#[cfg(target_arch = "x86_64")]
+mod tropical64_simd {
+    use super::simd_features;
+    use super::*;
+    use crate::semiring::Tropical64Weight;
+    use std::arch::x86_64::{
+        __m128d, __m256d, _CMP_EQ_OQ, _CMP_UNORD_Q, _mm_add_pd, _mm_and_pd, _mm_andnot_pd,
+        _mm_cmpeq_pd, _mm_cmpunord_pd, _mm_loadu_pd, _mm_max_pd, _mm_min_pd, _mm_or_pd,
+        _mm_set1_pd, _mm_storeu_pd, _mm256_add_pd, _mm256_blendv_pd, _mm256_cmp_pd,
+        _mm256_loadu_pd, _mm256_max_pd, _mm256_min_pd, _mm256_or_pd, _mm256_set1_pd,
+        _mm256_storeu_pd,
+    };
+
+    type W = Tropical64Weight;
+
+    impl SimdOps<W> for W {
+        fn simd_plus(left: &[W], right: &[W], result: &mut [W]) {
+            assert_eq!(left.len(), right.len());
+            assert_eq!(left.len(), result.len());
+            let level = simd_features::get_simd_level();
+            if level >= simd_features::avx512() {
+                unsafe { plus_avx512(left, right, result) }
+            } else if level >= simd_features::avx2() {
+                unsafe { plus_avx2(left, right, result) }
+            } else {
+                unsafe { plus_sse2(left, right, result) }
+            }
+        }
+
+        fn simd_times(left: &[W], right: &[W], result: &mut [W]) {
+            assert_eq!(left.len(), right.len());
+            assert_eq!(left.len(), result.len());
+            let level = simd_features::get_simd_level();
+            if level >= simd_features::avx512() {
+                unsafe { times_avx512(left, right, result) }
+            } else if level >= simd_features::avx2() {
+                unsafe { times_avx2(left, right, result) }
+            } else {
+                unsafe { times_sse2(left, right, result) }
+            }
+        }
+
+        fn simd_min(weights: &[W]) -> W {
+            let level = simd_features::get_simd_level();
+            if level >= simd_features::avx512() {
+                unsafe { min_avx512(weights) }
+            } else if level >= simd_features::avx2() {
+                unsafe { min_avx2(weights) }
+            } else {
+                unsafe { min_sse2(weights) }
+            }
+        }
+
+        fn simd_max(weights: &[W]) -> W {
+            let level = simd_features::get_simd_level();
+            if level >= simd_features::avx512() {
+                unsafe { max_avx512(weights) }
+            } else if level >= simd_features::avx2() {
+                unsafe { max_avx2(weights) }
+            } else {
+                unsafe { max_sse2(weights) }
+            }
+        }
+    }
+
+    /// The values of `N` weights from `i`.
+    fn lanes<const N: usize>(w: &[W], i: usize) -> [f64; N] {
+        core::array::from_fn(|j| *w[i + j].value())
+    }
+
+    /// The scalar maximum of the values, `W::zero()` for none, NaN above
+    /// every value (the order the lanes follow).
+    fn scalar_max(weights: &[W]) -> W {
+        weights.iter().copied().max().unwrap_or_else(W::zero)
+    }
+
+    // ============ SSE2 (128-bit, 2 x f64) ============
+
+    /// The NaN-above-all minimum of two lanes: `_mm_min_pd(a, b)` is `b`
+    /// when either is NaN, which is right when `a` is NaN; when `b` is NaN
+    /// the answer is `a`.
+    #[target_feature(enable = "sse2")]
+    unsafe fn min_lanes_sse2(a: __m128d, b: __m128d) -> __m128d {
+        let m = _mm_min_pd(a, b);
+        let b_nan = _mm_cmpunord_pd(b, b);
+        _mm_or_pd(_mm_and_pd(b_nan, a), _mm_andnot_pd(b_nan, m))
+    }
+
+    /// The NaN-above-all maximum of two lanes: `_mm_max_pd(a, b)` is `b`
+    /// when either is NaN, which is right when `b` is NaN; when `a` is NaN
+    /// the answer is `a`.
+    #[target_feature(enable = "sse2")]
+    unsafe fn max_lanes_sse2(a: __m128d, b: __m128d) -> __m128d {
+        let m = _mm_max_pd(a, b);
+        let a_nan = _mm_cmpunord_pd(a, a);
+        _mm_or_pd(_mm_and_pd(a_nan, a), _mm_andnot_pd(a_nan, m))
+    }
+
+    /// Plus: element-wise NaN-above-all minimum.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has SSE2 (every x86_64 CPU does); the slices have equal
+    /// lengths (checked by the caller).
+    #[target_feature(enable = "sse2")]
+    unsafe fn plus_sse2(left: &[W], right: &[W], result: &mut [W]) {
+        let n = left.len() & !1;
+        for i in (0..n).step_by(2) {
+            let (a, b) = (lanes::<2>(left, i), lanes::<2>(right, i));
+            let mut out = [0.0f64; 2];
+            // SAFETY: `a`, `b` and `out` are local arrays of 2 f64, the width
+            // of one unaligned load or store.
+            unsafe {
+                let r = min_lanes_sse2(_mm_loadu_pd(a.as_ptr()), _mm_loadu_pd(b.as_ptr()));
+                _mm_storeu_pd(out.as_mut_ptr(), r);
+            }
+            for j in 0..2 {
+                result[i + j] = W::new(out[j]);
+            }
+        }
+        for i in n..left.len() {
+            result[i] = left[i].plus(&right[i]);
+        }
+    }
+
+    /// Times: element-wise sum, `+inf` where either operand is `+inf`.
+    ///
+    /// # Safety
+    ///
+    /// As [`plus_sse2`].
+    #[target_feature(enable = "sse2")]
+    unsafe fn times_sse2(left: &[W], right: &[W], result: &mut [W]) {
+        let n = left.len() & !1;
+        for i in (0..n).step_by(2) {
+            let (a, b) = (lanes::<2>(left, i), lanes::<2>(right, i));
+            let mut out = [0.0f64; 2];
+            // SAFETY: as in `plus_sse2`.
+            unsafe {
+                let (va, vb) = (_mm_loadu_pd(a.as_ptr()), _mm_loadu_pd(b.as_ptr()));
+                let inf = _mm_set1_pd(f64::INFINITY);
+                let zero = _mm_or_pd(_mm_cmpeq_pd(va, inf), _mm_cmpeq_pd(vb, inf));
+                let sum = _mm_add_pd(va, vb);
+                let r = _mm_or_pd(_mm_and_pd(zero, inf), _mm_andnot_pd(zero, sum));
+                _mm_storeu_pd(out.as_mut_ptr(), r);
+            }
+            for j in 0..2 {
+                result[i + j] = W::new(out[j]);
+            }
+        }
+        for i in n..left.len() {
+            result[i] = left[i].times(&right[i]);
+        }
+    }
+
+    /// The semiring sum (minimum) of every weight; `W::zero()` for none.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has SSE2.
+    #[target_feature(enable = "sse2")]
+    unsafe fn min_sse2(weights: &[W]) -> W {
+        let n = weights.len() & !1;
+        let mut out = [f64::INFINITY; 2];
+        // SAFETY: `out` and each `lanes` array hold 2 f64.
+        unsafe {
+            let mut acc = _mm_set1_pd(f64::INFINITY);
+            for i in (0..n).step_by(2) {
+                acc = min_lanes_sse2(acc, _mm_loadu_pd(lanes::<2>(weights, i).as_ptr()));
+            }
+            _mm_storeu_pd(out.as_mut_ptr(), acc);
+        }
+        out.iter()
+            .map(|&v| W::new(v))
+            .chain(weights[n..].iter().copied())
+            .fold(W::zero(), |a, b| a.plus(&b))
+    }
+
+    /// The maximum value of the weights; `W::zero()` for none.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has SSE2.
+    #[target_feature(enable = "sse2")]
+    unsafe fn max_sse2(weights: &[W]) -> W {
+        let n = weights.len() & !1;
+        if n == 0 {
+            return scalar_max(weights);
+        }
+        let mut out = [0.0f64; 2];
+        // SAFETY: `out` and each `lanes` array hold 2 f64.
+        unsafe {
+            let mut acc = _mm_set1_pd(f64::NEG_INFINITY);
+            for i in (0..n).step_by(2) {
+                acc = max_lanes_sse2(acc, _mm_loadu_pd(lanes::<2>(weights, i).as_ptr()));
+            }
+            _mm_storeu_pd(out.as_mut_ptr(), acc);
+        }
+        out.iter()
+            .map(|&v| W::new(v))
+            .chain(weights[n..].iter().copied())
+            .max()
+            .unwrap_or_else(W::zero)
+    }
+
+    // ============ AVX2 (256-bit, 4 x f64) ============
+
+    /// The NaN-above-all minimum of four lanes (see [`min_lanes_sse2`]).
+    #[target_feature(enable = "avx2")]
+    unsafe fn min_lanes_avx2(a: __m256d, b: __m256d) -> __m256d {
+        let m = _mm256_min_pd(a, b);
+        _mm256_blendv_pd(m, a, _mm256_cmp_pd::<_CMP_UNORD_Q>(b, b))
+    }
+
+    /// The NaN-above-all maximum of four lanes (see [`max_lanes_sse2`]).
+    #[target_feature(enable = "avx2")]
+    unsafe fn max_lanes_avx2(a: __m256d, b: __m256d) -> __m256d {
+        let m = _mm256_max_pd(a, b);
+        _mm256_blendv_pd(m, a, _mm256_cmp_pd::<_CMP_UNORD_Q>(a, a))
+    }
+
+    /// Plus, 4 lanes at a time.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has AVX2; the slices have equal lengths.
+    #[target_feature(enable = "avx2")]
+    unsafe fn plus_avx2(left: &[W], right: &[W], result: &mut [W]) {
+        let n = left.len() & !3;
+        for i in (0..n).step_by(4) {
+            let (a, b) = (lanes::<4>(left, i), lanes::<4>(right, i));
+            let mut out = [0.0f64; 4];
+            // SAFETY: `a`, `b` and `out` are local arrays of 4 f64.
+            unsafe {
+                let r = min_lanes_avx2(_mm256_loadu_pd(a.as_ptr()), _mm256_loadu_pd(b.as_ptr()));
+                _mm256_storeu_pd(out.as_mut_ptr(), r);
+            }
+            for j in 0..4 {
+                result[i + j] = W::new(out[j]);
+            }
+        }
+        // SAFETY: SSE2 is part of AVX2.
+        unsafe { plus_sse2(&left[n..], &right[n..], &mut result[n..]) }
+    }
+
+    /// Times, 4 lanes at a time.
+    ///
+    /// # Safety
+    ///
+    /// As [`plus_avx2`].
+    #[target_feature(enable = "avx2")]
+    unsafe fn times_avx2(left: &[W], right: &[W], result: &mut [W]) {
+        let n = left.len() & !3;
+        for i in (0..n).step_by(4) {
+            let (a, b) = (lanes::<4>(left, i), lanes::<4>(right, i));
+            let mut out = [0.0f64; 4];
+            // SAFETY: as in `plus_avx2`.
+            unsafe {
+                let (va, vb) = (_mm256_loadu_pd(a.as_ptr()), _mm256_loadu_pd(b.as_ptr()));
+                let inf = _mm256_set1_pd(f64::INFINITY);
+                let zero = _mm256_or_pd(
+                    _mm256_cmp_pd::<_CMP_EQ_OQ>(va, inf),
+                    _mm256_cmp_pd::<_CMP_EQ_OQ>(vb, inf),
+                );
+                let r = _mm256_blendv_pd(_mm256_add_pd(va, vb), inf, zero);
+                _mm256_storeu_pd(out.as_mut_ptr(), r);
+            }
+            for j in 0..4 {
+                result[i + j] = W::new(out[j]);
+            }
+        }
+        // SAFETY: SSE2 is part of AVX2.
+        unsafe { times_sse2(&left[n..], &right[n..], &mut result[n..]) }
+    }
+
+    /// The semiring sum (minimum), 4 lanes at a time.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    unsafe fn min_avx2(weights: &[W]) -> W {
+        let n = weights.len() & !3;
+        let mut out = [f64::INFINITY; 4];
+        // SAFETY: `out` and each `lanes` array hold 4 f64.
+        unsafe {
+            let mut acc = _mm256_set1_pd(f64::INFINITY);
+            for i in (0..n).step_by(4) {
+                acc = min_lanes_avx2(acc, _mm256_loadu_pd(lanes::<4>(weights, i).as_ptr()));
+            }
+            _mm256_storeu_pd(out.as_mut_ptr(), acc);
+        }
+        out.iter()
+            .map(|&v| W::new(v))
+            .chain(weights[n..].iter().copied())
+            .fold(W::zero(), |a, b| a.plus(&b))
+    }
+
+    /// The maximum value, 4 lanes at a time; `W::zero()` for none.
+    ///
+    /// # Safety
+    ///
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    unsafe fn max_avx2(weights: &[W]) -> W {
+        let n = weights.len() & !3;
+        if n == 0 {
+            return scalar_max(weights);
+        }
+        let mut out = [0.0f64; 4];
+        // SAFETY: `out` and each `lanes` array hold 4 f64.
+        unsafe {
+            let mut acc = _mm256_set1_pd(f64::NEG_INFINITY);
+            for i in (0..n).step_by(4) {
+                acc = max_lanes_avx2(acc, _mm256_loadu_pd(lanes::<4>(weights, i).as_ptr()));
+            }
+            _mm256_storeu_pd(out.as_mut_ptr(), acc);
+        }
+        out.iter()
+            .map(|&v| W::new(v))
+            .chain(weights[n..].iter().copied())
+            .max()
+            .unwrap_or_else(W::zero)
+    }
+
+    // ============ AVX-512 (512-bit, 8 x f64) ============
+    //
+    // Compiled only when the crate is built with `avx512f` enabled (the
+    // AVX-512 intrinsics need a newer compiler than the crate's minimum
+    // otherwise); without it the AVX-512 level runs the AVX2 code.
+
+    #[cfg(target_feature = "avx512f")]
+    mod avx512 {
+        use super::{W, lanes, scalar_max};
+        use crate::semiring::Semiring;
+        use num_traits::Zero;
+        use std::arch::x86_64::{
+            __m512d, _CMP_EQ_OQ, _CMP_UNORD_Q, _mm512_add_pd, _mm512_cmp_pd_mask, _mm512_loadu_pd,
+            _mm512_mask_blend_pd, _mm512_max_pd, _mm512_min_pd, _mm512_set1_pd, _mm512_storeu_pd,
+        };
+
+        #[target_feature(enable = "avx512f")]
+        unsafe fn min_lanes(a: __m512d, b: __m512d) -> __m512d {
+            let m = _mm512_min_pd(a, b);
+            _mm512_mask_blend_pd(_mm512_cmp_pd_mask::<_CMP_UNORD_Q>(b, b), m, a)
+        }
+
+        #[target_feature(enable = "avx512f")]
+        unsafe fn max_lanes(a: __m512d, b: __m512d) -> __m512d {
+            let m = _mm512_max_pd(a, b);
+            _mm512_mask_blend_pd(_mm512_cmp_pd_mask::<_CMP_UNORD_Q>(a, a), m, a)
+        }
+
+        /// # Safety
+        ///
+        /// The CPU has AVX-512.
+        #[target_feature(enable = "avx512f")]
+        pub(super) unsafe fn plus(left: &[W], right: &[W], result: &mut [W]) {
+            let n = left.len() & !7;
+            for i in (0..n).step_by(8) {
+                let (a, b) = (lanes::<8>(left, i), lanes::<8>(right, i));
+                let mut out = [0.0f64; 8];
+                // SAFETY: `a`, `b` and `out` are local arrays of 8 f64, and the CPU
+                // has AVX-512.
+                unsafe {
+                    let r = min_lanes(_mm512_loadu_pd(a.as_ptr()), _mm512_loadu_pd(b.as_ptr()));
+                    _mm512_storeu_pd(out.as_mut_ptr(), r);
+                }
+                for j in 0..8 {
+                    result[i + j] = W::new(out[j]);
+                }
+            }
+            // SAFETY: AVX2 is part of every AVX-512 CPU.
+            unsafe { super::plus_avx2(&left[n..], &right[n..], &mut result[n..]) }
+        }
+
+        /// # Safety
+        ///
+        /// The CPU has AVX-512.
+        #[target_feature(enable = "avx512f")]
+        pub(super) unsafe fn times(left: &[W], right: &[W], result: &mut [W]) {
+            let n = left.len() & !7;
+            for i in (0..n).step_by(8) {
+                let (a, b) = (lanes::<8>(left, i), lanes::<8>(right, i));
+                let mut out = [0.0f64; 8];
+                // SAFETY: as in `plus`.
+                unsafe {
+                    let (va, vb) = (_mm512_loadu_pd(a.as_ptr()), _mm512_loadu_pd(b.as_ptr()));
+                    let inf = _mm512_set1_pd(f64::INFINITY);
+                    let zero = _mm512_cmp_pd_mask::<_CMP_EQ_OQ>(va, inf)
+                        | _mm512_cmp_pd_mask::<_CMP_EQ_OQ>(vb, inf);
+                    let r = _mm512_mask_blend_pd(zero, _mm512_add_pd(va, vb), inf);
+                    _mm512_storeu_pd(out.as_mut_ptr(), r);
+                }
+                for j in 0..8 {
+                    result[i + j] = W::new(out[j]);
+                }
+            }
+            // SAFETY: AVX2 is part of every AVX-512 CPU.
+            unsafe { super::times_avx2(&left[n..], &right[n..], &mut result[n..]) }
+        }
+
+        /// # Safety
+        ///
+        /// The CPU has AVX-512.
+        #[target_feature(enable = "avx512f")]
+        pub(super) unsafe fn min(weights: &[W]) -> W {
+            let n = weights.len() & !7;
+            let mut out = [f64::INFINITY; 8];
+            // SAFETY: `out` and each `lanes` array hold 8 f64.
+            unsafe {
+                let mut acc = _mm512_set1_pd(f64::INFINITY);
+                for i in (0..n).step_by(8) {
+                    acc = min_lanes(acc, _mm512_loadu_pd(lanes::<8>(weights, i).as_ptr()));
+                }
+                _mm512_storeu_pd(out.as_mut_ptr(), acc);
+            }
+            out.iter()
+                .map(|&v| W::new(v))
+                .chain(weights[n..].iter().copied())
+                .fold(W::zero(), |a, b| a.plus(&b))
+        }
+
+        /// # Safety
+        ///
+        /// The CPU has AVX-512.
+        #[target_feature(enable = "avx512f")]
+        pub(super) unsafe fn max(weights: &[W]) -> W {
+            let n = weights.len() & !7;
+            if n == 0 {
+                return scalar_max(weights);
+            }
+            let mut out = [0.0f64; 8];
+            // SAFETY: `out` and each `lanes` array hold 8 f64.
+            unsafe {
+                let mut acc = _mm512_set1_pd(f64::NEG_INFINITY);
+                for i in (0..n).step_by(8) {
+                    acc = max_lanes(acc, _mm512_loadu_pd(lanes::<8>(weights, i).as_ptr()));
+                }
+                _mm512_storeu_pd(out.as_mut_ptr(), acc);
+            }
+            out.iter()
+                .map(|&v| W::new(v))
+                .chain(weights[n..].iter().copied())
+                .max()
+                .unwrap_or_else(W::zero)
+        }
+    }
+
+    // The AVX-512 level: the 8-lane code when compiled in, else the AVX2
+    // code (an AVX-512 CPU has AVX2).
+    //
+    // # Safety
+    //
+    // Each function needs a CPU with AVX-512.
+
+    #[cfg(target_feature = "avx512f")]
+    unsafe fn plus_avx512(left: &[W], right: &[W], result: &mut [W]) {
+        // SAFETY: the caller's CPU has AVX-512.
+        unsafe { avx512::plus(left, right, result) }
+    }
+
+    #[cfg(target_feature = "avx512f")]
+    unsafe fn times_avx512(left: &[W], right: &[W], result: &mut [W]) {
+        // SAFETY: the caller's CPU has AVX-512.
+        unsafe { avx512::times(left, right, result) }
+    }
+
+    #[cfg(target_feature = "avx512f")]
+    unsafe fn min_avx512(weights: &[W]) -> W {
+        // SAFETY: the caller's CPU has AVX-512.
+        unsafe { avx512::min(weights) }
+    }
+
+    #[cfg(target_feature = "avx512f")]
+    unsafe fn max_avx512(weights: &[W]) -> W {
+        // SAFETY: the caller's CPU has AVX-512.
+        unsafe { avx512::max(weights) }
+    }
+
+    #[cfg(not(target_feature = "avx512f"))]
+    unsafe fn plus_avx512(left: &[W], right: &[W], result: &mut [W]) {
+        // SAFETY: an AVX-512 CPU has AVX2.
+        unsafe { plus_avx2(left, right, result) }
+    }
+
+    #[cfg(not(target_feature = "avx512f"))]
+    unsafe fn times_avx512(left: &[W], right: &[W], result: &mut [W]) {
+        // SAFETY: an AVX-512 CPU has AVX2.
+        unsafe { times_avx2(left, right, result) }
+    }
+
+    #[cfg(not(target_feature = "avx512f"))]
+    unsafe fn min_avx512(weights: &[W]) -> W {
+        // SAFETY: an AVX-512 CPU has AVX2.
+        unsafe { min_avx2(weights) }
+    }
+
+    #[cfg(not(target_feature = "avx512f"))]
+    unsafe fn max_avx512(weights: &[W]) -> W {
+        // SAFETY: an AVX-512 CPU has AVX2.
+        unsafe { max_avx2(weights) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// Values with every special case the lanes must get right: both
+        /// infinities, NaN, signed zeros, and ordinary costs.
+        fn value() -> impl Strategy<Value = f64> {
+            prop_oneof![
+                6 => -1e6f64..1e6,
+                1 => Just(f64::INFINITY),
+                1 => Just(f64::NEG_INFINITY),
+                1 => Just(f64::NAN),
+                1 => Just(0.0),
+                1 => Just(-0.0),
+            ]
+        }
+
+        fn weights() -> impl Strategy<Value = (Vec<W>, Vec<W>)> {
+            (0usize..40).prop_flat_map(|n| {
+                (
+                    proptest::collection::vec(value().prop_map(W::new), n),
+                    proptest::collection::vec(value().prop_map(W::new), n),
+                )
+            })
+        }
+
+        /// What each level must compute: the semiring's own operations.
+        fn reference(l: &[W], r: &[W]) -> (Vec<W>, Vec<W>, W, W) {
+            let plus = l.iter().zip(r).map(|(a, b)| a.plus(b)).collect();
+            let times = l.iter().zip(r).map(|(a, b)| a.times(b)).collect();
+            let min = l.iter().fold(W::zero(), |a, b| a.plus(b));
+            let max = l.iter().copied().max().unwrap_or_else(W::zero);
+            (plus, times, min, max)
+        }
+
+        type Level = (
+            &'static str,
+            bool,
+            unsafe fn(&[W], &[W], &mut [W]),
+            unsafe fn(&[W], &[W], &mut [W]),
+            unsafe fn(&[W]) -> W,
+            unsafe fn(&[W]) -> W,
+        );
+
+        /// Every level this CPU runs, each called directly.
+        fn levels() -> Vec<Level> {
+            vec![
+                ("sse2", true, plus_sse2, times_sse2, min_sse2, max_sse2),
+                (
+                    "avx2",
+                    is_x86_feature_detected!("avx2"),
+                    plus_avx2,
+                    times_avx2,
+                    min_avx2,
+                    max_avx2,
+                ),
+                (
+                    "avx512",
+                    is_x86_feature_detected!("avx512f"),
+                    plus_avx512,
+                    times_avx512,
+                    min_avx512,
+                    max_avx512,
+                ),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+            #[test]
+            fn every_level_computes_the_semiring_operations((l, r) in weights()) {
+                let (plus, times, min, max) = reference(&l, &r);
+                for (name, present, p, t, mn, mx) in levels() {
+                    if !present {
+                        continue;
+                    }
+                    let mut out = vec![W::zero(); l.len()];
+                    // SAFETY: the level's CPU feature is present.
+                    unsafe { p(&l, &r, &mut out) };
+                    prop_assert_eq!(&out, &plus, "{} plus", name);
+                    // SAFETY: as above.
+                    unsafe { t(&l, &r, &mut out) };
+                    prop_assert_eq!(&out, &times, "{} times", name);
+                    // SAFETY: as above.
+                    prop_assert_eq!(unsafe { mn(&l) }, min, "{} min", name);
+                    // SAFETY: as above.
+                    prop_assert_eq!(unsafe { mx(&l) }, max, "{} max", name);
+                }
+            }
+        }
+    }
+}
+
 // Non-SIMD fallback implementations
 #[cfg(not(target_arch = "x86_64"))]
 mod fallback_simd {
     use super::*;
-    use crate::semiring::{LogWeight, TropicalWeight};
+    use crate::semiring::{LogWeight, Tropical64Weight, TropicalWeight};
 
     impl SimdOps<TropicalWeight> for TropicalWeight {
         fn simd_plus(
@@ -1542,9 +2172,49 @@ mod fallback_simd {
         fn simd_max(weights: &[TropicalWeight]) -> TropicalWeight {
             weights
                 .iter()
-                .fold(TropicalWeight::new(f32::NEG_INFINITY), |acc, w| {
-                    if w.value() > acc.value() { *w } else { acc }
-                })
+                .copied()
+                .max()
+                .unwrap_or_else(TropicalWeight::zero)
+        }
+    }
+
+    impl SimdOps<Tropical64Weight> for Tropical64Weight {
+        fn simd_plus(
+            left: &[Tropical64Weight],
+            right: &[Tropical64Weight],
+            result: &mut [Tropical64Weight],
+        ) {
+            assert_eq!(left.len(), right.len());
+            assert_eq!(left.len(), result.len());
+            for ((l, r), res) in left.iter().zip(right.iter()).zip(result.iter_mut()) {
+                *res = l.plus(r);
+            }
+        }
+
+        fn simd_times(
+            left: &[Tropical64Weight],
+            right: &[Tropical64Weight],
+            result: &mut [Tropical64Weight],
+        ) {
+            assert_eq!(left.len(), right.len());
+            assert_eq!(left.len(), result.len());
+            for ((l, r), res) in left.iter().zip(right.iter()).zip(result.iter_mut()) {
+                *res = l.times(r);
+            }
+        }
+
+        fn simd_min(weights: &[Tropical64Weight]) -> Tropical64Weight {
+            weights
+                .iter()
+                .fold(Tropical64Weight::zero(), |acc, w| acc.plus(w))
+        }
+
+        fn simd_max(weights: &[Tropical64Weight]) -> Tropical64Weight {
+            weights
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or_else(Tropical64Weight::zero)
         }
     }
 
@@ -1568,15 +2238,14 @@ mod fallback_simd {
         }
 
         fn simd_max(weights: &[LogWeight]) -> LogWeight {
+            // the largest finite value, the zero when there is none: the
+            // x86_64 implementation's rule
             weights
                 .iter()
-                .fold(LogWeight::new(f64::NEG_INFINITY), |acc, w| {
-                    if w.value() > acc.value() && !w.value().is_infinite() {
-                        *w
-                    } else {
-                        acc
-                    }
-                })
+                .copied()
+                .filter(|w| w.value().is_finite())
+                .max()
+                .unwrap_or_else(LogWeight::zero)
         }
     }
 }

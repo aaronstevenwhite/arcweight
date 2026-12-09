@@ -2137,3 +2137,37 @@ fn d32_negative_infinite_costs_survive_text() {
     assert_eq!(TropicalWeight::zero().to_string(), "∞");
     assert_eq!(LogWeight::zero().to_string(), "∞");
 }
+
+/// D33 and D34: `SimdOps`. D33: without x86_64 SIMD (on arm64, for
+/// instance), `simd_max` of an empty slice was `-inf`, not the zero the
+/// trait documents (and x86_64 returns), for the tropical and log weights.
+/// D34: on x86_64 the tropical `simd_times` added the lanes without the
+/// zero's annihilation, so `+inf` times `-inf` was NaN where the semiring
+/// gives `+inf`. Lengths 1 to 40 put the pair in every lane of every level.
+#[test]
+fn d33_d34_simd_reductions_and_products_follow_the_semiring() {
+    use arcweight::optimization::SimdOps;
+    assert_eq!(TropicalWeight::simd_max(&[]), TropicalWeight::zero());
+    assert_eq!(LogWeight::simd_max(&[]), LogWeight::zero());
+    for n in 1..=40 {
+        for k in 0..n {
+            let mut l = vec![TropicalWeight::new(1.0); n];
+            let mut r = vec![TropicalWeight::new(2.0); n];
+            l[k] = TropicalWeight::zero();
+            r[k] = TropicalWeight::new(f32::NEG_INFINITY);
+            let mut out = vec![TropicalWeight::one(); n];
+            TropicalWeight::simd_times(&l, &r, &mut out);
+            for (j, w) in out.iter().enumerate() {
+                let want = if j == k {
+                    TropicalWeight::zero()
+                } else {
+                    TropicalWeight::new(3.0)
+                };
+                assert_eq!(*w, want, "n {n}, lane {j}");
+            }
+            // the same with the operands swapped
+            TropicalWeight::simd_times(&r, &l, &mut out);
+            assert_eq!(out[k], TropicalWeight::zero(), "n {n}, lane {k}, swapped");
+        }
+    }
+}

@@ -65,9 +65,20 @@ times are upper bounds; CodSpeed's instruction counts in CI are the gating figur
 | `plan_evaluation/batch256/n50/compile` | 481.56 ms | 423.44 ms | 511.90 ms |
 | `plan_evaluation/batch256/n50` | 118.17 ms | 97.614 ms | 162.24 ms |
 
-`optimization/determinize-minimize/lexicon-2000` (determinize then minimize, 2.2 s) is
-three orders of magnitude above `determinize/lexicon/2000` (1.6 ms) alone; the minimization
-of the determinized lexicon is recorded as a performance defect for the kernel.
+`optimization/determinize-minimize/lexicon-2000` (determinize then minimize) took 2.2 s in
+this run, three orders of magnitude above `determinize/lexicon/2000` alone. After the
+kernel's fix (kernel `d658b43`), measured 2026-12-09 on the same machine at load average
+about 2.5, the same groups give:
+
+| Benchmark | Median | Low | High |
+|---|---:|---:|---:|
+| `determinize/lexicon/2000` | 1.31 ms | 1.19 ms | 1.41 ms |
+| `optimization/minimize_hopcroft/lexicon-2000` | 1.57 ms | 1.52 ms | 1.61 ms |
+| `optimization/determinize-minimize/lexicon-2000` | 6.73 ms | 6.44 ms | 7.04 ms |
+| `optimization/push_weights/lexicon-2000` | 0.67 ms | 0.65 ms | 0.70 ms |
+| `parallel/determinize/lexicon/2000` | 6.42 ms | 6.03 ms | 6.80 ms |
+
+so determinize then minimize now costs 6.7 ms instead of 2.2 s.
 
 ## Comparison with rustfst and OpenFst
 

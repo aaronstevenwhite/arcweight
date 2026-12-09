@@ -137,7 +137,7 @@ jobs:
             none) echo "FEATURE_ARGS=--no-default-features" >> "$GITHUB_ENV" ;;
           esac
       - shell: bash
-        run: cargo nextest run -p arcweight --all-targets $FEATURE_ARGS --locked --profile ci
+        run: cargo nextest run -p arcweight --all-targets $FEATURE_ARGS --locked --profile ci -E 'not kind(bench)'
       - name: Doctests
         if: matrix.features != 'none'
         shell: bash

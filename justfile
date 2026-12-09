@@ -41,11 +41,13 @@ check:
     RUSTFLAGS="-D warnings" cargo check -p arcweight --no-default-features --features gpu --locked
     RUSTFLAGS="-D warnings" cargo check -p arcweight --all-features --all-targets --locked
 
-# The test suite with default, all, and no default features, then the doctests.
+# The test suite with default, all, and no default features, then the doctests. The
+# benchmark targets are compiled here but run by `just bench` and the CodSpeed job: run
+# as tests in the debug profile, the suite needs more than 4 GB.
 test:
-    cargo nextest run -p arcweight --all-targets --locked
-    cargo nextest run -p arcweight --all-targets --all-features --locked
-    cargo nextest run -p arcweight --all-targets --no-default-features --locked
+    cargo nextest run -p arcweight --all-targets --locked -E 'not kind(bench)'
+    cargo nextest run -p arcweight --all-targets --all-features --locked -E 'not kind(bench)'
+    cargo nextest run -p arcweight --all-targets --no-default-features --locked -E 'not kind(bench)'
     cargo test -p arcweight --doc --all-features --locked
 
 # Tests with each feature on its own (the parallel-only and serde-only steps of 0.3.0).

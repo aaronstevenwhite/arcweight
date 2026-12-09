@@ -139,11 +139,11 @@ impl PySymbolTable {
         self.inner.contains_symbol(symbol)
     }
 
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
-        match other.cast::<PySymbolTable>() {
-            Ok(other) => self.symbol_list() == other.borrow().symbol_list(),
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(match other.cast::<PySymbolTable>() {
+            Ok(other) => self.symbol_list() == other.try_borrow()?.symbol_list(),
             Err(_) => false,
-        }
+        })
     }
 
     fn __repr__(&self) -> String {
@@ -165,8 +165,8 @@ pub fn check_compatible(
     if let (Some(a), Some(b)) = (a, b)
         && !a.is(b)
         && !arcweight::utils::symbols_compatible(
-            Some(&a.borrow(py).inner),
-            Some(&b.borrow(py).inner),
+            Some(&a.try_borrow(py)?.inner),
+            Some(&b.try_borrow(py)?.inner),
         )
     {
         return Err(crate::errors::IncompatibleSymbolsError::new_err(format!(
@@ -196,11 +196,19 @@ pub fn check_compatible_if(
 /// Snapshots of the tables behind `handles`, as `MachineArrays::symbols` holds them. A
 /// Python [`PySymbolTable`] is mutable and shared by reference, so the Python handles are
 /// the source of truth and these are copies made at the time of the call.
-pub fn snapshot(py: Python<'_>, handles: &[Option<Py<PySymbolTable>>]) -> Vec<Option<SymbolTable>> {
+pub fn snapshot(
+    py: Python<'_>,
+    handles: &[Option<Py<PySymbolTable>>],
+) -> PyResult<Vec<Option<SymbolTable>>> {
     handles
         .iter()
-        .map(|h| h.as_ref().map(|t| t.borrow(py).inner.clone()))
-        .collect()
+        .map(|h| {
+            h.as_ref()
+                .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+                .transpose()
+        })
+        .collect::<Result<_, _>>()
+        .map_err(PyErr::from)
 }
 
 /// Clears every tape table of a core machine (see `PyFst::wrap`).

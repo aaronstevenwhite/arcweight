@@ -74,8 +74,14 @@ pub fn read_text(
     output_symbols: Option<Py<PySymbolTable>>,
 ) -> PyResult<PyFst> {
     let kind = kind_or_tropical(semiring)?;
-    let isyms = input_symbols.as_ref().map(|t| t.borrow(py).inner.clone());
-    let osyms = output_symbols.as_ref().map(|t| t.borrow(py).inner.clone());
+    let isyms = input_symbols
+        .as_ref()
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
+    let osyms = output_symbols
+        .as_ref()
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let machine = py.detach(|| -> PyResult<Machine> {
         let mut r = BufReader::new(File::open(&path).map_err(io_err)?);
         let (i, o) = (isyms.as_ref(), osyms.as_ref());
@@ -111,11 +117,13 @@ pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
     let isyms = fst
         .input_symbols
         .as_ref()
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let osyms = fst
         .output_symbols
         .as_ref()
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let machine = &fst.machine;
     py.detach(|| -> PyResult<()> {
         let mut w = BufWriter::new(File::create(&path).map_err(io_err)?);
@@ -179,11 +187,13 @@ pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()>
     let isyms = fst
         .input_symbols
         .as_ref()
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let osyms = fst
         .output_symbols
         .as_ref()
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let machine = &fst.machine;
     if !matches!(machine, Machine::Tropical(_) | Machine::Log(_)) {
         return Err(SemiringError::new_err(format!(
@@ -289,7 +299,7 @@ pub fn write_openfst_far(
     let mut entries: Vec<(String, Machine)> = Vec::with_capacity(machines.len());
     for (key, value) in machines.iter() {
         let key: String = key.extract()?;
-        let fst = value.cast::<PyFst>()?.borrow();
+        let fst = value.cast::<PyFst>()?.try_borrow()?;
         if !matches!(fst.machine, Machine::Tropical(_) | Machine::Log(_)) {
             return Err(SemiringError::new_err(format!(
                 "write_openfst_far is not defined for the {} semiring: OpenFst archives hold \
@@ -456,7 +466,7 @@ pub fn write_far(py: Python<'_>, path: PathBuf, machines: &Bound<'_, PyDict>) ->
     let mut entries = Vec::with_capacity(machines.len());
     for (key, value) in machines.iter() {
         let key: String = key.extract()?;
-        let fst = value.cast::<PyFst>()?.borrow();
+        let fst = value.cast::<PyFst>()?.try_borrow()?;
         expect_kind(&fst, SemiringKind::Tropical, "write_far")?;
         let Machine::Tropical(f) = &fst.machine else {
             unreachable!()

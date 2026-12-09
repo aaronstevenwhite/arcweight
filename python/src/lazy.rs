@@ -168,7 +168,7 @@ impl PyLazyComposition {
     ) -> PyResult<Self> {
         let operand = |x: &Bound<'_, PyAny>| -> PyResult<(AnyOperand, Symbols)> {
             if let Ok(f) = x.cast::<PyFst>() {
-                let f = f.borrow();
+                let f = f.try_borrow()?;
                 Ok((
                     machine_operand(&f.machine),
                     (

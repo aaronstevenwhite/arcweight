@@ -1096,7 +1096,7 @@ pub fn replace(
             let mut map = HashMap::new();
             for (k, v) in rules.iter() {
                 let label: u32 = k.extract()?;
-                let fst = v.cast::<PyFst>()?.borrow();
+                let fst = v.cast::<PyFst>()?.try_borrow()?;
                 match &fst.machine {
                     Machine::$variant(f) => {
                         map.insert(label, f.clone());
@@ -1123,7 +1123,7 @@ pub fn replace(
     let Some((_, first)) = rules.iter().next() else {
         return Err(PyValueError::new_err("replace needs at least one rule"));
     };
-    let kind = first.cast::<PyFst>()?.borrow().machine.kind();
+    let kind = first.cast::<PyFst>()?.try_borrow()?.machine.kind();
     use crate::weights::SemiringKind as K;
     let machine = match kind {
         K::Tropical => collect!(Tropical),

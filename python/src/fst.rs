@@ -492,7 +492,7 @@ impl PyFst {
         let Ok(other) = other.cast::<PyFst>() else {
             return Ok(false);
         };
-        let other = other.borrow();
+        let other = other.try_borrow()?;
         Ok(structurally_equal(&self.machine, &other.machine))
     }
 

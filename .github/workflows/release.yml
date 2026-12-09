@@ -97,6 +97,7 @@ jobs:
           python-version: |
             3.11
             3.14
+            3.14t
       # One abi3 wheel per platform (stable ABI, CPython >= 3.11), release profile.
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
@@ -105,11 +106,20 @@ jobs:
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux }}
           args: --release --locked --out ../dist
-      - name: Smoke-test the wheel on CPython 3.11 and 3.14, full suite on 3.14
+      # The free-threaded build (CPython 3.14t) cannot load abi3 wheels: one cp314t wheel
+      # per platform. The module declares that it does not need the GIL.
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          working-directory: python
+          target: ${{ matrix.platform.target }}
+          manylinux: ${{ matrix.platform.manylinux }}
+          args: --release --locked --out ../dist --interpreter python3.14t
+      - name: Smoke-test the wheels on CPython 3.11, 3.14 and 3.14t, full suite on 3.14
         if: matrix.platform.test == 'native'
         shell: bash
         run: |
-          for py in 3.11 3.14; do
+          for py in 3.11 3.14t 3.14; do
             python$py -m venv "venv-$py" 2>/dev/null || py -$py -m venv "venv-$py"
             if [ -x "venv-$py/bin/python" ]; then bin="venv-$py/bin"; else bin="venv-$py/Scripts"; fi
             "$bin/python" -m pip install --quiet --upgrade pip

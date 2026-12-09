@@ -363,6 +363,50 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  python-freethreaded:
+    # The cp314t wheel: the whole suite, including the threaded stress test, with the GIL
+    # disabled (the module declares that it does not need it).
+    name: Python 3.14t (${{ matrix.platform.name }})
+    needs: [fmt, lint]
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: macos-x86_64, runner: macos-15-intel }
+          - { name: windows-x86_64, runner: windows-2025 }
+    env:
+      PYTHON_GIL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: "3.14t"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: "1.16.0"
+          working-directory: python
+          args: --profile dev --out ../dist --locked --interpreter ${{ steps.python.outputs.python-path }}
+          manylinux: "off"
+      - name: Tests with the GIL disabled
+        shell: bash
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          "$PYTHON" -m pip install dist/*.whl --group python/pyproject.toml:test
+          "$PYTHON" -c "import sys, arcweight; assert not sys._is_gil_enabled()"
+          cd python && "$PYTHON" -P -m pytest
+
   python-test:
     name: Python ${{ matrix.python }} (${{ matrix.platform.name }})
     needs: [python-build]
@@ -418,7 +462,7 @@ jobs:
     name: CI passed
     if: always()
     needs:
-      [fmt, workflows, lint, check, test, gpu, docs, test-hygiene, msrv, minimal-versions, miri, coverage, python-build, python-test]
+      [fmt, workflows, lint, check, test, gpu, docs, test-hygiene, msrv, minimal-versions, miri, coverage, python-build, python-test, python-freethreaded]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

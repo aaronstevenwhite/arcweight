@@ -280,7 +280,7 @@ type EvaluatorFactory = Arc<dyn Fn(EvalOptions) -> arcweight::Result<PlanEvaluat
 #[pymethods]
 impl PyPlan {
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        let m = self.machine.borrow(py);
+        let m = self.machine.try_borrow(py)?;
         Ok(format!(
             "Plan(num_states={}, num_tapes={}, num_components={})",
             m.num_states_pub(),
@@ -490,10 +490,10 @@ pub fn compile_plan(
     let mut machines: Vec<MultiMachine> = Vec::with_capacity(inputs.len());
     for item in &inputs {
         if let Ok(m) = item.cast::<PyMultiTapeFst>() {
-            machines.push(m.borrow().machine_pub().clone());
+            machines.push(m.try_borrow()?.machine_pub().clone());
         } else if let Ok(f) = item.cast::<crate::fst::PyFst>() {
             machines.push(
-                PyMultiTapeFst::from_fst_pub(py, &f.borrow())
+                PyMultiTapeFst::from_fst_pub(py, &*f.try_borrow()?)
                     .machine_pub()
                     .clone(),
             );
@@ -1183,10 +1183,10 @@ fn to_machines(py: Python<'_>, inputs: &[Bound<'_, PyAny>]) -> PyResult<Vec<Mult
     let mut machines = Vec::with_capacity(inputs.len());
     for item in inputs {
         if let Ok(m) = item.cast::<PyMultiTapeFst>() {
-            machines.push(m.borrow().machine_pub().clone());
+            machines.push(m.try_borrow()?.machine_pub().clone());
         } else if let Ok(f) = item.cast::<crate::fst::PyFst>() {
             machines.push(
-                PyMultiTapeFst::from_fst_pub(py, &f.borrow())
+                PyMultiTapeFst::from_fst_pub(py, &*f.try_borrow()?)
                     .machine_pub()
                     .clone(),
             );

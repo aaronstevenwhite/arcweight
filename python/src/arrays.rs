@@ -201,11 +201,7 @@ impl PyMachineArrays {
             slice1(&targets),
             slice1(&weights),
         );
-        let symbols: Vec<Option<SymbolTable>> = self
-            .symbols
-            .iter()
-            .map(|t| t.as_ref().map(|t| t.borrow(py).inner.clone()))
-            .collect();
+        let symbols: Vec<Option<SymbolTable>> = crate::symbols::snapshot(py, &self.symbols)?;
         let view = MachineArraysRef {
             schema_version: SCHEMA_VERSION,
             encoding: self.encoding,
@@ -403,7 +399,7 @@ pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
     ];
     let m = &fst.machine;
     let mut core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
-    core.symbols = crate::symbols::snapshot(py, &handles);
+    core.symbols = crate::symbols::snapshot(py, &handles)?;
     PyMachineArrays::from_core(py, core, handles)
 }
 

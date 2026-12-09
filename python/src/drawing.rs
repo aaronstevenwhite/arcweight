@@ -98,11 +98,13 @@ pub fn draw_fst(
     let isyms = input_symbols
         .as_ref()
         .or(fst.input_symbols.as_ref())
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let osyms = output_symbols
         .as_ref()
         .or(fst.output_symbols.as_ref())
-        .map(|t| t.borrow(py).inner.clone());
+        .map(|t| t.try_borrow(py).map(|b| b.inner.clone()))
+        .transpose()?;
     let m = &fst.machine;
     py.detach(|| with_machine!(m, f => rust_draw(f, config, isyms.as_ref(), osyms.as_ref())))
         .map_err(|e| PyRuntimeError::new_err(format!("formatting the DOT output failed: {e}")))

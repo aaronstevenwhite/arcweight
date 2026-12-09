@@ -52,7 +52,7 @@ pub mod weight_classes;
 pub mod weights;
 
 /// Registers the classes and functions of the extension module.
-#[pymodule]
+#[pymodule(gil_used = false)]
 fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add(

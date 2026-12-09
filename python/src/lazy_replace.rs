@@ -40,12 +40,12 @@ macro_rules! grammar_enum {
             let Some((_, first)) = rules.iter().next() else {
                 return Err(PyValueError::new_err("LazyReplace needs at least one rule"));
             };
-            match &first.cast::<PyFst>()?.borrow().machine {
+            match &first.cast::<PyFst>()?.try_borrow()?.machine {
                 $(Machine::$v(_) => {
                     let mut map = HashMap::new();
                     for (k, v) in rules.iter() {
                         let label: u32 = k.extract()?;
-                        let fst = v.cast::<PyFst>()?.borrow();
+                        let fst = v.cast::<PyFst>()?.try_borrow()?;
                         match &fst.machine {
                             Machine::$v(f) => {
                                 map.insert(label, f.clone());

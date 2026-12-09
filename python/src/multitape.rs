@@ -377,7 +377,7 @@ impl PyMultiTapeFst {
         let m = &self.machine;
         let mut core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
         // the Python tables are the source of truth (see `arrays::export`)
-        core.symbols = crate::symbols::snapshot(py, &handles);
+        core.symbols = crate::symbols::snapshot(py, &handles)?;
         PyMachineArrays::from_core(py, core, handles)
     }
 

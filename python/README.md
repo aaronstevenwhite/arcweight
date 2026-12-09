@@ -208,6 +208,18 @@ a file is read or written.
 Defects of the wrapped library that the test suite exposes are listed, with reproducers, as
 strict expected failures in `tests/` (references `KW-n`).
 
+## Threads
+
+Long computations release the GIL, so threads that compose, evaluate or read files run in
+parallel. On the free-threaded build of CPython (`python3.14t`, a `cp314t` wheel) the module
+declares that it does not need the GIL. Every NumPy array passed in is copied before the
+computation uses it, but the copy itself reads the array without a lock, as NumPy's own
+functions do: an array must not be written by another thread while a call that receives it
+runs. Evaluators (`PlanEvaluator`, `ObservedEvaluator`) can be shared by threads; their
+reusable workspaces are locked per call. Mutating one `Fst`, `MultiTapeFst` or
+`SymbolTable` from two threads at once raises `RuntimeError` ("Already borrowed") in one of
+them instead of corrupting it.
+
 ## Errors
 
 All exceptions derive from `arcweight.ArcWeightError` and from the built-in exception for

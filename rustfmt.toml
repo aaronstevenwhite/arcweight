@@ -15,7 +15,8 @@ reorder_imports = true
 fn_params_layout = "Tall"
 
 # Miscellaneous
-edition = "2021"
+edition = "2024"
+style_edition = "2024"
 merge_derives = true
 use_field_init_shorthand = true
 use_try_shorthand = true

@@ -322,7 +322,7 @@ where
 /// ```
 pub fn convert_to_lazy<W, F>(
     fst: &F,
-) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync>>
+) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync + use<W, F>>>
 where
     W: Semiring,
     F: Fst<W>,

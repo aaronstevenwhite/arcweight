@@ -560,7 +560,7 @@ pub mod simd {
     /// Returns indices of matching arcs within the state's arc range
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target_label: Label) -> Vec<usize> {
+    pub unsafe fn find_arcs_by_ilabel_avx2(ilabels: &[Label], target_label: Label) -> Vec<usize> { unsafe {
         use std::arch::x86_64::*;
 
         let mut matches = Vec::new();
@@ -594,12 +594,12 @@ pub mod simd {
         }
 
         matches
-    }
+    }}
 
     /// Compute minimum weight across all arcs using SIMD (for TropicalWeight)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn min_weight_avx2(weights: &[f32]) -> f32 {
+    pub unsafe fn min_weight_avx2(weights: &[f32]) -> f32 { unsafe {
         use std::arch::x86_64::*;
 
         if weights.is_empty() {
@@ -632,12 +632,12 @@ pub mod simd {
         }
 
         result
-    }
+    }}
 
     /// Sum weights using SIMD (for probability computations)
     #[allow(dead_code)]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 {
+    pub unsafe fn sum_weights_avx2(weights: &[f32]) -> f32 { unsafe {
         use std::arch::x86_64::*;
 
         if weights.is_empty() {
@@ -670,7 +670,7 @@ pub mod simd {
         }
 
         result
-    }
+    }}
 }
 
 #[cfg(test)]

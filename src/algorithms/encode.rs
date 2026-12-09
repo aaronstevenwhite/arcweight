@@ -369,14 +369,14 @@ where
     // Decode arcs
     for state in fst.states() {
         for arc in fst.arcs(state) {
-            if let Some((ilabel, olabel, weight)) = table.decode(arc.ilabel) {
+            match table.decode(arc.ilabel) { Some((ilabel, olabel, weight)) => {
                 result.add_arc(state, Arc::new(ilabel, olabel, weight, arc.nextstate));
-            } else {
+            } _ => {
                 return Err(crate::Error::InvalidOperation(format!(
                     "Failed to decode label {} at state {}",
                     arc.ilabel, state
                 )));
-            }
+            }}
         }
     }
 

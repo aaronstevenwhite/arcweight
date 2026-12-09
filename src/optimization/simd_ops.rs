@@ -703,7 +703,7 @@ mod tropical_simd {
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_storeu_ps};
 
         let len = left.len();
@@ -739,14 +739,14 @@ mod tropical_simd {
         for i in simd_len..len {
             result[i] = left[i].plus(&right[i]);
         }
-    }
+    }}
 
     #[target_feature(enable = "sse")]
     unsafe fn simd_times_sse(
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm_add_ps, _mm_loadu_ps, _mm_storeu_ps};
 
         let len = left.len();
@@ -781,10 +781,10 @@ mod tropical_simd {
         for i in simd_len..len {
             result[i] = left[i].times(&right[i]);
         }
-    }
+    }}
 
     #[target_feature(enable = "sse")]
-    unsafe fn simd_min_sse(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_min_sse(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         use std::arch::x86_64::{_mm_loadu_ps, _mm_min_ps, _mm_set1_ps, _mm_storeu_ps};
 
         let len = weights.len();
@@ -815,10 +815,10 @@ mod tropical_simd {
         }
 
         TropicalWeight::new(min_val)
-    }
+    }}
 
     #[target_feature(enable = "sse")]
-    unsafe fn simd_max_sse(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_max_sse(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         use std::arch::x86_64::{_mm_loadu_ps, _mm_max_ps, _mm_set1_ps, _mm_storeu_ps};
 
         let len = weights.len();
@@ -849,7 +849,7 @@ mod tropical_simd {
         }
 
         TropicalWeight::new(max_val)
-    }
+    }}
 
     // ============ AVX2 implementations (256-bit, 8 floats) ============
     //
@@ -871,7 +871,7 @@ mod tropical_simd {
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm256_loadu_ps, _mm256_min_ps, _mm256_storeu_ps};
 
         let len = left.len();
@@ -915,14 +915,14 @@ mod tropical_simd {
         for i in simd_len..len {
             result[i] = left[i].plus(&right[i]);
         }
-    }
+    }}
 
     #[target_feature(enable = "avx2")]
     unsafe fn simd_times_avx2(
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm256_add_ps, _mm256_loadu_ps, _mm256_storeu_ps};
 
         let len = left.len();
@@ -965,10 +965,10 @@ mod tropical_simd {
         for i in simd_len..len {
             result[i] = left[i].times(&right[i]);
         }
-    }
+    }}
 
     #[target_feature(enable = "avx2")]
-    unsafe fn simd_min_avx2(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_min_avx2(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         use std::arch::x86_64::{_mm256_loadu_ps, _mm256_min_ps, _mm256_set1_ps, _mm256_storeu_ps};
 
         let len = weights.len();
@@ -1003,10 +1003,10 @@ mod tropical_simd {
         }
 
         TropicalWeight::new(min_val)
-    }
+    }}
 
     #[target_feature(enable = "avx2")]
-    unsafe fn simd_max_avx2(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_max_avx2(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         use std::arch::x86_64::{_mm256_loadu_ps, _mm256_max_ps, _mm256_set1_ps, _mm256_storeu_ps};
 
         let len = weights.len();
@@ -1041,7 +1041,7 @@ mod tropical_simd {
         }
 
         TropicalWeight::new(max_val)
-    }
+    }}
 
     // ============ AVX-512 implementations (512-bit, 16 floats) ============
     //
@@ -1102,9 +1102,9 @@ mod tropical_simd {
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         simd_plus_avx2(left, right, result)
-    }
+    }}
 
     #[cfg(target_feature = "avx512f")]
     #[target_feature(enable = "avx512f")]
@@ -1148,9 +1148,9 @@ mod tropical_simd {
         left: &[TropicalWeight],
         right: &[TropicalWeight],
         result: &mut [TropicalWeight],
-    ) {
+    ) { unsafe {
         simd_times_avx2(left, right, result)
-    }
+    }}
 
     #[cfg(target_feature = "avx512f")]
     #[target_feature(enable = "avx512f")]
@@ -1186,9 +1186,9 @@ mod tropical_simd {
     }
 
     #[cfg(not(target_feature = "avx512f"))]
-    unsafe fn simd_min_avx512(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_min_avx512(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         simd_min_avx2(weights)
-    }
+    }}
 
     #[cfg(target_feature = "avx512f")]
     #[target_feature(enable = "avx512f")]
@@ -1224,9 +1224,9 @@ mod tropical_simd {
     }
 
     #[cfg(not(target_feature = "avx512f"))]
-    unsafe fn simd_max_avx512(weights: &[TropicalWeight]) -> TropicalWeight {
+    unsafe fn simd_max_avx512(weights: &[TropicalWeight]) -> TropicalWeight { unsafe {
         simd_max_avx2(weights)
-    }
+    }}
 }
 
 /// SIMD implementation for LogWeight with vectorized log-sum-exp
@@ -1308,7 +1308,7 @@ mod log_simd {
         left: &[LogWeight],
         right: &[LogWeight],
         result: &mut [LogWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm_add_pd, _mm_loadu_pd, _mm_storeu_pd};
 
         let len = left.len();
@@ -1332,14 +1332,14 @@ mod log_simd {
         for i in simd_len..len {
             result[i] = left[i].times(&right[i]);
         }
-    }
+    }}
 
     #[target_feature(enable = "avx2")]
     unsafe fn simd_log_times_avx2(
         left: &[LogWeight],
         right: &[LogWeight],
         result: &mut [LogWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{_mm256_add_pd, _mm256_loadu_pd, _mm256_storeu_pd};
 
         let len = left.len();
@@ -1374,7 +1374,7 @@ mod log_simd {
         for i in simd_len..len {
             result[i] = left[i].times(&right[i]);
         }
-    }
+    }}
 
     // Vectorized log-sum-exp using AVX2
     // log-sum-exp(a, b) = max(a, b) + log(1 + exp(-|a - b|))
@@ -1383,7 +1383,7 @@ mod log_simd {
         left: &[LogWeight],
         right: &[LogWeight],
         result: &mut [LogWeight],
-    ) {
+    ) { unsafe {
         use std::arch::x86_64::{
             _mm256_add_pd, _mm256_and_pd, _mm256_castsi256_pd, _mm256_loadu_pd, _mm256_max_pd,
             _mm256_set1_epi64x, _mm256_storeu_pd, _mm256_sub_pd,
@@ -1467,7 +1467,7 @@ mod log_simd {
         for i in simd_len..len {
             result[i] = left[i].plus(&right[i]);
         }
-    }
+    }}
 }
 
 // Non-SIMD fallback implementations

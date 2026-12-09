@@ -304,7 +304,7 @@ impl SymbolTable {
     }
 
     /// Get all keys (IDs)
-    pub fn keys(&self) -> impl Iterator<Item = Label> {
+    pub fn keys(&self) -> impl Iterator<Item = Label> + use<> {
         0..self.symbols.len() as Label
     }
 

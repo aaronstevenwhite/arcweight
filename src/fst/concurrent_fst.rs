@@ -442,7 +442,7 @@ impl<W: Semiring> ConcurrentFst<W> {
     }
 
     /// Iterate over all states (returns state IDs)
-    pub fn states(&self) -> impl Iterator<Item = StateId> {
+    pub fn states(&self) -> impl Iterator<Item = StateId> + use<W> {
         let num = self.num_states.load(Ordering::Acquire);
         0..num as StateId
     }

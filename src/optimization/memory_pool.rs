@@ -234,7 +234,7 @@ impl<W: Semiring> ArcPool<W> {
         let mut pool = self.pool.lock().unwrap();
         stats.pool_size = pool.len();
 
-        if let Some(mut arc) = pool.pop_front() {
+        match pool.pop_front() { Some(mut arc) => {
             // Reuse existing arc
             arc.ilabel = ilabel;
             arc.olabel = olabel;
@@ -243,11 +243,11 @@ impl<W: Semiring> ArcPool<W> {
 
             stats.hits += 1;
             arc
-        } else {
+        } _ => {
             // Create new arc
             stats.misses += 1;
             Arc::new(ilabel, olabel, weight, nextstate)
-        }
+        }}
     }
 
     /// Return an arc to the pool for reuse

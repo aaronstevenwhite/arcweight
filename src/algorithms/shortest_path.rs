@@ -408,11 +408,11 @@ where
     // Optimization: For single shortest path, use optimized algorithm
     if config.nshortest == 1 && !config.unique {
         // Use O(V+E) for acyclic, O((V+E) log V) for cyclic
-        if let Some(path) = shortest_path_single_optimized(fst, start)? {
+        match shortest_path_single_optimized(fst, start)? { Some(path) => {
             return build_paths_fst(fst, &[path]);
-        } else {
+        } _ => {
             return Ok(M::default());
-        }
+        }}
     }
 
     // Find k-shortest paths using Yen's algorithm

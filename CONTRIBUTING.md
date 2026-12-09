@@ -9,7 +9,7 @@ the same checks locally.
 |---|---|
 | `src/` | the `arcweight` library crate |
 | `tests/` | integration tests, the enumeration oracle (`tests/kernel/oracle.rs`), golden files |
-| `examples/` | example programs (each runs in CI) |
+| `examples/` | example programs (each runs in CI, `gpu_report` on a macOS runner) |
 | `benches/suite/` | the benchmark suite (one Criterion binary) and its seeded input generators |
 | `python/` | the Python package: the `arcweight-python` crate (`src/`), the Python sources (`arcweight/`), the tests (`tests/`) |
 | `bench-compare/` | the comparison with rustfst and OpenFst (outside the workspace) |
@@ -59,12 +59,12 @@ same name.
 | `just check` | every feature combination (`cargo hack`), the `gpu` feature, all targets |
 | `just test` | nextest with default, all and no default features; doctests |
 | `just test-each-feature` | the tests with each feature on its own |
-| `just doc` | rustdoc as docs.rs builds it, warnings denied; README against the crate docs |
-| `just examples` | every example program |
+| `just doc` | rustdoc as docs.rs builds it and under each feature set, and the Python extension's Rust docs, warnings denied; README against the crate docs |
+| `just examples` | every example program whose required features are on by default |
 | `just msrv` | the library on the MSRV toolchain |
 | `just deny` | advisories, licenses, sources (cargo-deny) |
 | `just coverage` | line coverage and the coverage floor |
-| `just miri` | Miri over the modules with `unsafe` code |
+| `just miri` | Miri over the modules with `unsafe` code, under Tree Borrows and Stacked Borrows (`ci/miri.py`) |
 | `just mutants` | mutation testing of the algorithm modules (slow) |
 | `just python` | builds the extension in `.venv`, runs the Python suite and stubtest |
 | `just test-markers` | no test disabled without a linked reason; every 0.3.0 capability mapped |
@@ -79,12 +79,19 @@ actionlint 1.7.12, git-cliff 2.14.2, cargo-release 1.1.7.
 
 Every pull request runs `.github/workflows/ci.yml`; the required check is **CI passed**.
 It covers formatting, clippy, the feature powerset, tests on Linux (x86_64 and aarch64),
-macOS and Windows, the `gpu` feature on a software Vulkan adapter, documentation and the
-README check, MSRV, minimal dependency versions, Miri, coverage with a floor that only
+macOS and Windows, the `gpu` feature on a software Vulkan adapter, documentation under
+each feature set and the README check, MSRV, minimal dependency versions, Miri under both
+aliasing models, coverage with a floor that only
 rises (`ci/coverage-floor.toml`), the test-marker and capability-map checks, and the Python
 package on CPython 3.11 to 3.15 on five platforms. `bench.yml` runs the benchmark suite
 under CodSpeed on every pull request. `scheduled.yml` runs daily (advisories, newest
 dependencies, the beta toolchain, links) and weekly (mutation testing).
+
+The GPU tests have run only on Metal (Apple silicon). The `gpu-metal` job runs them and the
+`gpu_report` command on a macOS runner with `ARCWEIGHT_REQUIRE_GPU=1`; it is not required
+until a run shows that the hosted runner exposes a Metal adapter. The browser (wasm) target
+is not supported: the GPU code blocks on `pollster` and `poll(wait)`, which a browser's event
+loop cannot do.
 
 ## Tests
 

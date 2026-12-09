@@ -113,8 +113,16 @@ def machine() -> dict[str, str | int | float | list[float] | None]:
     if system == "Linux":
         info = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
         cpu = next((line.split(":", 1)[1].strip() for line in info.splitlines() if line.startswith("model name")), None)
-        cores = {line for line in info.splitlines() if line.startswith(("physical id", "core id"))}
-        physical = len(cores) // 2 or None if cores else None
+        # a physical core is a distinct (physical id, core id) pair among the processors
+        core_ids: set[tuple[str, str]] = set()
+        for block in info.split("\n\n"):
+            fields = dict(
+                (key.strip(), value.strip())
+                for key, _, value in (line.partition(":") for line in block.splitlines())
+            )
+            if "physical id" in fields and "core id" in fields:
+                core_ids.add((fields["physical id"], fields["core id"]))
+        physical = len(core_ids) or None
         meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
         kib = next(int(line.split()[1]) for line in meminfo.splitlines() if line.startswith("MemTotal"))
         memory = kib * 1024
@@ -548,7 +556,12 @@ def build(args: argparse.Namespace) -> int:
         raise SystemExit("bench-compare/Cargo.toml no longer names arcweight by `path = \"..\"`")
     (harness / "Cargo.toml").write_text(manifest.replace(old, f'arcweight = {{ path = "{source.as_posix()}"'), encoding="utf-8")
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
-    subprocess.run(["cargo", "build", "--release"], cwd=harness, env=env, check=True)
+    if subprocess.run(["cargo", "build", "--release"], cwd=harness, env=env).returncode != 0:
+        # the harness is this commit's; the library is the given commit's
+        raise SystemExit(
+            f"the harness does not compile against the ArcWeight at {args.arcweight_src}: "
+            "before/after needs two commits with the public API the harness calls"
+        )
     binary = work / "target" / "release" / ("arcweight-bench-compare" + (".exe" if os.name == "nt" else ""))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(binary, args.out)

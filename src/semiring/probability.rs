@@ -338,6 +338,10 @@ impl Mul for ProbabilityWeight {
 }
 
 impl Semiring for ProbabilityWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some(*self.value())
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {

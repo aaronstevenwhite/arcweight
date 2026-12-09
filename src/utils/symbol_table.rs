@@ -196,8 +196,14 @@ use std::collections::HashMap;
 /// - [I/O module](crate::io) for serialization with symbol tables
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolTable {
-    symbols: Vec<String>,
+    /// Key to symbol; keys may be sparse (OpenFst tables often are).
+    by_key: std::collections::BTreeMap<Label, String>,
     symbol_map: HashMap<String, Label>,
+    /// The key [`add_symbol`](Self::add_symbol) assigns next: one more than
+    /// the largest key in the table.
+    available_key: Label,
+    /// The table's name (OpenFst stores one; empty when unnamed).
+    name: String,
 }
 
 impl SymbolTable {
@@ -221,10 +227,17 @@ impl SymbolTable {
         table
     }
 
+    /// Returns a table with no symbols at all (not even epsilon), as OpenFst
+    /// tables read from files may be.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
     /// Add a symbol
     ///
     /// Returns the numeric ID for the symbol. If the symbol already exists,
-    /// returns its existing ID.
+    /// returns its existing ID; otherwise the new symbol gets the available
+    /// key, one more than the largest key in the table.
     ///
     /// # Examples
     ///
@@ -241,18 +254,71 @@ impl SymbolTable {
     /// ```
     pub fn add_symbol(&mut self, symbol: &str) -> Label {
         if let Some(&id) = self.symbol_map.get(symbol) {
-            id
-        } else {
-            let id = self.symbols.len() as Label;
-            self.symbols.push(symbol.to_string());
-            self.symbol_map.insert(symbol.to_string(), id);
-            id
+            return id;
         }
+        let id = self.available_key;
+        self.by_key.insert(id, symbol.to_string());
+        self.symbol_map.insert(symbol.to_string(), id);
+        self.available_key = id + 1;
+        id
+    }
+
+    /// Adds `symbol` with the given key, as OpenFst's `AddSymbol(symbol, key)`.
+    ///
+    /// Keys need not be consecutive. Returns the symbol's key: `key` when the
+    /// symbol is new, its existing key otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// when `key` already names a different symbol.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    ///
+    /// let mut syms = SymbolTable::empty();
+    /// syms.add_symbol_with_key("<eps>", 0)?;
+    /// syms.add_symbol_with_key("z", 1000)?;
+    /// assert_eq!(syms.find(1000), Some("z"));
+    /// assert_eq!(syms.len(), 2);
+    /// assert_eq!(syms.add_symbol("next"), 1001);
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    pub fn add_symbol_with_key(&mut self, symbol: &str, key: Label) -> crate::Result<Label> {
+        if let Some(&id) = self.symbol_map.get(symbol) {
+            return Ok(id);
+        }
+        if let Some(other) = self.by_key.get(&key) {
+            return Err(crate::Error::InvalidOperation(format!(
+                "key {key} already names symbol {other:?}, not {symbol:?}"
+            )));
+        }
+        self.by_key.insert(key, symbol.to_string());
+        self.symbol_map.insert(symbol.to_string(), key);
+        self.available_key = self.available_key.max(key.saturating_add(1));
+        Ok(key)
+    }
+
+    /// Returns the key that [`add_symbol`](Self::add_symbol) assigns next.
+    pub fn available_key(&self) -> Label {
+        self.available_key
+    }
+
+    /// Returns the table's name (empty when unnamed).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets the table's name.
+    pub fn set_name(&mut self, name: &str) {
+        self.name = name.to_string();
     }
 
     /// Find a symbol by ID
     pub fn find(&self, id: Label) -> Option<&str> {
-        self.symbols.get(id as usize).map(|s| s.as_str())
+        self.by_key.get(&id).map(|s| s.as_str())
     }
 
     /// Find ID by symbol
@@ -262,7 +328,7 @@ impl SymbolTable {
 
     /// Number of symbols
     pub fn len(&self) -> usize {
-        self.symbols.len()
+        self.by_key.len()
     }
 
     /// Number of symbols (alias for len)
@@ -287,30 +353,36 @@ impl SymbolTable {
 
     /// Check if contains key (ID)
     pub fn contains_key(&self, id: Label) -> bool {
-        (id as usize) < self.symbols.len()
+        self.by_key.contains_key(&id)
     }
 
     /// Clear all symbols
     pub fn clear(&mut self) {
-        self.symbols.clear();
+        self.by_key.clear();
         self.symbol_map.clear();
+        self.available_key = 0;
         // Re-add epsilon
         self.add_symbol("<eps>");
     }
 
-    /// Get all symbols
+    /// Returns the symbols in increasing key order.
     pub fn symbols(&self) -> impl Iterator<Item = &str> {
-        self.symbols.iter().map(|s| s.as_str())
+        self.by_key.values().map(|s| s.as_str())
     }
 
-    /// Get all keys (IDs)
+    /// Returns the keys in increasing order.
     pub fn keys(&self) -> impl Iterator<Item = Label> + use<> {
-        0..self.symbols.len() as Label
+        self.by_key.keys().copied().collect::<Vec<_>>().into_iter()
+    }
+
+    /// Returns the `(key, symbol)` pairs in increasing key order.
+    pub fn iter(&self) -> impl Iterator<Item = (Label, &str)> {
+        self.by_key.iter().map(|(&k, s)| (k, s.as_str()))
     }
 
     /// Check if empty
     pub fn is_empty(&self) -> bool {
-        self.symbols.is_empty()
+        self.by_key.is_empty()
     }
 }
 

@@ -258,6 +258,11 @@ impl Mul for IntegerWeight {
 }
 
 impl Semiring for IntegerWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        let v = *self.value();
+        (v >= 0).then_some(v as f64)
+    }
+
     type Value = i64;
 
     fn new(value: Self::Value) -> Self {

@@ -315,6 +315,20 @@ pub trait Semiring:
     fn closure(&self) -> Closure<Self> {
         Closure::Unknown
     }
+
+    /// Returns the weight read as a non-negative sampling mass, when the
+    /// semiring has such a reading.
+    ///
+    /// Weighted random generation
+    /// ([`randgen`](crate::algorithms::randgen())) samples arcs in proportion
+    /// to it. The probability and real semirings return the value (`None` for
+    /// a negative real), the log and tropical semirings `e^{-v}` (their values
+    /// are negated logarithms, as in OpenFst's log-probability arc selector),
+    /// the Boolean semiring 1 or 0, and the integer semiring its value when
+    /// non-negative. The default is `None`.
+    fn sampling_mass(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Properties of a semiring that determine algorithmic optimizations and guarantees.

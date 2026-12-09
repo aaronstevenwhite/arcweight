@@ -497,6 +497,11 @@ impl Mul for RealWeight {
 }
 
 impl Semiring for RealWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        let v = *self.value();
+        (v >= 0.0).then_some(v)
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {

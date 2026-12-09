@@ -935,3 +935,213 @@ proptest! {
         check::<ProbabilityWeight>(&a, &b).map_err(TestCaseError::fail)?;
     }
 }
+
+// ---------------------------------------------------------------- KW-27
+
+mod sampling {
+    use super::*;
+    use arcweight::algorithms::{RandGenConfig, randgen};
+    use std::collections::BTreeMap;
+
+    fn drawn_paths<W: Semiring>(r: &VectorFst<W>) -> Vec<(Vec<u32>, W)> {
+        // each chain from the start state is one drawn path
+        let Some(s) = r.start() else {
+            return Vec::new();
+        };
+        r.arcs(s)
+            .map(|a| {
+                let mut labels = vec![a.ilabel];
+                let mut w = a.weight.clone();
+                let mut q = a.nextstate;
+                while let Some(b) = r.arcs(q).next() {
+                    labels.push(b.ilabel);
+                    w = w.times(&b.weight);
+                    q = b.nextstate;
+                }
+                let labels = labels.into_iter().filter(|&l| l != 0).collect();
+                (
+                    labels,
+                    w.times(r.final_weight(q).expect("chain ends final")),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn kw27_walks_end_in_final_states() {
+        // 0 -1-> 1, no final state: no accepting path, nothing is drawn.
+        let mut f = VectorFst::<TropicalWeight>::new();
+        f.add_state();
+        f.add_state();
+        f.set_start(0);
+        f.add_arc(0, Arc::new(1, 1, TropicalWeight::one(), 1));
+        let cfg = RandGenConfig {
+            npath: 5,
+            seed: Some(1),
+            ..Default::default()
+        };
+        let r: VectorFst<TropicalWeight> = randgen(&f, cfg).unwrap();
+        assert_eq!(r.num_states(), 0);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+        #[test]
+        fn drawn_paths_are_accepting_paths(spec in acyclic_spec(GenParams::default()), seed in 0u64..1000, weighted in any::<bool>()) {
+            let f = machines::build::<IntegerWeight>(&spec);
+            let all: std::collections::BTreeSet<(Vec<u32>, i64)> =
+                oracle::paths(&machines::spec_oracle::<IntegerWeight>(&spec), spec.num_states)
+                    .into_iter().map(|(i, _, w)| (i, w.0 as i64)).collect();
+            let cfg = RandGenConfig { npath: 20, max_length: 50, weighted, seed: Some(seed) };
+            let r: VectorFst<IntegerWeight> = randgen(&f, cfg.clone()).unwrap();
+            let drawn = drawn_paths(&r);
+            prop_assert_eq!(drawn.len(), if all.is_empty() { 0 } else { 20 });
+            for (labels, w) in &drawn {
+                prop_assert!(all.contains(&(labels.clone(), *w.value())), "{:?} is not an accepting path", (labels, w));
+            }
+            // the same seed gives the same machine
+            let again: VectorFst<IntegerWeight> = randgen(&f, cfg).unwrap();
+            prop_assert!(same_machine(&r, &again));
+        }
+    }
+
+    #[test]
+    fn weighted_sampling_follows_the_path_distribution() {
+        // probability machine with paths a (0.1 * 0.5), b (0.3 * 1), "" (0.2) and
+        // a cycle-free branch c d (0.4 * 0.5 * 1): Z = 0.05 + 0.3 + 0.2 + 0.2 = 0.75.
+        let mut f = VectorFst::<ProbabilityWeight>::new();
+        for _ in 0..4 {
+            f.add_state();
+        }
+        f.set_start(0);
+        f.set_final(0, ProbabilityWeight::new(0.2));
+        f.set_final(1, ProbabilityWeight::new(0.5));
+        f.set_final(2, ProbabilityWeight::new(1.0));
+        f.add_arc(0, Arc::new(1, 1, ProbabilityWeight::new(0.1), 1));
+        f.add_arc(0, Arc::new(2, 2, ProbabilityWeight::new(0.3), 2));
+        f.add_arc(0, Arc::new(3, 3, ProbabilityWeight::new(0.4), 3));
+        f.add_arc(3, Arc::new(4, 4, ProbabilityWeight::new(0.5), 2));
+        let n = 40_000;
+        let cfg = RandGenConfig {
+            npath: n,
+            max_length: 10,
+            weighted: true,
+            seed: Some(2024),
+        };
+        let r: VectorFst<ProbabilityWeight> = randgen(&f, cfg).unwrap();
+        let mut counts: BTreeMap<Vec<u32>, usize> = BTreeMap::new();
+        for (labels, _) in drawn_paths(&r) {
+            *counts.entry(labels).or_default() += 1;
+        }
+        let expected = [
+            (vec![], 0.2),
+            (vec![1], 0.05),
+            (vec![2], 0.3),
+            (vec![3, 4], 0.2),
+        ];
+        for (labels, m) in expected {
+            let p = m / 0.75;
+            let got = *counts.get(&labels).unwrap_or(&0) as f64 / n as f64;
+            let sd = (p * (1.0 - p) / n as f64).sqrt();
+            assert!((got - p).abs() < 5.0 * sd, "{labels:?}: {got} vs {p}");
+        }
+        assert_eq!(counts.len(), 4);
+    }
+}
+
+// ---------------------------------------------------------------- KW-24
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn kw24_condense_is_the_weighted_condensation(spec in cyclic_spec(GenParams { max_states: 7, max_arcs: 12, ..GenParams::default() })) {
+        let f = machines::build::<IntegerWeight>(&spec);
+        let c = arcweight::algorithms::condense(&f).unwrap();
+        // brute force: states p, q share a component iff each reaches the other
+        let n = spec.num_states;
+        let mut reach = vec![vec![false; n]; n];
+        for (q, row) in reach.iter_mut().enumerate() { row[q] = true; }
+        for _ in 0..n {
+            for &(s, _, _, _, d) in &spec.arcs {
+                for p in 0..n {
+                    if reach[p][s] { reach[p][d] = true; }
+                }
+            }
+        }
+        let comp = arcweight::algorithms::structure::components(&f);
+        for p in 0..n {
+            for q in 0..n {
+                prop_assert_eq!(comp.component[p] == comp.component[q], reach[p][q] && reach[q][p]);
+            }
+        }
+        // expected arcs and finals, by summing over the input
+        let mut arcs: std::collections::BTreeMap<(u32, u32, u32, u32), i64> = Default::default();
+        let mut finals: std::collections::BTreeMap<u32, i64> = Default::default();
+        for &(s, i, o, w, d) in &spec.arcs {
+            let (cs, cd) = (comp.component[s], comp.component[d]);
+            if cs != cd { *arcs.entry((cs, i, o, cd)).or_default() += w as i64; }
+        }
+        for (q, fw) in spec.finals.iter().enumerate() {
+            if let Some(fw) = fw { *finals.entry(comp.component[q]).or_default() += *fw as i64; }
+        }
+        let mut got_arcs: std::collections::BTreeMap<(u32, u32, u32, u32), i64> = Default::default();
+        let mut got_finals: std::collections::BTreeMap<u32, i64> = Default::default();
+        for s in c.states() {
+            for a in c.arcs(s) { *got_arcs.entry((s, a.ilabel, a.olabel, a.nextstate)).or_default() += *a.weight.value(); }
+            if let Some(w) = c.final_weight(s) { got_finals.insert(s, *w.value()); }
+        }
+        prop_assert_eq!(arcs, got_arcs);
+        prop_assert_eq!(finals, got_finals);
+        prop_assert_eq!(c.num_states(), comp.num_components);
+        prop_assert_eq!(c.start(), Some(comp.component[spec.start]));
+    }
+}
+
+// ---------------------------------------------------------------- KW-25
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    #[test]
+    fn kw25_borrowed_arrays_build_the_same_machine(spec in cyclic_spec(GenParams::default())) {
+        use arcweight::interchange::{MachineArraysRef, from_arrays, from_arrays_ref, to_arrays};
+        let f = machines::build::<LogWeight>(&spec);
+        let a = to_arrays(&f);
+        // separate buffers, as a caller holding its own arrays would have
+        let (fw, off, tg, lb, wt) = (a.final_weights.clone(), a.arc_offsets.clone(), a.arc_targets.clone(), a.arc_labels.clone(), a.arc_weights.clone());
+        let syms = vec![None, None];
+        let view = MachineArraysRef {
+            schema_version: a.schema_version, encoding: a.encoding, num_tapes: 2, start: a.start,
+            final_weights: &fw, arc_offsets: &off, arc_targets: &tg, arc_labels: &lb, arc_weights: &wt, symbols: &syms,
+        };
+        let g: VectorFst<LogWeight> = from_arrays_ref(view).unwrap();
+        let h: VectorFst<LogWeight> = from_arrays(&a).unwrap();
+        prop_assert!(same_machine(&g, &h) && same_machine(&f, &g));
+        // a broken view is refused like broken arrays
+        let bad = MachineArraysRef { arc_offsets: &off[..off.len() - 1], ..view };
+        prop_assert!(from_arrays_ref::<LogWeight, VectorFst<LogWeight>>(bad).is_err());
+    }
+}
+
+#[test]
+fn kw30_expectations_refuse_tropical_machines_even_when_empty() {
+    use arcweight::algorithms::expectation::{entropy, total_weight};
+    let f = VectorFst::<TropicalWeight>::new();
+    assert!(matches!(
+        total_weight(&f),
+        Err(Error::SemiringRequirement { .. })
+    ));
+    assert!(matches!(
+        entropy(&f),
+        Err(Error::SemiringRequirement { .. })
+    ));
+    let mut g = VectorFst::<TropicalWeight>::new();
+    g.add_state();
+    g.set_start(0);
+    assert!(matches!(
+        total_weight(&g),
+        Err(Error::SemiringRequirement { .. })
+    ));
+}

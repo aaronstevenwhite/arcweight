@@ -282,7 +282,51 @@ pub struct MachineArrays {
     pub symbols: Vec<Option<SymbolTable>>,
 }
 
+/// A borrowed view of [`MachineArrays`]: the same fields as slices, so a
+/// caller that holds the arrays elsewhere (for example NumPy buffers in the
+/// Python bindings) can validate them and build a machine with one copy, into
+/// the machine itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MachineArraysRef<'a> {
+    /// The schema version, [`SCHEMA_VERSION`].
+    pub schema_version: u32,
+    /// The convention of every weight value.
+    pub encoding: WeightEncoding,
+    /// The number of tapes `T`.
+    pub num_tapes: usize,
+    /// The start state, or `-1` for a machine without one.
+    pub start: i64,
+    /// Final weight of every state; the semiring's zero for a non-final state.
+    pub final_weights: &'a [f64],
+    /// CSR offsets of the arcs, `S + 1` entries.
+    pub arc_offsets: &'a [i64],
+    /// Target state of every arc.
+    pub arc_targets: &'a [i64],
+    /// Labels, tape-major, `T * A` entries.
+    pub arc_labels: &'a [i64],
+    /// Weight of every arc.
+    pub arc_weights: &'a [f64],
+    /// An optional symbol table per tape, `T` entries.
+    pub symbols: &'a [Option<SymbolTable>],
+}
+
 impl MachineArrays {
+    /// Returns a borrowed view of the arrays.
+    pub fn as_view(&self) -> MachineArraysRef<'_> {
+        MachineArraysRef {
+            schema_version: self.schema_version,
+            encoding: self.encoding,
+            num_tapes: self.num_tapes,
+            start: self.start,
+            final_weights: &self.final_weights,
+            arc_offsets: &self.arc_offsets,
+            arc_targets: &self.arc_targets,
+            arc_labels: &self.arc_labels,
+            arc_weights: &self.arc_weights,
+            symbols: &self.symbols,
+        }
+    }
+
     /// Returns the number of states.
     pub fn num_states(&self) -> usize {
         self.final_weights.len()
@@ -300,6 +344,43 @@ impl MachineArrays {
     /// Panics when `tape >= num_tapes` or the arrays are inconsistent (see
     /// [`Self::validate`]).
     pub fn tape_labels(&self, tape: usize) -> &[i64] {
+        self.as_view().tape_labels(tape)
+    }
+
+    /// Returns the source state of every arc, derived from `arc_offsets`.
+    pub fn arc_sources(&self) -> Vec<i64> {
+        self.as_view().arc_sources()
+    }
+
+    /// Checks every structural invariant of the schema; see
+    /// [`MachineArraysRef::validate`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`MachineArraysRef::validate`].
+    pub fn validate(&self) -> Result<()> {
+        self.as_view().validate()
+    }
+}
+
+impl<'a> MachineArraysRef<'a> {
+    /// Returns the number of states.
+    pub fn num_states(&self) -> usize {
+        self.final_weights.len()
+    }
+
+    /// Returns the number of arcs.
+    pub fn num_arcs(&self) -> usize {
+        self.arc_targets.len()
+    }
+
+    /// Returns the labels of every arc on tape `tape`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `tape >= num_tapes` or the arrays are inconsistent (see
+    /// [`Self::validate`]).
+    pub fn tape_labels(&self, tape: usize) -> &'a [i64] {
         assert!(tape < self.num_tapes, "tape {tape} out of range");
         let a = self.num_arcs();
         &self.arc_labels[tape * a..(tape + 1) * a]
@@ -461,6 +542,22 @@ pub fn to_arrays<W: ArrayWeight, F: ExpandedFst<W>>(fst: &F) -> MachineArrays {
 /// $`O(S + A)`$ time and space.
 pub fn from_arrays<W: ArrayWeight, M: MutableFst<W> + Default>(
     arrays: &MachineArrays,
+) -> Result<M> {
+    from_arrays_ref(arrays.as_view())
+}
+
+/// Builds a two-tape machine from borrowed arrays, copying each value once,
+/// into the machine.
+///
+/// # Errors
+///
+/// As for [`from_arrays`].
+///
+/// # Complexity
+///
+/// $`O(S + A)`$ time; no space beyond the machine.
+pub fn from_arrays_ref<W: ArrayWeight, M: MutableFst<W> + Default>(
+    arrays: MachineArraysRef<'_>,
 ) -> Result<M> {
     arrays.validate()?;
     if arrays.num_tapes != 2 {

@@ -1,0 +1,4 @@
+arc_type log
+start 0
+arc 0 9 1 2.76518798 0
+arc 0 3 5 0.478131175 0

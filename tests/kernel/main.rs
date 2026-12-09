@@ -13,6 +13,7 @@ mod compose;
 mod defects;
 mod distance;
 mod expectations;
+mod formats;
 mod golden;
 #[cfg(feature = "gpu")]
 mod gpu;

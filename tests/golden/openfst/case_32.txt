@@ -1,0 +1,13 @@
+arc_type log64
+start 0
+final 0 -0.549519589
+arc 0 6 8 1.22912393 0
+arc 0 3 6 0.412887466 0
+arc 0 2 3 0.721623354 0
+isym 0 <eps>
+isym 1 s1
+isym 2 s2
+isym 3 s3
+isym 7 s7
+isym 9 s9
+isym 1000 s1000

@@ -70,21 +70,28 @@ use crate::interchange::{ArrayWeight, WeightEncoding};
 use crate::semiring::{ExpectationWeight, RealWeight, SecondOrderExpectationWeight, Semiring};
 use crate::{Error, Result};
 
+/// Refuses semirings whose weights are not probability-like, whatever the
+/// machine (an empty machine included).
+fn require_probability<W: ArrayWeight>(what: &'static str) -> Result<()> {
+    match W::ENCODING {
+        WeightEncoding::Probability | WeightEncoding::Real | WeightEncoding::NegativeLog => Ok(()),
+        e => Err(Error::SemiringRequirement {
+            algorithm: what,
+            requirement: match e {
+                WeightEncoding::Tropical => "probability-valued (not tropical)",
+                _ => "probability-valued",
+            },
+        }),
+    }
+}
+
 /// Converts a weight to a probability-like non-negative real.
 fn to_prob<W: ArrayWeight>(w: &W, what: &'static str) -> Result<f64> {
+    require_probability::<W>(what)?;
     let v = w.to_f64();
     let p = match W::ENCODING {
-        WeightEncoding::Probability | WeightEncoding::Real => v,
         WeightEncoding::NegativeLog => (-v).exp(),
-        e => {
-            return Err(Error::SemiringRequirement {
-                algorithm: what,
-                requirement: match e {
-                    WeightEncoding::Tropical => "probability-valued (not tropical)",
-                    _ => "probability-valued",
-                },
-            });
-        }
+        _ => v,
     };
     if p < 0.0 || p.is_nan() {
         return Err(Error::Precondition {
@@ -108,6 +115,7 @@ where
     F: ExpandedFst<W>,
     V: Semiring,
 {
+    require_probability::<W>(what)?;
     let mut out = VectorFst::<V>::new();
     for _ in 0..fst.num_states() {
         out.add_state();

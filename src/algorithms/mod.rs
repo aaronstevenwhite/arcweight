@@ -197,7 +197,7 @@ pub use isomorphic::isomorphic;
 pub use minimize::minimize;
 pub use minimize_hopcroft::minimize_hopcroft;
 pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
-pub use structure::{connect, topological_order, topsort};
+pub use structure::{condense, connect, topological_order, topsort};
 pub mod parallel;
 pub use distance::{
     ShortestDistanceOptions, is_acyclic, shortest_distance, shortest_distance_acyclic,

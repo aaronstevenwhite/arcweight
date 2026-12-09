@@ -381,6 +381,97 @@ pub fn components<W: Semiring, F: Fst<W>>(fst: &F) -> Components {
     tarjan(fst, |_| true).0
 }
 
+/// Returns the strongly connected components of `fst` together with, for
+/// each component, whether it contains a cycle (more than one state, or a
+/// state with an arc to itself).
+///
+/// # Complexity
+///
+/// $`O(V + E)`$ time and space.
+pub fn components_with_cycles<W: Semiring, F: Fst<W>>(fst: &F) -> (Components, Vec<bool>) {
+    tarjan(fst, |_| true)
+}
+
+/// Returns the condensation of `fst` as a weighted machine: one state per
+/// strongly connected component (numbered as [`components`] numbers them, in
+/// topological order), an arc `c -a:b/w-> d` for each label pair and pair of
+/// distinct components `c != d`, with `w` the sum of the weights of the arcs
+/// with those labels from a state of `c` to a state of `d`, and the final
+/// weight of `c` the sum of the final weights of its states. The start state
+/// is the start state's component. Arcs inside a component are dropped.
+///
+/// Arcs are sorted by source, input label, output label, and target.
+///
+/// # Complexity
+///
+/// $`O(V + E \log E)`$.
+///
+/// # Errors
+///
+/// None; the `Result` is kept for the 0.3.0 signature.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::condense;
+///
+/// // a two-state cycle 0 <-> 1, then 1 -> 2 (final): components {0, 1}, {2}
+/// let mut f = VectorFst::<TropicalWeight>::new();
+/// for _ in 0..3 {
+///     f.add_state();
+/// }
+/// f.set_start(0);
+/// f.set_final(2, TropicalWeight::one());
+/// f.add_arc(0, Arc::new(1, 1, TropicalWeight::new(1.0), 1));
+/// f.add_arc(1, Arc::new(2, 2, TropicalWeight::new(1.0), 0));
+/// f.add_arc(1, Arc::new(3, 3, TropicalWeight::new(2.0), 2));
+/// let c = condense(&f)?;
+/// assert_eq!(c.num_states(), 2);
+/// assert_eq!(c.num_arcs(0), 1);
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+pub fn condense<W: Semiring, F: Fst<W>>(fst: &F) -> Result<crate::fst::VectorFst<W>> {
+    use crate::fst::{MutableFst, VectorFst};
+    let comps = components(fst);
+    let mut out = VectorFst::<W>::new();
+    for _ in 0..comps.num_components {
+        out.add_state();
+    }
+    if let Some(s) = fst.start() {
+        out.set_start(comps.component[s as usize] as StateId);
+    }
+    let mut finals: Vec<Option<W>> = vec![None; comps.num_components];
+    let mut arcs: std::collections::BTreeMap<(u32, u32, u32, u32), W> = Default::default();
+    for q in fst.states() {
+        let c = comps.component[q as usize];
+        if let Some(f) = fst.final_weight(q) {
+            let e = &mut finals[c as usize];
+            *e = Some(match e.take() {
+                Some(x) => x.plus(f),
+                None => f.clone(),
+            });
+        }
+        for a in fst.arcs(q) {
+            let d = comps.component[a.nextstate as usize];
+            if c != d {
+                arcs.entry((c, a.ilabel, a.olabel, d))
+                    .and_modify(|w| *w = w.plus(&a.weight))
+                    .or_insert(a.weight);
+            }
+        }
+    }
+    for (c, f) in finals.into_iter().enumerate() {
+        if let Some(f) = f {
+            out.set_final(c as StateId, f);
+        }
+    }
+    for ((c, il, ol, d), w) in arcs {
+        out.add_arc(c as StateId, Arc::new(il, ol, w, d as StateId));
+    }
+    Ok(out)
+}
+
 /// A set of tapes, for selecting arcs that are epsilon on all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EpsilonTapes {

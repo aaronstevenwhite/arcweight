@@ -259,6 +259,10 @@ impl Mul for BooleanWeight {
 }
 
 impl Semiring for BooleanWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some(if *self.value() { 1.0 } else { 0.0 })
+    }
+
     type Value = bool;
 
     fn new(value: Self::Value) -> Self {

@@ -230,6 +230,10 @@ impl Mul for TropicalWeight {
 }
 
 impl Semiring for TropicalWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some((-(*self.value() as f64)).exp())
+    }
+
     type Value = f32;
 
     fn new(value: Self::Value) -> Self {

@@ -744,6 +744,16 @@ impl<W: crate::interchange::ArrayWeight> MultiTapeFst<W> {
     /// use an encoding other than `W::ENCODING`, or hold a weight value
     /// [`ArrayWeight::from_f64`](crate::interchange::ArrayWeight::from_f64) refuses.
     pub fn from_arrays(arrays: &crate::interchange::MachineArrays) -> Result<Self> {
+        Self::from_arrays_ref(arrays.as_view())
+    }
+
+    /// Builds a multi-tape machine from borrowed arrays, with their symbol
+    /// tables, copying each value once.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::from_arrays`].
+    pub fn from_arrays_ref(arrays: crate::interchange::MachineArraysRef<'_>) -> Result<Self> {
         arrays.validate()?;
         if arrays.encoding != W::ENCODING {
             return Err(Error::InvalidOperation(format!(

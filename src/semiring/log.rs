@@ -348,6 +348,10 @@ impl Mul for LogWeight {
 }
 
 impl Semiring for LogWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some((-*self.value()).exp())
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {

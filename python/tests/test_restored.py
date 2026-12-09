@@ -1,0 +1,488 @@
+"""Tests of the 0.3.0 capabilities that are options or classes of the 0.4.0 API.
+
+Each test checks a result against the enumeration oracle (``oracle.py``) or against a
+value derived by hand in the test.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import arcweight as aw
+from oracle import SEMIRINGS as OPS
+from oracle import assert_same_relation, close, compose_relations, relation, total_weight
+from strategies import SEMIRINGS, machines
+
+ALL = st.sampled_from(SEMIRINGS)
+
+
+def chain(semiring="tropical", labels=(1, 2), weights=(0.5, 1.5), final=0.0):
+    fst = aw.Fst(semiring)
+    fst.add_states(len(labels) + 1)
+    fst.start = 0
+    for i, (label, w) in enumerate(zip(labels, weights)):
+        fst.add_arc(i, label, label, w, i + 1)
+    fst.set_final(len(labels), final)
+    return fst
+
+
+# --- composition variants -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["lookahead", "parallel"])
+@settings(max_examples=100)
+@given(data=st.data())
+def test_compose_methods_match_the_definition(method, data):
+    s = data.draw(ALL)
+    a = data.draw(machines(s, epsilons=False))
+    b = data.draw(machines(s, epsilons=False))
+    expected = compose_relations(s, relation(a), relation(b))
+    assert_same_relation(s, relation(aw.compose(a, b, method=method), 24), expected)
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(lambda s: st.tuples(machines(s, epsilons=False), machines(s, epsilons=False))))
+def test_bounded_compose_matches_the_definition_within_budget(pair):
+    a, b = pair
+    s = a.semiring
+    expected = compose_relations(s, relation(a), relation(b))
+    assert_same_relation(s, relation(aw.compose(a, b, max_states=10_000), 24), expected)
+
+
+def test_bounded_compose_refuses_past_the_budget():
+    a = chain(labels=(1, 1, 1, 1))
+    with pytest.raises(aw.ArcWeightError):
+        aw.compose(a, a.copy(), max_states=2)
+
+
+def test_compose_option_errors():
+    a = chain()
+    with pytest.raises(ValueError, match="max_states"):
+        aw.compose(a, a, method="parallel", max_states=3)
+    with pytest.raises(ValueError, match="unknown"):
+        aw.compose(a, a, method="fastest")
+
+
+# --- determinization and minimization variants -------------------------------------------
+
+
+@settings(max_examples=100)
+@given(st.sampled_from(["tropical", "log"]).flatmap(lambda s: machines(s, acceptor=True)))
+def test_parallel_determinize_preserves_the_relation(fst):
+    result = aw.determinize(fst, parallel=True)
+    assert_same_relation(fst.semiring, relation(result, 24), relation(fst))
+
+
+@pytest.mark.parametrize("kwargs", [{"method": "hopcroft"}, {"parallel": True}])
+@settings(max_examples=100)
+@given(data=st.data())
+def test_minimize_variants_preserve_the_relation(kwargs, data):
+    fst = data.draw(st.sampled_from(["tropical", "log"]).flatmap(
+        lambda s: machines(s, acceptor=True, epsilons=False)))
+    det = aw.determinize(fst)
+    assert_same_relation(fst.semiring, relation(aw.minimize(det, **kwargs), 24), relation(fst))
+
+
+def test_minimize_hopcroft_merges_equivalent_states():
+    # 0 -a-> 1 -c-> 3, 0 -b-> 2 -c-> 3 with equal weights: states 1 and 2 are equivalent
+    fst = aw.Fst("boolean")
+    fst.add_states(4)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, True, 1)
+    fst.add_arc(0, 2, 2, True, 2)
+    fst.add_arc(1, 3, 3, True, 3)
+    fst.add_arc(2, 3, 3, True, 3)
+    fst.set_final(3)
+    assert aw.minimize(fst, method="hopcroft").num_states == 3
+
+
+# --- shortest distance variants --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "semirings"),
+    [
+        ("acyclic", SEMIRINGS),
+        ("auto", SEMIRINGS),
+        # the idempotent semirings; KW-19 covers the others
+        ("parallel", ["tropical", "boolean", "min", "max"]),
+    ],
+)
+@settings(max_examples=100)
+@given(data=st.data())
+def test_shortest_distance_methods_give_the_path_sum(method, semirings, data):
+    fst = data.draw(st.sampled_from(semirings).flatmap(machines))
+    s = fst.semiring
+    ops = OPS[s]
+    d = aw.shortest_distance(fst, method=method)
+    total = ops.zero
+    for q in fst.states():
+        total = ops.plus(total, ops.times(d[q].item(), fst.final_weight(q)))
+    assert close(s, total, total_weight(fst))
+
+
+@pytest.mark.xfail(strict=True, reason="KW-19: shortest_distance_parallel counts a path twice in the log semiring")
+def test_parallel_shortest_distance_in_the_log_semiring():
+    # one path 0 -0-> 1: the distance of state 1 is 0
+    fst = aw.Fst("log")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 0.0, 1)
+    assert aw.shortest_distance(fst, method="parallel").tolist() == [0.0, 0.0]
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_reverse_distance_of_the_start_state_is_the_total_weight(fst):
+    d = aw.shortest_distance(fst, method="acyclic", reverse=True)
+    assert close(fst.semiring, d[fst.start].item(), total_weight(fst))
+
+
+def test_acyclic_method_refuses_cycles():
+    fst = chain()
+    fst.add_arc(1, 3, 3, 1.0, 0)
+    with pytest.raises(aw.ArcWeightError):
+        aw.shortest_distance(fst, method="acyclic")
+    with pytest.raises(ValueError, match="reverse"):
+        aw.shortest_distance(fst, reverse=True)
+
+
+@settings(max_examples=100)
+@given(st.sampled_from(["tropical", "min", "boolean"]).flatmap(machines))
+def test_single_shortest_path_has_the_best_weight(fst):
+    best = total_weight(fst)
+    r = relation(aw.shortest_path(fst, method="single"), 24)
+    if best == OPS[fst.semiring].zero:
+        assert r == {}
+    else:
+        assert len(r) == 1 and close(fst.semiring, next(iter(r.values())), best)
+
+
+def _has_cycle(fst):
+    color = {}
+
+    def visit(q):
+        color[q] = 1
+        for a in fst.arcs(q):
+            c = color.get(a.nextstate, 0)
+            if c == 1 or (c == 0 and visit(a.nextstate)):
+                return True
+        color[q] = 2
+        return False
+
+    return any(color.get(q, 0) == 0 and visit(q) for q in fst.states())
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(lambda s: machines(s, acyclic=False)))
+def test_is_acyclic_agrees_with_a_depth_first_search(fst):
+    assert aw.is_acyclic(fst) == (not _has_cycle(fst))
+
+
+# --- structure ----------------------------------------------------------------------------
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_push_labels_and_state_sort_preserve_the_relation(fst):
+    assert_same_relation(fst.semiring, relation(aw.push_labels(fst), 24), relation(fst))
+    for order in ("bfs", "dfs", "topological"):
+        result = aw.state_sort(fst, order)
+        assert_same_relation(fst.semiring, relation(result), relation(fst))
+
+
+def test_breadth_and_depth_first_sorts_number_the_start_state_first():
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    for order in ("bfs", "dfs"):
+        assert aw.state_sort(fst, order).start == 0
+
+
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_arc_sum_merges_parallel_arcs_and_preserves_the_relation(fst):
+    result = aw.arc_sum(fst)
+    assert_same_relation(fst.semiring, relation(result), relation(fst))
+    for q in result.states():
+        keys = [(a.ilabel, a.olabel, a.nextstate) for a in result.arcs(q)]
+        assert len(keys) == len(set(keys))
+
+
+def test_arc_unique_removes_exact_duplicates_only():
+    fst = chain()
+    fst.add_arc(0, 1, 1, 0.5, 1)  # duplicate of the first arc
+    fst.add_arc(0, 1, 1, 0.7, 1)  # same labels, different weight: kept
+    result = aw.arc_unique(fst)
+    assert sorted(a.weight for a in result.arcs(0)) == pytest.approx([0.5, 0.7])
+
+
+def test_reweight_to_initial_on_a_hand_built_chain():
+    # chain 0 -1/0.5-> 1 -2/1.5-> 2 (final 0); potentials V = (2, 1.5, 0) are the
+    # distances to the final state; reweighting toward the initial state moves all weight
+    # to the start: arc weights become V(q)^-1 * w * V(r) = -V(q) + w + V(r) = 0
+    result = aw.reweight(chain(), [2.0, 1.5, 0.0], "initial")
+    assert [a.weight for q in result.states() for a in result.arcs(q)] == [0.0, 0.0]
+
+
+def _sccs(fst):
+    index, low, stack, on, out, counter = {}, {}, [], set(), [], [0]
+
+    def strong(v):
+        index[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on.add(v)
+        for a in fst.arcs(v):
+            w = a.nextstate
+            if w not in index:
+                strong(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = set()
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                comp.add(w)
+                if w == v:
+                    break
+            out.append(comp)
+
+    for v in fst.states():
+        if v not in index:
+            strong(v)
+    return out
+
+
+@settings(max_examples=100)
+@given(machines("tropical", acyclic=False))
+def test_condense_has_one_state_per_strongly_connected_component(fst):
+    assert aw.condense(fst).num_states == len(_sccs(fst))
+
+
+def test_partition_groups_equivalent_states():
+    # states 1 and 2 have the same future (arc 3 to the final state 3)
+    fst = aw.Fst("integer")
+    fst.add_states(4)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1, 1)
+    fst.add_arc(0, 2, 2, 1, 2)
+    fst.add_arc(1, 3, 3, 1, 3)
+    fst.add_arc(2, 3, 3, 1, 3)
+    fst.set_final(3)
+    classes = aw.partition(fst)
+    assert classes.dtype == np.uint32 and classes.shape == (4,)
+    assert classes[1] == classes[2]
+    assert len({classes[0], classes[1], classes[3]}) == 3
+
+
+@pytest.mark.xfail(strict=True, reason="KW-21: replace keeps the nonterminal on the output tape")
+def test_replace_expands_a_nonterminal():
+    # root (label 100): 0 -1-> 1 -200-> 2; rule 200: 0 -2-> 1 -3-> 2. Expansion: "1 2 3"
+    root = chain("tropical", (1, 200), (0.0, 0.0))
+    rule = chain("tropical", (2, 3), (1.0, 2.0))
+    result = aw.replace(100, {100: root, 200: rule})
+    r = relation(result, 24)
+    assert r == {((1, 2, 3), (1, 2, 3)): 3.0}
+
+
+# --- encoding, paths, properties -----------------------------------------------------------
+
+
+@pytest.mark.xfail(strict=True, reason="KW-22: encode drops final weights")
+def test_encode_keeps_final_weights():
+    fst = aw.Fst("real")
+    fst.add_state()
+    fst.start = 0
+    fst.set_final(0, 2.0)
+    coded, table = aw.encode(fst)
+    assert aw.decode(coded, table).final_weight(0) == 2.0
+
+
+# not strict: machines whose final weights are all one pass
+@pytest.mark.xfail(strict=False, reason="KW-22: encode drops final weights")
+@settings(max_examples=100)
+@given(st.sampled_from(["tropical", "log", "real", "boolean", "integer", "min", "max"]).flatmap(machines))
+def test_encode_then_decode_restores_the_relation(fst):
+    coded, table = aw.encode(fst)
+    assert coded.semiring == "tropical"
+    assert all(a.ilabel == a.olabel for q in coded.states() for a in coded.arcs(q))
+    assert_same_relation(fst.semiring, relation(aw.decode(coded, table)), relation(fst))
+
+
+def test_encode_refuses_probability_weights():
+    with pytest.raises(aw.SemiringError, match="KW-18"):
+        aw.encode(aw.Fst("probability"))
+
+
+def test_decode_linear_fst():
+    path = aw.decode_linear_fst(chain(labels=(4, 0, 5), weights=(1.0, 2.0, 3.0), final=0.5))
+    assert path.input_labels() == [4, 0, 5]
+    assert path.io_pairs() == [(4, 4), (0, 0), (5, 5)]
+    assert path.states() == [0, 1, 2, 3]
+    assert path.weight == pytest.approx(6.5)
+    assert aw.decode_linear_fst_input(chain(labels=(7, 8))) == [7, 8]
+    assert aw.decode_linear_fst_output(chain(labels=(7, 8))) == [7, 8]
+
+
+@pytest.mark.xfail(strict=True, reason="KW-23: PathsIterator stops at the first final state of a path")
+def test_paths_continue_past_a_final_state():
+    # 0 (final 1.0) -eps/0-> 1 (final 0): two accepting paths, weights 1.0 and 0.0
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.set_final(0, 1.0)
+    fst.add_arc(0, 0, 0, 0.0, 1)
+    fst.set_final(1, 0.0)
+    assert sorted(p.weight for p in fst.paths()) == [0.0, 1.0]
+
+
+# not strict: machines without a final state followed by more arcs pass
+@pytest.mark.xfail(strict=False, reason="KW-23: PathsIterator stops at the first final state of a path")
+@settings(max_examples=100)
+@given(ALL.flatmap(machines))
+def test_paths_enumerate_the_relation(fst):
+    ops = OPS[fst.semiring]
+    out = {}
+    for p in fst.paths(max_paths=10_000):
+        # the path lists every arc's labels; the relation omits epsilons
+        key = (tuple(x for x in p.input_labels() if x), tuple(y for y in p.output_labels() if y))
+        out[key] = ops.plus(out[key], p.weight) if key in out else p.weight
+    out = {k: v for k, v in out.items() if v != ops.zero}
+    assert_same_relation(fst.semiring, out, relation(fst))
+
+
+def test_properties_on_hand_built_machines():
+    acceptor = chain()
+    props = acceptor.properties()
+    assert props.has_property("acceptor") and props.has_property("acyclic")
+    assert not props.has_property("cyclic")
+    transducer = chain()
+    transducer.add_arc(0, 1, 9, 0.0, 0)
+    props = transducer.properties()
+    assert not props.has_property("acceptor") and props.has_property("cyclic")
+    with pytest.raises(ValueError, match="unknown property"):
+        props.has_property("shiny")
+
+
+# --- other machine types ------------------------------------------------------------------
+
+
+@settings(max_examples=60)
+@given(ALL.flatmap(lambda s: machines(s, acyclic=False)))
+def test_const_fst_round_trip(fst):
+    frozen = fst.to_const()
+    assert frozen.num_states == fst.num_states and frozen.num_arcs == fst.num_arcs
+    assert all(frozen.arcs(q) == fst.arcs(q) for q in fst.states())
+    assert frozen.to_fst() == fst
+
+
+def test_failure_fst_keeps_failure_transitions():
+    failure = aw.FailureFst(chain())
+    failure.set_failure(2, 0)
+    assert failure.failure_state(2) == 0
+    assert failure.failure_state(1) is None
+    with pytest.raises(aw.StateError):
+        failure.set_failure(2, 9)
+
+
+def test_draw_fst_lists_every_arc():
+    table = aw.SymbolTable(["a", "b"])
+    fst = chain(labels=(1, 2))
+    dot = aw.draw_fst(fst, aw.DrawingConfig(horizontal=False), input_symbols=table, output_symbols=table)
+    assert dot.startswith("digraph")
+    assert '"a' in dot or "a:" in dot or "a/" in dot
+    assert dot.count("->") >= 2
+
+
+# --- weights, files, conversion -----------------------------------------------------------
+
+WEIGHT_CLASSES = [
+    ("tropical", aw.TropicalWeight, 1.0, 3.0),
+    ("log", aw.LogWeight, 1.0, 3.0),
+    ("probability", aw.ProbabilityWeight, 0.25, 0.5),
+    ("real", aw.RealWeight, -1.0, 2.0),
+    ("boolean", aw.BooleanWeight, False, True),
+    ("integer", aw.IntegerWeight, 2, 3),
+    ("min", aw.MinWeight, 1.0, 3.0),
+    ("max", aw.MaxWeight, 1.0, 3.0),
+]
+
+
+@pytest.mark.parametrize(("semiring", "cls", "a", "b"), WEIGHT_CLASSES)
+def test_weight_classes_follow_the_semiring(semiring, cls, a, b):
+    ops = OPS[semiring]
+    assert close(semiring, cls(a).plus(cls(b)).value, ops.plus(a, b))
+    assert close(semiring, cls(a).times(cls(b)).value, ops.times(a, b))
+    assert cls.zero().value == ops.zero
+    assert cls.one().value == ops.one
+
+
+def test_weight_objects_are_accepted_as_weights():
+    fst = aw.Fst("integer")
+    fst.add_states(2)
+    fst.add_arc(0, 1, 1, aw.IntegerWeight(4), 1)
+    fst2 = aw.Fst()
+    fst2.add_state()
+    fst2.set_final(0, aw.TropicalWeight(2.5))
+    assert fst.arcs(0)[0].weight == 4 and fst2.final_weight(0) == 2.5
+
+
+def test_string_weight():
+    w = aw.StringWeight("ab")
+    assert w.times(aw.StringWeight("c")).to_string() == "abc"
+    assert aw.StringWeight.from_bytes(b"xy").as_bytes() == b"xy"
+    assert aw.StringWeight.one() == aw.StringWeight.empty()
+
+
+def test_far_reader_and_writer(tmp_path):
+    path = tmp_path / "x.far"
+    writer = aw.create_far(path)
+    writer.add("b", chain(labels=(2,), weights=(1.0,)))
+    writer.add("a", chain())
+    writer.finish()
+    with pytest.raises(ValueError, match="finished"):
+        writer.add("c", chain())
+    reader = aw.open_far(path)
+    assert reader.list() == ["a", "b"] and len(reader) == 2
+    assert reader.read("a") == chain()
+    assert reader.read("missing") is None
+
+
+@pytest.mark.parametrize("semiring", ["tropical", "log"])
+def test_rkyv_bytes_round_trip(semiring):
+    fst = chain(semiring)
+    data = aw.serialize_rkyv(fst)
+    assert isinstance(data, bytes)
+    assert aw.deserialize_rkyv(data, semiring) == fst
+
+
+def test_weight_convert_between_conventions():
+    fst = chain("probability", weights=(0.5, 0.25), final=1.0)
+    log = aw.weight_convert(fst, lambda p: -math.log(p), "log")
+    assert log.semiring == "log"
+    assert [a.weight for q in log.states() for a in log.arcs(q)] == pytest.approx([math.log(2), math.log(4)])
+    # the path sum is preserved under the change of convention
+    assert math.exp(-total_weight(log)) == pytest.approx(total_weight(fst))
+    doubled = aw.weight_convert(chain(), lambda w: 2 * w)
+    assert [a.weight for q in doubled.states() for a in doubled.arcs(q)] == [1.0, 3.0]
+
+
+def test_symbol_table_keys_and_clear():
+    table = aw.SymbolTable(["a", "b"])
+    assert table.keys() == [0, 1, 2] and table.has_label(2) and not table.has_label(3)
+    table.clear()
+    assert table.symbols() == ["<eps>"]
+
+
+def test_arc_helpers():
+    arc = aw.Arc.epsilon(0.5, 2)
+    assert arc.is_epsilon() and arc.is_epsilon_input() and arc.is_epsilon_output()
+    assert not aw.Arc(1, 0, 0.0, 0).is_epsilon()

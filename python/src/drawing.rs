@@ -28,9 +28,8 @@ pub struct PyDrawingConfig {
 impl PyDrawingConfig {
     #[new]
     #[pyo3(signature = (*, show_weights = true, show_state_ids = true, show_final_weights = true,
-        use_symbols = true, horizontal = true, node_shape = "circle".to_string(),
-        node_color = "white".to_string(), start_color = "lightblue".to_string(),
-        final_color = "lightgreen".to_string()))]
+        use_symbols = true, horizontal = true, node_shape = "circle",
+        node_color = "white", start_color = "lightblue", final_color = "lightgreen"))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         show_weights: bool,
@@ -38,10 +37,10 @@ impl PyDrawingConfig {
         show_final_weights: bool,
         use_symbols: bool,
         horizontal: bool,
-        node_shape: String,
-        node_color: String,
-        start_color: String,
-        final_color: String,
+        node_shape: &str,
+        node_color: &str,
+        start_color: &str,
+        final_color: &str,
     ) -> Self {
         PyDrawingConfig {
             inner: DrawingConfig {
@@ -50,10 +49,10 @@ impl PyDrawingConfig {
                 show_final_weights,
                 use_symbols,
                 horizontal,
-                node_shape,
-                node_color,
-                start_color,
-                final_color,
+                node_shape: node_shape.to_owned(),
+                node_color: node_color.to_owned(),
+                start_color: start_color.to_owned(),
+                final_color: final_color.to_owned(),
             },
         }
     }

@@ -332,6 +332,9 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 /// method : {"default", "single"}, default "default"
 ///     ``"single"`` calls ``arcweight::algorithms::shortest_path_single``, the
 ///     single-best-path search (``n=1``).
+/// method : {"default", "single"}, default "default"
+///     ``"single"`` calls ``arcweight::algorithms::shortest_path_single``, the
+///     single-best-path search (``n=1``).
 ///
 /// Raises
 /// ------
@@ -339,8 +342,33 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 ///     If the semiring is not naturally ordered (the library supports tropical, real,
 ///     boolean, min and max).
 #[pyfunction]
-#[pyo3(signature = (fst, n = 1, *, unique = false))]
-pub fn shortest_path(py: Python<'_>, fst: &PyFst, n: usize, unique: bool) -> PyResult<PyFst> {
+#[pyo3(signature = (fst, n = 1, *, unique = false, method = "default"))]
+pub fn shortest_path(
+    py: Python<'_>,
+    fst: &PyFst,
+    n: usize,
+    unique: bool,
+    method: &str,
+) -> PyResult<PyFst> {
+    match method {
+        "default" => {}
+        "single" if n == 1 && !unique => {
+            return unary(py, fst, |m| {
+                map_machine!(m, f => arcweight::algorithms::shortest_path_single(f),
+                    [Tropical, Real, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
+            });
+        }
+        "single" => {
+            return Err(PyValueError::new_err(
+                "method=\"single\" requires n=1 and unique=False",
+            ));
+        }
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown shortest-path method {other:?}"
+            )));
+        }
+    }
     let config = ShortestPathConfig {
         nshortest: n,
         unique,
@@ -627,7 +655,8 @@ pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> Py
     }
 }
 
-/// Returns whether the machine has no cycle reachable from its start state.
+/// Returns whether the machine has no cycle, among all its states (reachable from the
+/// start state or not).
 ///
 /// Calls ``arcweight::algorithms::is_acyclic``.
 #[pyfunction]

@@ -36,12 +36,12 @@ fn weight_of<'py, W: PyWeight>(py: Python<'py>, p: &FstPath<W>) -> PyResult<Boun
 
 #[pymethods]
 impl PyFstPath {
-    /// Returns the input labels of the path's arcs, epsilons removed.
+    /// Returns the input label of every arc of the path, epsilons (0) included.
     fn input_labels(&self) -> Vec<u32> {
         with_tagged!(&self.inner, PathValue, p => p.input_labels())
     }
 
-    /// Returns the output labels of the path's arcs, epsilons removed.
+    /// Returns the output label of every arc of the path, epsilons (0) included.
     fn output_labels(&self) -> Vec<u32> {
         with_tagged!(&self.inner, PathValue, p => p.output_labels())
     }

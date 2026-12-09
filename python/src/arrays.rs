@@ -390,16 +390,20 @@ impl PyMachineArrays {
     }
 }
 
-/// Exports a two-tape machine: its tape tables are set from the Python tables, and
-/// `interchange::to_arrays_with_symbols` exports the machine with them.
-pub fn export(py: Python<'_>, fst: &mut PyFst) -> PyResult<PyMachineArrays> {
+/// Exports a two-tape machine with `interchange::to_arrays`; the arrays' tables are the
+/// machine's Python tables, which are the source of truth for its symbols (a Python
+/// [`PySymbolTable`] is mutable and shared by reference, so the machine's core tape tables,
+/// immutable snapshots, can be stale; refreshing them here would need a mutable borrow of
+/// the machine held across the GIL release, which would make other threads' reads of the
+/// same machine fail).
+pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
     let handles = vec![
         fst.input_symbols.as_ref().map(|t| t.clone_ref(py)),
         fst.output_symbols.as_ref().map(|t| t.clone_ref(py)),
     ];
-    crate::with_machine!(&mut fst.machine, f => crate::symbols::set_tape_symbols(py, f, &handles))?;
     let m = &fst.machine;
-    let core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays_with_symbols(f)));
+    let mut core = py.detach(|| crate::with_machine!(m, f => interchange::to_arrays(f)));
+    core.symbols = crate::symbols::snapshot(py, &handles);
     PyMachineArrays::from_core(py, core, handles)
 }
 

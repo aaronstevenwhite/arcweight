@@ -173,10 +173,9 @@ pub fn check_compatible(
 }
 
 /// The tables behind `handles`, one per tape, as the core crate stores them on a machine
-/// (`arcweight::utils::TapeSymbols`). A Python [`PySymbolTable`] is shared by reference and
-/// mutable, so the Python handles stay the API's tables; the machine's own tape tables
-/// are set from them wherever the core crate reads or writes tables (array export and
-/// import), so the core crate's conversions carry them.
+/// (`arcweight::utils::TapeSymbols`) and in its arrays. A Python [`PySymbolTable`] is
+/// shared by reference and mutable, so the Python handles stay the API's tables and the
+/// source of truth; these are snapshots of them.
 pub fn core_tables(
     py: Python<'_>,
     handles: &[Option<Py<PySymbolTable>>],
@@ -190,7 +189,17 @@ pub fn core_tables(
         .collect()
 }
 
-/// Sets every tape table of `machine` from `handles` (see [`core_tables`]).
+/// Snapshots of the tables behind `handles`, as `MachineArrays::symbols` holds them.
+pub fn snapshot(py: Python<'_>, handles: &[Option<Py<PySymbolTable>>]) -> Vec<Option<SymbolTable>> {
+    handles
+        .iter()
+        .map(|h| h.as_ref().map(|t| t.borrow(py).inner.clone()))
+        .collect()
+}
+
+/// Sets every tape table of `machine` from `handles`, so the core crate's functions that
+/// read a machine's tables (`interchange::to_arrays_with_symbols`, the OpenFst writer's
+/// table-carrying form, `MultiTapeFst::select_tapes`) see the Python tables.
 pub fn set_tape_symbols<M: arcweight::utils::TapeSymbols>(
     py: Python<'_>,
     machine: &mut M,

@@ -273,7 +273,7 @@ impl PyLazyComposition {
         max_states: Option<usize>,
         max_work: Option<usize>,
     ) -> PyResult<crate::arrays::PyMachineArrays> {
-        let mut fst = self.expand_machine(py, (max_states, max_work))?;
-        crate::arrays::export(py, &mut fst)
+        let fst = self.expand_machine(py, (max_states, max_work))?;
+        crate::arrays::export(py, &fst)
     }
 }

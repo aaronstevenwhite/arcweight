@@ -279,9 +279,9 @@ def test_randgen_with_a_seed_is_reproducible():
 
 
 def test_exported_tables_are_the_machine_tables_at_export_time():
-    # the machine's tape tables are set from the Python tables when it is exported, so a
-    # symbol added after the table was attached is in the export, and the exported
-    # arrays hold the same table objects
+    # the Python tables are the source of truth: a symbol added after the table was
+    # attached is in the export, the exported arrays hold the same table objects, and an
+    # import sets them as the machine's tape tables
     table = aw.SymbolTable(["a"])
     f = aw.Fst("tropical")
     f.add_states(2)

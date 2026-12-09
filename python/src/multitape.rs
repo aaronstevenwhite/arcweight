@@ -365,18 +365,16 @@ impl PyMultiTapeFst {
     }
 
     /// Exports the machine as :class:`MachineArrays` with ``num_tapes`` label rows.
-    #[pyo3(name = "to_arrays")]
-    fn export_arrays(&mut self, py: Python<'_>) -> PyResult<PyMachineArrays> {
-        // the machine's tape tables are set from the Python tables, and the core
-        // crate's export carries them
+    fn to_arrays(&self, py: Python<'_>) -> PyResult<PyMachineArrays> {
         let handles: Vec<_> = self
             .symbols
             .iter()
             .map(|t| t.as_ref().map(|t| t.clone_ref(py)))
             .collect();
-        with_tagged!(&mut self.machine, MultiMachine, f => crate::symbols::set_tape_symbols(py, f, &handles))?;
         let m = &self.machine;
-        let core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
+        let mut core = py.detach(|| with_tagged!(m, MultiMachine, f => f.to_arrays()));
+        // the Python tables are the source of truth (see `arrays::export`)
+        core.symbols = crate::symbols::snapshot(py, &handles);
         PyMachineArrays::from_core(py, core, handles)
     }
 

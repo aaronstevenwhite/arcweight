@@ -160,11 +160,6 @@
 #![warn(missing_docs)]
 #![warn(missing_debug_implementations)]
 
-// Global allocator for fast-alloc feature
-#[cfg(feature = "fast-alloc")]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 pub mod algorithms;
 pub mod arc;
 pub mod fst;

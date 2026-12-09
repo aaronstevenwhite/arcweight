@@ -94,7 +94,7 @@ mod io;
 /// The module version is set from the Cargo package version and accessible
 /// via `arcweight.__version__`.
 #[pymodule]
-fn arcweight(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _arcweight(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
 
     // Register FST types

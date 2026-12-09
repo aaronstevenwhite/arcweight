@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "arcweight"
-version = "0.3.0"
+dynamic = ["version"]
 description = "High-performance Weighted Finite State Transducers (WFSTs) library"
 requires-python = ">=3.8"
 license = {text = "Apache-2.0"}
@@ -31,8 +31,7 @@ test = ["pytest>=7.0", "pytest-benchmark>=4.0"]
 dev = ["pytest>=7.0", "pytest-benchmark>=4.0", "maturin>=1.0"]
 
 [tool.maturin]
-features = ["pyo3/extension-module"]
-module-name = "arcweight"
+module-name = "arcweight._arcweight"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

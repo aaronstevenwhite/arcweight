@@ -246,7 +246,7 @@ pub mod vectorized_arcs {
         // Process arcs in chunks that fit in cache
         const CHUNK_SIZE: usize = 64;
 
-        #[cfg(feature = "rayon")]
+        #[cfg(feature = "parallel")]
         {
             use rayon::prelude::*;
 
@@ -260,7 +260,7 @@ pub mod vectorized_arcs {
                 arcs.into_iter().map(transform).collect()
             }
         }
-        #[cfg(not(feature = "rayon"))]
+        #[cfg(not(feature = "parallel"))]
         {
             // Without rayon, process in cache-friendly chunks sequentially
             arcs.chunks(CHUNK_SIZE)

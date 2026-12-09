@@ -223,5 +223,5 @@ pub use rkyv_format::{
     RkyvFstF32, RkyvFstF64, RkyvStateF32, RkyvStateF64,
 };
 
-#[cfg(all(feature = "zero-copy", feature = "memmap2"))]
+#[cfg(feature = "zero-copy")]
 pub use rkyv_format::{MmapLogFst, MmapTropicalFst};

@@ -1,0 +1,25 @@
+[package]
+name = "arcweight-python"
+description = "Python bindings for ArcWeight (built with maturin; not published to crates.io)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_arcweight"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+arcweight = { workspace = true }
+pyo3 = { workspace = true, features = ["abi3-py38", "extension-module"] }
+anyhow = "1.0"
+
+[features]
+default = ["parallel", "zero-copy"]
+parallel = ["arcweight/parallel"]
+zero-copy = ["arcweight/zero-copy"]

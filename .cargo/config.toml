@@ -1,90 +1,16 @@
-# ArcWeight Cargo Configuration
+# Cargo configuration for work inside this repository.
 #
-# This file provides optimized build settings for maximum performance.
-# Users can copy this to their own projects or use the RUSTFLAGS environment variable.
-
-# Enable target-cpu=native for maximum performance on the local machine
-# This enables all CPU features available (AVX2, AVX-512, etc.)
-
-# Use specific target triples to avoid cross-compilation issues with target-cpu=native
-[target.x86_64-apple-darwin]
-rustflags = ["-C", "target-cpu=x86-64-v3"]
-
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "target-cpu=x86-64-v3"]
-
-[target.aarch64-apple-darwin]
-rustflags = ["-C", "target-cpu=native"]
-
-[target.aarch64-unknown-linux-gnu]
-rustflags = ["-C", "target-cpu=native"]
-
-# ============================================================================
-# Alias shortcuts for common development commands
-# ============================================================================
+# No `rustflags` are set here on purpose: everything built in this repository,
+# including the Python wheels published to PyPI, must run on any CPU of its target
+# triple. The SIMD paths in `optimization::simd_ops` select AVX2/AVX-512 at run time.
+# For a local build tuned to the current machine, opt in explicitly:
+#
+#   RUSTFLAGS="-C target-cpu=native" cargo bench
+#
+# Never use that setting for artifacts you distribute.
 
 [alias]
-# Build with all features enabled
-ba = "build --all-features"
-# Test with all features enabled
-ta = "test --all-features"
-# Run all benchmarks
-bench-all = "bench --all-features"
-# Check all feature combinations
-check-all = "check --all-features"
-
-# ============================================================================
-# Profile-Guided Optimization (PGO) Workflow
-# ============================================================================
-#
-# PGO can provide an additional 5-15% performance improvement by optimizing
-# based on actual runtime behavior.
-#
-# Step 1: Build instrumented binary
-#   RUSTFLAGS="-Cprofile-generate=/tmp/pgo-data" cargo build --release
-#
-# Step 2: Run representative workloads to collect profile data
-#   ./target/release/your_benchmark
-#   cargo bench --release  # or run your typical workload
-#
-# Step 3: Merge profile data (requires LLVM tools)
-#   llvm-profdata merge -o /tmp/pgo-data/merged.profdata /tmp/pgo-data
-#
-# Step 4: Build optimized binary using profile data
-#   RUSTFLAGS="-Cprofile-use=/tmp/pgo-data/merged.profdata" cargo build --release
-#
-# ============================================================================
-# LLVM BOLT Post-Link Optimization (Advanced)
-# ============================================================================
-#
-# BOLT can provide an additional 5-10% on top of PGO by optimizing
-# code layout based on execution patterns.
-#
-# Step 1: Build with debug info (required for BOLT)
-#   cargo build --profile=release-with-debug
-#
-# Step 2: Collect perf data
-#   perf record -e cycles:u -j any,u -o perf.data -- ./target/release-with-debug/your_app
-#
-# Step 3: Convert perf data to BOLT format
-#   perf2bolt -p perf.data -o perf.fdata ./target/release-with-debug/libarcweight.so
-#
-# Step 4: Run BOLT optimization
-#   llvm-bolt target/release-with-debug/libarcweight.so \
-#     -o target/release-with-debug/libarcweight.bolt.so \
-#     -data=perf.fdata \
-#     -reorder-blocks=cache+ \
-#     -reorder-functions=hfsort
-#
-# ============================================================================
-# Huge Pages (Linux)
-# ============================================================================
-#
-# For large FSTs, Transparent Huge Pages (THP) can reduce TLB misses:
-#
-# Enable THP system-wide:
-#   echo always > /sys/kernel/mm/transparent_hugepage/enabled
-#
-# Or per-application with madvise:
-#   echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
-#   # Then use madvise(MADV_HUGEPAGE) in code
+# The same feature checks CI runs (requires cargo-hack).
+check-features = "hack check -p arcweight --feature-powerset --no-dev-deps"
+# The test command CI runs (requires cargo-nextest).
+t = "nextest run -p arcweight --all-features"

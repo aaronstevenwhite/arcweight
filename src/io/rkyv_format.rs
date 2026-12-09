@@ -102,7 +102,7 @@
 //! ## Memory-Mapped Files
 //!
 //! ```no_run
-//! # #[cfg(all(feature = "zero-copy", feature = "memmap2"))]
+//! # #[cfg(feature = "zero-copy")]
 //! # fn example() -> arcweight::Result<()> {
 //! use arcweight::prelude::*;
 //! use arcweight::io::rkyv_format::MmapTropicalFst;
@@ -749,7 +749,7 @@ pub fn read_log_rkyv(path: &std::path::Path) -> Result<crate::fst::VectorFst<Log
 }
 
 // Memory-mapped FST support
-#[cfg(feature = "memmap2")]
+#[cfg(feature = "zero-copy")]
 mod mmap_support {
     use super::*;
     use memmap2::Mmap;
@@ -781,7 +781,7 @@ mod mmap_support {
     /// # Examples
     ///
     /// ```no_run
-    /// # #[cfg(all(feature = "zero-copy", feature = "memmap2"))]
+    /// # #[cfg(feature = "zero-copy")]
     /// # fn example() -> arcweight::Result<()> {
     /// use arcweight::io::rkyv_format::MmapTropicalFst;
     /// use std::path::Path;
@@ -953,7 +953,7 @@ mod mmap_support {
     }
 }
 
-#[cfg(feature = "memmap2")]
+#[cfg(feature = "zero-copy")]
 pub use mmap_support::{MmapLogFst, MmapTropicalFst};
 
 #[cfg(test)]

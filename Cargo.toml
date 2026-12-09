@@ -1,29 +1,48 @@
-[package]
-name = "arcweight"
+[workspace]
+members = [".", "python"]
+# `cargo build`/`cargo test` at the root act on the library only; the Python
+# extension needs a Python interpreter and is built with maturin (see python/).
+default-members = ["."]
+resolver = "3"
+
+# The single source of version truth. Every member inherits it; the Python
+# package reads it through maturin (`dynamic = ["version"]` in python/pyproject.toml).
+[workspace.package]
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
 license = "Apache-2.0"
-description = "A high-performance, modular library for weighted finite state transducers with comprehensive examples and benchmarks"
-readme = "README.md"
 homepage = "https://github.com/aaronstevenwhite/arcweight"
 repository = "https://github.com/aaronstevenwhite/arcweight"
+
+[workspace.dependencies]
+arcweight = { path = ".", default-features = false }
+pyo3 = "0.27"
+numpy = "0.27"
+
+[package]
+name = "arcweight"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Weighted finite-state transducers: semirings, construction, composition, optimization, and search"
+readme = "README.md"
 documentation = "https://docs.rs/arcweight"
 keywords = ["fst", "transducer", "automata", "nlp", "speech"]
 categories = ["algorithms", "data-structures", "science", "text-processing"]
+# Only what a downstream build or a reader of the crate needs.
 include = [
-    "src/**/*",
-    "examples/**/*",
-    "benches/**/*",
-    "tests/**/*",
-    "Cargo.toml",
-    "README.md",
-    "LICENSE",
-    "CONTRIBUTING.md",
-    "CHANGELOG.md",
-    "clippy.toml",
-    "rustfmt.toml"
+    "/src/**/*",
+    "/examples/**/*",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
 ]
 
 [package.metadata.docs.rs]
@@ -48,7 +67,6 @@ rand = "0.9"
 # performance optimizations
 smallvec = "1.15"
 rustc-hash = "2.1"
-mimalloc = { version = "0.1", default-features = false, optional = true }
 
 # zero-copy serialization
 rkyv = { version = "0.8", optional = true }
@@ -66,30 +84,41 @@ proptest = "1.9"
 pretty_assertions = "1.4"
 approx = "0.5"
 
+# Features. Each one is checked alone and in combination with the others in CI
+# (`cargo hack --feature-powerset`).
 [features]
 default = ["parallel", "serde"]
-parallel = ["rayon"]
-serde = ["dep:serde", "bincode", "ordered-float/serde"]
-fast-alloc = ["mimalloc"]
-zero-copy = ["rkyv", "memmap2"]
-gpu = ["wgpu", "pollster", "bytemuck"]
+# Rayon-based parallel algorithm variants (`compose_parallel`, ...).
+parallel = ["dep:rayon"]
+# Serde derives on weights, arcs and machines, and the bincode binary format.
+serde = ["dep:serde", "dep:bincode", "ordered-float/serde"]
+# rkyv archives and memory-mapped loading (`io::rkyv_format`).
+zero-copy = ["dep:rkyv", "dep:memmap2"]
+# wgpu compute kernels (`gpu` module). Under assessment for 0.4.0; see the changelog.
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
-# Release profile optimizations for maximum performance
+# Profiles apply only to artifacts built inside this workspace (examples, benchmarks,
+# the Python wheels); downstream crates use their own profiles.
 [profile.release]
 lto = "fat"
 codegen-units = 1
-panic = "abort"
-opt-level = 3
 strip = "symbols"
+# `panic` stays at the default `unwind`, so a panic inside the Python extension
+# surfaces as `pyo3_runtime.PanicException` instead of aborting the interpreter.
 
 [profile.release-with-debug]
 inherits = "release"
 debug = true
 strip = "none"
 
+# Benchmarks measure what a downstream `cargo build --release` gets (no LTO,
+# default codegen units) and keep line tables for profilers and CodSpeed.
 [profile.bench]
 inherits = "release"
-debug = false
+lto = false
+codegen-units = 16
+debug = "line-tables-only"
+strip = "none"
 
 [[bench]]
 name = "basic_operations"

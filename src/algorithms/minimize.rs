@@ -278,7 +278,7 @@ use core::hash::Hash;
 /// [`LogWeight`]: crate::semiring::LogWeight
 pub fn minimize<W, F, M>(fst: &F) -> Result<M>
 where
-    W: DivisibleSemiring + Hash + Eq + Ord,
+    W: DivisibleSemiring + Hash + Eq + Ord + crate::semiring::Reversible<Reverse = W>,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {

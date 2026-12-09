@@ -3596,6 +3596,10 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
         self.symbols[1].as_ref()
     }
 
+    fn stored_arcs(&self, state: StateId) -> Option<&[Arc<W>]> {
+        Some(ExpandedFst::arcs_slice(self, state))
+    }
+
     fn start(&self) -> Option<StateId> {
         self.start
     }

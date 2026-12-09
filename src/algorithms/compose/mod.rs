@@ -95,7 +95,7 @@ pub use parallel::compose_parallel;
 pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};
 
-use crate::fst::{ExpandedFst, MutableFst};
+use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 use engine::Engine;
@@ -266,7 +266,11 @@ where
 ///
 /// None on the operands: arcs need not be sorted (an unsorted state of the
 /// right machine is indexed on its first visit), and epsilons may appear on
-/// any tape, in cycles included.
+/// any tape, in cycles included. The operands may be any [`Fst`]: a machine
+/// that stores each state's arcs as a slice ([`Fst::stored_arcs`]:
+/// `VectorFst`, `ConstFst`, `CompactFst`) is read in place, and any other
+/// (CSR, lazy, cached, concurrent) through its arc iterator, one state's
+/// arcs collected per visit, with the same result.
 ///
 /// # Complexity
 ///
@@ -296,8 +300,8 @@ where
 pub fn compose<W, F1, F2, M>(left: &F1, right: &F2) -> Result<M>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
     compose_with(
@@ -376,8 +380,8 @@ pub fn compose_with<W, F1, F2, M, F>(
 ) -> Result<M>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
     F: ComposeFilter<W>,
 {
@@ -451,8 +455,8 @@ pub fn compose_with_provenance<W, F1, F2, M, F>(
 ) -> Result<(M, Provenance)>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
     F: ComposeFilter<W>,
 {
@@ -486,8 +490,8 @@ pub fn compose_with_provenance_stats<W, F1, F2, M, F>(
 ) -> Result<(M, Provenance, ComposeStats)>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
     F: ComposeFilter<W>,
 {
@@ -508,13 +512,13 @@ where
 
 /// Checks that every arc of every state of `fst` has equal input and output
 /// labels.
-pub(crate) fn require_acceptor<W: Semiring, F: ExpandedFst<W>>(
+pub(crate) fn require_acceptor<W: Semiring, F: Fst<W>>(
     fst: &F,
     algorithm: &'static str,
     which: &str,
 ) -> Result<()> {
     for s in fst.states() {
-        if let Some(a) = fst.arcs_slice(s).iter().find(|a| a.ilabel != a.olabel) {
+        if let Some(a) = fst.arcs(s).find(|a| a.ilabel != a.olabel) {
             return Err(Error::Precondition {
                 algorithm,
                 message: format!(
@@ -573,8 +577,8 @@ pub(crate) fn require_acceptor<W: Semiring, F: ExpandedFst<W>>(
 pub fn intersect<W, F1, F2, M>(left: &F1, right: &F2) -> Result<M>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
     require_acceptor(left, "intersection", "left")?;
@@ -630,8 +634,8 @@ where
 pub fn compose_bounded<W, F1, F2, M>(left: &F1, right: &F2, max_states: usize) -> Result<(M, bool)>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
     compose_bounded_with(left, right, max_states, None).map(|(m, complete, _)| (m, complete))
@@ -683,8 +687,8 @@ pub fn compose_bounded_with<W, F1, F2, M>(
 ) -> Result<(M, bool, ComposeStats)>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
 {
     if max_states == 0 {

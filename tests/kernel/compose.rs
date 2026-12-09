@@ -637,3 +637,235 @@ fn predicate_filter_restricts_moves() {
     assert_eq!(r.len(), 1);
     assert!(r.contains_key(&(vec![2], vec![2])));
 }
+
+// === Composition over every machine type ===
+//
+// Composition reads its operands through `Fst`: a machine that stores its
+// arcs as slices is borrowed, every other one is read through its arc
+// iterator. Each machine type, on either side and on both, must give the
+// result of the same composition over `VectorFst` (identical states, arcs
+// in order, final weights, and provenance), under every exact filter, in
+// parallel, lazily and as a chain of three, and that result matches the oracle
+// (`check_all_filters`). The OpenFst differential over every type is
+// `golden::composition_matches_openfst_over_every_machine_type`.
+
+/// Composes `a` with `b` under every exact filter, in parallel, and lazily,
+/// and compares each result with the composition of `f1` with `f2`.
+pub(crate) fn same_composition<W, A, B>(
+    name: &str,
+    a: &A,
+    b: &B,
+    f1: &VectorFst<W>,
+    f2: &VectorFst<W>,
+) -> TestResult
+where
+    W: Semiring,
+    A: Fst<W>,
+    B: Fst<W>,
+{
+    let o = ComposeOptions::default();
+    macro_rules! same {
+        ($label:expr, $filter:expr) => {{
+            let want: VectorFst<W> =
+                compose_with(f1, f2, $filter, &o).map_err(|e| e.to_string())?;
+            let got: VectorFst<W> =
+                compose_with(a, b, $filter, &o).map_err(|e| format!("{name} {}: {e}", $label))?;
+            if !identical(&want, &got) {
+                return Err(format!("{name} {}: {got:?} differs from {want:?}", $label));
+            }
+        }};
+    }
+    same!("sequence", SequenceFilter::default());
+    same!("alt-sequence", AltSequenceFilter::default());
+    same!("match", MatchFilter::default());
+    same!(
+        "lookahead(sequence)",
+        LookaheadFilter::new(SequenceFilter::default())
+    );
+    same!(
+        "lookahead(match)",
+        LookaheadFilter::new(MatchFilter::default())
+    );
+    let par: VectorFst<W> =
+        arcweight::algorithms::compose::compose_parallel(a, b, SequenceFilter::default(), &o)
+            .map_err(|e| e.to_string())?;
+    let want: VectorFst<W> =
+        compose_with(f1, f2, SequenceFilter::default(), &o).map_err(|e| e.to_string())?;
+    if !identical(&want, &par) {
+        return Err(format!("{name} parallel differs"));
+    }
+    let plain: VectorFst<W> = arcweight::algorithms::compose(a, b).map_err(|e| e.to_string())?;
+    let want: VectorFst<W> = arcweight::algorithms::compose(f1, f2).map_err(|e| e.to_string())?;
+    if !identical(&want, &plain) {
+        return Err(format!("{name} compose differs"));
+    }
+    let (want, wp): (VectorFst<W>, _) =
+        compose_with_provenance(f1, f2, SequenceFilter::default(), &o)
+            .map_err(|e| e.to_string())?;
+    let (got, gp): (VectorFst<W>, _) =
+        compose_with_provenance(a, b, SequenceFilter::default(), &o).map_err(|e| e.to_string())?;
+    if !identical(&want, &got) || wp != gp {
+        return Err(format!("{name} provenance differs"));
+    }
+    let lazy = LazyCompose::new(Leaf(a), Leaf(b), SequenceFilter::default(), &o)
+        .map_err(|e| e.to_string())?;
+    let (got, gp): (VectorFst<W>, _) = lazy.materialize().map_err(|e| e.to_string())?;
+    if !identical(&want, &got) || wp != gp {
+        return Err(format!("{name} lazy differs"));
+    }
+    Ok(())
+}
+
+/// Runs `$body` with `$m1` and `$m2` bound to `$f1` and `$f2` held in each
+/// machine type in turn (a one-state cache for the evicting and lazy
+/// types, so states are dropped and computed again).
+macro_rules! for_every_type {
+    ($f1:expr, $f2:expr, |$name:ident, $m1:ident, $m2:ident| $body:block) => {{
+        use crate::compose::lazy_of;
+        use crate::machines::Batches;
+        use arcweight::fst::{
+            CacheConfig, CacheFst, CompactFst, ConcurrentFst, ConstFst, CsrFst, DefaultCompactor,
+            EvictingCacheFst, EvictionPolicy, LazyStreamingConfig, StreamingLazyFst,
+        };
+        let (f1, f2) = ($f1, $f2);
+        let small = CacheConfig {
+            max_cached_states: 1,
+            eviction_policy: EvictionPolicy::LRU,
+            ..CacheConfig::default()
+        };
+        {
+            let $name = "const";
+            let ($m1, $m2) = (
+                &ConstFst::from_fst(f1).unwrap(),
+                &ConstFst::from_fst(f2).unwrap(),
+            );
+            $body
+        }
+        {
+            let $name = "compact";
+            let ($m1, $m2) = (
+                &CompactFst::<_, DefaultCompactor<_>>::from_fst(f1),
+                &CompactFst::<_, DefaultCompactor<_>>::from_fst(f2),
+            );
+            $body
+        }
+        {
+            let $name = "csr";
+            let ($m1, $m2) = (
+                &CsrFst::from_fst(f1).unwrap(),
+                &CsrFst::from_fst(f2).unwrap(),
+            );
+            $body
+        }
+        {
+            let $name = "concurrent";
+            let ($m1, $m2) = (
+                &ConcurrentFst::from_fst(f1).unwrap(),
+                &ConcurrentFst::from_fst(f2).unwrap(),
+            );
+            $body
+        }
+        {
+            let $name = "optimized";
+            let ($m1, $m2) = (
+                &arcweight::optimization::optimize_for_performance(f1),
+                &arcweight::optimization::optimize_for_performance(f2),
+            );
+            $body
+        }
+        {
+            let $name = "cache";
+            let ($m1, $m2) = (&CacheFst::new(f1.clone()), &CacheFst::new(f2.clone()));
+            $body
+        }
+        {
+            let $name = "evicting cache";
+            let ($m1, $m2) = (
+                &EvictingCacheFst::new(f1.clone(), small.clone()),
+                &EvictingCacheFst::new(f2.clone(), small.clone()),
+            );
+            $body
+        }
+        {
+            let $name = "lazy";
+            let l1 = lazy_of(f1, small.clone());
+            let l2 = lazy_of(f2, small.clone());
+            let ($m1, $m2) = (&l1, &l2);
+            $body
+        }
+        {
+            let $name = "streaming";
+            let ($m1, $m2) = (
+                &StreamingLazyFst::new(
+                    Batches(f1.clone()),
+                    LazyStreamingConfig::default(),
+                    small.clone(),
+                ),
+                &StreamingLazyFst::new(
+                    Batches(f2.clone()),
+                    LazyStreamingConfig::default(),
+                    small.clone(),
+                ),
+            );
+            $body
+        }
+    }};
+}
+pub(crate) use for_every_type;
+
+/// `f` as a [`LazyFstImpl`](arcweight::fst::LazyFstImpl) that computes each
+/// state from `f` (one closure type for every machine, so lazy machines
+/// can be listed together in a chain).
+pub(crate) fn lazy_of<W: Semiring>(
+    f: &VectorFst<W>,
+    config: arcweight::fst::CacheConfig,
+) -> arcweight::fst::LazyFstImpl<
+    W,
+    impl Fn(StateId) -> Option<arcweight::fst::LazyState<W>> + Send + Sync + use<W>,
+> {
+    let g = f.clone();
+    let n = f.num_states();
+    arcweight::fst::LazyFstImpl::new_with_config(
+        move |q: StateId| ((q as usize) < n).then(|| crate::machines::lazy_state(&g, q)),
+        n,
+        config,
+    )
+}
+
+fn every_type<W: Bridge>(t1: &Spec, t2: &Spec, cyclic: bool) -> TestResult {
+    check_all_filters::<W>(t1, t2, cyclic)?;
+    let f1 = machines::build::<W>(t1);
+    let f2 = machines::build::<W>(t2);
+    for_every_type!(&f1, &f2, |name, m1, m2| {
+        same_composition(&format!("{name} left"), m1, &f2, &f1, &f2)?;
+        same_composition(&format!("{name} right"), &f1, m2, &f1, &f2)?;
+        same_composition(&format!("{name} both"), m1, m2, &f1, &f2)?;
+        let o = ComposeOptions::default();
+        let (want, wp): (VectorFst<W>, _) =
+            arcweight::algorithms::compose::compose_chain_materialize(&[&f1, &f2, &f1], &o)
+                .map_err(|e| e.to_string())?;
+        let (got, gp): (VectorFst<W>, _) =
+            arcweight::algorithms::compose::compose_chain_materialize(&[m1, m2, m1], &o)
+                .map_err(|e| format!("{name} chain: {e}"))?;
+        if !identical(&want, &got) || wp != gp {
+            return Err(format!("{name} chain differs"));
+        }
+    });
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+
+    #[test]
+    fn composition_is_the_same_over_every_machine_type(
+        a1 in acyclic_spec(params()),
+        a2 in acyclic_spec(params()),
+        c1 in cyclic_reading_spec(params(), CycleTape::Input),
+        c2 in cyclic_reading_spec(params(), CycleTape::Output),
+    ) {
+        every_type::<LogWeight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
+        every_type::<TropicalWeight>(&c1, &c2, true).map_err(TestCaseError::fail)?;
+        every_type::<Tropical64Weight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
+    }
+}

@@ -247,13 +247,13 @@ impl OpenFstWeight for LogWeight {
     }
 }
 
-fn write_string<Wr: Write>(w: &mut Wr, s: &str) -> Result<()> {
+pub(super) fn write_string<Wr: Write>(w: &mut Wr, s: &str) -> Result<()> {
     w.write_i32::<LittleEndian>(s.len() as i32)?;
     w.write_all(s.as_bytes())?;
     Ok(())
 }
 
-fn read_string<R: Read>(r: &mut R) -> Result<String> {
+pub(super) fn read_string<R: Read>(r: &mut R) -> Result<String> {
     let n = r.read_i32::<LittleEndian>()?;
     if !(0..=(1 << 24)).contains(&n) {
         return Err(Error::Serialization(format!("bad string length {n}")));
@@ -670,4 +670,148 @@ mod tests {
         assert!(read_fst.is_final(9));
         assert_eq!(read_fst.num_arcs(0), 2); // Two outgoing arcs from start
     }
+}
+
+/// The archive layouts of OpenFst's FAR files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenFstFarType {
+    /// `sttable`: the entries, then the offset of every entry and their
+    /// count, so an entry can be found without reading the others. Keys
+    /// are in increasing byte order. OpenFst's default.
+    STTable,
+    /// `stlist`: the entries, ended by an empty key.
+    STList,
+}
+
+const STTABLE_MAGIC: i32 = 2_125_656_924;
+const STLIST_MAGIC: i32 = 5_656_924;
+const FAR_VERSION: i32 = 1;
+
+/// Reads an OpenFst FAR archive (`sttable` or `stlist`, told apart by
+/// their magic numbers) whose entries are `vector` or `const` machines of
+/// an arc type `W` reads; returns the entries in archive order (increasing
+/// key order for `sttable`). Symbol tables in the entries are dropped.
+///
+/// This is OpenFst's container; the crate's own archive layout is read by
+/// [`FarReader`](super::FarReader).
+///
+/// # Errors
+///
+/// [`Error::Serialization`] for an unknown magic number or version, an
+/// entry offset or count out of range, unsorted `sttable` keys, a missing
+/// `stlist` terminator, and every error of [`read_openfst`] for an entry.
+pub fn read_openfst_far<W, M>(bytes: &[u8]) -> Result<Vec<(String, M)>>
+where
+    W: OpenFstWeight,
+    M: MutableFst<W> + Default,
+{
+    let bad = |m: String| Err(Error::Serialization(m));
+    let mut r = bytes;
+    let magic = r.read_i32::<LittleEndian>()?;
+    let version = r.read_i32::<LittleEndian>()?;
+    if version != FAR_VERSION {
+        return bad(format!("FAR version {version} is not supported"));
+    }
+    let mut out = Vec::new();
+    match magic {
+        STLIST_MAGIC => loop {
+            let key = read_string(&mut r)?;
+            if key.is_empty() {
+                return Ok(out);
+            }
+            let m: M = read_openfst(&mut r)?;
+            out.push((key, m));
+        },
+        STTABLE_MAGIC => {
+            if bytes.len() < 16 {
+                return bad("truncated sttable archive".into());
+            }
+            let mut tail = &bytes[bytes.len() - 8..];
+            let n = tail.read_i64::<LittleEndian>()?;
+            let table = (n.max(0) as usize)
+                .checked_mul(8)
+                .filter(|&t| n >= 0 && t + 16 <= bytes.len());
+            let Some(table) = table else {
+                return bad(format!("sttable entry count {n} out of range"));
+            };
+            let mut positions = &bytes[bytes.len() - 8 - table..bytes.len() - 8];
+            let end = bytes.len() - 8 - table;
+            for _ in 0..n {
+                let pos = positions.read_i64::<LittleEndian>()?;
+                if pos < 8 || pos as usize >= end {
+                    return bad(format!("sttable entry offset {pos} out of range"));
+                }
+                let mut e = &bytes[pos as usize..end];
+                let key = read_string(&mut e)?;
+                if out
+                    .last()
+                    .is_some_and(|(k, _): &(String, M)| k.as_bytes() >= key.as_bytes())
+                {
+                    return bad(format!("sttable keys out of order at {key:?}"));
+                }
+                let m: M = read_openfst(&mut e)?;
+                out.push((key, m));
+            }
+            Ok(out)
+        }
+        other => bad(format!(
+            "{other} is not the magic number of an OpenFst FAR archive"
+        )),
+    }
+}
+
+/// Writes `entries` as an OpenFst FAR archive of type `far_type`, each
+/// entry a `vector` machine in OpenFst's format.
+///
+/// # Errors
+///
+/// [`Error::InvalidOperation`] for an empty key, or, for
+/// [`OpenFstFarType::STTable`], keys not in strictly increasing byte order
+/// (OpenFst's requirement); [`Error::Io`] when writing fails.
+pub fn write_openfst_far<W, F, Wr>(
+    entries: &[(&str, &F)],
+    far_type: OpenFstFarType,
+    writer: &mut Wr,
+) -> Result<()>
+where
+    W: OpenFstWeight,
+    F: Fst<W>,
+    Wr: Write,
+{
+    let mut buf: Vec<u8> = Vec::new();
+    let magic = match far_type {
+        OpenFstFarType::STTable => STTABLE_MAGIC,
+        OpenFstFarType::STList => STLIST_MAGIC,
+    };
+    buf.write_i32::<LittleEndian>(magic)?;
+    buf.write_i32::<LittleEndian>(FAR_VERSION)?;
+    let mut positions = Vec::with_capacity(entries.len());
+    for (i, (key, fst)) in entries.iter().enumerate() {
+        if key.is_empty() {
+            return Err(Error::InvalidOperation("a FAR key may not be empty".into()));
+        }
+        if far_type == OpenFstFarType::STTable
+            && i > 0
+            && entries[i - 1].0.as_bytes() >= key.as_bytes()
+        {
+            return Err(Error::InvalidOperation(format!(
+                "sttable keys must increase: {:?} then {key:?}",
+                entries[i - 1].0
+            )));
+        }
+        positions.push(buf.len() as i64);
+        write_string(&mut buf, key)?;
+        write_openfst(*fst, &mut buf)?;
+    }
+    match far_type {
+        OpenFstFarType::STTable => {
+            for p in &positions {
+                buf.write_i64::<LittleEndian>(*p)?;
+            }
+            buf.write_i64::<LittleEndian>(positions.len() as i64)?;
+        }
+        OpenFstFarType::STList => write_string(&mut buf, "")?,
+    }
+    writer.write_all(&buf)?;
+    Ok(())
 }

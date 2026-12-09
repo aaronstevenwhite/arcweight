@@ -454,3 +454,82 @@ fn reads_const_files_written_by_openfst() {
     }
     assert_eq!(seen, 37);
 }
+
+/// OpenFst's FAR archives (`tests/golden/openfst_far.py`: every golden
+/// machine of one arc type, in `sttable` and in `stlist` form) hold the
+/// machines of the individual files under their names; archives this crate
+/// writes read back the same, and are written to `ARCWEIGHT_OPENFST_OUT`
+/// for OpenFst to read when that variable is set.
+#[test]
+fn reads_and_writes_openfst_far_archives() {
+    use arcweight::io::{OpenFstFarType, read_openfst, read_openfst_far, write_openfst_far};
+    fn check<W: OpenFstWeight>(arc_type: &str) -> usize {
+        let dir = golden_dir();
+        let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+        let mut names: Vec<String> = index
+            .lines()
+            .filter(|n| {
+                parse(&std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap()).arc_type
+                    == arc_type
+            })
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        let want: Vec<(String, VectorFst<W>)> = names
+            .iter()
+            .map(|n| {
+                let bytes = std::fs::read(dir.join(format!("{n}.fst"))).unwrap();
+                (n.clone(), read_openfst(&mut &bytes[..]).unwrap())
+            })
+            .collect();
+        for (far_type, tag) in [
+            (OpenFstFarType::STTable, "sttable"),
+            (OpenFstFarType::STList, "stlist"),
+        ] {
+            let bytes = std::fs::read(dir.join(format!("far_{arc_type}_{tag}.far"))).unwrap();
+            let got: Vec<(String, VectorFst<W>)> = read_openfst_far(&bytes).unwrap();
+            assert_eq!(got.len(), want.len(), "{arc_type} {tag}");
+            for ((gk, g), (wk, w)) in got.iter().zip(&want) {
+                assert_eq!(gk, wk);
+                identical(g, w).unwrap_or_else(|e| panic!("{arc_type} {tag} {gk}: {e}"));
+            }
+            // this crate's archive of the same entries reads back the same
+            let entries: Vec<(&str, &VectorFst<W>)> =
+                want.iter().map(|(k, m)| (k.as_str(), m)).collect();
+            let mut out = Vec::new();
+            write_openfst_far(&entries, far_type, &mut out).unwrap();
+            let back: Vec<(String, VectorFst<W>)> = read_openfst_far(&out).unwrap();
+            assert_eq!(back.len(), want.len());
+            for ((bk, b), (wk, w)) in back.iter().zip(&want) {
+                assert_eq!(bk, wk);
+                identical(b, w).unwrap();
+            }
+            if let Ok(d) = std::env::var("ARCWEIGHT_OPENFST_OUT") {
+                std::fs::write(
+                    PathBuf::from(d).join(format!("far_{arc_type}_{tag}.far")),
+                    &out,
+                )
+                .unwrap();
+            }
+            // corrupted archives are refused
+            let mut bad = bytes.clone();
+            bad[0] ^= 1;
+            assert!(read_openfst_far::<W, VectorFst<W>>(&bad).is_err());
+            assert!(read_openfst_far::<W, VectorFst<W>>(&bytes[..bytes.len() - 3]).is_err());
+        }
+        // sttable keys must increase
+        if want.len() >= 2 {
+            let rev = [
+                (want[1].0.as_str(), &want[1].1),
+                (want[0].0.as_str(), &want[0].1),
+            ];
+            assert!(write_openfst_far(&rev, OpenFstFarType::STTable, &mut Vec::new()).is_err());
+            assert!(write_openfst_far(&rev, OpenFstFarType::STList, &mut Vec::new()).is_ok());
+        }
+        want.len()
+    }
+    let n = check::<TropicalWeight>("standard")
+        + check::<LogWeight>("log")
+        + check::<LogWeight>("log64");
+    assert_eq!(n, 40);
+}

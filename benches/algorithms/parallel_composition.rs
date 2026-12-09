@@ -154,7 +154,13 @@ fn create_random_fst(states: usize, arcs: usize, seed: u64) -> VectorFst<Tropica
             fst.set_final(s as u32, TropicalWeight::one());
         }
         for _ in 0..arcs {
-            let l = |v: usize| if v % 8 == 0 { 0 } else { (v % 20 + 1) as u32 };
+            let l = |v: usize| {
+                if v.is_multiple_of(8) {
+                    0
+                } else {
+                    (v % 20 + 1) as u32
+                }
+            };
             let (i, o) = (l(next()), l(next()));
             let w = TropicalWeight::new((next() % 10) as f32 * 0.5);
             fst.add_arc(s as u32, Arc::new(i, o, w, (next() % states) as u32));

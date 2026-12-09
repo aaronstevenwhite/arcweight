@@ -65,9 +65,11 @@ test:
 test-each-feature:
     cargo hack nextest run -p arcweight --each-feature --exclude-features gpu --locked
 
-# Documentation with warnings denied, as docs.rs builds it, and the README check.
+# Documentation with warnings denied, as docs.rs builds it and under each feature set a
+# dependent can choose (default, none, each feature alone), and the README check.
 doc:
     RUSTDOCFLAGS="-D warnings --cfg docsrs" cargo +nightly doc -p arcweight --all-features --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo hack doc -p arcweight --each-feature --no-deps --locked
     cargo rdme install-rust-toolchain-for-intralinks
     cargo rdme --check
 
@@ -79,9 +81,10 @@ bench-build:
 bench filter="":
     cargo bench --bench suite --all-features --locked -- {{ filter }}
 
-# Run every example.
+# Run every example that builds with the default features (`gpu_report` needs `gpu`; CI
+# runs it in the `gpu-metal` job).
 examples:
-    for example in examples/*.rs; do cargo run --locked --quiet --example "$(basename "$example" .rs)" > /dev/null; done
+    for example in $(cargo metadata --no-deps --format-version 1 --locked | {{ ci_python }} ci/examples.py); do cargo run --locked --quiet --example "$example" > /dev/null; done
 
 # Check the library with the minimum supported Rust version.
 msrv:

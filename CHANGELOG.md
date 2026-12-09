@@ -15,6 +15,21 @@ lists every renamed or replaced Rust and Python item.
 
 ### Added
 
+- `SetGallic`, OpenFst's union Gallic weight (`GALLIC`): a set of (string, weight) pairs
+  whose sum keeps every string; `UnionGallicWeight<W>` is `GallicWeight<W, SetGallic>`,
+  built with `singleton` / `from_pairs` and read with `pairs()` / `num_pairs()`;
+  `into_union()` lifts a pair into a set. Sets serialize with a `set_tag` of `u64::MAX`;
+  reading one layout as the other is an error.
+- GPU (`gpu` feature): shortest distance for single machines and batches in the tropical,
+  log and probability semirings (`GpuContext::shortest_distance`,
+  `shortest_distance_batch`), relaxation and path sums over a `GpuGraph`, the CPU or GPU
+  choice through `algorithms::distance::{Backend, shortest_distance_on}`, `GpuOptions` and
+  `GpuLimits`, `batch_reduce_sum` and `batch_log_sum_exp`, `Error::GpuUnsupported`, and
+  the `gpu_report` example, which runs the GPU tests and times every GPU path against the
+  CPU on the machine it runs on. The GPU tests have run on Metal only; the browser (wasm)
+  target is not supported, since the GPU code blocks on `pollster` and `poll(wait)`.
+- `CsrFst`, `ConcurrentFst`, `OptimizedFst`, `LazyFstImpl` and `StreamingLazyFst` carry
+  input and output symbol tables (`with_symbols` on `CsrFst` and the lazy types).
 - Python: every semiring is selectable for a machine: `Fst("tropical" | "log" |
   "probability" | "real" | "boolean" | "integer" | "min" | "max" | "unit")`, with each
   semiring's value convention documented on `arcweight.Semiring`.
@@ -88,6 +103,29 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Breaking**: the minimum supported Rust version is 1.87 (0.3.0: 1.85), the oldest Rust
+  that builds wgpu 31, which the `gpu` feature uses.
+- **Behaviour**, library (`gpu` feature): wgpu 31.0.1 and pollster 1.0.3;
+  `batch_reduce_min` is one dispatch; `+inf` absorbs `reduce_sum` and
+  `elementwise_{add,mul}` (IEEE arithmetic gave NaN for `inf * 0`); `create_weight_buffer`
+  refuses NaN, `-inf` and magnitudes above 2^100; an operation whose result could overflow
+  `f32` is refused; the device is requested with the adapter's limits instead of WebGPU's
+  defaults; a kernel the backend rejects is an error (`Error::GpuUnsupported`), not a
+  panic; `GpuContext` is `Send + Sync`.
+- **Behaviour**, library: the varint, delta, Huffman and context compactors store their
+  arcs packed (3 to 7 bytes and a weight per arc), and `DeltaCompactor` stores differences
+  from the previous arc; the measured sizes are in the `CompactFst` documentation, and
+  `storage_bytes` and `compression_ratio` report the smaller sizes. `VectorFst` memory in
+  compression ratios is a byte model of its layout, the same on every target and feature
+  set. **Breaking**: `CompactFst::state_elements` returns `Cow<'_, [C::Element]>`;
+  `ContextData::VarInt` fields are `u32`; `DeltaElement::Delta::weight` is `Option<W>` and
+  `DeltaCompactor::apply_delta` returns `Option<Arc<W>>`; `Compactor` has the defaulted
+  methods `packs`, `pack` and `unpack`, and `CompactFst::compactor()` returns the compactor.
+- **Behaviour**, library: `synchronize` refuses a transducer of unbounded delay in linear
+  time before the construction (it could exhaust memory first).
+- **Behaviour**, library and Python: shortest distance gives zero, in place of an error,
+  to states whose divergent cycles lie on no path from the start state (forward) or to a
+  final state (reverse).
 - **Behaviour**, library and Python: a tropical or log weight of minus infinity (an
   infinite mass) is a weight, not the semiring's zero: a state whose final weight is `-inf`
   is final, and an arc of weight `-inf` is kept. Only `+inf` is zero, as in OpenFst.
@@ -141,13 +179,14 @@ lists every renamed or replaced Rust and Python item.
   (it returned the cost), the star of `+inf` is `0`, and the probability star of a negative
   value is `+inf`; `StarSemiring::star` is the total form of `closure`. Migration: none for
   well-defined closures; a divergent closure is now visible as an infinite mass.
-- **Breaking**, library: the default variant of `GallicWeight<W, V>` is `SetGallic`,
-  OpenFst's union Gallic weight (a set of (string, weight) pairs whose sum keeps every
-  string); 0.3.0's default summed single pairs by their longest common prefix, which is
-  `LeftGallic`. Migration: write `GallicWeight<W, LeftGallic>` (or `LeftGallicWeight<W>`)
-  for 0.3.0's behaviour; `UnionGallic` and `StandardGallicWeight` remain as deprecated
-  aliases with their 0.3.0 values; 0.3.0 files of the old default read as
-  `GallicWeight<W, LeftGallic>`. Gallic weights are not exposed in Python.
+- **Behaviour**, library: the default variant of `GallicWeight<W, V>` is `LeftGallic`,
+  the default of OpenFst's `GallicWeight` template (`GALLIC_LEFT`) and the variant 0.3.0's
+  default `UnionGallic` already computed: `GallicWeight<W>` and `StandardGallicWeight<W>`
+  keep their 0.3.0 values and layout, and 0.3.0 files of the default read back as the
+  default. `UnionGallic` is deprecated: an alias of `LeftGallic`, its sum is the longest
+  common prefix, not a union. Products with zero, the operators and zero of every variant,
+  the order of `MinGallic` and the distributivity and commutativity flags of every variant
+  follow their definitions. Gallic weights are not exposed in Python.
 - **Behaviour**, library and Python: the iterative shortest distance keeps contributions
   smaller than `delta` instead of dropping them, so its results agree with the exact
   solution within the stated tolerance. Migration: none.
@@ -221,6 +260,8 @@ lists every renamed or replaced Rust and Python item.
 - Optional dependencies are private to their features: the implicit features `rayon`,
   `bincode`, `rkyv`, `memmap2`, `wgpu`, `pollster`, `bytemuck`, `mimalloc` are gone; use
   `parallel`, `serde`, `zero-copy`, `gpu`, `fast-alloc`.
+- The library no longer depends on `anyhow` (an example's development dependency) or
+  `indexmap` (unused).
 - The release profile unwinds on panic, so a panic in the Python extension raises
   `pyo3_runtime.PanicException` instead of aborting the interpreter.
 - Artifacts built in the repository (wheels, benchmarks) no longer require AVX2 or the
@@ -237,6 +278,14 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- `ConcurrentFst`, `LazyFstImpl` and `StreamingLazyFst` report their final weights through
+  `Fst::final_weight` (they reported none, so algorithms saw no final states).
+- `LazyFstImpl` evicts by its configured policy, never the state just computed.
+- `deserialize_tropical_fst`, `deserialize_log_fst` and the `read_*_rkyv` functions accept
+  bytes at any address; zero-copy access documents the alignment it needs.
+- The documentation builds without broken links under every feature set, so `cargo doc`
+  of a dependent with default or no features does not warn.
+- `src/.DS_Store` is no longer shipped in the crate and the Python source distribution.
 - Python: `FarReader.list` returns keys in sorted order (was hash-map order).
 - Python: `weight_convert` refuses an unknown conversion instead of returning the input.
 - Python: state numbers are checked; a missing state raises `StateError` instead of

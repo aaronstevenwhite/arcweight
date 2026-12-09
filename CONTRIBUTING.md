@@ -25,8 +25,8 @@ once, in `[workspace.package]`.
 first `cargo` command. The pin is raised in a commit of its own, after fixing what the new
 toolchain's lints report.
 
-The minimum supported Rust version (MSRV) is `rust-version` in `Cargo.toml` (1.85, the
-floor of edition 2024). It is tested in CI with `cargo hack check --rust-version`. It is
+The minimum supported Rust version (MSRV) is `rust-version` in `Cargo.toml` (1.87, the
+oldest Rust that builds the `gpu` feature's wgpu 31; edition 2024 needs 1.85). It is tested in CI with `cargo hack check --rust-version`. It is
 raised only in a minor release, and never above the stable release before the previous one.
 
 The Python package supports CPython 3.11 and later (each version until its end of life);

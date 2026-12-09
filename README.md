@@ -207,7 +207,7 @@ See the [`examples/`](examples/) directory for complete implementations with det
 
 ## Minimum Supported Rust Version (MSRV)
 
-ArcWeight requires Rust 1.85.0 or later (the floor of edition 2024).
+ArcWeight requires Rust 1.87.0 or later (the oldest Rust that builds the `gpu` feature's wgpu 31).
 
 The MSRV is tested in CI (`cargo hack check --rust-version`). It is raised only in a minor release, and never above the stable release before the previous one.
 

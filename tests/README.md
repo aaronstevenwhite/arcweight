@@ -98,11 +98,11 @@ The test suite covers:
 
 ## CI Integration
 
-The full test suite runs in CI via `./scripts/ci-check.sh`. This includes:
+The full test suite runs in CI and locally with `just ci`. This includes:
 - Tests with all feature combinations
 - Clippy linting
 - Documentation build
 - Python binding tests
-- MSRV compatibility check (Rust 1.85)
+- MSRV compatibility check (the `rust-version` of `Cargo.toml`)
 
-See `scripts/README.md` for the complete CI check workflow.
+See the `justfile` for every recipe and `CONTRIBUTING.md` for what each checks.

@@ -159,9 +159,12 @@ jobs:
       - name: Examples
         if: matrix.features == 'default'
         shell: bash
+        # the examples that build with the default features (`gpu_report` needs `gpu`
+        # and runs in the `gpu-metal` job)
         run: |
-          for example in examples/*.rs; do
-            name="$(basename "$example" .rs)"
+          examples="$(cargo metadata --no-deps --format-version 1 --locked | python3 ci/examples.py)"
+          test -n "$examples"
+          for name in $examples; do
             cargo run --locked --quiet --example "$name" > /dev/null
           done
 
@@ -195,6 +198,37 @@ jobs:
           # fail instead of skipping when no adapter is found
           ARCWEIGHT_REQUIRE_GPU: "1"
 
+  # Metal is the only backend the GPU tests have run on (Apple M1 Max). This job runs them
+  # and the `gpu_report` command (`--quick`: every path once, times not meaningful) on a
+  # macOS runner. Not part of `ci-ok` until a run shows that the hosted runner exposes a
+  # Metal adapter: `ARCWEIGHT_REQUIRE_GPU=1` makes a missing adapter a failure, not a skip.
+  # The browser (wasm) target is not supported: the GPU code blocks on `pollster` and
+  # `poll(wait)`, which a browser's event loop cannot do.
+  gpu-metal:
+    name: GPU feature (Metal)
+    needs: [fmt, lint]
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpu-metal
+      - name: GPU tests and the gpu_report command
+        run: cargo run --release --features gpu --locked --example gpu_report -- --quick --out "$RUNNER_TEMP/gpu-report.json"
+        env:
+          ARCWEIGHT_REQUIRE_GPU: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gpu-report
+          path: ${{ runner.temp }}/gpu-report.json
+          if-no-files-found: ignore
+
   docs:
     name: Documentation
     runs-on: ubuntu-24.04
@@ -209,8 +243,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
-          tool: cargo-docs-rs@1.0.4,cargo-rdme@2.2.3
+          tool: cargo-docs-rs@1.0.4,cargo-rdme@2.2.3,cargo-hack@${{ env.CARGO_HACK_VERSION }}
       - run: cargo +nightly docs-rs -p arcweight
+      - name: Documentation under each feature set
+        # a dependent's `cargo doc` builds with its own choice of features: default
+        # features, none, or one feature alone must not leave a broken link
+        run: cargo hack doc -p arcweight --each-feature --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
       - name: README matches the crate documentation
         # cargo-rdme resolves intralinks with the nightly it was built against.
         run: |

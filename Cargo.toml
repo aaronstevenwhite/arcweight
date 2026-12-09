@@ -12,7 +12,7 @@ resolver = "3"
 [workspace.package]
 version = "0.3.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]
 license = "Apache-2.0"
 repository = "https://github.com/aaronstevenwhite/arcweight"
@@ -127,7 +127,8 @@ zero-copy = ["dep:rkyv", "dep:memmap2"]
 # it when this feature is on, and a downstream binary opts in with
 # `#[global_allocator] static A: arcweight::FastAlloc = arcweight::FastAlloc;`.
 fast-alloc = ["dep:mimalloc"]
-# wgpu compute kernels (`gpu` module). Under assessment for 0.4.0; see the changelog.
+# wgpu compute kernels (`gpu` module): shortest distance, reductions and elementwise
+# operations; `cargo run --release --features gpu --example gpu_report` times them.
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 # Profiles apply only to artifacts built inside this workspace (examples, benchmarks,

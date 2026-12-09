@@ -95,7 +95,7 @@ use std::sync::{Arc as SyncArc, RwLock};
 ///     fst2: &VectorFst<TropicalWeight>
 /// ) -> Result<CacheFst<TropicalWeight, VectorFst<TropicalWeight>>> {
 ///     // Expensive composition operation
-///     let composed = compose_default(fst1, fst2)?;
+///     let composed = compose(fst1, fst2)?;
 ///     
 ///     // Wrap with cache for repeated traversals
 ///     Ok(CacheFst::new(composed))

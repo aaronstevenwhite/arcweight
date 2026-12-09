@@ -207,7 +207,7 @@ use num_traits::{One, Zero};
 ///
 /// - [Core Concepts - Boolean Semiring](../../docs/core-concepts/semirings.md#boolean-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization problems
-/// - [`compose()`](crate::algorithms::compose) for building complex recognizers from Boolean FSTs
+/// - [`compose()`](fn@crate::algorithms::compose) for building complex recognizers from Boolean FSTs
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BooleanWeight(bool);

@@ -332,7 +332,7 @@ use std::sync::OnceLock;
 ///
 /// - [Core Concepts - Product Semiring](../../docs/core-concepts/semirings.md#product-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) and [`LogWeight`](crate::semiring::LogWeight) for common component semirings
-/// - [`compose()`](crate::algorithms::compose) for multi-weighted FST composition
+/// - [`compose()`](fn@crate::algorithms::compose) for multi-weighted FST composition
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProductWeight<W1: Semiring, W2: Semiring> {

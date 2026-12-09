@@ -278,3 +278,30 @@ pub fn cyclic_spec(p: GenParams) -> impl Strategy<Value = Spec> {
             arcs,
         })
 }
+
+/// Which tape every cycle of a generated cyclic machine must read on.
+#[derive(Clone, Copy, Debug)]
+pub enum CycleTape {
+    Input,
+    Output,
+}
+
+/// Random cyclic machines in which every cycle reads a symbol on `tape`:
+/// every arc that does not go to a higher-numbered state (and so may close
+/// a cycle) carries a non-epsilon label there. Epsilons may still appear on
+/// either tape of the other arcs and on the other tape of every arc, so the
+/// machines have epsilon paths but no cycle that reads nothing on `tape`.
+pub fn cyclic_reading_spec(p: GenParams, tape: CycleTape) -> impl Strategy<Value = Spec> {
+    cyclic_spec(p).prop_map(move |mut s| {
+        for a in &mut s.arcs {
+            if a.4 <= a.0 {
+                match tape {
+                    CycleTape::Input if a.1 == 0 => a.1 = 1,
+                    CycleTape::Output if a.2 == 0 => a.2 = 1,
+                    _ => {}
+                }
+            }
+        }
+        s
+    })
+}

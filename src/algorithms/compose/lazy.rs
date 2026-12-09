@@ -1,0 +1,280 @@
+//! On-demand composition.
+
+use super::ComposeOptions;
+use super::engine::{Engine, Expansion};
+use super::filter::ComposeFilter;
+use super::provenance::Provenance;
+use super::source::{ArcRef, ArcSource};
+use crate::arc::Arc;
+use crate::fst::{MutableFst, StateId};
+use crate::semiring::Semiring;
+use crate::{Error, Result};
+use std::borrow::Cow;
+use std::sync::{Mutex, OnceLock};
+
+/// An append-only table of write-once slots whose references stay valid
+/// while the table lives: slot `i` lives in bucket `floor(log2(i + 1))`,
+/// and bucket `b` holds `2^b` slots allocated on first use and never moved.
+struct SlotTable<T> {
+    buckets: [OnceLock<Box<[OnceLock<T>]>>; 32],
+}
+
+impl<T> SlotTable<T> {
+    fn new() -> Self {
+        SlotTable {
+            buckets: std::array::from_fn(|_| OnceLock::new()),
+        }
+    }
+
+    /// Returns slot `i`; `i` must be below `u32::MAX`.
+    fn slot(&self, i: u32) -> &OnceLock<T> {
+        let i1 = i as u64 + 1;
+        let b = (63 - i1.leading_zeros()) as usize;
+        let offset = (i1 - (1u64 << b)) as usize;
+        let bucket =
+            self.buckets[b].get_or_init(|| (0..1usize << b).map(|_| OnceLock::new()).collect());
+        &bucket[offset]
+    }
+}
+
+impl<T> std::fmt::Debug for SlotTable<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotTable").finish_non_exhaustive()
+    }
+}
+
+/// The composition of two arc sources, expanded state by state when read.
+///
+/// A state is expanded the first time its arcs, final weight, or provenance
+/// is requested, and the expansion is kept, so every later answer is the
+/// same. Expansion fails with [`Error::BudgetExceeded`] when it would create
+/// more composed states than [`ComposeOptions::max_states`] allows; the
+/// states expanded before the failure stay readable.
+///
+/// A `LazyCompose` is itself an [`ArcSource`], so compositions nest: the
+/// left operand of a composition may be another composition, which composes
+/// three or more machines without building the intermediate machines (see
+/// nested `LazyCompose` operands). Leaves are counted left to
+/// right, and the provenance of a nested composition refers to leaf arcs.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose::{ArcSource, LazyCompose, Leaf, SequenceFilter, ComposeOptions};
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut a = VectorFst::<LogWeight>::new();
+/// let s0 = a.add_state();
+/// let s1 = a.add_state();
+/// a.set_start(s0);
+/// a.set_final(s1, LogWeight::one());
+/// a.add_arc(s0, Arc::new(1, 2, LogWeight::one(), s1));
+///
+/// let lazy = LazyCompose::new(Leaf(&a), Leaf(&a), SequenceFilter::default(), &ComposeOptions::default())?;
+/// let start = lazy.start()?.expect("both operands have a start state");
+/// // 1:2 composed with 1:2 matches nothing: label 2 is not read by the right machine.
+/// assert!(lazy.arcs(start)?.is_empty());
+/// # Ok(())
+/// # }
+/// ```
+pub struct LazyCompose<W: Semiring, A, B, F: ComposeFilter<W>> {
+    engine: Mutex<Engine<W, A, B, F>>,
+    cache: SlotTable<Expansion<W>>,
+    left_leaves: usize,
+    num_leaves: usize,
+}
+
+impl<W, A, B, F> std::fmt::Debug for LazyCompose<W, A, B, F>
+where
+    W: Semiring,
+    F: ComposeFilter<W>,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazyCompose")
+            .field("num_leaves", &self.num_leaves)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W, A, B, F> LazyCompose<W, A, B, F>
+where
+    W: Semiring,
+    A: ArcSource<W>,
+    B: ArcSource<W>,
+    F: ComposeFilter<W>,
+{
+    /// Creates the on-demand composition of `left` and `right` under
+    /// `filter`. Only the start state is created.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SemiringRequirement`] when the semiring is not
+    /// commutative, any error of the filter's
+    /// [`prepare`](ComposeFilter::prepare), and
+    /// [`Error::BudgetExceeded`] when the budget is zero.
+    pub fn new(left: A, right: B, filter: F, options: &ComposeOptions) -> Result<Self> {
+        let left_leaves = left.num_leaves();
+        let num_leaves = left_leaves + right.num_leaves();
+        let engine = Engine::new(
+            left,
+            right,
+            filter,
+            options.matcher,
+            options.max_states,
+            "on-demand composition",
+        )?;
+        Ok(LazyCompose {
+            engine: Mutex::new(engine),
+            cache: SlotTable::new(),
+            left_leaves,
+            num_leaves,
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Engine<W, A, B, F>> {
+        // A panic while expanding leaves the table in a consistent state
+        // (states are added atomically), so a poisoned lock is still usable.
+        self.engine.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns the number of composed states discovered so far (expanded or
+    /// reached by an expanded state's arcs).
+    pub fn num_discovered(&self) -> usize {
+        self.lock().num_states()
+    }
+
+    fn expansion(&self, s: StateId) -> Result<&Expansion<W>> {
+        if s == StateId::MAX {
+            return Err(Error::InvalidOperation(format!(
+                "composed state {s} does not exist"
+            )));
+        }
+        let slot = self.cache.slot(s);
+        if let Some(e) = slot.get() {
+            return Ok(e);
+        }
+        let mut engine = self.lock();
+        if let Some(e) = slot.get() {
+            return Ok(e);
+        }
+        let e = engine.expand(s)?;
+        drop(engine);
+        Ok(slot.get_or_init(|| e))
+    }
+
+    fn tuple(&self, s: StateId) -> Result<(StateId, StateId, u32)> {
+        self.lock()
+            .table
+            .tuples
+            .get(s as usize)
+            .copied()
+            .ok_or_else(|| Error::InvalidOperation(format!("composed state {s} does not exist")))
+    }
+
+    /// Expands every state reachable from the start state and returns the
+    /// composed machine with its provenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::BudgetExceeded`] when the budget is exceeded, and
+    /// any error of the operands.
+    pub fn materialize<M: MutableFst<W> + Default>(&self) -> Result<(M, Provenance)> {
+        let mut out = M::default();
+        let mut prov = Provenance::new(self.num_leaves);
+        let Some(start) = self.start()? else {
+            return Ok((out, prov));
+        };
+        let mut leaves = Vec::with_capacity(self.num_leaves);
+        let mut filters = Vec::with_capacity(self.num_leaves);
+        let mut refs = Vec::new();
+        let mut s: StateId = 0;
+        while (s as usize) < self.num_discovered() {
+            let e = self.expansion(s)?;
+            while out.num_states() < self.num_discovered() {
+                out.add_state();
+            }
+            leaves.clear();
+            filters.clear();
+            self.leaf_states(s, &mut leaves)?;
+            self.filter_states(s, &mut filters)?;
+            prov.push_state(&leaves, &filters);
+            if let Some(w) = &e.final_weight {
+                out.set_final(s, w.clone());
+            }
+            for (p, arc) in e.arcs.iter().enumerate() {
+                out.add_arc(s, arc.clone());
+                refs.clear();
+                self.arc_leaves(s, p as u32, &mut |l, r| refs.push((l, r)))?;
+                prov.push_arc(&mut refs);
+            }
+            s += 1;
+        }
+        out.set_start(start);
+        Ok((out, prov))
+    }
+}
+
+impl<W, A, B, F> ArcSource<W> for LazyCompose<W, A, B, F>
+where
+    W: Semiring,
+    A: ArcSource<W>,
+    B: ArcSource<W>,
+    F: ComposeFilter<W>,
+{
+    fn start(&self) -> Result<Option<StateId>> {
+        Ok(self.lock().start())
+    }
+
+    fn final_weight(&self, state: StateId) -> Result<Option<W>> {
+        Ok(self.expansion(state)?.final_weight.clone())
+    }
+
+    fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>> {
+        Ok(Cow::Borrowed(&self.expansion(state)?.arcs))
+    }
+
+    fn num_leaves(&self) -> usize {
+        self.num_leaves
+    }
+
+    fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
+        let (s1, s2, _) = self.tuple(state)?;
+        let engine = self.lock();
+        engine.left.leaf_states(s1, out)?;
+        engine.right.leaf_states(s2, out)
+    }
+
+    fn filter_states(&self, state: StateId, out: &mut Vec<u32>) -> Result<()> {
+        let (s1, s2, fi) = self.tuple(state)?;
+        let engine = self.lock();
+        engine.left.filter_states(s1, out)?;
+        engine.right.filter_states(s2, out)?;
+        out.push(fi);
+        Ok(())
+    }
+
+    fn arc_leaves(
+        &self,
+        state: StateId,
+        position: u32,
+        visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()> {
+        let (s1, s2, _) = self.tuple(state)?;
+        let e = self.expansion(state)?;
+        let (p1, p2) = *e.sources.get(position as usize).ok_or_else(|| {
+            Error::InvalidOperation(format!("composed state {state} has no arc {position}"))
+        })?;
+        let engine = self.lock();
+        if let Some(p1) = p1 {
+            engine.left.arc_leaves(s1, p1, visit)?;
+        }
+        if let Some(p2) = p2 {
+            let offset = self.left_leaves;
+            engine
+                .right
+                .arc_leaves(s2, p2, &mut |l, r| visit(l + offset, r))?;
+        }
+        Ok(())
+    }
+}

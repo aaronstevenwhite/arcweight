@@ -426,3 +426,62 @@ pub fn diff_relations<W: OSemiring>(
     }
     None
 }
+
+/// The weighted relation of a machine restricted to pairs with at most
+/// `max_in` input and `max_out` output symbols, by enumeration pruned on
+/// string length.
+///
+/// Exhaustive whenever every cycle of the machine reads a symbol on a tape
+/// whose length is bounded here; otherwise enumeration would not end, and
+/// the function panics once a path exceeds `max_arcs` arcs.
+pub fn relation_bounded<W: OSemiring>(
+    m: &OMachine<W>,
+    max_in: usize,
+    max_out: usize,
+    max_arcs: usize,
+) -> Relation<W> {
+    let mut rel: Relation<W> = BTreeMap::new();
+    let Some(start) = m.start else {
+        return rel;
+    };
+    let out = m.out_arcs();
+    let mut stack = vec![(start, Vec::new(), Vec::new(), W::one(), 0usize)];
+    while let Some((s, inp, outp, w, depth)) = stack.pop() {
+        if let Some(fw) = &m.finals[s] {
+            let e = rel
+                .entry((inp.clone(), outp.clone()))
+                .or_insert_with(W::zero);
+            *e = e.plus(&w.times(fw));
+        }
+        assert!(
+            depth < max_arcs,
+            "relation_bounded: a path exceeded {max_arcs} arcs; some cycle reads nothing on a bounded tape"
+        );
+        for &i in &out[s] {
+            let a = &m.arcs[i];
+            let mut ni = inp.clone();
+            let mut no = outp.clone();
+            if a.ilabel != 0 {
+                ni.push(a.ilabel);
+            }
+            if a.olabel != 0 {
+                no.push(a.olabel);
+            }
+            if ni.len() > max_in || no.len() > max_out {
+                continue;
+            }
+            stack.push((a.dst, ni, no, w.times(&a.weight), depth + 1));
+        }
+    }
+    rel.retain(|_, w| !w.is_zero());
+    rel
+}
+
+/// Restricts a relation to pairs with at most `max_in` input and `max_out`
+/// output symbols.
+pub fn restrict<W: OSemiring>(r: &Relation<W>, max_in: usize, max_out: usize) -> Relation<W> {
+    r.iter()
+        .filter(|((x, z), _)| x.len() <= max_in && z.len() <= max_out)
+        .map(|(k, w)| (k.clone(), w.clone()))
+        .collect()
+}

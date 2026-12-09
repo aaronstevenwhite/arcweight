@@ -1,0 +1,463 @@
+//! Composition of weighted transducers.
+//!
+//! The composition of a machine $`T_1`$ with a machine $`T_2`$ is a machine
+//! $`T`$ whose weighted relation is the relational composition of theirs:
+//!
+//! ```math
+//! T(x, z) = \bigoplus_{y} T_1(x, y) \otimes T_2(y, z)
+//! ```
+//!
+//! where $`T(x, z)`$ is the path sum over the accepting paths of $`T`$ with
+//! input string $`x`$ and output string $`z`$. The construction pairs states
+//! of the two machines and follows arcs whose shared-tape labels agree; a
+//! [composition filter](filter) decides how shared-tape epsilons are
+//! interleaved so that each pair of matched paths yields exactly one
+//! composed path.
+//!
+//! | Task | Item |
+//! | --- | --- |
+//! | Compose two machines with the default filter | [`compose`] |
+//! | Choose a filter, matcher, or state budget | [`compose_with`], [`ComposeOptions`] |
+//! | Record where every state and arc came from | [`compose_with_provenance`], [`Provenance`] |
+//! | Expand states only when read | [`LazyCompose`] |
+//! | Intersect two acceptors | [`intersect`] |
+//! | Filters | [`SequenceFilter`], [`AltSequenceFilter`], [`MatchFilter`], [`TrivialFilter`], [`NullFilter`], [`LookaheadFilter`], [`PushWeightsFilter`] |
+//!
+//! # Examples
+//!
+//! The running example of Mohri, Pereira, and Riley: $`T_1`$ maps `abcd` to
+//! `ad`, $`T_2`$ maps `ad` to `dea`, and the composition maps `abcd` to
+//! `dea` along a single path.
+//!
+//! ```
+//! use arcweight::prelude::*;
+//!
+//! # fn main() -> arcweight::Result<()> {
+//! let (a, b, c, d, e) = (1, 2, 3, 4, 5);
+//! let mut t1 = VectorFst::<LogWeight>::new();
+//! for _ in 0..5 {
+//!     t1.add_state();
+//! }
+//! t1.set_start(0);
+//! t1.set_final(4, LogWeight::one());
+//! t1.add_arc(0, Arc::new(a, a, LogWeight::one(), 1));
+//! t1.add_arc(1, Arc::new(b, 0, LogWeight::one(), 2));
+//! t1.add_arc(2, Arc::new(c, 0, LogWeight::one(), 3));
+//! t1.add_arc(3, Arc::new(d, d, LogWeight::one(), 4));
+//!
+//! let mut t2 = VectorFst::<LogWeight>::new();
+//! for _ in 0..4 {
+//!     t2.add_state();
+//! }
+//! t2.set_start(0);
+//! t2.set_final(3, LogWeight::one());
+//! t2.add_arc(0, Arc::new(a, d, LogWeight::one(), 1));
+//! t2.add_arc(1, Arc::new(0, e, LogWeight::one(), 2));
+//! t2.add_arc(2, Arc::new(d, a, LogWeight::one(), 3));
+//!
+//! let t: VectorFst<LogWeight> = compose(&t1, &t2)?;
+//! // One path: a:d, b:eps, c:eps, eps:e, d:a.
+//! assert_eq!(t.num_states(), 6);
+//! assert_eq!(t.num_arcs_total(), 5);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # References
+//!
+//! \[1\] Mohri, M., Pereira, F., and Riley, M. 2002. Weighted finite-state
+//!     transducers in speech recognition. *Computer Speech & Language* 16, 1,
+//!     69–88. <https://doi.org/10.1006/csla.2001.0184>
+//!
+//! \[2\] Allauzen, C., Riley, M., and Schalkwyk, J. 2009. A generalized
+//!     composition algorithm for weighted finite-state transducers. In
+//!     *Proceedings of Interspeech 2009* (Brighton, UK, September 2009).
+//!     ISCA, 1203–1206. <https://doi.org/10.21437/Interspeech.2009-348>
+
+mod engine;
+pub mod filter;
+mod lazy;
+pub mod lookahead;
+mod provenance;
+mod source;
+
+pub use engine::MatcherKind;
+pub use filter::{
+    AltSequenceFilter, ComposeFilter, MatchFilter, Move, NullFilter, SequenceFilter, StateView,
+    TrivialFilter,
+};
+pub use lazy::LazyCompose;
+pub use lookahead::{LookaheadFilter, PushWeightsFilter};
+pub use provenance::Provenance;
+pub use source::{ArcRef, ArcSource, Leaf};
+
+use crate::fst::{ExpandedFst, MutableFst};
+use crate::semiring::Semiring;
+use crate::{Error, Result};
+use engine::Engine;
+
+/// Options of composition.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ComposeOptions {
+    /// How the right machine's arcs are matched. Default
+    /// [`MatcherKind::Auto`].
+    pub matcher: MatcherKind,
+    /// The largest number of composed states to create, or `None` for no
+    /// limit. Composition fails with [`Error::BudgetExceeded`] when it would
+    /// create more.
+    pub max_states: Option<usize>,
+}
+
+fn run_eager<W, A, B, F, M>(
+    mut engine: Engine<W, A, B, F>,
+    mut provenance: Option<&mut Provenance>,
+) -> Result<M>
+where
+    W: Semiring,
+    A: ArcSource<W>,
+    B: ArcSource<W>,
+    F: ComposeFilter<W>,
+    M: MutableFst<W> + Default,
+{
+    let mut out = M::default();
+    let Some(start) = engine.start() else {
+        return Ok(out);
+    };
+    let mut s = 0usize;
+    let mut refs = Vec::new();
+    while s < engine.num_states() {
+        let e = engine.expand(s as u32)?;
+        while out.num_states() < engine.num_states() {
+            out.add_state();
+        }
+        if let Some(w) = e.final_weight {
+            out.set_final(s as u32, w);
+        }
+        if let Some(prov) = provenance.as_deref_mut() {
+            let (s1, s2, fi) = engine.table.tuples[s];
+            prov.push_state(&[s1, s2], &[fi]);
+            for &(p1, p2) in &e.sources {
+                refs.clear();
+                if let Some(p) = p1 {
+                    refs.push((
+                        0,
+                        ArcRef {
+                            state: s1,
+                            position: p,
+                        },
+                    ));
+                }
+                if let Some(p) = p2 {
+                    refs.push((
+                        1,
+                        ArcRef {
+                            state: s2,
+                            position: p,
+                        },
+                    ));
+                }
+                prov.push_arc(&mut refs);
+            }
+        }
+        out.reserve_arcs(s as u32, e.arcs.len());
+        for arc in e.arcs {
+            out.add_arc(s as u32, arc);
+        }
+        s += 1;
+    }
+    out.set_start(start);
+    Ok(out)
+}
+
+/// Returns the composition of `left` with `right` under the
+/// epsilon-sequencing filter.
+///
+/// The result's weighted relation is the relational composition of the
+/// operands' relations (see the [module documentation](self)). States are
+/// numbered in breadth-first order of discovery from the start state, and
+/// only states reachable from the start state are created; states that
+/// cannot reach a final state are kept (trim them with
+/// [`connect`](crate::algorithms::connect)). The result has no start state
+/// when either operand has none.
+///
+/// This is [`compose_with`] with [`SequenceFilter`] and default
+/// [`ComposeOptions`].
+///
+/// # Semiring requirements
+///
+/// Commutative.
+///
+/// # Preconditions
+///
+/// None on the operands: arcs need not be sorted (an unsorted state of the
+/// right machine is indexed on its first visit), and epsilons may appear on
+/// any tape, in cycles included.
+///
+/// # Complexity
+///
+/// $`O(V \cdot (d_1 \log d_2 + d_2) + E)`$ time for $`V`$ composed states,
+/// $`E`$ composed arcs, and out-degrees at most $`d_1`$ and $`d_2`$ in the
+/// operands, plus $`O(d_2 \log d_2)`$ once per unsorted right state; the
+/// state table takes $`O(V)`$ space.
+///
+/// # Errors
+///
+/// Returns [`Error::SemiringRequirement`] when the semiring is not
+/// commutative.
+///
+/// # Examples
+///
+/// See the [module documentation](self).
+///
+/// # References
+///
+/// \[1\] Mohri, M., Pereira, F., and Riley, M. 2002. Weighted finite-state
+///     transducers in speech recognition. *Computer Speech & Language* 16, 1,
+///     69–88. <https://doi.org/10.1006/csla.2001.0184>
+pub fn compose<W, F1, F2, M>(left: &F1, right: &F2) -> Result<M>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+{
+    compose_with(
+        left,
+        right,
+        SequenceFilter::default(),
+        &ComposeOptions::default(),
+    )
+}
+
+/// Returns the composition of `left` with `right` under `filter` and
+/// `options`.
+///
+/// See [`compose`] for the result's shape. The filter decides which
+/// interleavings of shared-tape epsilon moves are admitted; every filter but
+/// [`NullFilter`] yields the relational composition.
+///
+/// # Semiring requirements
+///
+/// Commutative; the filter may add requirements (see
+/// [`PushWeightsFilter`]).
+///
+/// # Preconditions
+///
+/// With [`MatcherKind::Sorted`], every visited state of `right` has its arcs
+/// sorted by input label (checked; refused). The filter may add
+/// preconditions (see [`TrivialFilter`]).
+///
+/// # Complexity
+///
+/// As for [`compose`], plus the filter's preparation.
+///
+/// # Errors
+///
+/// Returns [`Error::SemiringRequirement`] when the semiring is not
+/// commutative, [`Error::Precondition`] when a precondition fails, and
+/// [`Error::BudgetExceeded`] when more than
+/// [`ComposeOptions::max_states`] states would be created.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose::{compose_with, ComposeOptions, MatchFilter};
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut t = VectorFst::<TropicalWeight>::new();
+/// let s0 = t.add_state();
+/// let s1 = t.add_state();
+/// t.set_start(s0);
+/// t.set_final(s1, TropicalWeight::one());
+/// t.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
+///
+/// let options = ComposeOptions { max_states: Some(1), ..ComposeOptions::default() };
+/// let result: arcweight::Result<VectorFst<TropicalWeight>> =
+///     compose_with(&t, &t, MatchFilter::default(), &options);
+/// // Two composed states are needed, and the budget allows one.
+/// assert!(matches!(result, Err(arcweight::Error::BudgetExceeded { limit: 1, .. })));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # References
+///
+/// \[1\] Allauzen, C., Riley, M., and Schalkwyk, J. 2009. A generalized
+///     composition algorithm for weighted finite-state transducers. In
+///     *Proceedings of Interspeech 2009* (Brighton, UK, September 2009).
+///     ISCA, 1203–1206. <https://doi.org/10.21437/Interspeech.2009-348>
+pub fn compose_with<W, F1, F2, M, F>(
+    left: &F1,
+    right: &F2,
+    filter: F,
+    options: &ComposeOptions,
+) -> Result<M>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+    F: ComposeFilter<W>,
+{
+    let engine = Engine::new(
+        Leaf(left),
+        Leaf(right),
+        filter,
+        options.matcher,
+        options.max_states,
+        "composition",
+    )?;
+    run_eager(engine, None)
+}
+
+/// Returns the composition of `left` with `right` together with its
+/// [`Provenance`].
+///
+/// The machine is the one [`compose_with`] returns. The provenance has two
+/// leaves (leaf 0 is `left`, leaf 1 is `right`); for each output state it
+/// gives the pair of operand states and the filter-state index, and for each
+/// output arc the operand arc each side followed (none for a side that
+/// stayed).
+///
+/// # Semiring requirements
+///
+/// As for [`compose_with`].
+///
+/// # Preconditions
+///
+/// As for [`compose_with`].
+///
+/// # Complexity
+///
+/// As for [`compose_with`], plus $`O(V + E)`$ space for the provenance.
+///
+/// # Errors
+///
+/// As for [`compose_with`].
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::compose::{compose_with_provenance, ComposeOptions, SequenceFilter};
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut t = VectorFst::<LogWeight>::new();
+/// let s0 = t.add_state();
+/// let s1 = t.add_state();
+/// t.set_start(s0);
+/// t.set_final(s1, LogWeight::one());
+/// t.add_arc(s0, Arc::new(1, 1, LogWeight::new(0.5), s1));
+///
+/// let (c, prov): (VectorFst<LogWeight>, _) =
+///     compose_with_provenance(&t, &t, SequenceFilter::default(), &ComposeOptions::default())?;
+/// assert_eq!(c.num_arcs_total(), 1);
+/// assert_eq!(prov.leaf_states(1), &[1, 1]);
+/// // Output arc 0 followed arc 0 of state 0 in both operands.
+/// assert_eq!(prov.single_arc_ids(0, &[0, 1, 1])?, vec![0]);
+/// assert_eq!(prov.single_arc_ids(1, &[0, 1, 1])?, vec![0]);
+/// # Ok(())
+/// # }
+/// ```
+pub fn compose_with_provenance<W, F1, F2, M, F>(
+    left: &F1,
+    right: &F2,
+    filter: F,
+    options: &ComposeOptions,
+) -> Result<(M, Provenance)>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+    F: ComposeFilter<W>,
+{
+    let engine = Engine::new(
+        Leaf(left),
+        Leaf(right),
+        filter,
+        options.matcher,
+        options.max_states,
+        "composition",
+    )?;
+    let mut prov = Provenance::new(2);
+    let m = run_eager(engine, Some(&mut prov))?;
+    Ok((m, prov))
+}
+
+/// Checks that every arc of every state of `fst` has equal input and output
+/// labels.
+pub(crate) fn require_acceptor<W: Semiring, F: ExpandedFst<W>>(
+    fst: &F,
+    algorithm: &'static str,
+    which: &str,
+) -> Result<()> {
+    for s in fst.states() {
+        if let Some(a) = fst.arcs_slice(s).iter().find(|a| a.ilabel != a.olabel) {
+            return Err(Error::Precondition {
+                algorithm,
+                message: format!(
+                    "the {which} machine is not an acceptor: state {s} has an arc {}:{}",
+                    a.ilabel, a.olabel
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Returns the intersection of two acceptors.
+///
+/// The weight of a string in the result is the product of its weights in
+/// the operands. The intersection is the composition of the operands read
+/// as identity transducers, computed with [`compose`].
+///
+/// # Semiring requirements
+///
+/// Commutative.
+///
+/// # Preconditions
+///
+/// Both operands are acceptors: every arc has equal input and output labels.
+/// Checked over all states; refused otherwise.
+///
+/// # Complexity
+///
+/// As for [`compose`], plus one pass over the operands' arcs.
+///
+/// # Errors
+///
+/// Returns [`Error::Precondition`] when an operand is not an acceptor and
+/// [`Error::SemiringRequirement`] when the semiring is not commutative.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// let mut a = VectorFst::<ProbabilityWeight>::new();
+/// let s0 = a.add_state();
+/// let s1 = a.add_state();
+/// a.set_start(s0);
+/// a.set_final(s1, ProbabilityWeight::one());
+/// a.add_arc(s0, Arc::new(7, 7, ProbabilityWeight::new(0.5), s1));
+///
+/// let i: VectorFst<ProbabilityWeight> = intersect(&a, &a)?;
+/// let arc = i.arcs(0).next().expect("one arc");
+/// assert_eq!(arc.weight, ProbabilityWeight::new(0.25));
+/// # Ok(())
+/// # }
+/// ```
+pub fn intersect<W, F1, F2, M>(left: &F1, right: &F2) -> Result<M>
+where
+    W: Semiring,
+    F1: ExpandedFst<W>,
+    F2: ExpandedFst<W>,
+    M: MutableFst<W> + Default,
+{
+    require_acceptor(left, "intersection", "left")?;
+    require_acceptor(right, "intersection", "right")?;
+    compose(left, right)
+}

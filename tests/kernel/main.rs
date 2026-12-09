@@ -5,4 +5,5 @@
 mod machines;
 mod oracle;
 
-mod compose_defect;
+mod compose;
+mod golden;

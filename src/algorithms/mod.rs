@@ -38,11 +38,12 @@
 //!
 //! ## Composition
 //!
-//! - [`compose()`] - Compose two FSTs: $`T_1 \circ T_2`$
-//! - [`compose_default()`] - Composition with standard label matching
-//! - [`compose_sorted()`] - Optimized composition using sorted arcs
-//! - [`compose_with_lookahead()`] - Composition with lookahead filtering
-//! - [`intersect()`] - Intersection of acceptor languages
+//! - [`compose()`] returns the composition $`T_1 \circ T_2`$ under the
+//!   epsilon-sequencing filter; [`compose_with()`] takes a filter and
+//!   [`ComposeOptions`]; [`compose_with_provenance()`] also returns the
+//!   [`Provenance`](compose::Provenance); the [`compose`](mod@compose)
+//!   module holds the filters, matchers, and on-demand composition.
+//! - [`intersect()`] returns the intersection of two acceptors.
 //! - [`difference()`] - Language difference $`L(A_1) - L(A_2)`$
 //!
 //! ## Optimization
@@ -119,7 +120,7 @@
 //!     lexicon: &VectorFst<TropicalWeight>,
 //! ) -> Result<VectorFst<TropicalWeight>> {
 //!     // G ∘ L composition
-//!     let gl: VectorFst<TropicalWeight> = compose_default(grammar, lexicon)?;
+//!     let gl: VectorFst<TropicalWeight> = compose(grammar, lexicon)?;
 //!
 //!     // Optimize for runtime
 //!     let det: VectorFst<TropicalWeight> = determinize(&gl)?;
@@ -157,8 +158,7 @@ mod arc_sort;
 mod arc_sum;
 mod arc_unique;
 mod closure;
-mod compose;
-mod compose_lookahead;
+pub mod compose;
 mod concat;
 mod condense;
 mod connect;
@@ -166,7 +166,6 @@ mod decode;
 mod determinize;
 mod difference;
 mod encode;
-mod intersect;
 mod isomorphic;
 mod minimize;
 mod minimize_hopcroft;
@@ -193,11 +192,7 @@ pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;
 pub use closure::{closure, closure_plus};
-pub use compose::{ComposeFilter, DefaultComposeFilter, compose, compose_default, compose_sorted};
-pub use compose_lookahead::{
-    LabelLookaheadFilter, LabelPairLookaheadFilter, LookaheadComposeFilter, MatcherLookaheadFilter,
-    compose_with_lookahead,
-};
+pub use compose::{ComposeOptions, compose, compose_with, compose_with_provenance, intersect};
 pub use concat::concat;
 pub use condense::condense;
 pub use connect::connect;
@@ -205,7 +200,6 @@ pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_o
 pub use determinize::determinize;
 pub use difference::difference;
 pub use encode::{EncodeTable, decode, encode};
-pub use intersect::intersect;
 pub use isomorphic::isomorphic;
 pub use minimize::minimize;
 pub use minimize_hopcroft::minimize_hopcroft;
@@ -226,7 +220,7 @@ pub use shortest_distance_acyclic::{
 };
 pub use shortest_path::{ShortestPathConfig, shortest_path, shortest_path_single};
 pub use state_sort::{StateSortType, state_sort};
-pub use streaming::{StreamingShortestPath, compose_bounded};
+pub use streaming::StreamingShortestPath;
 pub use synchronize::synchronize;
 pub use topsort::topsort;
 pub use union::union;

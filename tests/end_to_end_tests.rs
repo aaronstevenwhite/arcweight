@@ -45,7 +45,7 @@ fn test_composition_workflow() {
     fst2.set_final(t1, TropicalWeight::one());
     fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
 
-    let composed: VectorFst<TropicalWeight> = compose_default(&fst1, &fst2).unwrap();
+    let composed: VectorFst<TropicalWeight> = compose(&fst1, &fst2).unwrap();
 
     assert!(composed.start().is_some());
     assert!(composed.num_states() > 0);
@@ -174,7 +174,7 @@ fn test_transducer_operations() {
     input.add_arc(i0, Arc::new(1, 1, TropicalWeight::new(2.0), i1));
 
     // Compose to get the transduction
-    let result: VectorFst<TropicalWeight> = compose_default(&input, &digit_to_word).unwrap();
+    let result: VectorFst<TropicalWeight> = compose(&input, &digit_to_word).unwrap();
 
     assert!(result.start().is_some());
     assert!(result.num_states() > 0);

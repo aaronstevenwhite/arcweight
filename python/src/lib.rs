@@ -110,6 +110,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(algorithms::project, m)?,
         wrap_pyfunction!(algorithms::arc_sort, m)?,
         wrap_pyfunction!(algorithms::shortest_path, m)?,
+        wrap_pyfunction!(algorithms::most_probable_path, m)?,
         wrap_pyfunction!(algorithms::shortest_distance, m)?,
         wrap_pyfunction!(algorithms::prune, m)?,
         wrap_pyfunction!(algorithms::randgen, m)?,

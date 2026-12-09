@@ -17,6 +17,15 @@ marked in `CHANGELOG.md`.
 - `fn state_pair`: redundant with `ArcSource::leaf_states` on `LazyCompose`.
 - `struct LazyComposeArcIterator`: redundant with `ArcSource::arcs` (returns a borrowed slice).
 
+### `src/io/far.rs`
+
+- `fn list`: same name; sorted listing (KW-14); `tests/kernel/formats.rs::kw14_*`.
+
+### `src/io/openfst_compat.rs`
+
+- `fn write_openfst`: same name; real OpenFst `vector` format, generic over `io::OpenFstWeight` (breaking turbofish), plus `write_openfst_with_symbols`; OpenFst reads all 40 golden machines we write (`tests/golden/openfst_files.py --check`).
+- `fn read_openfst`: same name; real OpenFst `vector` format with validation, plus `read_openfst_with_symbols`; `tests/kernel/formats.rs::reads_files_written_by_openfst` (40 pynini-written files).
+
 ### `src/algorithms/closure.rs`
 
 - `fn closure`: same name, `algorithms::rational::closure` (StarSemiring bound dropped).
@@ -45,29 +54,76 @@ marked in `CHANGELOG.md`.
 
 ### `src/algorithms/condense.rs`
 
-- `fn condense`: redundant with `structure::components` + `Components::condensation` (component DAG).
+- `fn condense`: restored as `algorithms::condense` (`structure::condense`), the weighted condensation (KW-24), plus `structure::components` + `Components::condensation` for the DAG; `defects::kw24_condense_is_the_weighted_condensation`.
 
 ### `src/algorithms/connect.rs`
 
 - `fn connect`: same name, `algorithms::structure::connect`; plus provenance and `StateMap`.
 
+### `src/algorithms/determinize.rs`
+
+- `fn determinize`: same name; zero subset entries dropped (KW-17); `defects::minimize_and_determinize_preserve_the_relation` (tropical, probability, real), `kw17_*`.
+
+### `src/algorithms/difference.rs`
+
+- `fn difference`: same name; complement by unweighted subset construction with epsilon closure, empty alphabet allowed (KW-26), bound unchanged; `defects::difference_keeps_exactly_the_strings_not_in_the_second`, `kw26_*`.
+
+### `src/algorithms/encode.rs`
+
+- `fn encode`: same name; final weights encoded via a superfinal state (KW-22); `defects::kw22_*`.
+- `fn decode`: same name; folds superfinal arcs back into final weights (KW-22); `defects::kw22_*`.
+
 ### `src/algorithms/intersect.rs`
 
 - `fn intersect`: same name, `algorithms::compose::intersect` (exact; refuses non-acceptors).
+
+### `src/algorithms/minimize.rs`
+
+- `fn minimize`: same name; epsilon removal before each determinization (KW-11); `defects::kw11_*`, `minimize_and_determinize_preserve_the_relation`.
 
 ### `src/algorithms/parallel.rs`
 
 - `fn compose_parallel`: same name, `compose::compose_parallel` (re-exported at `algorithms::parallel::compose_parallel`), takes a filter and options; identical to serial.
 - `fn compose_parallel`: same name, `compose::compose_parallel` (re-exported at `algorithms::parallel::compose_parallel`), takes a filter and options; identical to serial.
+- `fn shortest_distance_parallel`: same name; rewritten (KW-19): layers of the condensation in parallel, exact in every semiring; `tests/kernel/defects.rs::parallel_distances` (equals `shortest_distance` on random cyclic machines, log/probability/tropical/integer).
+- `fn shortest_distance_parallel`: same name; rewritten (KW-19): layers of the condensation in parallel, exact in every semiring; `tests/kernel/defects.rs::parallel_distances` (equals `shortest_distance` on random cyclic machines, log/probability/tropical/integer).
+- `fn delta_stepping_shortest_distance`: same name; rewritten (D15) as Meyer-Sanders with growable buckets, refuses non-idempotent semirings and negative weights; `defects::parallel_distances`.
+- `fn delta_stepping_shortest_distance`: same name (non-parallel fallback to `shortest_distance`).
+- `fn minimize_parallel`: same name; parallel partition refinement, bounds `Semiring + Hash + Eq + Send + Sync` in both forms; `defects::minimize_parallel_equals_partition_refinement`.
 
 ### `src/algorithms/project.rs`
 
 - `fn project_input`: redundant with `project(fst, ProjectTape::Input)`.
 - `fn project_output`: redundant with `project(fst, ProjectTape::Output)`.
 
+### `src/algorithms/push.rs`
+
+- `struct PushConfig`: same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation; `defects::check_push`.
+- `fn push`: same name; rewritten over `shortest_distance_with` with OpenFst start handling; refuses non-commutative semirings and cancelling potentials (KW-12); `defects::push_preserves_the_relation`.
+- `fn push_weights`: same name; as `push`; `defects::push_preserves_the_relation`, `push_potentials_of_the_dropped_0_3_0_test`.
+- `fn push_labels`: same name; implemented (was a copy of the input): longest-common-prefix label pushing; `defects::push_preserves_the_relation`.
+
+### `src/algorithms/randgen.rs`
+
+- `struct RandGenConfig`: same name and fields; `weighted` and `seed` now implemented (KW-27).
+- `fn randgen`: same name; exact weighted sampling with backward masses, seeded SplitMix64, walks end final (KW-27); `defects::sampling::*`.
+
+### `src/algorithms/replace.rs`
+
+- `enum ReturnArcType`: same name, now re-exported at `algorithms::ReturnArcType` (was unreachable); `replace` tests.
+- `fn replace`: same name; nested final states no longer final, non-terminal removed from both tapes (KW-21), recursive grammars refused up front with the cycle named (`ReplaceFst::cyclic_dependencies`), and expanded to a nesting depth by `replace_bounded`; `defects::kw21_*`, `defects::replace_bounded_is_substitution_to_the_depth`.
+
 ### `src/algorithms/reverse.rs`
 
 - `fn reverse`: same name, `algorithms::rational::reverse` (OpenFst numbering; refuses non-commutative).
+
+### `src/algorithms/reweight.rs`
+
+- `fn reweight`: same name; OpenFst start-weight handling, commutativity checked; unit tests with derived values.
+
+### `src/algorithms/rmepsilon.rs`
+
+- `fn remove_epsilons`: same name; rewritten (KW-16) over `shortest_distance_with`, bound `Semiring`; plus `remove_epsilons_with`, `remove_epsilons_with_provenance`; `defects::kw16_*` (oracle, cyclic exact).
 
 ### `src/algorithms/shortest_distance.rs`
 
@@ -80,9 +136,18 @@ marked in `CHANGELOG.md`.
 - `fn is_acyclic`: same name, `algorithms::distance::is_acyclic`.
 - `fn shortest_distance_auto`: same name, `algorithms::distance::shortest_distance_auto` (same as `shortest_distance`, which is already structure-driven).
 
+### `src/algorithms/shortest_path.rs`
+
+- `fn shortest_path`: same name; Yen's k-shortest loopless paths rewritten (D17, D18: arcs identified by index, stopping at a final state is an edge, the result is a prefix tree), `unique` compares strings with epsilons dropped; `search::nbest_tropical_paths_are_the_k_best_paths`. For semirings without a natural order: `most_probable_path` (probability, real, log; through tropical costs -ln m(w), original weights kept) and `lexicographic_shortest_path` (product weights, through `LexicographicWeight`); `search::*`.
+- `fn shortest_path_single`: same name (shortest_path with n = 1); `search::*`, `defects::kw10_*`.
+
 ### `src/algorithms/streaming.rs`
 
 - `fn compose_bounded`: same name, `algorithms::compose_bounded` returns `(machine, complete)`; empty operands give the empty machine (0.3.0: error).
+
+### `src/algorithms/synchronize.rs`
+
+- `fn synchronize`: same name; rewritten (KW-9) as Mohri/OpenFst construction, unbounded delay refused; `defects::kw9_*`.
 
 ### `src/algorithms/topsort.rs`
 
@@ -91,6 +156,26 @@ marked in `CHANGELOG.md`.
 ### `src/algorithms/union.rs`
 
 - `fn union`: same name, moved to `algorithms::rational::union` (re-exported); plus `union_with_provenance`.
+
+### `src/utils/path_iter.rs`
+
+- `struct PathsIterator`: same name; yields paths through final states (KW-23), threshold in natural order; `defects::kw23_*`.
+
+### `src/utils/symbol_table.rs`
+
+- `struct SymbolTable`: same name; sparse keys (`add_symbol_with_key`, `available_key`, `name`, `iter`, `empty`); doctests and `formats.rs` symbol round trips.
+
+### `src/semiring/string.rs`
+
+- `struct StringWeight`: same name; explicit zero distinct from every string (D12), `right_semiring` corrected to false; `defects::d12_*`.
+
+### `src/semiring/traits.rs`
+
+- `trait NaturallyOrderedSemiring`: same name; gains `natural_cmp`/`natural_less` (KW-10); no longer implemented by `RealWeight`/`ProductWeight` (not selective; see kernel log); the capability is reachable as `most_probable_path` (real, probability, log) and `lexicographic_shortest_path` / `LexicographicWeight` (product); `defects::kw10_*`, `search::*`.
+
+### `src/semiring/gallic/variants/union.rs`
+
+- `struct UnionGallic`: same name (single-pair LCP sum, documented); OpenFst union Gallic is the new `UnionGallicWeight` (D13); owner decision recorded in the kernel log.
 
 ### Examples (8)
 
@@ -168,7 +253,7 @@ marked in `CHANGELOG.md`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.
 - `function concat`: `concat(a, b)`; `concat_with_provenance`.
 - `function reverse`: `reverse(fst)`; `reverse_with_provenance`.
-- `function shortest_path`: `shortest_path(fst, n, unique=)`.
+- `function shortest_path`: `shortest_path(fst, n, unique=)` for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights.
 - `function shortest_path_single`: `shortest_path(fst, method="single")`.
 - `function closure`: `closure(fst)`; `closure_with_provenance`.
 - `function closure_plus`: `closure(fst, plus=True)`.
@@ -207,7 +292,7 @@ marked in `CHANGELOG.md`.
 - `function arc_sum`: `arc_sum(fst)`.
 - `function arc_unique`: `arc_unique(fst)`.
 - `function isomorphic`: `isomorphic(a, b)`.
-- `function replace`: `replace(root, rules)`.
+- `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`).
 - `function compose_parallel`: `compose(a, b, method="parallel")`.
 - `function determinize_parallel`: `determinize(fst, parallel=True)`.
 - `function minimize_parallel`: `minimize(fst, parallel=True)`.

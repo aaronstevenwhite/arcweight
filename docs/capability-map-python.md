@@ -12,7 +12,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function union`: `union(a, b)`; with provenance `union_with_provenance`. Test: `python/tests/test_algorithms.py::test_union_is_the_sum_of_relations`
 - [x] `function concat`: `concat(a, b)`; `concat_with_provenance`. Test: `python/tests/test_algorithms.py::test_concat_is_the_product_of_relations`
 - [x] `function reverse`: `reverse(fst)`; `reverse_with_provenance`. Test: `python/tests/test_algorithms.py::test_reverse_reverses_both_strings`
-- [x] `function shortest_path`: `shortest_path(fst, n, unique=)`. Test: `python/tests/test_algorithms.py::test_shortest_path_has_the_best_weight`
+- [x] `function shortest_path`: `shortest_path(fst, n, unique=)` for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights. Test: `python/tests/test_algorithms.py::test_shortest_path_has_the_best_weight`
 - [x] `function shortest_path_single`: `shortest_path(fst, method="single")`. Test: `python/tests/test_restored.py::test_single_shortest_path_has_the_best_weight`
 - [x] `function closure`: `closure(fst)`; `closure_with_provenance`. Test: `python/tests/test_algorithms.py::test_closure_contains_the_empty_string_and_the_machine`
 - [x] `function closure_plus`: `closure(fst, plus=True)`. Test: `python/tests/test_algorithms.py::test_closure_plus_keeps_the_empty_string`
@@ -51,7 +51,7 @@ is closed as removed. `ci/check_capability_map.py` fails CI when a row has no ma
 - [x] `function arc_sum`: `arc_sum(fst)`. Test: `python/tests/test_restored.py::test_arc_sum_merges_parallel_arcs_and_preserves_the_relation`
 - [x] `function arc_unique`: `arc_unique(fst)`. Test: `python/tests/test_restored.py::test_arc_unique_removes_exact_duplicates_only`
 - [x] `function isomorphic`: `isomorphic(a, b)`. Test: `python/tests/test_algorithms.py::test_isomorphic_up_to_state_renumbering`
-- [x] `function replace`: `replace(root, rules)`. Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal (strict xfail KW-21)`
+- [x] `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`). Test: `python/tests/test_restored.py::test_replace_expands_a_nonterminal`, `test_replace_with_a_depth_expands_a_recursive_grammar`
 - [x] `function compose_parallel`: `compose(a, b, method="parallel")`. Test: `python/tests/test_restored.py::test_compose_methods_match_the_definition`
 - [x] `function determinize_parallel`: `determinize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_parallel_determinize_preserves_the_relation`
 - [x] `function minimize_parallel`: `minimize(fst, parallel=True)`. Test: `python/tests/test_restored.py::test_minimize_variants_preserve_the_relation`

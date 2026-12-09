@@ -548,3 +548,50 @@ def test_randgen_samples_accepting_paths(fst):
     sample = aw.randgen(fst, 5, seed=7, max_length=20)
     for key in _accepting_strings(sample, 24):
         assert key in support
+
+
+def test_most_probable_path_over_reals_by_hand():
+    # two paths with probabilities 0.25 and 0.75: the most probable is the second, and the
+    # two best are both, with their own weights
+    fst = aw.Fst("real")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 0.25, 1)
+    fst.add_arc(0, 2, 2, 0.75, 1)
+    fst.set_final(1, 1.0)
+    assert relation(aw.most_probable_path(fst)) == {((2,), (2,)): 0.75}
+    assert relation(aw.most_probable_path(fst, 2)) == {((1,), (1,)): 0.25, ((2,), (2,)): 0.75}
+
+
+def test_most_probable_path_refuses_a_negative_weight():
+    fst = aw.Fst("real")
+    fst.add_states(2)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, -0.5, 1)
+    fst.set_final(1, 1.0)
+    with pytest.raises(aw.SemiringError):
+        aw.most_probable_path(fst)
+
+
+def _recursive_grammar():
+    # S -> 1 S | 2, with S = 100: the language is 1^n 2
+    s = aw.Fst()
+    s.add_states(3)
+    s.start = 0
+    s.add_arc(0, 1, 1, 0.0, 1)
+    s.add_arc(1, 100, 100, 0.0, 2)
+    s.add_arc(0, 2, 2, 0.0, 2)
+    s.set_final(2, 0.0)
+    return {100: s}
+
+
+def test_replace_refuses_a_recursive_grammar_without_a_depth():
+    with pytest.raises(aw.InvalidMachineError, match="cycle"):
+        aw.replace(100, _recursive_grammar())
+
+
+@pytest.mark.parametrize("depth", [0, 1, 3])
+def test_replace_with_a_depth_expands_a_recursive_grammar(depth):
+    # nesting depth d keeps the strings 1^n 2 with n <= d
+    expected = {((1,) * n + (2,), (1,) * n + (2,)): 0.0 for n in range(depth + 1)}
+    assert relation(aw.replace(100, _recursive_grammar(), max_depth=depth), 30) == expected

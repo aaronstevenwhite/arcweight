@@ -343,8 +343,8 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 /// ------
 /// SemiringError
 ///     If the semiring is not naturally ordered (the library supports tropical, boolean,
-///     min and max; real has no natural order, so its comparable operation is
-///     ``shortest_distance``, the path sum).
+///     min and max; for real, probability and log weights use
+///     :func:`most_probable_path`).
 #[pyfunction]
 #[pyo3(signature = (fst, n = 1, *, unique = false, method = "default"))]
 pub fn shortest_path(
@@ -380,6 +380,48 @@ pub fn shortest_path(
     unary(py, fst, |m| {
         map_machine!(m, f => arcweight::algorithms::shortest_path(f, config.clone()),
             [Tropical, Boolean, Min, Max], "shortest_path", "a naturally ordered semiring")
+    })
+}
+
+/// Returns the ``n`` most probable paths of a machine whose weights are probabilities or
+/// costs of one: each weight's sampling mass (its probability; ``exp(-w)`` for tropical and
+/// log weights) is turned into the cost ``-log(mass)`` and the ``n`` cheapest paths are
+/// kept, with their original weights.
+///
+/// This is the supported route for semirings without a natural order (real, probability,
+/// log), where :func:`shortest_path` is undefined.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+/// n : int, default 1
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If a weight has no sampling mass (for example a negative real weight).
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::most_probable_path``.
+///
+/// Examples
+/// --------
+/// >>> import arcweight as aw
+/// >>> fst = aw.Fst("real"); _ = fst.add_states(2); fst.start = 0
+/// >>> fst.add_arc(0, 1, 1, 0.25, 1); fst.add_arc(0, 2, 2, 0.75, 1); fst.set_final(1, 1.0)
+/// >>> [a.ilabel for a in aw.most_probable_path(fst).arcs(0)]
+/// [2]
+#[pyfunction]
+#[pyo3(signature = (fst, n = 1))]
+pub fn most_probable_path(py: Python<'_>, fst: &PyFst, n: usize) -> PyResult<PyFst> {
+    let config = ShortestPathConfig {
+        nshortest: n,
+        unique: false,
+    };
+    unary(py, fst, |m| {
+        map_machine!(m, f => arcweight::algorithms::most_probable_path(f, config.clone()),
+            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "most_probable_path", "weights with a sampling mass")
     })
 }
 
@@ -995,15 +1037,22 @@ pub fn partition<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'py, PyAny
 ///     The non-terminal to expand.
 /// rules : dict of int to Fst
 ///     The machine of each non-terminal, all over one semiring.
+/// max_depth : int, optional
+///     Without it, a recursive grammar (a non-terminal reachable from itself) raises
+///     :class:`InvalidMachineError` naming the cycle. With it, expansion stops at this
+///     nesting depth (``replace_bounded``), which makes recursive grammars expandable.
 ///
 /// Notes
 /// -----
-/// Calls ``arcweight::algorithms::replace`` on an ``arcweight::algorithms::ReplaceFst``.
+/// Calls ``arcweight::algorithms::replace`` (or ``replace_bounded``) on an
+/// ``arcweight::algorithms::ReplaceFst``.
 #[pyfunction]
+#[pyo3(signature = (root, rules, max_depth = None))]
 pub fn replace(
     py: Python<'_>,
     root: u32,
     rules: &Bound<'_, pyo3::types::PyDict>,
+    max_depth: Option<usize>,
 ) -> PyResult<PyFst> {
     use arcweight::algorithms::ReplaceFst;
     use std::collections::HashMap;
@@ -1028,8 +1077,11 @@ pub fn replace(
             }
             let rfst = ReplaceFst::new(root, map);
             Machine::$variant(
-                py.detach(|| arcweight::algorithms::replace(&rfst))
-                    .map_err(to_py_err)?,
+                py.detach(|| match max_depth {
+                    None => arcweight::algorithms::replace(&rfst),
+                    Some(d) => arcweight::algorithms::replace_bounded(&rfst, d),
+                })
+                .map_err(to_py_err)?,
             )
         }};
     }

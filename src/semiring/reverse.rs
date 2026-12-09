@@ -27,8 +27,9 @@
 
 use super::gallic::{GallicWeight, LeftGallic, MinGallic, RestrictGallic, RightGallic};
 use super::{
-    BooleanWeight, IntegerWeight, LogWeight, MaxWeight, MinWeight, ProbabilityWeight,
-    ProductWeight, RealWeight, Semiring, SemiringProperties, StringWeight, TropicalWeight,
+    BooleanWeight, IntegerWeight, LogWeight, Max64Weight, MaxWeight, Min64Weight, MinWeight,
+    ProbabilityWeight, ProductWeight, RealWeight, Semiring, SemiringProperties, StringWeight,
+    Tropical64Weight, TropicalWeight,
 };
 use core::fmt;
 use core::ops::{Add, Mul};
@@ -62,7 +63,10 @@ self_reverse!(
     BooleanWeight,
     IntegerWeight,
     MinWeight,
-    MaxWeight
+    MaxWeight,
+    Tropical64Weight,
+    Min64Weight,
+    Max64Weight
 );
 
 impl<A, B> Reversible for ProductWeight<A, B>

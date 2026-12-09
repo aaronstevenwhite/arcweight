@@ -295,7 +295,8 @@ impl core::str::FromStr for LogWeight {
 impl fmt::Display for LogWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {
-            write!(f, "∞")
+            // `-∞` is a divergent cost, not the zero `∞`
+            write!(f, "{}∞", if self.0.is_sign_negative() { "-" } else { "" })
         } else {
             let value = self.0;
             write!(f, "{value}")

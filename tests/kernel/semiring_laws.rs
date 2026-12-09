@@ -455,3 +455,240 @@ mod gallic {
         assert_eq!(s.weight(), &T::new(1.0));
     }
 }
+
+// === The 64-bit tropical, min and max weights ===
+//
+// `Tropical64Weight`, `Min64Weight` and `Max64Weight` are the semirings of
+// `TropicalWeight`, `MinWeight` and `MaxWeight` over `f64`. Their laws are
+// checked on values that are integers of small magnitude (exact in both
+// widths, so every equality is exact), plus the infinities; their
+// operations agree with the 32-bit types on those values; and they keep
+// what `f32` rounds away.
+
+mod float64 {
+    use arcweight::prelude::*;
+    use arcweight::semiring::{Max64Weight, Min64Weight, Reversible, Tropical64Weight};
+    use proptest::prelude::*;
+    use proptest::test_runner::TestCaseError;
+
+    type R = std::result::Result<(), TestCaseError>;
+
+    /// Integers of magnitude at most 2^20 and the two infinities: every
+    /// sum of three of them is exact in `f32` and in `f64`.
+    fn value() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            8 => (-(1i32 << 20)..=(1 << 20)).prop_map(f64::from),
+            1 => Just(f64::INFINITY),
+            1 => Just(f64::NEG_INFINITY),
+        ]
+    }
+
+    /// The semiring laws, exactly: associativity and commutativity of both
+    /// operations, distributivity on both sides, the identities, the
+    /// annihilating zero, idempotence and the path property.
+    fn semiring<W: Semiring>(a: &W, b: &W, c: &W) -> R {
+        prop_assert_eq!(a.plus(b).plus(c), a.plus(&b.plus(c)));
+        prop_assert_eq!(a.times(b).times(c), a.times(&b.times(c)));
+        prop_assert_eq!(a.plus(b), b.plus(a));
+        prop_assert_eq!(a.times(b), b.times(a));
+        prop_assert_eq!(a.times(&b.plus(c)), a.times(b).plus(&a.times(c)));
+        prop_assert_eq!(b.plus(c).times(a), b.times(a).plus(&c.times(a)));
+        prop_assert_eq!(a.plus(&W::zero()), a.clone());
+        prop_assert_eq!(a.times(&W::one()), a.clone());
+        prop_assert_eq!(W::one().times(a), a.clone());
+        prop_assert_eq!(a.times(&W::zero()), W::zero());
+        prop_assert_eq!(W::zero().times(a), W::zero());
+        prop_assert_eq!(a.plus(a), a.clone());
+        let s = a.plus(b);
+        prop_assert!(s == *a || s == *b);
+        prop_assert!(W::properties().commutative && W::properties().idempotent);
+        prop_assert!(W::properties().path);
+        Ok(())
+    }
+
+    /// `natural_cmp` puts the sum first: `a + b` is the smaller of the two.
+    fn natural<W: NaturallyOrderedSemiring>(a: &W, b: &W) -> R {
+        let s = a.plus(b);
+        let first = if a.natural_cmp(b) == std::cmp::Ordering::Greater {
+            b
+        } else {
+            a
+        };
+        prop_assert_eq!(&s, first);
+        Ok(())
+    }
+
+    /// Text round trip through `Display` and `FromStr`, and OpenFst's
+    /// spelling of the infinities.
+    fn text<W>(w: &W) -> R
+    where
+        W: Semiring + std::fmt::Display + std::str::FromStr,
+        <W as std::str::FromStr>::Err: std::fmt::Debug,
+    {
+        let back: W = w
+            .to_string()
+            .parse()
+            .map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
+        prop_assert_eq!(&back, w);
+        Ok(())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
+
+        #[test]
+        fn tropical64_is_a_semiring_and_agrees_with_tropical(
+            x in value(), y in value(), z in value()
+        ) {
+            // the zero +inf annihilates, so -inf times +inf is +inf
+            let (a, b, c) = (Tropical64Weight::new(x), Tropical64Weight::new(y), Tropical64Weight::new(z));
+            semiring(&a, &b, &c)?;
+            natural(&a, &b)?;
+            text(&a)?;
+            prop_assert_eq!(a.reverse(), a);
+            let narrow = |w: Tropical64Weight| f64::from(*TropicalWeight::new(*w.value() as f32).value());
+            let (n, m) = (TropicalWeight::new(x as f32), TropicalWeight::new(y as f32));
+            prop_assert_eq!(*a.plus(&b).value(), f64::from(*n.plus(&m).value()));
+            prop_assert_eq!(*a.times(&b).value(), f64::from(*n.times(&m).value()));
+            prop_assert_eq!(narrow(a), x);
+            // star: 1 when a >= 0 (zero included), -inf (divergent) otherwise
+            let star = *a.star().value();
+            prop_assert_eq!(star, if x >= 0.0 { 0.0 } else { f64::NEG_INFINITY });
+            prop_assert_eq!(f64::from(*n.star().value()), star);
+            // division is subtraction; dividing by zero is refused
+            match (a.divide(&b), n.divide(&m)) {
+                (Some(q), Some(r)) => {
+                    prop_assert!(q.value().is_nan() && r.value().is_nan() || *q.value() == f64::from(*r.value()));
+                }
+                (None, None) => prop_assert!(Semiring::is_zero(&b)),
+                (q, r) => prop_assert!(false, "{q:?} vs {r:?}"),
+            }
+            prop_assert_eq!(a.sampling_mass().map(f64::to_bits), Some((-x).exp().to_bits()));
+        }
+
+        #[test]
+        fn min64_is_a_semiring_and_agrees_with_min(x in value(), y in value(), z in value()) {
+            let (a, b, c) = (Min64Weight::new(x), Min64Weight::new(y), Min64Weight::new(z));
+            semiring(&a, &b, &c)?;
+            natural(&a, &b)?;
+            text(&a)?;
+            prop_assert_eq!(a.reverse(), a);
+            let (n, m) = (MinWeight::new(x as f32), MinWeight::new(y as f32));
+            prop_assert_eq!(*a.plus(&b).value(), f64::from(*n.plus(&m).value()));
+            prop_assert_eq!(*a.times(&b).value(), f64::from(*n.times(&m).value()));
+            prop_assert!(matches!(a.closure(), arcweight::semiring::Closure::Converges(s) if s == Min64Weight::one()));
+            prop_assert_eq!(*Min64Weight::one().value(), f64::NEG_INFINITY);
+            prop_assert_eq!(*Min64Weight::zero().value(), f64::INFINITY);
+        }
+
+        #[test]
+        fn max64_is_a_semiring_and_agrees_with_max(x in value(), y in value(), z in value()) {
+            let (a, b, c) = (Max64Weight::new(x), Max64Weight::new(y), Max64Weight::new(z));
+            semiring(&a, &b, &c)?;
+            natural(&a, &b)?;
+            text(&a)?;
+            prop_assert_eq!(a.reverse(), a);
+            let (n, m) = (MaxWeight::new(x as f32), MaxWeight::new(y as f32));
+            prop_assert_eq!(*a.plus(&b).value(), f64::from(*n.plus(&m).value()));
+            prop_assert_eq!(*a.times(&b).value(), f64::from(*n.times(&m).value()));
+            prop_assert!(matches!(a.closure(), arcweight::semiring::Closure::Converges(s) if s == Max64Weight::one()));
+            prop_assert_eq!(*Max64Weight::one().value(), f64::INFINITY);
+            prop_assert_eq!(*Max64Weight::zero().value(), f64::NEG_INFINITY);
+        }
+    }
+
+    /// The closure laws of `super::laws` hold for the 64-bit tropical
+    /// weight on the same values as for the 32-bit one.
+    #[test]
+    fn tropical64_star_is_the_total_form_of_closure() {
+        for v in [
+            -50.0,
+            -1.0,
+            -1e-300,
+            0.0,
+            1e-300,
+            0.5,
+            2.0,
+            50.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            super::laws(
+                &Tropical64Weight::new(v),
+                &Tropical64Weight::new(f64::NEG_INFINITY),
+                |x, y| super::rel(*x.value(), *y.value()),
+            )
+            .unwrap();
+        }
+    }
+
+    /// A cost of 1e-9 added to 1e3 is below the `f32` resolution there
+    /// (half an ulp of 1e3 in `f32` is 2^-15, about 3.05e-5) and well above
+    /// the `f64` one (2^-44, about 5.7e-14): the 64-bit product keeps it, the
+    /// 32-bit product rounds it away, and so a 64-bit sum still tells the
+    /// two paths apart.
+    #[test]
+    fn a_cost_below_the_f32_resolution_survives_in_64_bits() {
+        let (big, tiny) = (1e3, 1e-9);
+        let wide = Tropical64Weight::new(big).times(&Tropical64Weight::new(tiny));
+        assert_eq!(*wide.value(), big + tiny);
+        assert_ne!(*wide.value(), big);
+        assert_eq!(
+            Tropical64Weight::new(big).plus(&wide),
+            Tropical64Weight::new(big)
+        );
+        let narrow = TropicalWeight::new(big as f32).times(&TropicalWeight::new(tiny as f32));
+        assert_eq!(*narrow.value(), big as f32);
+        // the same for min and max, whose products keep one operand
+        assert_eq!(
+            *Min64Weight::new(big + tiny)
+                .plus(&Min64Weight::new(big))
+                .value(),
+            big
+        );
+        assert_eq!(
+            *Max64Weight::new(big + tiny)
+                .plus(&Max64Weight::new(big))
+                .value(),
+            big + tiny
+        );
+        assert_eq!((big + tiny) as f32, big as f32);
+    }
+
+    /// `approx_eq` compares in `f64`: a difference of 1e-12 is within an
+    /// epsilon of 1e-11 and outside one of 1e-13, which `f32` cannot see.
+    #[test]
+    fn approximate_equality_is_in_64_bits() {
+        let (a, b) = (
+            Tropical64Weight::new(1.0),
+            Tropical64Weight::new(1.0 + 1e-12),
+        );
+        assert!(a.approx_eq(&b, 1e-11));
+        assert!(!a.approx_eq(&b, 1e-13));
+        assert!(Tropical64Weight::zero().approx_eq(&Tropical64Weight::zero(), 0.0));
+        assert_eq!(Tropical64Weight::INFINITY, Tropical64Weight::zero());
+        assert_eq!(Min64Weight::NEG_INFINITY, Min64Weight::one());
+        assert_eq!(Max64Weight::INFINITY, Max64Weight::one());
+    }
+
+    /// OpenFst writes the infinities as `Infinity` and `-Infinity`.
+    #[test]
+    fn openfst_infinity_spellings_parse() {
+        assert_eq!(
+            "Infinity".parse::<Tropical64Weight>().unwrap(),
+            Tropical64Weight::zero()
+        );
+        assert_eq!(
+            "-Infinity".parse::<Min64Weight>().unwrap(),
+            Min64Weight::one()
+        );
+        assert_eq!(
+            "Infinity".parse::<Max64Weight>().unwrap(),
+            Max64Weight::one()
+        );
+        assert_eq!(
+            "0.1".parse::<Tropical64Weight>().unwrap(),
+            Tropical64Weight::new(0.1)
+        );
+    }
+}

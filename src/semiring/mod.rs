@@ -195,14 +195,14 @@ pub use expectation::{ExpectationWeight, SecondOrderExpectationWeight};
 pub use integer::IntegerWeight;
 pub use lexicographic::LexicographicWeight;
 pub use log::LogWeight;
-pub use minmax::{MaxWeight, MinWeight};
+pub use minmax::{Max64Weight, MaxWeight, Min64Weight, MinWeight};
 pub use probability::ProbabilityWeight;
 pub use product::ProductWeight;
 pub use real::RealWeight;
 pub use reverse::{Reversible, RightStringWeight};
 pub use string::StringWeight;
 pub use traits::*;
-pub use tropical::TropicalWeight;
+pub use tropical::{Tropical64Weight, TropicalWeight};
 
 /// Normalizes the infinity spellings that the weights' `Display` impls write
 /// (`∞`, `-∞`) and that OpenFst writes (`Infinity`, `-Infinity`) to a form

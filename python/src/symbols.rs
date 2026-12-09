@@ -162,14 +162,35 @@ pub fn check_compatible(
     b: Option<&Py<PySymbolTable>>,
     py: Python<'_>,
 ) -> PyResult<()> {
-    if let (Some(a), Some(b)) = (a, b) {
-        if !a.is(b) && a.borrow(py).symbol_list() != b.borrow(py).symbol_list() {
-            return Err(crate::errors::SymbolTableError::new_err(format!(
-                "{op}: the symbol tables of the identified tapes differ"
-            )));
-        }
+    if let (Some(a), Some(b)) = (a, b)
+        && !a.is(b)
+        && !arcweight::utils::symbols_compatible(
+            Some(&a.borrow(py).inner),
+            Some(&b.borrow(py).inner),
+        )
+    {
+        return Err(crate::errors::IncompatibleSymbolsError::new_err(format!(
+            "{op}: incompatible symbol tables: the tables of the identified tapes differ"
+        )));
     }
     Ok(())
+}
+
+/// [`check_compatible`] when `check`; composition passes `check_symbols` here (its
+/// ``check_symbols=False`` composes machines whose middle tables differ, as
+/// ``ComposeOptions::check_symbols`` does in the core crate).
+pub fn check_compatible_if(
+    check: bool,
+    op: &str,
+    a: Option<&Py<PySymbolTable>>,
+    b: Option<&Py<PySymbolTable>>,
+    py: Python<'_>,
+) -> PyResult<()> {
+    if check {
+        check_compatible(op, a, b, py)
+    } else {
+        Ok(())
+    }
 }
 
 /// Snapshots of the tables behind `handles`, as `MachineArrays::symbols` holds them. A

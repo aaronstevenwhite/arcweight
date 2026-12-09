@@ -88,6 +88,101 @@ pub enum QueueDiscipline {
     StateOrder,
 }
 
+/// A queue of the states of one strongly connected component, for the
+/// iterative method of [`shortest_distance_with_queue`].
+///
+/// States are the component's local indices `0..m`. The algorithm calls
+/// [`push`](DistanceQueue::push) only for a state that is not in the queue
+/// and [`pop`](DistanceQueue::pop) until it returns `None`.
+///
+/// # Laws
+///
+/// A queue returns from `pop` every state pushed and not yet popped, each
+/// once, in any order, and `None` only when it holds no state. Mohri's
+/// generic single-source algorithm is correct under every order (the order
+/// changes only the number of relaxations); a queue that loses a state
+/// breaks the computation, which the tests show by injecting such faults.
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::distance::{
+///     DistanceMethod, DistanceQueue, ShortestDistanceOptions, shortest_distance_with_queue,
+/// };
+///
+/// /// Pops the state with the highest index first.
+/// struct Highest(std::collections::BTreeSet<usize>);
+/// impl DistanceQueue for Highest {
+///     fn push(&mut self, state: usize) {
+///         self.0.insert(state);
+///     }
+///     fn pop(&mut self) -> Option<usize> {
+///         self.0.pop_last()
+///     }
+/// }
+///
+/// let mut f = VectorFst::<ProbabilityWeight>::new();
+/// let s = f.add_state();
+/// f.set_start(s);
+/// f.set_final(s, ProbabilityWeight::one());
+/// f.add_arc(s, Arc::new(1, 1, ProbabilityWeight::new(0.5), s));
+/// let options = ShortestDistanceOptions { method: DistanceMethod::Iterative, ..Default::default() };
+/// let d = shortest_distance_with_queue(&f, &options, &mut |_| {
+///     Box::new(Highest(Default::default())) as Box<dyn DistanceQueue>
+/// })?;
+/// // 1 + 1/2 + 1/4 + ... = 2, within the default delta
+/// assert!((d[0].value() - 2.0).abs() < 1e-5);
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+pub trait DistanceQueue {
+    /// Adds `state`, which is not in the queue.
+    fn push(&mut self, state: usize);
+    /// Removes and returns a state, or returns `None` when the queue is
+    /// empty.
+    fn pop(&mut self) -> Option<usize>;
+}
+
+/// The queue of a [`QueueDiscipline`].
+enum BuiltinQueue {
+    Fifo(VecDeque<usize>),
+    Lifo(Vec<usize>),
+    StateOrder(std::collections::BTreeSet<usize>),
+}
+
+impl DistanceQueue for BuiltinQueue {
+    fn push(&mut self, state: usize) {
+        match self {
+            BuiltinQueue::Fifo(q) => q.push_back(state),
+            BuiltinQueue::Lifo(q) => q.push(state),
+            BuiltinQueue::StateOrder(q) => {
+                q.insert(state);
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        match self {
+            BuiltinQueue::Fifo(q) => q.pop_front(),
+            BuiltinQueue::Lifo(q) => q.pop(),
+            BuiltinQueue::StateOrder(q) => q.pop_first(),
+        }
+    }
+}
+
+impl QueueDiscipline {
+    fn queue(self) -> BuiltinQueue {
+        match self {
+            QueueDiscipline::Fifo => BuiltinQueue::Fifo(VecDeque::new()),
+            QueueDiscipline::Lifo => BuiltinQueue::Lifo(Vec::new()),
+            QueueDiscipline::StateOrder => BuiltinQueue::StateOrder(Default::default()),
+        }
+    }
+}
+
+/// Makes the queue for a component of the given number of states.
+type QueueFactory<'a> = &'a mut dyn FnMut(usize) -> Box<dyn DistanceQueue>;
+
 /// The direction of a distance computation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Direction {
@@ -195,6 +290,34 @@ pub fn shortest_distance_with<W: Semiring, F: Fst<W>>(
     fst: &F,
     options: &ShortestDistanceOptions,
 ) -> Result<Vec<W>> {
+    distances(fst, options, None)
+}
+
+/// Returns the shortest distances as [`shortest_distance_with`] does, with
+/// the iterative method's queue made by `new_queue` for each component it
+/// closes (called with the component's number of states) in place of
+/// `options.queue`.
+///
+/// This is the extension point for queue disciplines beyond
+/// [`QueueDiscipline`] (OpenFst's shortest distance takes a queue the same
+/// way). Components closed exactly do not use a queue.
+///
+/// # Errors
+///
+/// As for [`shortest_distance_with`].
+pub fn shortest_distance_with_queue<W: Semiring, F: Fst<W>>(
+    fst: &F,
+    options: &ShortestDistanceOptions,
+    new_queue: &mut dyn FnMut(usize) -> Box<dyn DistanceQueue>,
+) -> Result<Vec<W>> {
+    distances(fst, options, Some(new_queue))
+}
+
+fn distances<W: Semiring, F: Fst<W>>(
+    fst: &F,
+    options: &ShortestDistanceOptions,
+    mut new_queue: Option<QueueFactory<'_>>,
+) -> Result<Vec<W>> {
     let n = fst.num_states();
     let reverse = options.direction == Direction::Reverse;
     // Propagation graph and initial values.
@@ -265,7 +388,16 @@ pub fn shortest_distance_with<W: Semiring, F: Fst<W>>(
                 dist[q] = acc[q].clone();
             }
         } else {
-            let closed = close_component(comp, &local, &edges, &internal, &acc, &extend, options)?;
+            let closed = close_component(
+                comp,
+                &local,
+                &edges,
+                &internal,
+                &acc,
+                &extend,
+                options,
+                new_queue.as_deref_mut(),
+            )?;
             for (i, &q) in comp.iter().enumerate() {
                 dist[q] = closed[i].clone();
             }
@@ -299,6 +431,7 @@ fn close_component<W: Semiring>(
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
     options: &ShortestDistanceOptions,
+    new_queue: Option<&mut (dyn FnMut(usize) -> Box<dyn DistanceQueue> + '_)>,
 ) -> Result<Vec<W>> {
     let m = comp.len();
     let exact = match options.method {
@@ -321,7 +454,16 @@ fn close_component<W: Semiring>(
             None => {}
         }
     }
-    close_iterative(comp, local, edges, internal, acc, extend, options)
+    match new_queue {
+        Some(make) => {
+            let mut q = make(m);
+            close_iterative(comp, local, edges, internal, acc, extend, options, &mut *q)
+        }
+        None => {
+            let mut q = options.queue.queue();
+            close_iterative(comp, local, edges, internal, acc, extend, options, &mut q)
+        }
+    }
 }
 
 /// Kleene elimination on the component matrix. Returns `None` when a pivot
@@ -402,6 +544,7 @@ fn close_iterative<W: Semiring>(
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
     options: &ShortestDistanceOptions,
+    queue: &mut dyn DistanceQueue,
 ) -> Result<Vec<W>> {
     let m = comp.len();
     let mut out: Vec<Vec<usize>> = vec![Vec::new(); m];
@@ -411,27 +554,19 @@ fn close_iterative<W: Semiring>(
     let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut r: Vec<W> = d.clone();
     let mut queued = vec![false; m];
-    let mut queue: VecDeque<usize> = VecDeque::new();
-    let mut heap = std::collections::BTreeSet::new();
     for i in 0..m {
         if !Semiring::is_zero(&r[i]) {
             queued[i] = true;
-            match options.queue {
-                QueueDiscipline::StateOrder => {
-                    heap.insert(i);
-                }
-                _ => queue.push_back(i),
-            }
+            queue.push(i);
         }
     }
     let mut relaxations = 0usize;
-    loop {
-        let q = match options.queue {
-            QueueDiscipline::Fifo => queue.pop_front(),
-            QueueDiscipline::Lifo => queue.pop_back(),
-            QueueDiscipline::StateOrder => heap.pop_first(),
-        };
-        let Some(q) = q else { break };
+    while let Some(q) = queue.pop() {
+        if q >= m {
+            return Err(Error::InvalidOperation(format!(
+                "a distance queue returned state {q} of a component of {m} states"
+            )));
+        }
         queued[q] = false;
         let rq = std::mem::replace(&mut r[q], W::zero());
         for &i in &out[q] {
@@ -455,12 +590,7 @@ fn close_iterative<W: Semiring>(
                 r[v] = r[v].plus(&x);
                 if !queued[v] {
                     queued[v] = true;
-                    match options.queue {
-                        QueueDiscipline::StateOrder => {
-                            heap.insert(v);
-                        }
-                        _ => queue.push_back(v),
-                    }
+                    queue.push(v);
                 }
             }
         }

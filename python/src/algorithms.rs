@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 use crate::errors::to_py_err;
 use crate::fst::PyFst;
 use crate::machine::Machine;
-use crate::symbols::check_compatible;
+use crate::symbols::{check_compatible, check_compatible_if};
 use crate::weights::PyWeight;
 use crate::{map_machine, map_machine2, with_machine};
 
@@ -54,6 +54,11 @@ fn unary(
 ///     A work budget: :class:`WorkBudgetExceededError` when the composition would examine
 ///     more moves (matching arc pairs and single-sided epsilon moves offered to the
 ///     filter; ``ComposeOptions.max_work``).
+/// check_symbols : bool, default True
+///     Whether to refuse ``a.output_symbols`` and ``b.input_symbols`` that are both set
+///     and map some label to different symbols; ``False`` composes anyway
+///     (``ComposeOptions.check_symbols``). The other composition functions and
+///     :class:`LazyComposition` take the same keyword.
 ///
 /// Returns
 /// -------
@@ -64,8 +69,9 @@ fn unary(
 /// ------
 /// SemiringError
 ///     If the semirings differ.
-/// SymbolTableError
-///     If ``a.output_symbols`` and ``b.input_symbols`` are both set and differ.
+/// IncompatibleSymbolsError
+///     If ``check_symbols`` and ``a.output_symbols`` and ``b.input_symbols`` are both set
+///     and differ (a :class:`SymbolTableError`).
 /// BudgetExceededError
 ///     If ``max_states`` is given and exceeded.
 /// ValueError
@@ -83,7 +89,7 @@ fn unary(
 /// >>> compose(a, b).arcs(0)
 /// [Arc(ilabel=1, olabel=3, weight=0.75, nextstate=1)]
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true))]
 pub fn compose(
     py: Python<'_>,
     a: &PyFst,
@@ -91,10 +97,12 @@ pub fn compose(
     method: &str,
     max_states: Option<usize>,
     max_work: Option<usize>,
+    check_symbols: bool,
 ) -> PyResult<PyFst> {
     use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
     use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
-    check_compatible(
+    check_compatible_if(
+        check_symbols,
         "compose",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),

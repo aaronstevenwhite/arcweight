@@ -504,6 +504,22 @@ pub trait DivisibleSemiring: Semiring {
 
 /// Trait for weights that support star operation (Kleene closure).
 ///
+/// `star` is the total form of [`Semiring::closure`], which is the one
+/// definition of the closure in the crate (shortest distance, epsilon
+/// removal and the exact closure of cyclic components use `closure`):
+///
+/// - when `closure()` is [`Closure::Converges`]`(x)`, `star()` is `x`;
+/// - when `closure()` is [`Closure::Diverges`], `star()` is the limit of the
+///   divergent series in the type: `-∞` for [`TropicalWeight`] and
+///   [`LogWeight`] (an infinitely good cost, an infinite mass), `+∞` for
+///   [`ProbabilityWeight`];
+/// - `closure()` is never [`Closure::Unknown`] for a type implementing this
+///   trait.
+///
+/// These laws, and the fixed point `a* = 1 ⊕ a ⊗ a*` wherever the closure
+/// converges, are checked for every implementation by property tests
+/// (`tests/kernel/semiring_laws.rs`).
+///
 /// The **star semiring** enables Kleene closure operations, which compute the infinite
 /// sum representing all possible path repetitions. This is essential for epsilon
 /// removal algorithms and cyclic path analysis in FSTs.
@@ -521,7 +537,8 @@ pub trait DivisibleSemiring: Semiring {
 ///
 /// Different semirings have different convergence properties:
 ///
-/// - **Tropical:** $`w^* = \bar{1}`$ for $`w \geq 0`$ (converges immediately)
+/// - **Tropical:** $`w^* = \bar{1}`$ for $`w \geq 0`$ (converges immediately);
+///   $`-\infty`$ for $`w < 0`$
 /// - **Boolean:** $`w^* = \bar{1}`$ for all $`w`$ (always converges)
 /// - **Probability:** $`w^* = \frac{1}{1-w}`$ for $`w < 1`$ (geometric series)
 ///
@@ -530,12 +547,18 @@ pub trait DivisibleSemiring: Semiring {
 /// ```rust
 /// use arcweight::prelude::*;
 ///
-/// // Boolean semiring: w* = true for any w ≠ false
-/// let w = BooleanWeight::one();
-/// let star = w.star(); // Always true (can reach via 0 or more steps)
+/// use arcweight::semiring::Closure;
 ///
-/// // Note: TropicalWeight does not implement StarSemiring in this implementation
-/// // Tropical star operation requires additional mathematical considerations
+/// // Boolean semiring: w* = true for every w
+/// assert_eq!(BooleanWeight::zero().star(), BooleanWeight::one());
+///
+/// // tropical: 0 for a non-negative cost, -inf (divergent) for a negative one
+/// assert_eq!(TropicalWeight::new(2.0).star(), TropicalWeight::one());
+/// assert_eq!(*TropicalWeight::new(-1.0).star().value(), f32::NEG_INFINITY);
+/// assert_eq!(TropicalWeight::new(-1.0).closure(), Closure::Diverges);
+///
+/// // probability: the geometric series
+/// assert_eq!(ProbabilityWeight::new(0.5).star(), ProbabilityWeight::new(2.0));
 /// ```
 ///
 /// # Applications
@@ -561,6 +584,7 @@ pub trait DivisibleSemiring: Semiring {
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
 /// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
+/// [`LogWeight`]: crate::semiring::LogWeight
 pub trait StarSemiring: Semiring {
     /// Star operation: w* = 1 ⊕ w ⊕ w² ⊕ ...
     fn star(&self) -> Self;

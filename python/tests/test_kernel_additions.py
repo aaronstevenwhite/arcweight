@@ -359,3 +359,32 @@ def test_result_tables_follow_the_core_crates_rules():
     assert coded.input_symbols is None
     back = aw.decode(coded, table)
     assert back.input_symbols is t and back.output_symbols is None
+
+
+def test_incompatible_middle_tables_are_refused_unless_check_symbols_is_false():
+    def m(i=None, o=None):
+        f = aw.Fst()
+        f.add_states(2)
+        f.start = 0
+        f.add_arc(0, 1, 1, 0.0, 1)
+        f.set_final(1, 0.0)
+        f.input_symbols, f.output_symbols = i, o
+        return f
+
+    a, b = m(o=aw.SymbolTable(["x"])), m(i=aw.SymbolTable(["y"]))
+    expected = {((1,), (1,)): 0.0}
+    calls = {
+        "compose": lambda **k: aw.compose(a, b, **k),
+        "compose_with_provenance": lambda **k: aw.compose_with_provenance(a, b, **k)[0],
+        "compose_with_provenance_stats": lambda **k: aw.compose_with_provenance_stats(a, b, **k)[0],
+        "compose_chain": lambda **k: aw.compose_chain([a, b], **k)[0],
+        "compose_bounded": lambda **k: aw.compose_bounded(a, b, 10, **k)[0],
+        "LazyComposition": lambda **k: aw.LazyComposition(a, b, **k).expand(),
+    }
+    for name, call in calls.items():
+        with pytest.raises(aw.IncompatibleSymbolsError, match="incompatible symbol tables"):
+            call()
+        assert relation(call(check_symbols=False)) == expected, name
+    assert issubclass(aw.IncompatibleSymbolsError, aw.SymbolTableError)
+    # equal tables (distinct objects) are compatible, as in OpenFst
+    assert relation(aw.compose(m(o=aw.SymbolTable(["x"])), m(i=aw.SymbolTable(["x"])))) == expected

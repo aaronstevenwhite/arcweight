@@ -12,7 +12,7 @@ use crate::errors::SemiringError;
 use crate::fst::PyFst;
 use crate::lazy_replace::{Grammar, PyLazyReplace};
 use crate::machine::Machine;
-use crate::symbols::{PySymbolTable, check_compatible};
+use crate::symbols::{PySymbolTable, check_compatible_if};
 
 /// One operand of a lazy composition: a machine, or a grammar expanded on demand by
 /// ``arcweight::algorithms::LazyReplace`` with its own state budget.
@@ -159,7 +159,13 @@ impl PyLazyComposition {
 #[pymethods]
 impl PyLazyComposition {
     #[new]
-    fn new(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature = (a, b, *, check_symbols = true))]
+    fn new(
+        py: Python<'_>,
+        a: &Bound<'_, PyAny>,
+        b: &Bound<'_, PyAny>,
+        check_symbols: bool,
+    ) -> PyResult<Self> {
         let operand = |x: &Bound<'_, PyAny>| -> PyResult<(AnyOperand, Symbols)> {
             if let Ok(f) = x.cast::<PyFst>() {
                 let f = f.borrow();
@@ -180,7 +186,13 @@ impl PyLazyComposition {
         };
         let (x, (a_in, a_out)) = operand(a)?;
         let (y, (b_in, b_out)) = operand(b)?;
-        check_compatible("LazyComposition", a_out.as_ref(), b_in.as_ref(), py)?;
+        check_compatible_if(
+            check_symbols,
+            "LazyComposition",
+            a_out.as_ref(),
+            b_in.as_ref(),
+            py,
+        )?;
         Ok(PyLazyComposition {
             operands: pair(x, y)?,
             input_symbols: a_in,

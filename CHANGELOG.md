@@ -115,7 +115,16 @@ lists every renamed or replaced Rust and Python item.
   `from_arrays` attach tables; `write_openfst` writes them. Migration: give operands
   compatible tables, or compose with `ComposeOptions { check_symbols: false, .. }`. The
   Python package keeps its tables on the Python objects (mutable, shared by reference) and
-  applies the same rules to them.
+  applies the same rules to them: `IncompatibleSymbolsError` (a `SymbolTableError`) and
+  `check_symbols=False` on `compose`, `compose_with_provenance`,
+  `compose_with_provenance_stats`, `compose_chain`, `compose_bounded` and
+  `LazyComposition`; union and concatenation results take the first operand's table per
+  tape or else the second's, intersection results the first operand's input table and the
+  second's output table, and `decode` restores the encoded machine's tables.
+- **Behaviour**, library and Python: the tropical star of a negative cost is minus infinity
+  (it returned the cost), the star of `+inf` is `0`, and the probability star of a negative
+  value is `+inf`; `StarSemiring::star` is the total form of `closure`. Migration: none for
+  well-defined closures; a divergent closure is now visible as an infinite mass.
 - **Breaking**, library: `plan::Recipe::Condition` has a field `drop_tape`; struct literals
   add `drop_tape: false` for the previous behaviour.
 - **Breaking**, library: composition is exact in every semiring (the epsilon-sequencing

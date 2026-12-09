@@ -21,7 +21,7 @@ use crate::errors::{SemiringError, to_py_err};
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::provenance::{PyComponents, PyProvenanceArrays, PyStateMap};
-use crate::symbols::check_compatible;
+use crate::symbols::check_compatible_if;
 
 type WithProv<W> = (VectorFst<W>, Provenance);
 
@@ -124,7 +124,7 @@ macro_rules! binary_prov {
 /// >>> prov.arc_source_indices.tolist(), prov.arc_source_kinds.tolist()
 /// ([0, 0], [0, 0])
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true))]
 pub fn compose_with_provenance(
     py: Python<'_>,
     a: &PyFst,
@@ -132,8 +132,10 @@ pub fn compose_with_provenance(
     method: &str,
     max_states: Option<usize>,
     max_work: Option<usize>,
+    check_symbols: bool,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
-    check_compatible(
+    check_compatible_if(
+        check_symbols,
         "compose_with_provenance",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),
@@ -235,15 +237,17 @@ impl PyComposeStats {
 /// >>> stats
 /// ComposeStats(visited_states=2, examined_arcs=1)
 #[pyfunction]
-#[pyo3(signature = (a, b, *, max_states = None, max_work = None))]
+#[pyo3(signature = (a, b, *, max_states = None, max_work = None, check_symbols = true))]
 pub fn compose_with_provenance_stats(
     py: Python<'_>,
     a: &PyFst,
     b: &PyFst,
     max_states: Option<usize>,
     max_work: Option<usize>,
+    check_symbols: bool,
 ) -> PyResult<(PyFst, PyProvenanceArrays, PyComposeStats)> {
-    check_compatible(
+    check_compatible_if(
+        check_symbols,
         "compose_with_provenance_stats",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),
@@ -307,12 +311,13 @@ macro_rules! chain_arm {
 /// Calls ``arcweight::algorithms::compose::compose_chain_materialize`` (nested on-demand
 /// expansion).
 #[pyfunction]
-#[pyo3(signature = (machines, *, max_states = None, max_work = None))]
+#[pyo3(signature = (machines, *, max_states = None, max_work = None, check_symbols = true))]
 pub fn compose_chain(
     py: Python<'_>,
     machines: Vec<PyRef<'_, PyFst>>,
     max_states: Option<usize>,
     max_work: Option<usize>,
+    check_symbols: bool,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let Some(first) = machines.first() else {
         return Err(PyValueError::new_err(
@@ -320,7 +325,8 @@ pub fn compose_chain(
         ));
     };
     for pair in machines.windows(2) {
-        check_compatible(
+        check_compatible_if(
+            check_symbols,
             "compose_chain",
             pair[0].output_symbols.as_ref(),
             pair[1].input_symbols.as_ref(),
@@ -626,16 +632,18 @@ pub fn lazy_materialize<W: Semiring>(
 /// >>> c.num_states, complete
 /// (1, False)
 #[pyfunction]
-#[pyo3(signature = (a, b, max_states, *, max_work = None))]
+#[pyo3(signature = (a, b, max_states, *, max_work = None, check_symbols = true))]
 pub fn compose_bounded(
     py: Python<'_>,
     a: &PyFst,
     b: &PyFst,
     max_states: usize,
     max_work: Option<usize>,
+    check_symbols: bool,
 ) -> PyResult<(PyFst, bool, PyComposeStats)> {
     use arcweight::algorithms::compose_bounded_with;
-    check_compatible(
+    check_compatible_if(
+        check_symbols,
         "compose_bounded",
         a.output_symbols.as_ref(),
         b.input_symbols.as_ref(),

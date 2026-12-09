@@ -14,6 +14,7 @@ __all__ = [
     "BudgetExceededError",
     "DivergenceError",
     "FormatError",
+    "IncompatibleSymbolsError",
     "InvalidMachineError",
     "SemiringError",
     "StateError",
@@ -63,3 +64,8 @@ class FormatError(ArcWeightError, ValueError):
 
 class SymbolTableError(ArcWeightError, ValueError):
     """Symbol tables of tapes that an operation identifies are different."""
+
+
+class IncompatibleSymbolsError(SymbolTableError):
+    """Two symbol tables that an operation identifies are both present and map some label
+    to different symbols. Composition takes ``check_symbols=False`` to compose anyway."""

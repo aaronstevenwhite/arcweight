@@ -151,6 +151,7 @@ from .errors import (
     SemiringError,
     StateError,
     SymbolTableError,
+    IncompatibleSymbolsError,
     WorkBudgetExceededError,
 )
 from ._convert import weight_convert
@@ -201,6 +202,7 @@ __all__ = [
     "StringWeight",
     "SymbolTable",
     "SymbolTableError",
+    "IncompatibleSymbolsError",
     "TropicalWeight",
     "Weight",
     "WorkBudgetExceededError",

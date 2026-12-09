@@ -232,8 +232,9 @@ pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, 
 pub use structure::{condense, connect, topological_order, topsort};
 pub mod parallel;
 pub use distance::{
-    ShortestDistanceOptions, is_acyclic, shortest_distance, shortest_distance_acyclic,
-    shortest_distance_acyclic_reverse, shortest_distance_auto, shortest_distance_with,
+    DistanceQueue, ShortestDistanceOptions, is_acyclic, shortest_distance,
+    shortest_distance_acyclic, shortest_distance_acyclic_reverse, shortest_distance_auto,
+    shortest_distance_with, shortest_distance_with_queue,
 };
 pub use partition::partition;
 pub use prune::{PruneConfig, prune};

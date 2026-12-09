@@ -24,5 +24,6 @@ mod observed;
 mod parallel;
 mod plan;
 mod search;
+mod semiring_laws;
 mod structure;
 mod symbols;

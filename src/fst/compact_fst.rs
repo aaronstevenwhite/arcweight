@@ -31,7 +31,8 @@
 //! ## Measured size
 //!
 //! [`CompactFst::compression_ratio`] of each compactor (compact storage over
-//! the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst);
+//! the memory of the same machine as a [`VectorFst`](crate::fst::VectorFst),
+//! 144 bytes per state record and 16 bytes per arc stored outside it;
 //! below 1 is smaller), measured by the test
 //! `tests/kernel/formats.rs::compression_ratios_of_the_named_machines` on
 //! 64-bit targets with tropical weights. The machines: a trie of 2,000
@@ -3332,6 +3333,16 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     /// the arcs of states with more than eight on the heap. Below 1 the
     /// compact form is smaller. Spilled states count only their records.
     /// Measured values for named machines are in the module documentation.
+    ///
+    /// The denominator is computed from a byte model of the
+    /// [`VectorFst`](crate::fst::VectorFst) layout, from the size and
+    /// alignment of `W` and the pointer width: an arc is three 4-byte fields
+    /// and the weight, padded to the weight's alignment; a state record is
+    /// the final weight with a presence flag padded to a word, a count word,
+    /// and room for eight arcs. The model gives the same value on every
+    /// target of one pointer width and under every compiler, and on 64-bit
+    /// targets it equals the actual layout for the built-in weights (144
+    /// bytes per record and 16 per arc with tropical weights).
     pub fn compression_ratio(&self) -> f64 {
         let compressed_size = self.storage_bytes();
 

@@ -1831,6 +1831,22 @@ fn compression_ratios_of_the_named_machines() {
     };
     let mut table = Vec::new();
     for (name, f) in named_compression_machines() {
+        // the denominator, derived here from the documented model on 64-bit
+        // targets: a 144-byte record per state, and 16 bytes per arc for the
+        // states whose arcs do not fit the eight inline; the same on every
+        // target and compiler, whatever layout they give the record
+        let vector_bytes: usize = (0..f.num_states() as StateId)
+            .map(|q| {
+                let k = f.num_arcs(q);
+                144 + if k > 8 { 16 * k } else { 0 }
+            })
+            .sum();
+        let d = CompactFst::<_, DefaultCompactor<_>>::from_fst(&f);
+        assert_eq!(
+            d.compression_ratio(),
+            d.storage_bytes() as f64 / vector_bytes as f64,
+            "{name}: the denominator is not the documented model"
+        );
         let mut h = HuffmanCompactor::new();
         h.analyze_fst(&f);
         let huffman = copy_into(&f, CompactFst::with_compactor(h));

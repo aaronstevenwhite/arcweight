@@ -45,7 +45,9 @@ bitflags = "2.10"
 rand = "0.9"
 
 # performance optimizations
-smallvec = "1.15"
+# the union layout, whatever other crates in the build enable, so a
+# VectorFst state record has one size on every target
+smallvec = { version = "1.15", features = ["union"] }
 rustc-hash = "2.1"
 mimalloc = { version = "0.1", default-features = false, optional = true }
 

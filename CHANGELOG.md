@@ -71,7 +71,8 @@ lists every renamed or replaced Rust and Python item.
 - Python: `LazyReplace(root, rules, max_states=)`, a grammar expanded on demand, which
   `LazyComposition` accepts as an operand (grammars with recursion that is not
   right-linear compose with a machine that restricts them to a finite part).
-- Python: `read_openfst` reads OpenFst `const` files; `read_openfst_far` and
+- Python: `read_openfst` reads OpenFst `const` files and files written with OpenFst's
+  `--fst_align` (aligned `vector` and `const`); `read_openfst_far` and
   `write_openfst_far(..., far_type="sttable" | "stlist")` read and write OpenFst FAR
   archives, checked against archives OpenFst wrote and read by OpenFst.
 - Python: `read_far`, `write_far` (whole archives), `Fst.paths`, `FstProperties.true_properties`.
@@ -130,6 +131,9 @@ lists every renamed or replaced Rust and Python item.
 - **Behaviour**, library and Python: `replace` expands right-linear recursive grammars and
   refuses other recursion with an error naming the cycle; `replace_bounded` (Python
   `max_depth=`) or `LazyReplace` read such grammars.
+- **Behaviour**, library: `CompactFst` works with every algorithm that reads its arcs
+  (`arcs_slice` returned an empty slice); `RunLengthCompactor` forms runs;
+  `QuantizedCompactor` keeps infinities and NaN. Migration: none.
 - **Breaking**, library: `CompactFst::clear_arc_cache` takes `&mut self`;
   `RunLengthElement::Run` has three new fields; `RunLengthCompactor::default()` has
   threshold 0.0 (0.1 had no effect); `QuantizedCompactor::new` needs `levels >= 4` and a

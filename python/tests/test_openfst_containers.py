@@ -1,6 +1,6 @@
-"""OpenFst ``const`` files and FAR archives: the golden files OpenFst wrote
-(``tests/golden/openfst/``, written by ``tests/golden/openfst_const.py`` and
-``openfst_far.py``) read to the same machines as the ``vector`` files they were made from;
+"""OpenFst ``const`` files, aligned files and FAR archives: the golden files OpenFst wrote
+(``tests/golden/openfst/``, written by ``tests/golden/openfst_const.py``,
+``openfst_aligned.py`` and ``openfst_far.py``) read to the same machines as the ``vector`` files they were made from;
 archives written here read back identically and, where pynini is installed, read in
 OpenFst to the same machines."""
 
@@ -44,21 +44,19 @@ def test_const_files_read_as_their_vector_files(name):
     assert _symbols(const) == _symbols(vector)
 
 
+ALIGNED = sorted(p.stem for p in GOLDEN.glob("aligned*_*.fst")) if GOLDEN.is_dir() else []
+
+
 @needs_golden
-def test_an_aligned_const_file_is_refused(tmp_path):
-    # flag word of the header: bit 0x4 (IS_ALIGNED) set on a const file
-    data = bytearray((GOLDEN / f"{CONST[0]}.fst").read_bytes())
-    # header: magic (4), fst type string, arc type string, version (4), flags (4)
-    pos = 4
-    for _ in range(2):
-        n = int.from_bytes(data[pos:pos + 4], "little")
-        pos += 4 + n
-    pos += 4
-    flags = int.from_bytes(data[pos:pos + 4], "little") | 0x4
-    data[pos:pos + 4] = flags.to_bytes(4, "little")
-    (tmp_path / "aligned.fst").write_bytes(bytes(data))
-    with pytest.raises(aw.FormatError, match="align"):
-        aw.read_openfst(tmp_path / "aligned.fst")
+@pytest.mark.parametrize("name", ALIGNED)
+def test_aligned_files_read_as_their_vector_files(name):
+    # OpenFst's --fst_align layout (tests/golden/openfst_aligned.py): aligned const
+    # (aligned_N) and aligned vector (alignedvec_N) files
+    case = "case_" + name.split("_")[1]
+    aligned = aw.read_openfst(GOLDEN / f"{name}.fst")
+    vector = aw.read_openfst(GOLDEN / f"{case}.fst")
+    assert _contents(aligned) == _contents(vector)
+    assert _symbols(aligned) == _symbols(vector)
 
 
 def _cases_of(arc_type):
@@ -77,6 +75,11 @@ def _cases_of(arc_type):
 def test_far_archives_written_by_openfst(name, tmp_path):
     arc_type = name.split("_")[1]
     expected = _cases_of(arc_type)
+    if name.endswith("_aligned"):
+        # the aligned archives hold the aligned const machines (aligned_N), which exist
+        # only for the machines pywrapfst could convert
+        converted = {p.stem.replace("aligned_", "case_") for p in GOLDEN.glob("aligned_*.fst")}
+        expected = {k: f for k, f in expected.items() if k in converted}
     got = aw.read_openfst_far(GOLDEN / f"{name}.far")
     assert list(got) == sorted(expected)  # pynini added the keys in sorted order
     for key, fst in got.items():

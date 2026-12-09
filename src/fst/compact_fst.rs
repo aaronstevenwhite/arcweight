@@ -444,7 +444,50 @@ pub struct CompactFst<W: Semiring, C: Compactor<W>> {
     properties: FstProperties,
     /// Store the compactor instance to access its configuration
     compactor: C,
+    /// expanded arcs per state, filled on first `arcs_slice` read
+    cache: ArcCache<W>,
     _phantom: PhantomData<W>,
+}
+
+/// The expanded arcs of each state, filled on first read and dropped by
+/// any change to that state's arcs.
+#[derive(Debug)]
+struct ArcCache<W: Semiring> {
+    entries: Vec<std::sync::OnceLock<Box<[Arc<W>]>>>,
+    hits: std::sync::atomic::AtomicU64,
+    misses: std::sync::atomic::AtomicU64,
+    prefetch: bool,
+}
+
+impl<W: Semiring> Default for ArcCache<W> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            hits: 0.into(),
+            misses: 0.into(),
+            prefetch: false,
+        }
+    }
+}
+
+impl<W: Semiring> Clone for ArcCache<W> {
+    fn clone(&self) -> Self {
+        use std::sync::atomic::Ordering::Relaxed;
+        Self {
+            entries: self.entries.clone(),
+            hits: self.hits.load(Relaxed).into(),
+            misses: self.misses.load(Relaxed).into(),
+            prefetch: self.prefetch,
+        }
+    }
+}
+
+impl<W: Semiring> ArcCache<W> {
+    fn invalidate(&mut self, state: usize) {
+        if let Some(e) = self.entries.get_mut(state) {
+            e.take();
+        }
+    }
 }
 
 /// Compact representation of FST state metadata
@@ -458,8 +501,11 @@ struct CompactState {
     final_weight_idx: Option<u32>,
     /// Starting offset in the compressed data array for this state's arcs
     arcs_start: u32,
-    /// Number of arcs from this state (enables range computation)
+    /// Number of arcs from this state
     num_arcs: u32,
+    /// Number of stored elements holding those arcs (fewer than the arcs
+    /// when the compactor groups arcs)
+    num_elements: u32,
 }
 
 /// Trait for implementing custom arc compression strategies
@@ -589,6 +635,42 @@ pub trait Compactor<W: Semiring>: Debug + Send + Sync + 'static {
     /// Reconstructs a weight from its compressed representation. This is
     /// the inverse operation of `compact_weight()`.
     fn expand_weight(&self, element: &Self::Element) -> W;
+
+    /// Returns the number of arcs `element` stands for.
+    ///
+    /// An element produced by [`compact`](Compactor::compact) stands for one
+    /// arc. Compactors that group arcs, such as [`RunLengthCompactor`],
+    /// return the length of the group for the elements that
+    /// [`compact_arcs`](Compactor::compact_arcs) produces. The default
+    /// returns one.
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        let _ = element;
+        1
+    }
+
+    /// Returns arc `k` of the group `element` stands for, `k` counted from
+    /// zero and below [`arcs_in`](Compactor::arcs_in).
+    ///
+    /// The default returns [`expand`](Compactor::expand) of the element,
+    /// which is right for compactors whose elements stand for one arc.
+    fn expand_nth(&self, element: &Self::Element, k: u32) -> Arc<W> {
+        let _ = k;
+        self.expand(element)
+    }
+
+    /// Appends the elements for one state's arcs, in order, to `out`.
+    ///
+    /// Expanding the appended elements in order, each element `e` giving
+    /// arcs `0..arcs_in(e)` through [`expand_nth`](Compactor::expand_nth),
+    /// gives back `arcs` (exactly, for a lossless compactor). The default
+    /// appends one element per arc, made by [`compact`](Compactor::compact).
+    /// [`CompactFst`] calls this method when it builds a state's storage in
+    /// [`CompactFst::from_fst`] and [`CompactFst::force_recompress`];
+    /// [`MutableFst::add_arc`] appends the one-arc element of
+    /// [`compact`](Compactor::compact).
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        out.extend(arcs.iter().map(|a| self.compact(a)));
+    }
 }
 
 /// Default compactor implementation using enumerated storage
@@ -791,9 +873,14 @@ impl<W: Semiring> Default for BitPackCompactor<W> {
     }
 }
 
-// Trait to handle weight value conversions between f64 and semiring values
+/// Conversion of a weight's stored value to and from `f64`, used by the
+/// compactors that store weights as numbers ([`BitPackCompactor`],
+/// [`QuantizedCompactor`]).
 pub trait WeightConverter<T> {
+    /// Returns `value` as an `f64` (exact for `f32` and `f64`).
     fn to_f64(value: &T) -> f64;
+    /// Returns the value nearest `value` (rounded to the nearest `f32` for
+    /// `f32`).
     fn from_f64(value: f64) -> T;
 }
 
@@ -906,31 +993,42 @@ where
     }
 }
 
-/// Weight quantization compactor for lossy compression
+/// Weight quantization compactor: lossy storage of float weights in 16-bit
+/// codes.
 ///
-/// `QuantizedCompactor` trades precision for compression ratio by quantizing
-/// semiring weights into a smaller number of discrete levels. This approach
-/// is suitable when approximate weights are acceptable and high compression
-/// is more important than exact weight preservation.
+/// Each arc weight's value `v` (as `f64`) is stored as one of `levels`
+/// codes. Three codes are reserved: `levels - 1` for `+∞`, `levels - 2` for
+/// `-∞`, and `levels - 3` for NaN, so infinities and NaN are stored exactly.
+/// The other `levels - 3` codes `0..=n` (`n = levels - 4`) are spread over
+/// `[min, max]`:
 ///
-/// # Compression Approach
+/// - [`QuantizationMode::Linear`]: code `round(n (v - min) / (max - min))`,
+///   read back as `min + code (max - min) / n`, so a value in `[min, max]`
+///   comes back within `(max - min) / (2n)` of itself.
+/// - [`QuantizationMode::Logarithmic`]: the same on `ln v` over
+///   `[ln min, ln max]`, so a value in `[min, max]` comes back within a
+///   factor `exp(ln(max / min) / (2n))` of itself.
 ///
-/// - Quantizes continuous weights into N discrete levels
-/// - Maps weight ranges to integer codes
-/// - Supports both linear and logarithmic quantization
-/// - Configurable number of quantization levels
+/// Finite values outside `[min, max]` are clamped to the nearer end (in the
+/// logarithmic mode, values at or below `min`, zero and negative values
+/// included, are stored as `min`). Labels and target states are stored
+/// exactly, and [`CompactFst`] keeps final weights uncompressed.
 ///
-/// # Usage Example
+/// # Examples
 ///
 /// ```rust
 /// use arcweight::prelude::*;
-/// use arcweight::fst::{CompactFst, QuantizedCompactor, QuantizationMode};
+/// use arcweight::fst::{Compactor, QuantizationMode, QuantizedCompactor};
 ///
-/// // 256-level linear quantization
-/// let compactor = QuantizedCompactor::<TropicalWeight>::new(
+/// // 256 codes: 253 for values in [0, 100], step 100 / 252
+/// let q = QuantizedCompactor::<TropicalWeight>::new(
 ///     QuantizationMode::Linear { min: 0.0, max: 100.0 },
-///     256
+///     256,
 /// );
+/// let back = q.expand(&q.compact(&Arc::new(1, 2, TropicalWeight::new(42.0), 3)));
+/// assert!((back.weight.value() - 42.0).abs() <= 100.0 / 504.0);
+/// let inf = q.expand(&q.compact(&Arc::new(1, 2, TropicalWeight::new(f32::NEG_INFINITY), 3)));
+/// assert_eq!(*inf.weight.value(), f32::NEG_INFINITY);
 /// ```
 #[derive(Debug, Clone)]
 pub struct QuantizedCompactor<W: Semiring> {
@@ -962,21 +1060,46 @@ pub enum QuantizationMode {
 }
 
 impl<W: Semiring> QuantizedCompactor<W> {
-    /// Create a new quantized compactor
+    /// Returns a compactor with the given mode and number of codes.
     ///
-    /// # Parameters
-    /// - `mode`: Quantization mode (linear or logarithmic)
-    /// - `levels`: Number of quantization levels (e.g., 256 for 8-bit)
+    /// # Panics
+    ///
+    /// Panics when [`try_new`](Self::try_new) would return an error.
     pub fn new(mode: QuantizationMode, levels: u32) -> Self {
-        assert!(
-            levels > 1 && levels <= 65_536,
-            "Levels must be between 2 and 65536"
-        );
-        Self {
+        match Self::try_new(mode, levels) {
+            Ok(c) => c,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// Returns a compactor with the given mode and number of codes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// when `levels` is not between 4 and 65,536 (three codes are reserved
+    /// for `+∞`, `-∞` and NaN), when `min` or `max` is not finite, when
+    /// `min >= max`, or, in the logarithmic mode, when `min <= 0`.
+    pub fn try_new(mode: QuantizationMode, levels: u32) -> crate::Result<Self> {
+        let bad = |m: String| Err(crate::Error::InvalidOperation(m));
+        if !(4..=65_536).contains(&levels) {
+            return bad(format!("Levels must be between 4 and 65536, got {levels}"));
+        }
+        let (QuantizationMode::Linear { min, max } | QuantizationMode::Logarithmic { min, max }) =
+            mode;
+        if !(min.is_finite() && max.is_finite() && min < max) {
+            return bad(format!(
+                "quantization range must be finite with min < max, got [{min}, {max}]"
+            ));
+        }
+        if matches!(mode, QuantizationMode::Logarithmic { .. }) && min <= 0.0 {
+            return bad(format!("logarithmic quantization needs min > 0, got {min}"));
+        }
+        Ok(Self {
             mode,
             levels,
             _phantom: PhantomData,
-        }
+        })
     }
 }
 
@@ -1046,65 +1169,68 @@ where
 {
     /// Quantize a weight value according to the specified mode and levels
     fn quantize_weight_value(weight: f64, mode: &QuantizationMode, levels: u32) -> u16 {
-        if weight.is_infinite() {
-            return (levels - 1) as u16; // Reserve max value for infinity
+        if weight.is_nan() {
+            return (levels - 3) as u16;
         }
-
-        match mode {
-            QuantizationMode::Linear { min, max } => {
-                if weight <= *min {
-                    0
-                } else if weight >= *max {
-                    (levels - 2) as u16 // Reserve levels-1 for infinity
-                } else {
-                    let normalized = (weight - min) / (max - min);
-                    let quantized = (normalized * (levels - 2) as f64).round();
-                    quantized.max(0.0).min((levels - 2) as f64) as u16
-                }
-            }
+        if weight == f64::INFINITY {
+            return (levels - 1) as u16;
+        }
+        if weight == f64::NEG_INFINITY {
+            return (levels - 2) as u16;
+        }
+        let n = f64::from(levels - 4);
+        let t = match *mode {
+            QuantizationMode::Linear { min, max } => (weight - min) / (max - min),
             QuantizationMode::Logarithmic { min, max } => {
-                if weight <= *min {
-                    0
-                } else if weight >= *max {
-                    (levels - 2) as u16
+                if weight <= min {
+                    0.0
                 } else {
-                    // Use log scale: log(weight/min) / log(max/min)
-                    let log_normalized = (weight / min).ln() / (max / min).ln();
-                    let quantized = (log_normalized * (levels - 2) as f64).round();
-                    quantized.max(0.0).min((levels - 2) as f64) as u16
+                    (weight / min).ln() / (max / min).ln()
                 }
             }
-        }
+        };
+        (t.clamp(0.0, 1.0) * n).round() as u16
     }
 
     /// Dequantize a quantized value back to a weight
     fn dequantize_weight_value(quantized: u16, mode: &QuantizationMode, levels: u32) -> f64 {
-        if quantized as u32 == levels - 1 {
-            return f64::INFINITY; // Special value for infinity
+        let code = u32::from(quantized);
+        if code == levels - 1 {
+            return f64::INFINITY;
         }
-
-        match mode {
+        if code == levels - 2 {
+            return f64::NEG_INFINITY;
+        }
+        if code == levels - 3 {
+            return f64::NAN;
+        }
+        let n = levels - 4;
+        let t = if n == 0 {
+            0.0
+        } else {
+            f64::from(code) / f64::from(n)
+        };
+        match *mode {
             QuantizationMode::Linear { min, max } => {
-                if quantized == 0 {
-                    *min
+                if code == n && n > 0 {
+                    max
                 } else {
-                    let normalized = quantized as f64 / (levels - 2) as f64;
-                    min + normalized * (max - min)
+                    min + t * (max - min)
                 }
             }
             QuantizationMode::Logarithmic { min, max } => {
-                if quantized == 0 {
-                    *min
+                if code == n && n > 0 {
+                    max
                 } else {
-                    let normalized = quantized as f64 / (levels - 2) as f64;
-                    let log_weight = normalized * (max / min).ln();
-                    min * log_weight.exp()
+                    min * (t * (max / min).ln()).exp()
                 }
             }
         }
     }
 }
 
+/// One stored arc of a [`QuantizedCompactor`]: the labels and target as
+/// they are, the weight as a 16-bit code.
 #[derive(Debug, Clone)]
 pub struct QuantizedArc {
     ilabel: u32,
@@ -1392,47 +1518,119 @@ fn decode_varint(bytes: &[u8]) -> u32 {
     result
 }
 
-/// Run-length encoding compactor for FSTs with repetitive patterns
+/// Run-length encoding compactor: one element per run of regularly spaced
+/// arcs.
 ///
-/// `RunLengthCompactor` is particularly effective for FSTs with many consecutive
-/// arcs having similar properties, such as:
-/// - Linear chains of states (dictionary prefixes)
-/// - Repetitive label sequences
-/// - Uniform weight patterns
+/// A *run* is a maximal sequence of two or more consecutive arcs of one
+/// state whose input labels, output labels and target states each change by
+/// a constant step from one arc to the next (the steps may be zero and may
+/// differ between the three fields), and whose weights group with the first
+/// arc's weight. The run is stored as one [`RunLengthElement::Run`]: the
+/// first arc, the number of arcs, and the three steps. An arc in no run is
+/// stored as [`RunLengthElement::Single`]. Typical runs are the arcs of a
+/// character class into one state (`a`..`z`, input and output step one,
+/// target step zero), parallel copies of one arc (all steps zero), and the
+/// arcs of a state into a block of consecutively numbered states.
 ///
-/// # Compression Approach
+/// Weights group when they are equal, or, with a positive
+/// `similarity_threshold`, when [`Semiring::approx_eq`] holds for the first
+/// arc's weight with that tolerance; every arc of a run then carries the
+/// first arc's weight. With the default threshold of zero the encoding is
+/// lossless; with a positive threshold each weight is replaced by one within
+/// the threshold of it.
 ///
-/// Encodes consecutive similar arcs as (base_arc, count) pairs, achieving
-/// significant compression when FSTs have repetitive structure.
+/// Runs are formed by [`CompactFst::from_fst`] and
+/// [`CompactFst::force_recompress`]; [`MutableFst::add_arc`] stores each
+/// added arc as a single element until the next recompression.
 ///
-/// # Best Use Cases
+/// # Examples
 ///
-/// - Dictionary FSTs with long common prefixes
-/// - FSTs with many epsilon transitions
-/// - Linear chain structures
-/// - FSTs with repeated patterns
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::fst::{CompactFst, RunLengthCompactor};
+///
+/// // one state reading any of 26 letters into one final state
+/// let mut v = VectorFst::<TropicalWeight>::new();
+/// let s = v.add_state();
+/// let t = v.add_state();
+/// v.set_start(s);
+/// v.set_final(t, TropicalWeight::one());
+/// for letter in 1..=26 {
+///     v.add_arc(s, Arc::new(letter, letter, TropicalWeight::new(0.5), t));
+/// }
+/// let c = CompactFst::<TropicalWeight, RunLengthCompactor<TropicalWeight>>::from_fst(&v);
+/// assert_eq!(c.num_elements(), 1);
+/// assert_eq!(c.num_arcs(s), 26);
+/// assert!(c.arcs(s).eq(v.arcs(s)));
+/// ```
 #[derive(Debug)]
 pub struct RunLengthCompactor<W: Semiring> {
-    /// Similarity threshold for grouping arcs
-    #[allow(dead_code)]
+    /// tolerance within which weights group (zero: equal weights only)
     similarity_threshold: f32,
     _phantom: PhantomData<W>,
 }
 
 impl<W: Semiring> Default for RunLengthCompactor<W> {
+    /// Returns the lossless compactor (threshold zero).
     fn default() -> Self {
-        Self::new(0.1) // 10% similarity threshold
+        Self::new(0.0)
     }
 }
 
 impl<W: Semiring> RunLengthCompactor<W> {
-    /// Create a new RunLengthCompactor with the specified similarity threshold
+    /// Returns a compactor that groups weights within `similarity_threshold`
+    /// of a run's first weight (zero: equal weights only, lossless).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `similarity_threshold` is negative or not finite; use
+    /// [`try_new`](Self::try_new) for an error instead.
     pub fn new(similarity_threshold: f32) -> Self {
-        Self {
-            similarity_threshold,
-            _phantom: PhantomData,
+        match Self::try_new(similarity_threshold) {
+            Ok(c) => c,
+            Err(e) => panic!("{e}"),
         }
     }
+
+    /// Returns a compactor that groups weights within `similarity_threshold`
+    /// of a run's first weight.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOperation`](crate::Error::InvalidOperation)
+    /// when `similarity_threshold` is negative or not finite.
+    pub fn try_new(similarity_threshold: f32) -> crate::Result<Self> {
+        if !(similarity_threshold.is_finite() && similarity_threshold >= 0.0) {
+            return Err(crate::Error::InvalidOperation(format!(
+                "run-length similarity threshold must be finite and non-negative, got {similarity_threshold}"
+            )));
+        }
+        Ok(Self {
+            similarity_threshold,
+            _phantom: PhantomData,
+        })
+    }
+
+    /// Returns the tolerance within which weights group.
+    pub fn similarity_threshold(&self) -> f32 {
+        self.similarity_threshold
+    }
+
+    fn groups(&self, base: &W, w: &W) -> bool {
+        base == w
+            || (self.similarity_threshold > 0.0
+                && base.approx_eq(w, f64::from(self.similarity_threshold)))
+    }
+}
+
+fn step(from: u32, to: u32) -> i64 {
+    i64::from(to) - i64::from(from)
+}
+
+fn advance(base: u32, step: i64, k: u32) -> u32 {
+    // the run was formed from arcs whose fields are all u32, so every
+    // intermediate value fits
+    (i64::from(base) + step * i64::from(k)) as u32
 }
 
 impl<W: Semiring> Compactor<W> for RunLengthCompactor<W> {
@@ -1442,15 +1640,13 @@ impl<W: Semiring> Compactor<W> for RunLengthCompactor<W> {
         RunLengthElement::Single(arc.clone())
     }
 
+    /// Returns the single arc, or the first arc of a run.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a [`RunLengthElement::WeightRun`], which holds no arc.
     fn expand(&self, element: &Self::Element) -> Arc<W> {
-        match element {
-            RunLengthElement::Single(arc) => arc.clone(),
-            RunLengthElement::Run { base_arc, .. } => base_arc.clone(),
-            RunLengthElement::WeightRun { .. } => {
-                // This shouldn't happen for arc expansion
-                panic!("Cannot expand weight run element as arc")
-            }
-        }
+        self.expand_nth(element, 0)
     }
 
     fn compact_weight(&self, weight: &W) -> Self::Element {
@@ -1467,16 +1663,98 @@ impl<W: Semiring> Compactor<W> for RunLengthCompactor<W> {
             RunLengthElement::WeightRun { weight, .. } => weight.clone(),
         }
     }
+
+    fn arcs_in(&self, element: &Self::Element) -> u32 {
+        match element {
+            RunLengthElement::Run { count, .. } => *count,
+            RunLengthElement::Single(_) => 1,
+            RunLengthElement::WeightRun { .. } => 0,
+        }
+    }
+
+    fn expand_nth(&self, element: &Self::Element, k: u32) -> Arc<W> {
+        match element {
+            RunLengthElement::Single(arc) => arc.clone(),
+            RunLengthElement::Run {
+                base_arc,
+                ilabel_step,
+                olabel_step,
+                nextstate_step,
+                ..
+            } => Arc::new(
+                advance(base_arc.ilabel, *ilabel_step, k),
+                advance(base_arc.olabel, *olabel_step, k),
+                base_arc.weight.clone(),
+                advance(base_arc.nextstate, *nextstate_step, k),
+            ),
+            RunLengthElement::WeightRun { .. } => {
+                panic!("a weight run holds no arc")
+            }
+        }
+    }
+
+    fn compact_arcs(&self, arcs: &[Arc<W>], out: &mut Vec<Self::Element>) {
+        let mut i = 0;
+        while i < arcs.len() {
+            let base = &arcs[i];
+            let mut j = i + 1;
+            if j < arcs.len() && self.groups(&base.weight, &arcs[j].weight) {
+                let di = step(base.ilabel, arcs[j].ilabel);
+                let d_o = step(base.olabel, arcs[j].olabel);
+                let dn = step(base.nextstate, arcs[j].nextstate);
+                j += 1;
+                while j < arcs.len()
+                    && (j - i) < u32::MAX as usize
+                    && step(arcs[j - 1].ilabel, arcs[j].ilabel) == di
+                    && step(arcs[j - 1].olabel, arcs[j].olabel) == d_o
+                    && step(arcs[j - 1].nextstate, arcs[j].nextstate) == dn
+                    && self.groups(&base.weight, &arcs[j].weight)
+                {
+                    j += 1;
+                }
+                out.push(RunLengthElement::Run {
+                    base_arc: base.clone(),
+                    count: (j - i) as u32,
+                    ilabel_step: di,
+                    olabel_step: d_o,
+                    nextstate_step: dn,
+                });
+            } else {
+                out.push(RunLengthElement::Single(base.clone()));
+            }
+            i = j;
+        }
+    }
 }
 
+/// One stored element of a [`RunLengthCompactor`].
 #[derive(Debug, Clone)]
 pub enum RunLengthElement<W: Semiring> {
-    /// Single arc (no run detected)
+    /// An arc in no run.
     Single(Arc<W>),
-    /// Run of similar arcs
-    Run { base_arc: Arc<W>, count: u32 },
-    /// Run of identical weights
-    WeightRun { weight: W, count: u32 },
+    /// `count` arcs: arc `k` has input label `base_arc.ilabel + k ilabel_step`,
+    /// output label `base_arc.olabel + k olabel_step`, target
+    /// `base_arc.nextstate + k nextstate_step`, and `base_arc`'s weight.
+    Run {
+        /// The first arc of the run.
+        base_arc: Arc<W>,
+        /// The number of arcs, at least two.
+        count: u32,
+        /// The change of the input label from one arc to the next.
+        ilabel_step: i64,
+        /// The change of the output label from one arc to the next.
+        olabel_step: i64,
+        /// The change of the target state from one arc to the next.
+        nextstate_step: i64,
+    },
+    /// A weight with a repeat count, as [`Compactor::compact_weight`]
+    /// returns it; it stands for no arc.
+    WeightRun {
+        /// The weight.
+        weight: W,
+        /// The repeat count.
+        count: u32,
+    },
 }
 
 /// Huffman coding compactor for FSTs with skewed label distributions
@@ -1925,6 +2203,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             start: None,
             properties: FstProperties::default(),
             compactor: C::default(),
+            cache: ArcCache::default(),
             _phantom: PhantomData,
         }
     }
@@ -1960,6 +2239,7 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             start: None,
             properties: FstProperties::default(),
             compactor,
+            cache: ArcCache::default(),
             _phantom: PhantomData,
         }
     }
@@ -2018,24 +2298,19 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             }
         }
 
-        // Compress and store arcs
-        let mut data_offset = 0u32;
+        // compress and store each state's arcs
+        let mut arcs = Vec::new();
         for state_idx in 0..fst.num_states() {
-            let state = state_idx as StateId;
-            let arcs: Vec<_> = fst.arcs(state).collect();
-            let num_arcs = arcs.len() as u32;
-
-            // Update state metadata
-            compact_fst.states[state_idx].arcs_start = data_offset;
-            compact_fst.states[state_idx].num_arcs = num_arcs;
-
-            // Compress and append arcs
-            for arc in arcs {
-                let compressed_arc = compact_fst.compactor.compact(&arc);
-                compact_fst.data.push(compressed_arc);
-            }
-
-            data_offset += num_arcs;
+            arcs.clear();
+            arcs.extend(fst.arcs(state_idx as StateId));
+            let start = compact_fst.data.len();
+            compact_fst
+                .compactor
+                .compact_arcs(&arcs, &mut compact_fst.data);
+            let st = &mut compact_fst.states[state_idx];
+            st.arcs_start = start as u32;
+            st.num_arcs = arcs.len() as u32;
+            st.num_elements = (compact_fst.data.len() - start) as u32;
         }
 
         compact_fst
@@ -2055,16 +2330,49 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         self.final_weights[state_idx] = weight;
     }
 
-    /// Helper method to add a state (for testing purposes)
+    /// Adds a state without arcs and returns its id (the same as
+    /// [`MutableFst::add_state`]).
     pub fn add_state(&mut self) -> StateId {
-        let state_id = self.states.len() as StateId;
-        self.states.push(CompactState {
-            final_weight_idx: None,
-            arcs_start: 0,
-            num_arcs: 0,
-        });
-        self.final_weights.push(None);
-        state_id
+        <Self as MutableFst<W>>::add_state(self)
+    }
+
+    /// Returns the number of stored elements: one per arc for compactors that
+    /// store arcs one by one, one per run for [`RunLengthCompactor`].
+    pub fn num_elements(&self) -> usize {
+        self.data.len()
+    }
+
+    /// The stored elements of `state`'s arcs.
+    fn elements(&self, state: usize) -> &[C::Element] {
+        let s = &self.states[state];
+        let start = s.arcs_start as usize;
+        &self.data[start..start + s.num_elements as usize]
+    }
+
+    /// Decodes `state`'s arcs in order.
+    fn decode_state(&self, state: usize) -> Vec<Arc<W>> {
+        let mut out = Vec::with_capacity(self.states[state].num_arcs as usize);
+        for e in self.elements(state) {
+            for k in 0..self.compactor.arcs_in(e) {
+                out.push(self.compactor.expand_nth(e, k));
+            }
+        }
+        out
+    }
+
+    /// Replaces `state`'s stored elements by `elements` holding `num_arcs`
+    /// arcs, shifting the ranges of the later states.
+    fn splice_state(&mut self, state: usize, elements: Vec<C::Element>, num_arcs: usize) {
+        let start = self.states[state].arcs_start as usize;
+        let old = self.states[state].num_elements as usize;
+        let new = elements.len();
+        self.data.splice(start..start + old, elements);
+        self.states[state].num_elements = new as u32;
+        self.states[state].num_arcs = num_arcs as u32;
+        for later in &mut self.states[state + 1..] {
+            later.arcs_start = (later.arcs_start as usize + new - old) as u32;
+        }
+        self.cache.invalidate(state);
     }
 }
 
@@ -2103,14 +2411,14 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
 /// ```
 #[derive(Debug)]
 pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
-    /// Reference to the compressed data array
+    /// the state's stored elements
     data: &'a [C::Element],
     /// Reference to the compactor for decompression
     compactor: &'a C,
-    /// Current position in the data array
+    /// current element
     pos: usize,
-    /// End position (exclusive) for this state's arc range
-    end: usize,
+    /// next arc within the current element
+    k: u32,
     /// Phantom data for weight type constraints
     _phantom: PhantomData<W>,
 }
@@ -2118,6 +2426,7 @@ pub struct CompactArcIterator<'a, W: Semiring, C: Compactor<W>> {
 impl<W: Semiring, C: Compactor<W>> ArcIterator<W> for CompactArcIterator<'_, W, C> {
     fn reset(&mut self) {
         self.pos = 0;
+        self.k = 0;
     }
 }
 
@@ -2125,13 +2434,16 @@ impl<W: Semiring, C: Compactor<W>> Iterator for CompactArcIterator<'_, W, C> {
     type Item = Arc<W>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.pos < self.end {
-            let arc = self.compactor.expand(&self.data[self.pos]);
+        while let Some(e) = self.data.get(self.pos) {
+            if self.k < self.compactor.arcs_in(e) {
+                let arc = self.compactor.expand_nth(e, self.k);
+                self.k += 1;
+                return Some(arc);
+            }
             self.pos += 1;
-            Some(arc)
-        } else {
-            None
+            self.k = 0;
         }
+        None
     }
 }
 
@@ -2168,24 +2480,17 @@ impl<W: Semiring, C: Compactor<W>> Fst<W> for CompactFst<W, C> {
     }
 
     fn arcs(&self, state: StateId) -> Self::ArcIter<'_> {
-        if let Some(s) = self.states.get(state as usize) {
-            let start = s.arcs_start as usize;
-            let end = start + s.num_arcs as usize;
-            CompactArcIterator {
-                data: &self.data,
-                compactor: &self.compactor,
-                pos: start,
-                end,
-                _phantom: PhantomData,
-            }
+        let data = if (state as usize) < self.states.len() {
+            self.elements(state as usize)
         } else {
-            CompactArcIterator {
-                data: &self.data,
-                compactor: &self.compactor,
-                pos: 0,
-                end: 0,
-                _phantom: PhantomData,
-            }
+            &[]
+        };
+        CompactArcIterator {
+            data,
+            compactor: &self.compactor,
+            pos: 0,
+            k: 0,
+            _phantom: PhantomData,
         }
     }
 }
@@ -2217,10 +2522,12 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
             final_weight_idx: None,
             arcs_start: self.data.len() as u32,
             num_arcs: 0,
+            num_elements: 0,
         });
 
         // Add corresponding final weight slot
         self.final_weights.push(None);
+        self.cache.entries.push(std::sync::OnceLock::new());
 
         // Mark for potential recompression if we're growing significantly
         if self.states.len() % 1000 == 0 {
@@ -2236,19 +2543,14 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
             return; // Invalid state
         }
 
-        // Compact the new arc
+        // the one-arc element of the new arc goes after the state's elements
         let compact_arc = self.compactor.compact(&arc);
-
-        // Find insertion point for this state's arcs
-        let arcs_start = self.states[state_idx].arcs_start as usize;
-        let num_arcs = self.states[state_idx].num_arcs as usize;
-        let insert_pos = arcs_start + num_arcs;
-
-        // Insert the compressed arc
+        let st = &self.states[state_idx];
+        let insert_pos = (st.arcs_start + st.num_elements) as usize;
         self.data.insert(insert_pos, compact_arc);
-
-        // Update arc count for this state
         self.states[state_idx].num_arcs += 1;
+        self.states[state_idx].num_elements += 1;
+        self.cache.invalidate(state_idx);
 
         // the ranges follow the state order, so every later state's range
         // starts at or after the insertion point, including empty ranges
@@ -2289,25 +2591,10 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
             return;
         }
 
-        let arcs_start = self.states[state_idx].arcs_start as usize;
-        let num_arcs = self.states[state_idx].num_arcs as usize;
-
-        if num_arcs == 0 {
+        if self.states[state_idx].num_arcs == 0 {
             return;
         }
-
-        // Remove arcs from data array
-        self.data.drain(arcs_start..arcs_start + num_arcs);
-
-        // Update this state's arc count
-        self.states[state_idx].num_arcs = 0;
-
-        // Update arc_start indices for states that come after the deleted range
-        for i in 0..self.states.len() {
-            if self.states[i].arcs_start as usize > arcs_start {
-                self.states[i].arcs_start -= num_arcs as u32;
-            }
-        }
+        self.splice_state(state_idx, Vec::new(), 0);
 
         // Consider recompression after bulk deletion
         self.maybe_recompress();
@@ -2319,27 +2606,16 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
             return;
         }
 
-        let arcs_start = self.states[state_idx].arcs_start as usize;
-        let num_arcs = self.states[state_idx].num_arcs as usize;
-
-        if arc_idx >= num_arcs {
+        if arc_idx >= self.states[state_idx].num_arcs as usize {
             return; // Invalid arc index
         }
 
-        let delete_pos = arcs_start + arc_idx;
-
-        // Remove the specific arc
-        self.data.remove(delete_pos);
-
-        // Update this state's arc count
-        self.states[state_idx].num_arcs -= 1;
-
-        // Update arc_start indices for states that come after the deletion point
-        for i in 0..self.states.len() {
-            if self.states[i].arcs_start as usize > delete_pos {
-                self.states[i].arcs_start -= 1;
-            }
-        }
+        // decode the state's arcs, drop one, and store the rest again
+        let mut arcs = self.decode_state(state_idx);
+        arcs.remove(arc_idx);
+        let mut elements = Vec::new();
+        self.compactor.compact_arcs(&arcs, &mut elements);
+        self.splice_state(state_idx, elements, arcs.len());
     }
 
     fn reserve_states(&mut self, n: usize) {
@@ -2356,6 +2632,7 @@ impl<W: Semiring, C: Compactor<W>> MutableFst<W> for CompactFst<W, C> {
         self.states.clear();
         self.data.clear();
         self.final_weights.clear();
+        self.cache.entries.clear();
         self.start = None;
         // Keep the compactor and properties but reset the data
     }
@@ -2387,27 +2664,17 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
         let mut new_data = Vec::new();
         let mut new_states = Vec::new();
 
-        for state in self.states.iter() {
-            let arcs_start = state.arcs_start as usize;
-            let num_arcs = state.num_arcs as usize;
-
-            // Collect arcs for this state
-            let state_arcs: Vec<_> = self.data[arcs_start..arcs_start + num_arcs]
-                .iter()
-                .map(|elem| self.compactor.expand(elem))
-                .collect();
-
-            // Recompress the arcs (could apply better compression here)
+        for (q, state) in self.states.iter().enumerate() {
+            // decode the state's arcs and store them again, letting the
+            // compactor group them
+            let state_arcs = self.decode_state(q);
             let new_arcs_start = new_data.len() as u32;
-            for arc in state_arcs {
-                new_data.push(self.compactor.compact(&arc));
-            }
-
-            // Create updated state record
+            self.compactor.compact_arcs(&state_arcs, &mut new_data);
             new_states.push(CompactState {
                 final_weight_idx: state.final_weight_idx,
                 arcs_start: new_arcs_start,
                 num_arcs: state.num_arcs,
+                num_elements: new_data.len() as u32 - new_arcs_start,
             });
         }
 
@@ -2430,8 +2697,9 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
             + std::mem::size_of_val(&*self.final_weights);
 
         // Estimate uncompressed size (rough approximation)
+        let total_arcs: usize = self.states.iter().map(|s| s.num_arcs as usize).sum();
         let estimated_uncompressed = self.states.len() * std::mem::size_of::<StateId>()
-            + self.data.len() * std::mem::size_of::<Arc<W>>();
+            + total_arcs * std::mem::size_of::<Arc<W>>();
 
         if estimated_uncompressed == 0 {
             1.0
@@ -2724,187 +2992,158 @@ impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
     }
 }
 
-/// Implementation of ExpandedFst for CompactFst with on-demand decompression
+/// Implementation of [`ExpandedFst`] for [`CompactFst`] by decompression on
+/// first read.
 ///
-/// This implementation provides direct access to arc slices while maintaining
-/// compression benefits through intelligent caching and decompression strategies.
-/// The FST transparently decompresses arcs when slice access is requested,
-/// caching results for subsequent accesses.
+/// [`arcs_slice`](ExpandedFst::arcs_slice) decodes a state's arcs the first
+/// time they are read and keeps them in a per-state cache, so later reads of
+/// the same state return the same slice without decoding. A change to a
+/// state's arcs drops its cached arcs; [`CompactFst::clear_arc_cache`] drops
+/// them all. The cache holds at most one copy of each state's arcs, so its
+/// memory is bounded by the size of the uncompressed machine.
 ///
-/// # On-Demand Decompression Strategy
+/// # Complexity
 ///
-/// - **Lazy Expansion:** Arcs are decompressed only when arcs_slice() is called
-/// - **State-Level Caching:** Each state maintains a cache of its expanded arcs
-/// - **Memory Management:** Caches are evicted based on usage patterns and memory pressure
-/// - **Prefetching:** Related states may be pre-expanded based on access patterns
-///
-/// # Performance Characteristics
-///
-/// - **First Access:** O(k) where k is the number of arcs (decompression cost)
-/// - **Cached Access:** O(1) direct slice access
-/// - **Memory Usage:** Compressed size + cache for accessed states
-/// - **Cache Performance:** Excellent for repeated traversals, good for algorithms requiring arc slices
-///
-/// # Use Cases
-///
-/// - Algorithms requiring direct arc array access (sort, search, vectorized operations)
-/// - Frequent traversal of the same states
-/// - Performance-critical code that benefits from arc slice optimization
-/// - Compatibility with existing ExpandedFst-based algorithms
+/// First read of a state: O(k) for its k arcs. Later reads: O(1).
 impl<W: Semiring, C: Compactor<W>> ExpandedFst<W> for CompactFst<W, C> {
-    fn arcs_slice(&self, _state: StateId) -> &[Arc<W>] {
-        // For this implementation, we need to return a reference to expanded arcs
-        // Since CompactFst stores compressed data, we cannot directly return a slice
-        // of Arc<W> without decompression and caching.
-
-        // In a full implementation, this would involve:
-        // 1. Checking if arcs for this state are already cached
-        // 2. If not, decompressing the arcs and caching them
-        // 3. Returning a reference to the cached slice
-
-        // For now, we'll return an empty slice and implement a separate method
-        // for getting expanded arcs. This is a limitation of the current design
-        // where we can't easily maintain a cache of expanded arcs that lives
-        // as long as the FST due to borrowing constraints.
-
-        &[]
+    fn arcs_slice(&self, state: StateId) -> &[Arc<W>] {
+        use std::sync::atomic::Ordering::Relaxed;
+        let q = state as usize;
+        let Some(entry) = self.cache.entries.get(q) else {
+            return &[];
+        };
+        if let Some(arcs) = entry.get() {
+            self.cache.hits.fetch_add(1, Relaxed);
+            return arcs;
+        }
+        let arcs = entry.get_or_init(|| {
+            self.cache.misses.fetch_add(1, Relaxed);
+            self.decode_state(q).into_boxed_slice()
+        });
+        if self.cache.prefetch {
+            // the targets of this state's arcs are the states read next by
+            // any traversal that follows arcs
+            for a in arcs.iter() {
+                if let Some(e) = self.cache.entries.get(a.nextstate as usize) {
+                    e.get_or_init(|| self.decode_state(a.nextstate as usize).into_boxed_slice());
+                }
+            }
+        }
+        arcs
     }
 }
 
 impl<W: Semiring, C: Compactor<W>> CompactFst<W, C> {
-    /// Get expanded arcs for a state as owned Vec
+    /// Returns the arcs of `state`, decoded, as an owned vector.
     ///
-    /// This method provides ExpandedFst-like functionality by returning
-    /// an owned vector of expanded arcs. While this involves copying,
-    /// it avoids the lifetime complications of maintaining cached references.
-    ///
-    /// # Arguments
-    ///
-    /// * `state` - The state ID to get arcs for
-    ///
-    /// # Returns
-    ///
-    /// A vector containing all expanded arcs from the specified state
+    /// Returns an empty vector for a state that does not exist. The cache of
+    /// [`arcs_slice`](ExpandedFst::arcs_slice) is neither read nor filled.
     ///
     /// # Examples
     ///
     /// ```rust
     /// # use arcweight::prelude::*;
     /// # use arcweight::fst::{CompactFst, DefaultCompactor};
-    /// let fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    /// let arcs = fst.expanded_arcs(0);
-    /// for arc in &arcs {
-    ///     println!("Arc: {} -> {} / {}", arc.ilabel, arc.olabel, arc.weight);
-    /// }
+    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// let s = fst.add_state();
+    /// fst.add_arc(s, Arc::new(1, 2, TropicalWeight::new(0.5), s));
+    /// assert_eq!(fst.expanded_arcs(s), vec![Arc::new(1, 2, TropicalWeight::new(0.5), s)]);
+    /// assert!(fst.expanded_arcs(7).is_empty());
     /// ```
     pub fn expanded_arcs(&self, state: StateId) -> Vec<Arc<W>> {
         if state as usize >= self.states.len() {
             return Vec::new();
         }
-
-        let compact_state = &self.states[state as usize];
-        let arcs_start = compact_state.arcs_start as usize;
-        let num_arcs = compact_state.num_arcs as usize;
-
-        if num_arcs == 0 {
-            return Vec::new();
-        }
-
-        // Decompress arcs on demand
-        self.data[arcs_start..arcs_start + num_arcs]
-            .iter()
-            .map(|compressed_arc| self.compactor.expand(compressed_arc))
-            .collect()
+        self.decode_state(state as usize)
     }
 
-    /// Get expanded arcs with caching for performance
-    ///
-    /// This method implements a simple state-level cache to avoid repeated
-    /// decompression of the same state's arcs. The cache is implemented
-    /// using interior mutability patterns.
-    ///
-    /// Note: This is a conceptual implementation. A full implementation
-    /// would use more complex caching strategies with eviction policies.
+    /// Returns the arcs of `state` as an owned vector, read through the
+    /// cache of [`arcs_slice`](ExpandedFst::arcs_slice) (decoded and cached
+    /// on the first read of the state).
     pub fn expanded_arcs_cached(&self, state: StateId) -> Vec<Arc<W>> {
-        // In a full implementation, this would:
-        // 1. Check an internal cache (e.g., RefCell<HashMap<StateId, Vec<Arc<W>>>>)
-        // 2. If cache hit, return cloned arcs
-        // 3. If cache miss, decompress, cache, and return arcs
-        // 4. Implement cache eviction policy for memory management
-
-        // For now, we'll just call the non-cached version
-        self.expanded_arcs(state)
+        self.arcs_slice(state).to_vec()
     }
 
-    /// Prefetch and cache arcs for multiple states
-    ///
-    /// This method proactively decompresses and caches arcs for multiple
-    /// states to improve performance of subsequent accesses. Useful for
-    /// algorithms that will access many states in sequence.
-    ///
-    /// # Arguments
-    ///
-    /// * `states` - Iterator of state IDs to prefetch
+    /// Decodes the arcs of each state in `states` into the cache, so that
+    /// later reads through [`arcs_slice`](ExpandedFst::arcs_slice) do not
+    /// decode. States that do not exist are skipped. Prefetched states count
+    /// as cache misses in [`cache_stats`](Self::cache_stats).
     ///
     /// # Examples
     ///
     /// ```rust
     /// # use arcweight::prelude::*;
     /// # use arcweight::fst::{CompactFst, DefaultCompactor};
-    /// let fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
-    ///
-    /// // Prefetch arcs for states 0-9
-    /// fst.prefetch_arcs(0..10);
-    ///
-    /// // Subsequent accesses to these states will be faster
-    /// for state in 0..10 {
-    ///     let arcs = fst.expanded_arcs(state);
-    ///     // Process arcs...
+    /// let mut fst = CompactFst::<TropicalWeight, DefaultCompactor<TropicalWeight>>::new();
+    /// for _ in 0..10 {
+    ///     fst.add_state();
     /// }
+    /// fst.prefetch_arcs(0..10);
+    /// assert_eq!(fst.cache_stats().cache_size, 10);
+    /// for state in 0..10 {
+    ///     assert!(fst.arcs_slice(state).is_empty());
+    /// }
+    /// assert_eq!(fst.cache_stats().cache_hits, 10);
     /// ```
     pub fn prefetch_arcs<I>(&self, states: I)
     where
         I: IntoIterator<Item = StateId>,
     {
-        // In a full implementation, this would populate the cache
-        // For now, we'll just iterate to validate the concept
+        use std::sync::atomic::Ordering::Relaxed;
         for state in states {
-            let _arcs = self.expanded_arcs(state);
-            // In a real implementation, these would be stored in cache
+            if let Some(e) = self.cache.entries.get(state as usize) {
+                e.get_or_init(|| {
+                    self.cache.misses.fetch_add(1, Relaxed);
+                    self.decode_state(state as usize).into_boxed_slice()
+                });
+            }
         }
     }
 
-    /// Clear the arc expansion cache
+    /// Drops every cached state's decoded arcs and resets the cache
+    /// statistics.
     ///
-    /// This method clears any cached expanded arcs to free memory.
-    /// Useful for memory management in long-running applications.
-    pub fn clear_arc_cache(&self) {
-        // In a full implementation, this would clear the internal cache
-        // For now, this is a no-op since we don't maintain a cache
+    /// Takes `&mut self` because slices returned by
+    /// [`arcs_slice`](ExpandedFst::arcs_slice) borrow the cache.
+    pub fn clear_arc_cache(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        for e in &mut self.cache.entries {
+            e.take();
+        }
+        self.cache.hits.store(0, Relaxed);
+        self.cache.misses.store(0, Relaxed);
     }
 
-    /// Get cache statistics for monitoring and optimization
-    ///
-    /// Returns information about cache performance including hit rates,
-    /// memory usage, and eviction statistics.
+    /// Returns the statistics of the decoded-arc cache: reads answered from
+    /// the cache (`cache_hits`), states decoded into it (`cache_misses`,
+    /// including prefetches), states held (`cache_size`), and the bytes of
+    /// the arcs held (`memory_usage`). The cache never evicts a state while
+    /// the machine is borrowed, so `evictions` is zero; entries are dropped
+    /// by changes to a state's arcs and by
+    /// [`clear_arc_cache`](Self::clear_arc_cache).
     pub fn cache_stats(&self) -> CacheStats {
-        // In a full implementation, this would return real statistics
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut cache_size = 0;
+        let mut memory_usage = 0;
+        for arcs in self.cache.entries.iter().filter_map(|e| e.get()) {
+            cache_size += 1;
+            memory_usage += std::mem::size_of_val(&**arcs);
+        }
         CacheStats {
-            cache_hits: 0,
-            cache_misses: 0,
-            cache_size: 0,
-            memory_usage: 0,
+            cache_hits: self.cache.hits.load(Relaxed),
+            cache_misses: self.cache.misses.load(Relaxed),
+            cache_size,
+            memory_usage,
             evictions: 0,
         }
     }
 
-    /// Enable or disable smart prefetching based on access patterns
-    ///
-    /// When enabled, the FST will analyze access patterns and proactively
-    /// decompress arcs for states that are likely to be accessed soon.
-    pub fn set_prefetching(&mut self, _enabled: bool) {
-        // In a full implementation, this would configure prefetching behavior
-        // For now, this is a configuration placeholder
+    /// Turns prefetching on or off. With prefetching on, decoding a state
+    /// into the cache through [`arcs_slice`](ExpandedFst::arcs_slice) also
+    /// decodes the targets of its arcs, the states a traversal along arcs
+    /// reads next. Off by default.
+    pub fn set_prefetching(&mut self, enabled: bool) {
+        self.cache.prefetch = enabled;
     }
 
     /// Batch decompress multiple states efficiently
@@ -3445,6 +3684,7 @@ mod tests {
             final_weight_idx: Some(42),
             arcs_start: 100,
             num_arcs: 5,
+            num_elements: 5,
         };
 
         assert_eq!(state.final_weight_idx, Some(42));
@@ -3455,6 +3695,7 @@ mod tests {
             final_weight_idx: None,
             arcs_start: 0,
             num_arcs: 0,
+            num_elements: 0,
         };
 
         assert_eq!(state_no_final.final_weight_idx, None);
@@ -3471,7 +3712,7 @@ mod tests {
                 data: &data,
                 compactor: &compactor,
                 pos: 0,
-                end: 0,
+                k: 0,
                 _phantom: PhantomData,
             };
 
@@ -3496,7 +3737,7 @@ mod tests {
                 data: &data,
                 compactor: &compactor,
                 pos: 0,
-                end: 2,
+                k: 0,
                 _phantom: PhantomData,
             };
 
@@ -3529,7 +3770,7 @@ mod tests {
                 data: &data,
                 compactor: &compactor,
                 pos: 0,
-                end: 1,
+                k: 0,
                 _phantom: PhantomData,
             };
 
@@ -3555,13 +3796,14 @@ mod tests {
         let compactor = DefaultCompactor::<TropicalWeight>::default();
         let data: Vec<_> = arcs.iter().map(|arc| compactor.compact(arc)).collect();
 
-        // Iterator for arcs 1-2 (middle range)
+        // Iterator for arcs 1-2 (middle range): a state's iterator holds its
+        // own elements
         let mut iter: CompactArcIterator<'_, TropicalWeight, DefaultCompactor<TropicalWeight>> =
             CompactArcIterator {
-                data: &data,
+                data: &data[1..3],
                 compactor: &compactor,
-                pos: 1,
-                end: 3,
+                pos: 0,
+                k: 0,
                 _phantom: PhantomData,
             };
 
@@ -3577,6 +3819,11 @@ mod tests {
 
         // Should be done
         assert!(iter.next().is_none());
+
+        // reset goes back to the state's first arc, not the first arc of the
+        // machine (the iterator used to reset to element 0 of all the data)
+        iter.reset();
+        assert_eq!(iter.next().unwrap().ilabel, 2);
     }
 
     #[test]
@@ -3701,12 +3948,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Levels must be between 2 and 65536")]
+    #[should_panic(expected = "Levels must be between 4 and 65536")]
     fn test_quantized_compactor_invalid_levels() {
-        // Too few levels
+        // too few levels: three codes are reserved for +inf, -inf and NaN,
+        // so at least one more is needed for finite values
         QuantizedCompactor::<TropicalWeight>::new(
             QuantizationMode::Linear { min: 0.0, max: 1.0 },
-            1,
+            3,
         );
     }
 

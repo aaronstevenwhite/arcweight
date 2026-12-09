@@ -128,14 +128,9 @@ fn reads_files_written_by_openfst() {
     assert_eq!(seen, 40);
 }
 
-/// Writes every golden machine back with this crate's writer into
-/// `ARCWEIGHT_OPENFST_OUT` when that variable is set, so that
-/// `tests/golden/openfst_files.py --check DIR` can have OpenFst read them.
-#[test]
-fn writes_files_for_openfst_to_read() {
-    let Some(out) = std::env::var_os("ARCWEIGHT_OPENFST_OUT") else {
-        return;
-    };
+/// Writes every golden machine back with this crate's OpenFst writer into
+/// `out`, one `case_N.fst` per golden file.
+fn write_golden_machines(out: &std::path::Path) {
     let dir = golden_dir();
     let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
     for name in index.lines() {
@@ -151,8 +146,151 @@ fn writes_files_for_openfst_to_read() {
                 read_openfst_with_symbols(&mut &bytes[..]).unwrap();
             write_openfst_with_symbols(&f, i.as_ref(), o.as_ref(), &mut buf).unwrap();
         }
-        std::fs::write(PathBuf::from(&out).join(format!("{name}.fst")), buf).unwrap();
+        std::fs::write(out.join(format!("{name}.fst")), buf).unwrap();
     }
+}
+
+/// Writes this crate's FAR archives of the golden machines into `out`: per
+/// arc type, one `sttable` and one `stlist` archive, keyed by file name.
+fn write_golden_archives(out: &std::path::Path) {
+    use arcweight::io::{OpenFstFarType, read_openfst, write_openfst_far};
+    fn one<W: OpenFstWeight>(arc_type: &str, out: &std::path::Path) {
+        let dir = golden_dir();
+        let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+        let mut names: Vec<&str> = index
+            .lines()
+            .filter(|n| {
+                parse(&std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap()).arc_type
+                    == arc_type
+            })
+            .collect();
+        names.sort();
+        let machines: Vec<VectorFst<W>> = names
+            .iter()
+            .map(|n| {
+                let bytes = std::fs::read(dir.join(format!("{n}.fst"))).unwrap();
+                read_openfst(&mut &bytes[..]).unwrap()
+            })
+            .collect();
+        let entries: Vec<(&str, &VectorFst<W>)> =
+            names.iter().copied().zip(machines.iter()).collect();
+        for (far_type, tag) in [
+            (OpenFstFarType::STTable, "sttable"),
+            (OpenFstFarType::STList, "stlist"),
+        ] {
+            let mut buf = Vec::new();
+            write_openfst_far(&entries, far_type, &mut buf).unwrap();
+            std::fs::write(out.join(format!("far_{arc_type}_{tag}.far")), buf).unwrap();
+        }
+    }
+    one::<TropicalWeight>("standard", out);
+    one::<LogWeight>("log", out);
+    one::<LogWeight>("log64", out);
+}
+
+/// Writes every golden machine back with this crate's writer into
+/// `ARCWEIGHT_OPENFST_OUT` when that variable is set, so that
+/// `tests/golden/openfst_files.py --check DIR` can have OpenFst read them.
+#[test]
+fn writes_files_for_openfst_to_read() {
+    let Some(out) = std::env::var_os("ARCWEIGHT_OPENFST_OUT") else {
+        return;
+    };
+    write_golden_machines(std::path::Path::new(&out));
+}
+
+/// The Python interpreter that can import OpenFst's bindings (`pywrapfst`,
+/// shipped with pynini): `ARCWEIGHT_PYNINI_PYTHON` if set, else `python3`.
+/// `None` when that interpreter lacks them, unless `ARCWEIGHT_REQUIRE_OPENFST`
+/// is set, which makes their absence a failure.
+fn openfst_python() -> Option<std::ffi::OsString> {
+    let python = std::env::var_os("ARCWEIGHT_PYNINI_PYTHON").unwrap_or_else(|| "python3".into());
+    let ok = std::process::Command::new(&python)
+        .args(["-I", "-c", "import pywrapfst"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if ok {
+        return Some(python);
+    }
+    assert!(
+        std::env::var_os("ARCWEIGHT_REQUIRE_OPENFST").is_none(),
+        "ARCWEIGHT_REQUIRE_OPENFST is set but {python:?} cannot import pywrapfst"
+    );
+    eprintln!(
+        "OpenFst check skipped: {python:?} cannot import pywrapfst \
+         (set ARCWEIGHT_PYNINI_PYTHON to an interpreter with pynini)"
+    );
+    None
+}
+
+/// OpenFst itself reads the files and the FAR archives this crate writes:
+/// every golden machine written back with [`write_openfst_with_symbols`],
+/// and every archive of them in both FAR layouts, read by `pywrapfst` and
+/// compared entry by entry with the machine OpenFst wrote
+/// (`tests/golden/openfst_files.py --check`, `openfst_far.py --check`).
+/// Skips with a printed reason when no interpreter with pynini is found.
+#[test]
+fn openfst_reads_files_and_archives_this_crate_writes() {
+    let Some(python) = openfst_python() else {
+        return;
+    };
+    let out = std::env::temp_dir().join(format!("arcweight-openfst-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    write_golden_machines(&out);
+    write_golden_archives(&out);
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    for (script, expect) in [
+        (
+            "openfst_files.py",
+            "OpenFst read all 40 files written by arcweight",
+        ),
+        (
+            "openfst_far.py",
+            "OpenFst read 6 archives (80 entries, far types stlist sttable) written by arcweight",
+        ),
+    ] {
+        let o = std::process::Command::new(&python)
+            .arg("-I")
+            .arg(golden.join(script))
+            .arg("--check")
+            .arg(golden_dir())
+            .arg(&out)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            o.status.success(),
+            "{script} --check failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(stdout.trim(), expect, "{script}");
+    }
+    // the check is not vacuous: an archive whose entries carry the wrong
+    // machines (each name paired with the next machine) fails it
+    let mut far = std::fs::read(out.join("far_standard_stlist.far")).unwrap();
+    let entries: Vec<(String, VectorFst<TropicalWeight>)> =
+        arcweight::io::read_openfst_far(&far).unwrap();
+    let rotated: Vec<(&str, &VectorFst<TropicalWeight>)> = (0..entries.len())
+        .map(|i| (entries[i].0.as_str(), &entries[(i + 1) % entries.len()].1))
+        .collect();
+    far.clear();
+    arcweight::io::write_openfst_far(&rotated, arcweight::io::OpenFstFarType::STList, &mut far)
+        .unwrap();
+    std::fs::write(out.join("far_standard_stlist.far"), far).unwrap();
+    let o = std::process::Command::new(&python)
+        .arg("-I")
+        .arg(golden.join("openfst_far.py"))
+        .arg("--check")
+        .arg(golden_dir())
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        !o.status.success(),
+        "a wrong archive passed the OpenFst check"
+    );
+    std::fs::remove_dir_all(&out).unwrap();
 }
 
 #[test]
@@ -360,13 +498,10 @@ proptest! {
     fn quantized_compactor_keeps_weights_within_half_a_step(
         spec in cyclic_spec(formats_params()),
         weights in prop::collection::vec(0.5f32..50.0, 12),
-        levels in 3u32..=1024,
+        levels in 4u32..=1024,
     ) {
-        use arcweight::fst::{CompactFst, QuantizationMode, QuantizedCompactor, RunLengthCompactor};
-        // the run-length compactor stores single arcs: lossless
+        use arcweight::fst::{CompactFst, QuantizationMode, QuantizedCompactor};
         let f = crate::machines::build::<TropicalWeight>(&spec);
-        identical(&f, &copy_into(&f, CompactFst::with_compactor(RunLengthCompactor::new(0.1))))
-            .map_err(|e| TestCaseError::fail(format!("run length: {e}")))?;
         // arc weights drawn from [0.5, 50); final weights are kept exactly
         let mut g = VectorFst::<TropicalWeight>::new();
         for _ in 0..f.num_states() {
@@ -391,7 +526,8 @@ proptest! {
             (QuantizationMode::Logarithmic { min: lo, max: hi }, true),
         ] {
             let c = copy_into(&g, CompactFst::with_compactor(QuantizedCompactor::new(mode, levels)));
-            let steps = f64::from(levels - 2);
+            // three codes are reserved (+inf, -inf, NaN): levels - 4 steps
+            let steps = f64::from(levels - 4);
             for q in 0..g.num_states() as StateId {
                 prop_assert_eq!(g.final_weight(q), c.final_weight(q));
                 let x: Vec<_> = g.arcs(q).collect();
@@ -401,7 +537,10 @@ proptest! {
                     prop_assert_eq!((a.ilabel, a.olabel, a.nextstate), (b.ilabel, b.olabel, b.nextstate));
                     let (w, v) = (f64::from(*a.weight.value()), f64::from(*b.weight.value()));
                     // half a step, plus the f32 rounding of the stored value
-                    if log {
+                    if steps == 0.0 {
+                        // one code for finite values: the low end
+                        prop_assert_eq!(v, lo);
+                    } else if log {
                         let bound = (hi / lo).ln() / (2.0 * steps) + 1e-6;
                         prop_assert!((w.ln() - v.ln()).abs() <= bound, "log: {} -> {}", w, v);
                     } else {
@@ -434,23 +573,6 @@ fn reads_const_files_written_by_openfst() {
             t => panic!("unexpected arc type {t}"),
         }
         seen += 1;
-        // the same file with the aligned flag set is refused
-        let mut aligned = bytes.clone();
-        let flags_at = 4 + 4 + 5 + 4 + l.arc_type.len() + 4;
-        aligned[flags_at] |= 0x4;
-        let r = if l.arc_type == "standard" {
-            arcweight::io::read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(
-                &mut &aligned[..],
-            )
-            .map(|_| ())
-        } else {
-            arcweight::io::read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &aligned[..])
-                .map(|_| ())
-        };
-        assert!(
-            matches!(r, Err(Error::Serialization(m)) if m.contains("aligned")),
-            "{name}"
-        );
     }
     assert_eq!(seen, 37);
 }
@@ -532,4 +654,424 @@ fn reads_and_writes_openfst_far_archives() {
         + check::<LogWeight>("log")
         + check::<LogWeight>("log64");
     assert_eq!(n, 40);
+}
+
+/// The maximal runs of `arcs` by the definition on `RunLengthCompactor`:
+/// from each arc not yet in a run, the longest sequence of two or more arcs
+/// with constant label and target steps and the first arc's weight.
+fn reference_runs<W: Semiring>(arcs: &[Arc<W>]) -> usize {
+    let d = |a: &Arc<W>, b: &Arc<W>| {
+        (
+            i64::from(b.ilabel) - i64::from(a.ilabel),
+            i64::from(b.olabel) - i64::from(a.olabel),
+            i64::from(b.nextstate) - i64::from(a.nextstate),
+        )
+    };
+    let mut elements = 0;
+    let mut i = 0;
+    while i < arcs.len() {
+        let mut j = i + 1;
+        if j < arcs.len() && arcs[j].weight == arcs[i].weight {
+            let step = d(&arcs[i], &arcs[j]);
+            while j + 1 < arcs.len()
+                && d(&arcs[j], &arcs[j + 1]) == step
+                && arcs[j + 1].weight == arcs[i].weight
+            {
+                j += 1;
+            }
+            j += 1;
+        }
+        elements += 1;
+        i = j;
+    }
+    elements
+}
+
+/// A machine whose states hold runs: each state gets blocks of arcs, each
+/// block an arithmetic progression of labels and targets with one weight,
+/// or a single arc.
+fn runny_spec() -> impl Strategy<Value = VectorFst<TropicalWeight>> {
+    let block = (
+        1u32..40,
+        0u32..40,
+        1usize..8,
+        -2i64..=2,
+        -2i64..=2,
+        -1i64..=1,
+        0u8..3,
+    );
+    (1usize..6, prop::collection::vec((0usize..6, block), 0..14)).prop_map(|(n, blocks)| {
+        let mut f = VectorFst::<TropicalWeight>::new();
+        for _ in 0..n {
+            f.add_state();
+        }
+        f.set_start(0);
+        f.set_final((n - 1) as StateId, TropicalWeight::new(0.25));
+        for (q, (il, ol, len, di, d_o, dn, w)) in blocks {
+            let q = (q % n) as StateId;
+            for k in 0..len as i64 {
+                let i = i64::from(il) + di * k;
+                let o = i64::from(ol) + d_o * k;
+                let t = (q as i64 + dn * k).rem_euclid(n as i64);
+                if i < 0 || o < 0 {
+                    break;
+                }
+                f.add_arc(
+                    q,
+                    Arc::new(
+                        i as u32,
+                        o as u32,
+                        TropicalWeight::new(f32::from(w) * 0.5),
+                        t as StateId,
+                    ),
+                );
+            }
+        }
+        f
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// The run-length compactor stores each maximal run as one element and is
+    /// lossless at threshold zero: through `from_fst`, through `add_arc` and
+    /// recompression, after deleting arcs, and through `arcs_slice`.
+    #[test]
+    fn run_length_compactor_forms_runs_losslessly(
+        f in prop_oneof![runny_spec(), cyclic_spec(formats_params()).prop_map(|s| crate::machines::build::<TropicalWeight>(&s))],
+        deletions in prop::collection::vec((0usize..6, 0usize..40), 0..4),
+    ) {
+        use arcweight::fst::{CompactFst, DefaultCompactor, RunLengthCompactor};
+        let fail = |e: String| TestCaseError::fail(e);
+        let runs: usize = (0..f.num_states() as StateId)
+            .map(|q| reference_runs(&f.arcs(q).collect::<Vec<_>>()))
+            .sum();
+        let c = CompactFst::<_, RunLengthCompactor<_>>::from_fst(&f);
+        identical(&f, &c).map_err(fail)?;
+        prop_assert_eq!(c.num_elements(), runs);
+        for q in 0..f.num_states() as StateId {
+            prop_assert_eq!(c.arcs_slice(q), &f.arcs(q).collect::<Vec<_>>()[..]);
+            prop_assert_eq!(c.num_arcs(q), f.num_arcs(q));
+        }
+        // built arc by arc, the arcs are single elements until recompression
+        let mut m = copy_into(&f, CompactFst::with_compactor(RunLengthCompactor::default()));
+        identical(&f, &m).map_err(fail)?;
+        prop_assert_eq!(m.num_elements(), f.num_arcs_total());
+        m.force_recompress();
+        identical(&f, &m).map_err(fail)?;
+        prop_assert_eq!(m.num_elements(), runs);
+        // deleting an arc inside a run keeps every other arc
+        let mut g = f.clone();
+        for (q, k) in deletions {
+            let q = (q % f.num_states()) as StateId;
+            if g.num_arcs(q) > 0 {
+                let k = k % g.num_arcs(q);
+                g.delete_arc(q, k);
+                m.delete_arc(q, k);
+                prop_assert_eq!(m.arcs_slice(q), &g.arcs(q).collect::<Vec<_>>()[..]);
+            }
+        }
+        identical(&g, &m).map_err(fail)?;
+        // fewer elements than one per arc means less storage than the
+        // one-element-per-arc compactor
+        let d = CompactFst::<_, DefaultCompactor<_>>::from_fst(&f);
+        prop_assert!(c.num_elements() <= d.num_elements());
+    }
+
+    /// With a positive threshold the compactor groups weights within the
+    /// threshold of a run's first weight; labels and targets stay exact and
+    /// each weight moves by less than the threshold.
+    #[test]
+    fn run_length_threshold_groups_close_weights(
+        f in runny_spec(),
+        jitter in prop::collection::vec(0.0f32..0.09, 64),
+    ) {
+        use arcweight::fst::{CompactFst, RunLengthCompactor};
+        let mut g = VectorFst::<TropicalWeight>::new();
+        for _ in 0..f.num_states() {
+            g.add_state();
+        }
+        g.set_start(0);
+        let mut k = 0;
+        for q in 0..f.num_states() as StateId {
+            if let Some(w) = f.final_weight(q) {
+                g.set_final(q, *w);
+            }
+            for a in f.arcs(q) {
+                let w = TropicalWeight::new(*a.weight.value() + jitter[k % 64]);
+                g.add_arc(q, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
+                k += 1;
+            }
+        }
+        let mut c = CompactFst::with_compactor(RunLengthCompactor::new(0.1));
+        let c = {
+            c = copy_into(&g, c);
+            c.force_recompress();
+            c
+        };
+        let exact = CompactFst::<_, RunLengthCompactor<_>>::from_fst(&g);
+        prop_assert!(c.num_elements() <= exact.num_elements());
+        prop_assert!(c.num_elements() <= CompactFst::<_, RunLengthCompactor<_>>::from_fst(&f).num_elements());
+        for q in 0..g.num_states() as StateId {
+            let x: Vec<_> = g.arcs(q).collect();
+            let y: Vec<_> = c.arcs(q).collect();
+            prop_assert_eq!(x.len(), y.len());
+            for (a, b) in x.iter().zip(&y) {
+                prop_assert_eq!((a.ilabel, a.olabel, a.nextstate), (b.ilabel, b.olabel, b.nextstate));
+                prop_assert!((a.weight.value() - b.weight.value()).abs() < 0.1);
+            }
+        }
+    }
+}
+
+/// Sizes of the run-length encoding on machines of known shape.
+#[test]
+fn run_length_sizes() {
+    use arcweight::fst::{CompactFst, DefaultCompactor, RunLengthCompactor, RunLengthElement};
+    type Rl = CompactFst<TropicalWeight, RunLengthCompactor<TropicalWeight>>;
+    // a character class: 26 arcs, labels 1..=26, one target, one weight
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let (s, t) = (f.add_state(), f.add_state());
+    f.set_start(s);
+    f.set_final(t, TropicalWeight::one());
+    for l in 1..=26 {
+        f.add_arc(s, Arc::new(l, l, TropicalWeight::new(1.0), t));
+    }
+    let c = Rl::from_fst(&f);
+    assert_eq!(c.num_elements(), 1);
+    assert!(
+        c.compression_ratio()
+            < CompactFst::<_, DefaultCompactor<_>>::from_fst(&f).compression_ratio()
+    );
+    // a chain of 1,000 states reading 7:7 into the next state: one arc per
+    // state, so no run forms
+    let mut chain = VectorFst::<TropicalWeight>::new();
+    for _ in 0..1001 {
+        chain.add_state();
+    }
+    chain.set_start(0);
+    chain.set_final(1000, TropicalWeight::one());
+    for q in 0..1000 {
+        chain.add_arc(q, Arc::new(7, 7, TropicalWeight::one(), q + 1));
+    }
+    assert_eq!(Rl::from_fst(&chain).num_elements(), 1000);
+    // one state with arcs into states 1..=1000 reading labels 1000..1 and
+    // writing 5: one run with steps (-1, 0, +1)
+    let mut fan = VectorFst::<TropicalWeight>::new();
+    for _ in 0..1001 {
+        fan.add_state();
+    }
+    fan.set_start(0);
+    for k in 1..=1000 {
+        fan.add_arc(0, Arc::new(1001 - k, 5, TropicalWeight::new(2.0), k));
+    }
+    let c = Rl::from_fst(&fan);
+    assert_eq!(c.num_elements(), 1);
+    assert!(c.arcs(0).eq(fan.arcs(0)));
+    // two runs broken by a weight change, then a lone arc
+    let mut two = VectorFst::<TropicalWeight>::new();
+    let q = two.add_state();
+    for l in 1..=4 {
+        two.add_arc(q, Arc::new(l, 0, TropicalWeight::new(1.0), q));
+    }
+    for l in 5..=8 {
+        two.add_arc(q, Arc::new(l, 0, TropicalWeight::new(2.0), q));
+    }
+    two.add_arc(q, Arc::new(100, 0, TropicalWeight::new(2.0), q));
+    let c = Rl::from_fst(&two);
+    assert_eq!(c.num_elements(), 3);
+    let comp = RunLengthCompactor::<TropicalWeight>::default();
+    let mut elements = Vec::new();
+    use arcweight::fst::Compactor;
+    comp.compact_arcs(&two.arcs(q).collect::<Vec<_>>(), &mut elements);
+    assert!(matches!(
+        elements[0],
+        RunLengthElement::Run {
+            count: 4,
+            ilabel_step: 1,
+            olabel_step: 0,
+            nextstate_step: 0,
+            ..
+        }
+    ));
+    assert!(matches!(elements[2], RunLengthElement::Single(_)));
+    // bad thresholds are refused
+    assert!(RunLengthCompactor::<TropicalWeight>::try_new(-0.5).is_err());
+    assert!(RunLengthCompactor::<TropicalWeight>::try_new(f32::NAN).is_err());
+}
+
+/// Infinities and NaN are stored exactly by the quantizer, and ranges it
+/// cannot use are refused.
+#[test]
+fn quantized_compactor_keeps_infinities_and_checks_its_range() {
+    use arcweight::fst::{Compactor, QuantizationMode, QuantizedCompactor};
+    for mode in [
+        QuantizationMode::Linear {
+            min: -3.0,
+            max: 9.0,
+        },
+        QuantizationMode::Logarithmic {
+            min: 0.01,
+            max: 9.0,
+        },
+    ] {
+        for levels in [4, 5, 256, 65_536] {
+            let q = QuantizedCompactor::<LogWeight>::new(mode.clone(), levels);
+            for v in [f64::INFINITY, f64::NEG_INFINITY] {
+                let back = q.expand(&q.compact(&Arc::new(1, 2, LogWeight::new(v), 3)));
+                assert_eq!(*back.weight.value(), v, "{mode:?} {levels}");
+                assert_eq!(
+                    *q.expand_weight(&q.compact_weight(&LogWeight::new(v)))
+                        .value(),
+                    v
+                );
+            }
+            let back = q.expand(&q.compact(&Arc::new(1, 2, LogWeight::new(f64::NAN), 3)));
+            assert!(back.weight.value().is_nan());
+            // the ends of the range come back exactly once there are two codes
+            if levels > 4 {
+                let (lo, hi) = match mode {
+                    QuantizationMode::Linear { min, max }
+                    | QuantizationMode::Logarithmic { min, max } => (min, max),
+                };
+                for v in [lo, hi] {
+                    let back = q.expand(&q.compact(&Arc::new(1, 2, LogWeight::new(v), 3)));
+                    assert!((back.weight.value() - v).abs() <= 1e-12 * v.abs().max(1.0));
+                }
+            }
+        }
+    }
+    let lin = |min, max| QuantizationMode::Linear { min, max };
+    let log = |min, max| QuantizationMode::Logarithmic { min, max };
+    for (mode, levels) in [
+        (lin(0.0, 1.0), 3),
+        (lin(0.0, 1.0), 65_537),
+        (lin(1.0, 1.0), 256),
+        (lin(2.0, 1.0), 256),
+        (lin(f64::NEG_INFINITY, 1.0), 256),
+        (lin(0.0, f64::NAN), 256),
+        (log(0.0, 1.0), 256),
+        (log(-1.0, 1.0), 256),
+    ] {
+        assert!(
+            QuantizedCompactor::<TropicalWeight>::try_new(mode.clone(), levels).is_err(),
+            "{mode:?} {levels}"
+        );
+    }
+}
+
+/// A compact machine is an `ExpandedFst` whose `arcs_slice` holds its arcs,
+/// so algorithms reading slices see them: composition of compact machines
+/// equals composition of the vector machines they hold (D27: `arcs_slice`
+/// returned an empty slice, so composition saw no arcs).
+#[test]
+fn d27_compact_machines_compose_like_vector_machines() {
+    use arcweight::algorithms::compose;
+    use arcweight::fst::{CompactFst, DefaultCompactor, RunLengthCompactor};
+    let mut a = VectorFst::<TropicalWeight>::new();
+    let (s, t) = (a.add_state(), a.add_state());
+    a.set_start(s);
+    a.set_final(t, TropicalWeight::new(0.5));
+    for l in 1..=5 {
+        a.add_arc(s, Arc::new(l, l + 10, TropicalWeight::new(1.0), t));
+    }
+    let mut b = VectorFst::<TropicalWeight>::new();
+    let (u, v) = (b.add_state(), b.add_state());
+    b.set_start(u);
+    b.set_final(v, TropicalWeight::one());
+    b.add_arc(u, Arc::new(13, 7, TropicalWeight::new(2.0), v));
+    let want: VectorFst<TropicalWeight> = compose(&a, &b).unwrap();
+    assert_eq!(want.num_arcs_total(), 1);
+    let ca = CompactFst::<_, RunLengthCompactor<_>>::from_fst(&a);
+    let cb = CompactFst::<_, DefaultCompactor<_>>::from_fst(&b);
+    let got: VectorFst<TropicalWeight> = compose(&ca, &cb).unwrap();
+    identical(&want, &got).unwrap();
+    // the slices are cached: a second read is a hit; a change drops the entry
+    let mut ca = ca;
+    ca.clear_arc_cache();
+    assert_eq!(ca.arcs_slice(s).len(), 5);
+    assert_eq!(ca.arcs_slice(s).len(), 5);
+    let st = ca.cache_stats();
+    assert_eq!((st.cache_hits, st.cache_misses, st.cache_size), (1, 1, 1));
+    assert_eq!(
+        st.memory_usage,
+        5 * std::mem::size_of::<Arc<TropicalWeight>>()
+    );
+    ca.add_arc(s, Arc::new(9, 9, TropicalWeight::one(), s));
+    assert_eq!(ca.cache_stats().cache_size, 0);
+    assert_eq!(ca.arcs_slice(s).len(), 6);
+    assert_eq!(
+        ca.arcs_slice(s)[5],
+        Arc::new(9, 9, TropicalWeight::one(), s)
+    );
+    // prefetching decodes the targets of a decoded state's arcs
+    ca.clear_arc_cache();
+    ca.set_prefetching(true);
+    let _ = ca.arcs_slice(s);
+    assert_eq!(ca.cache_stats().cache_size, 2);
+    assert!(ca.arcs_slice(99).is_empty());
+}
+
+/// Aligned files written by OpenFst (`tests/golden/openfst_aligned.py`, the
+/// library's `--fst_align` flag set): `const` files of version 1 with each
+/// section padded to a multiple of 16 bytes of the stream, vector files
+/// with the aligned flag, and FAR archives of aligned `const` entries,
+/// padded in the position of the archive. Each reads as the machine of its
+/// listing (FAR entries: equal to the machine of the plain vector file).
+#[test]
+fn reads_aligned_files_written_by_openfst() {
+    use arcweight::io::{read_openfst, read_openfst_far};
+    let dir = golden_dir();
+    let index = std::fs::read_to_string(dir.join("index.txt")).unwrap();
+    let mut seen = 0;
+    for name in index.lines() {
+        let l = parse(&std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap());
+        for prefix in ["aligned_", "alignedvec_"] {
+            let path = dir.join(format!("{}.fst", name.replace("case_", prefix)));
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue; // pywrapfst cannot convert a machine without a start state
+            };
+            match l.arc_type.as_str() {
+                "standard" => check_case::<TropicalWeight>(&bytes, &l, |w| *w.value() as f64),
+                "log" | "log64" => check_case::<LogWeight>(&bytes, &l, |w| *w.value()),
+                t => panic!("unexpected arc type {t}"),
+            }
+            seen += 1;
+            // a truncated aligned file is refused
+            let r = if l.arc_type == "standard" {
+                read_openfst::<TropicalWeight, VectorFst<TropicalWeight>, _>(
+                    &mut &bytes[..bytes.len() - 1],
+                )
+                .map(|_| ())
+            } else {
+                read_openfst::<LogWeight, VectorFst<LogWeight>, _>(&mut &bytes[..bytes.len() - 1])
+                    .map(|_| ())
+            };
+            assert!(r.is_err(), "{path:?}");
+        }
+    }
+    assert_eq!(seen, 74);
+    fn archives<W: OpenFstWeight>(arc_type: &str) -> usize {
+        let dir = golden_dir();
+        let mut n = 0;
+        for tag in ["sttable", "stlist"] {
+            let bytes =
+                std::fs::read(dir.join(format!("far_{arc_type}_{tag}_aligned.far"))).unwrap();
+            let got: Vec<(String, VectorFst<W>)> = read_openfst_far(&bytes).unwrap();
+            assert!(!got.is_empty());
+            for (key, m) in &got {
+                let want: VectorFst<W> =
+                    read_openfst(&mut &std::fs::read(dir.join(format!("{key}.fst"))).unwrap()[..])
+                        .unwrap();
+                identical(m, &want).unwrap_or_else(|e| panic!("{arc_type} {tag} {key}: {e}"));
+                n += 1;
+            }
+        }
+        n
+    }
+    let n = archives::<TropicalWeight>("standard")
+        + archives::<LogWeight>("log")
+        + archives::<LogWeight>("log64");
+    assert_eq!(n, 74);
 }

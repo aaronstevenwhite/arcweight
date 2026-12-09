@@ -129,8 +129,8 @@ pub fn write_text(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()> {
 /// tables.
 ///
 /// ``standard`` arcs give a tropical machine, ``log`` and ``log64`` arcs a log machine.
-/// Aligned ``const`` files (written with OpenFst's ``--fst_align``) are refused with a
-/// ``FormatError`` naming the flag.
+/// Files written with OpenFst's ``--fst_align`` (aligned ``vector`` and ``const``) are read
+/// too.
 /// The files are OpenFst's own format: files written by OpenFst read here, and files
 /// written by :func:`write_openfst` read in OpenFst.
 ///
@@ -211,7 +211,8 @@ pub fn write_openfst(py: Python<'_>, fst: &PyFst, path: PathBuf) -> PyResult<()>
 /// numbers) into a ``dict`` from key to machine, in archive order (increasing key order for
 /// ``sttable``).
 ///
-/// Entries are OpenFst ``vector`` or ``const`` machines; ``standard`` arcs give tropical
+/// Entries are OpenFst ``vector`` or ``const`` machines, aligned or not (OpenFst's
+/// ``--fst_align``); ``standard`` arcs give tropical
 /// machines, ``log`` and ``log64`` arcs log machines (one arc type per archive, as OpenFst
 /// writes them). Symbol tables stored in the entries are not read. This is OpenFst's
 /// container (``farcreate``, pynini's ``Far``); :func:`read_far` reads ArcWeight's own

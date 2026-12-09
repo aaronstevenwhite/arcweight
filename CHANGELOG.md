@@ -108,7 +108,10 @@ lists every renamed or replaced Rust and Python item.
   form and migration note; `docs/migration-0.4.md` is generated from them and CI checks
   that it is current and that every form exists in the documentation or the stubs.
 - A benchmark suite with seeded inputs (`benches/suite`), CodSpeed instruction-count
-  benchmarks on pull requests, and an on-demand comparison with rustfst and OpenFst.
+  benchmarks on pull requests, and a comparison with rustfst and OpenFst on Linux, Windows
+  and macOS runners (the libraries interleaved, results checked for weights as well as
+  structure), a before/after mode for two commits, and the crossover of each `*_parallel`
+  function against its sequential form (`bench-compare/`, `bench.yml`).
 
 ### Changed
 

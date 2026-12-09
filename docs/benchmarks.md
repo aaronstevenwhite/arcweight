@@ -1,7 +1,12 @@
 # Benchmarks
 
-ArcWeight has two benchmark programs. Neither number below is a promise about another
-machine; each table says where it was measured and how to reproduce it.
+ArcWeight has two benchmark programs: the Criterion suite and the comparison harness
+(`bench-compare/`), which also measures the parallel crossover. No number below is a
+promise about another machine; each table names the machine it was measured on and how to
+reproduce it. The reference machines are GitHub-hosted runners (Linux, Windows and macOS),
+and a runner table is comparable within a row (the same runner in the same run), not
+across runners or runs. CodSpeed's instruction counts gate pull requests; no wall-clock
+number does.
 
 ## The benchmark suite
 
@@ -110,26 +115,92 @@ layout and scatters back, O(parameters) copies.
 
 ## Comparison with rustfst and OpenFst
 
-`bench-compare/` builds the same seeded inputs in ArcWeight, rustfst 1.3.1 and OpenFst
-(through pywrapfst from pynini 2.1.7), runs each task, checks that the three results
-have the same number of states and arcs, and reports the median of 7 runs. A task whose
-results differ prints `DIFFER`; it is a bug report, not a timing.
+`bench-compare/` builds the same seeded inputs (the suite's generators) in ArcWeight,
+rustfst 1.3.1 and OpenFst 1.8.4 (through pywrapfst from pynini 2.1.7, conda-forge). Each
+library runs in a worker process of its own, and `bench-compare/compare.py` drives them:
 
-```sh
-cd bench-compare && cargo run --release            # ArcWeight and rustfst
-python -I bench-compare/openfst_bench.py           # OpenFst, with an interpreter that has pynini
-```
+1. Every worker runs each task once and writes its result, and the results are checked
+   against each other: the same number of states and arcs where the algorithm fixes the
+   result's shape, and the same weighted relation, through the 25 cheapest
+   (input, output) string pairs with their costs, so weights are checked as well as
+   structure; shortest distance compares every state's distance, shortest path the best
+   cost. A failed check is printed in the table and fails the run: a faster wrong answer
+   is not a result.
+2. Each worker's number of calls per sample is set so that a sample lasts at least
+   10 ms.
+3. In each of at least 7 rounds every task is timed once per library, the libraries
+   taking turns (ArcWeight, rustfst, OpenFst, ArcWeight, ...), so that a change in the
+   machine's load during the run falls on all three alike.
 
-pynini 2.1.7 installs from PyPI on Linux x86_64 and from conda-forge elsewhere, macOS
-included; `CONTRIBUTING.md`, "OpenFst checks", gives both commands.
+A row reports each library's median time per call, its fastest and slowest round and the
+median absolute deviation as a share of the median, and each library's median over
+ArcWeight's. Only the call is timed: preparing inputs and copying an input that a library
+changes in place (rustfst's and OpenFst's minimization and epsilon removal) are not. The
+OpenFst column includes the cost of one call from Python, which matters only for the
+sub-millisecond rows.
+
+| Task | Input | Check |
+|---|---|---|
+| `compose/random-no-eps/{200,1000}` | two random transducers without epsilons, arc-sorted | size and relation |
+| `compose/random-20pct-eps/300` | two random transducers with 20% epsilons on both tapes | size and relation |
+| `determinize/lexicon/{2000,50000}` | a lexicon trie of 2,000 or 50,000 words | size and relation |
+| `minimize/lexicon/{2000,50000}` | the same lexicons, determinized by each library (not timed) | relation |
+| `remove_epsilons/random-20pct-eps/2000` | a random acceptor with 20% epsilons | relation |
+| `shortest_distance/random/5000` | a random cyclic tropical acceptor | every distance |
+| `shortest_path/random/5000` | the same acceptor | best cost |
 
 All three compositions return the untrimmed machine (rustfst with `connect: false`,
-OpenFst with `connect=False`). The OpenFst column includes the cost of one call from
-Python, which matters only for the sub-millisecond rows.
+OpenFst with `connect=False`). The libraries may minimize or remove epsilons into machines
+of different sizes; those rows check the relation only.
 
-Each table states the load average it was measured at; as for the suite, a table measured
-at a load average of 1.5 or more is comparable only within its rows. No comparison has
-been measured on a quiet machine (load average under 1.5) yet.
+```sh
+cd bench-compare && cargo build --release
+python compare.py compare --out results \
+  --worker "arcweight=target/release/arcweight-bench-compare --worker arcweight" \
+  --worker "rustfst=target/release/arcweight-bench-compare --worker rustfst" \
+  --worker "openfst=python -I openfst_bench.py --worker"
+```
+
+with an interpreter that has pynini (`CONTRIBUTING.md`, "OpenFst checks"). Each command
+writes `results.md` (the table and the machine) and `results.json` (every sample).
+
+### On GitHub runners
+
+`bench.yml` runs the comparison weekly and on demand (`workflow_dispatch`) on
+`ubuntu-24.04`, `windows-2025` and `macos-15`, one job per runner with the three libraries
+interleaved in it. Each job records the machine (CPU model, logical and physical cores,
+memory, OS and runner image, rustc), writes its table to the job summary and uploads its
+raw samples as an artifact. Tables from these runs are added here with the runner and the
+run they come from.
+
+### Before and after a change
+
+Given two commits (`before` and `after`, `workflow_dispatch`), `bench.yml` builds the
+harness of the run's commit against each, on each runner, and interleaves the two builds
+of ArcWeight as above (`compare.py build`, then `compare.py compare` with workers `before`
+and `after`), with the same result checks between them. Locally:
+
+```sh
+python bench-compare/compare.py build --arcweight-src <checkout of a commit> \
+  --work <build directory> --out <binary>
+```
+
+### Parallel crossover
+
+`compare.py crossover` (and the `crossover` job of `bench.yml`, on the same three runners)
+times each `*_parallel` function against its sequential form (`compose_with`,
+`weight_convert`, a loop collecting arcs, `shortest_distance`, `determinize`, `minimize`) on
+inputs of doubling size, the two forms alternating over at least 7 rounds, and reports
+both medians, their ratio, whether the results are the same, and the crossover: the
+smallest size from which the parallel form is faster at every larger size measured on that
+runner. A ladder stops once the sequential form takes 250 ms per call, or at the first size
+the library refuses (reported in the table, and the run fails).
+
+### Earlier measurements
+
+The two tables below were measured on a shared development machine with the harness of
+their commits, which timed each library's runs back to back (not interleaved) and checked
+only the number of states and arcs.
 
 #### Load average not recorded: 2026-12-08
 
@@ -175,4 +246,5 @@ two runs; the first agreed within 30%:
   percent of rustfst and in under half OpenFst's time on this input.
 
 The comparison is not part of the gating CI; it runs weekly and on demand
-(`bench.yml`, job `compare`) and writes its tables to the job summary.
+(`bench.yml`, jobs `compare`, `before-after` and `crossover`) and writes its tables to the
+job summaries.

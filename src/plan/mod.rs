@@ -26,6 +26,7 @@
 //! | Describe a recipe | [`Recipe`] |
 //! | Limits and filter choice | [`PlanOptions`] |
 //! | The result, as arrays | [`Plan::machine_arrays`], [`Plan::provenance_arrays`] |
+//! | Total weight and gradient for given leaf weights | [`PlanEvaluator`], [`evaluate_batch`] |
 //!
 //! # Examples
 //!
@@ -60,6 +61,13 @@
 //! # Ok(())
 //! # }
 //! ```
+
+mod evaluate;
+
+pub use evaluate::{
+    EvalOptions, EvalSemiring, EvalTotals, EvalWorkspace, Evaluation, ParamLayout, PlanEvaluator,
+    evaluate_batch, flatten_leaf_weights,
+};
 
 use crate::algorithms::compose::{
     AltSequenceFilter, ArcRef, ComposeOptions, ComposeStats, MatchFilter, Provenance,
@@ -671,23 +679,38 @@ fn live_states<W: Semiring>(m: &MultiTapeFst<W>) -> Vec<bool> {
     acc.iter().zip(&co).map(|(a, c)| *a && *c).collect()
 }
 
-/// Keeps the live states, renumbered in increasing order, and the arcs
-/// between them.
+/// Keeps the live states and the arcs between them, numbering the states in
+/// breadth-first order from the start state (so the start state is 0) and
+/// keeping each state's arcs in their order.
 fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
     let live = live_states(&c.m);
     let mut new_id = vec![NO_STATE_ID; live.len()];
-    let mut out = MultiTapeFst::<W>::new(c.m.num_tapes());
-    for (q, &l) in live.iter().enumerate() {
-        if l {
-            new_id[q] = out.add_state();
+    let mut order: Vec<StateId> = Vec::new();
+    if let Some(s) = c.m.start() {
+        if live[s as usize] {
+            new_id[s as usize] = 0;
+            order.push(s);
+            let mut head = 0;
+            while head < order.len() {
+                let q = order[head];
+                head += 1;
+                for a in c.m.arcs(q) {
+                    let t = a.nextstate as usize;
+                    if live[t] && new_id[t] == NO_STATE_ID {
+                        new_id[t] = order.len() as StateId;
+                        order.push(a.nextstate);
+                    }
+                }
+            }
         }
     }
+    let mut out = MultiTapeFst::<W>::new(c.m.num_tapes());
+    for _ in &order {
+        out.add_state();
+    }
     let mut op = Provenance::new(1, 0);
-    for (q, &l) in live.iter().enumerate() {
-        if !l {
-            continue;
-        }
-        let qs = q as StateId;
+    for &qs in &order {
+        let q = qs as usize;
         let mut fin = Vec::new();
         if let Some(w) = c.m.final_weight(qs) {
             out.set_final(new_id[q], w.clone());
@@ -713,10 +736,8 @@ fn trim<W: Semiring>(c: Part<W>) -> Result<Part<W>> {
             )]);
         }
     }
-    if let Some(s) = c.m.start() {
-        if live[s as usize] {
-            out.set_start(new_id[s as usize]);
-        }
+    if !order.is_empty() {
+        out.set_start(0);
     }
     lift(out, &op, &[&c])
 }

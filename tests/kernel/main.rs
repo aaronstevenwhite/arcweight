@@ -12,6 +12,7 @@ mod chain;
 mod compose;
 mod defects;
 mod distance;
+mod evaluate;
 mod expectations;
 mod formats;
 mod golden;

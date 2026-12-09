@@ -7,14 +7,13 @@
 //! each vector into a NumPy array without a further copy; the arrays do not alias the
 //! machine. `arc_labels` is a `(T, A)` view of one buffer (a reshape, not a copy).
 //!
-//! Import copies each NumPy array once into the core crate's `MachineArrays` (whose
-//! fields are owned vectors), validates it there, and `interchange::from_arrays` builds the
-//! machine's own storage: two copies of the arc data. A borrowed form of the core struct
-//! would remove the first (KW-25 in the tooling progress log).
+//! Import borrows the NumPy buffers as slices (`interchange::MachineArraysRef`), validates
+//! them in place, and `interchange::from_arrays_ref` builds the machine's own storage: one
+//! copy of the arc data. An array that is not C-contiguous is copied into a contiguous
+//! buffer first.
 
-use std::sync::OnceLock;
-
-use arcweight::interchange::{self, MachineArrays, SCHEMA_VERSION, WeightEncoding};
+use arcweight::interchange::{self, MachineArrays, MachineArraysRef, SCHEMA_VERSION, WeightEncoding};
+use arcweight::utils::SymbolTable;
 use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -137,52 +136,83 @@ pub struct PyMachineArrays {
     #[pyo3(get)]
     arc_weights: Py<PyAny>,
     symbols: Vec<Option<Py<PySymbolTable>>>,
-    /// The validated core-crate arrays, built on first use.
-    core: OnceLock<MachineArrays>,
 }
 
-fn take1<'py, T: numpy::Element + Copy>(
+fn read1<'py, T: numpy::Element>(
     name: &str,
     value: &Bound<'py, PyAny>,
     dtype: &str,
-) -> PyResult<Vec<T>> {
-    let array: PyReadonlyArray1<'py, T> = value.extract().map_err(|_| {
+) -> PyResult<PyReadonlyArray1<'py, T>> {
+    value.extract().map_err(|_| {
         PyTypeError::new_err(format!(
             "{name} must be a one-dimensional numpy array of dtype {dtype}"
         ))
-    })?;
-    Ok(array.as_array().iter().copied().collect())
+    })
+}
+
+/// A slice of a NumPy array: the buffer itself when it is contiguous, a copy otherwise.
+enum Slice<'a, T> {
+    Borrowed(&'a [T]),
+    Owned(Vec<T>),
+}
+
+impl<T> Slice<'_, T> {
+    fn get(&self) -> &[T] {
+        match self {
+            Slice::Borrowed(s) => s,
+            Slice::Owned(v) => v,
+        }
+    }
+}
+
+fn slice1<'a, T: numpy::Element + Copy>(a: &'a PyReadonlyArray1<'_, T>) -> Slice<'a, T> {
+    match a.as_slice() {
+        Ok(s) => Slice::Borrowed(s),
+        Err(_) => Slice::Owned(a.as_array().iter().copied().collect()),
+    }
 }
 
 impl PyMachineArrays {
-    /// Returns the validated core arrays (copying from NumPy on first use).
-    pub fn core(&self, py: Python<'_>) -> PyResult<&MachineArrays> {
-        if let Some(core) = self.core.get() {
-            return Ok(core);
-        }
+    /// Calls `f` with a validated borrowed view of the arrays (no copy of contiguous
+    /// arrays).
+    pub fn with_view<R>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(MachineArraysRef<'_>) -> PyResult<R>,
+    ) -> PyResult<R> {
         let labels: PyReadonlyArray2<'_, i64> =
             self.arc_labels.bind(py).extract().map_err(|_| {
                 PyTypeError::new_err("arc_labels must be a two-dimensional int64 array")
             })?;
-        let core = MachineArrays {
+        let finals = read1::<f64>("final_weights", self.final_weights.bind(py), "float64")?;
+        let offsets = read1::<i64>("arc_offsets", self.arc_offsets.bind(py), "int64")?;
+        let targets = read1::<i64>("arc_targets", self.arc_targets.bind(py), "int64")?;
+        let weights = read1::<f64>("arc_weights", self.arc_weights.bind(py), "float64")?;
+        let label_slice = match labels.as_slice() {
+            Ok(s) => Slice::Borrowed(s),
+            Err(_) => Slice::Owned(labels.as_array().iter().copied().collect()),
+        };
+        let (finals, offsets, targets, weights) =
+            (slice1(&finals), slice1(&offsets), slice1(&targets), slice1(&weights));
+        let symbols: Vec<Option<SymbolTable>> = self
+            .symbols
+            .iter()
+            .map(|t| t.as_ref().map(|t| t.borrow(py).inner.clone()))
+            .collect();
+        let view = MachineArraysRef {
             schema_version: SCHEMA_VERSION,
             encoding: self.encoding,
             num_tapes: self.num_tapes,
             start: self.start,
-            final_weights: take1("final_weights", self.final_weights.bind(py), "float64")?,
-            arc_offsets: take1("arc_offsets", self.arc_offsets.bind(py), "int64")?,
-            arc_targets: take1("arc_targets", self.arc_targets.bind(py), "int64")?,
-            arc_labels: labels.as_array().iter().copied().collect(),
-            arc_weights: take1("arc_weights", self.arc_weights.bind(py), "float64")?,
-            symbols: self
-                .symbols
-                .iter()
-                .map(|t| t.as_ref().map(|t| t.borrow(py).inner.clone()))
-                .collect(),
+            final_weights: finals.get(),
+            arc_offsets: offsets.get(),
+            arc_targets: targets.get(),
+            arc_labels: label_slice.get(),
+            arc_weights: weights.get(),
+            symbols: &symbols,
         };
-        core.validate().map_err(to_py_err)?;
-        let _ = self.core.set(core);
-        Ok(self.core.get().expect("set above"))
+        view.validate().map_err(to_py_err)?;
+        f(view)
     }
 
     /// Wraps core arrays, moving each vector into NumPy.
@@ -214,7 +244,6 @@ impl PyMachineArrays {
             arc_labels: labels.into_any().unbind(),
             arc_weights: PyArray1::from_vec(py, arc_weights).into_any().unbind(),
             symbols,
-            core: OnceLock::new(),
         })
     }
 
@@ -289,9 +318,8 @@ impl PyMachineArrays {
             arc_labels: arc_labels.clone().unbind(),
             arc_weights: arc_weights.clone().unbind(),
             symbols,
-            core: OnceLock::new(),
         };
-        arrays.core(py)?;
+        arrays.with_view(py, |_| Ok(()))?;
         Ok(arrays)
     }
 
@@ -354,22 +382,23 @@ pub fn export(py: Python<'_>, fst: &PyFst) -> PyResult<PyMachineArrays> {
     PyMachineArrays::from_core(py, core, symbols)
 }
 
-/// Imports a two-tape machine.
+/// Imports a two-tape machine (one copy: from the NumPy buffers into the machine).
 pub fn import(py: Python<'_>, a: &PyMachineArrays) -> PyResult<Machine> {
-    use interchange::from_arrays;
-    let core = a.core(py)?;
+    use interchange::from_arrays_ref as build;
     let kind = a.kind()?;
-    py.detach(|| {
-        Ok(match kind {
-            SemiringKind::Tropical => Machine::Tropical(from_arrays(core)?),
-            SemiringKind::Log => Machine::Log(from_arrays(core)?),
-            SemiringKind::Probability => Machine::Probability(from_arrays(core)?),
-            SemiringKind::Real => Machine::Real(from_arrays(core)?),
-            SemiringKind::Boolean => Machine::Boolean(from_arrays(core)?),
-            SemiringKind::Integer => Machine::Integer(from_arrays(core)?),
-            SemiringKind::Min => Machine::Min(from_arrays(core)?),
-            SemiringKind::Max => Machine::Max(from_arrays(core)?),
+    a.with_view(py, |view| {
+        py.detach(|| {
+            Ok(match kind {
+                SemiringKind::Tropical => Machine::Tropical(build(view)?),
+                SemiringKind::Log => Machine::Log(build(view)?),
+                SemiringKind::Probability => Machine::Probability(build(view)?),
+                SemiringKind::Real => Machine::Real(build(view)?),
+                SemiringKind::Boolean => Machine::Boolean(build(view)?),
+                SemiringKind::Integer => Machine::Integer(build(view)?),
+                SemiringKind::Min => Machine::Min(build(view)?),
+                SemiringKind::Max => Machine::Max(build(view)?),
+            })
         })
+        .map_err(to_py_err)
     })
-    .map_err(to_py_err)
 }

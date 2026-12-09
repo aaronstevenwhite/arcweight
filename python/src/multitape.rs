@@ -356,26 +356,23 @@ impl PyMultiTapeFst {
     /// Builds a machine from :class:`MachineArrays` with any number of tapes.
     #[staticmethod]
     fn from_arrays(py: Python<'_>, arrays: &PyMachineArrays) -> PyResult<Self> {
-        let core = arrays.core(py)?;
         use SemiringKind as K;
-        let machine = py
-            .detach(|| -> Result<MultiMachine> {
-                Ok(
-                    match crate::arrays::kind_of(core.encoding).expect("validated") {
-                        K::Tropical => MultiMachine::Tropical(MultiTapeFst::from_arrays(core)?),
-                        K::Log => MultiMachine::Log(MultiTapeFst::from_arrays(core)?),
-                        K::Probability => {
-                            MultiMachine::Probability(MultiTapeFst::from_arrays(core)?)
-                        }
-                        K::Real => MultiMachine::Real(MultiTapeFst::from_arrays(core)?),
-                        K::Boolean => MultiMachine::Boolean(MultiTapeFst::from_arrays(core)?),
-                        K::Integer => MultiMachine::Integer(MultiTapeFst::from_arrays(core)?),
-                        K::Min => MultiMachine::Min(MultiTapeFst::from_arrays(core)?),
-                        K::Max => MultiMachine::Max(MultiTapeFst::from_arrays(core)?),
-                    },
-                )
+        let kind = arrays.kind()?;
+        let machine = arrays.with_view(py, |view| {
+            py.detach(|| -> Result<MultiMachine> {
+                Ok(match kind {
+                    K::Tropical => MultiMachine::Tropical(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Log => MultiMachine::Log(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Probability => MultiMachine::Probability(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Real => MultiMachine::Real(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Boolean => MultiMachine::Boolean(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Integer => MultiMachine::Integer(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Min => MultiMachine::Min(MultiTapeFst::from_arrays_ref(view)?),
+                    K::Max => MultiMachine::Max(MultiTapeFst::from_arrays_ref(view)?),
+                })
             })
-            .map_err(to_py_err)?;
+            .map_err(to_py_err)
+        })?;
         Ok(PyMultiTapeFst {
             machine,
             symbols: arrays.symbol_tables(py),

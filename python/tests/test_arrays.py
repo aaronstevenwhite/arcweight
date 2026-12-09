@@ -94,13 +94,16 @@ def test_exported_arrays_do_not_alias_the_machine():
     assert fst.arcs(0)[0].weight == 1.0
 
 
-def test_from_numpy_keeps_the_given_arrays_and_validates_a_copy():
+def test_from_numpy_keeps_the_given_arrays_and_import_reads_them_in_place():
     targets = np.array([1], dtype=np.int64)
     arrays = arrays_for(arc_targets=targets)
     assert arrays.arc_targets is targets
-    # the validated copy is what import uses: later writes to the array do not reach it
+    # import borrows the buffers (no copy) and validates them again as they are then
+    targets[0] = 0
+    assert aw.Fst.from_arrays(arrays).arcs(0)[0].nextstate == 0
     targets[0] = 7
-    assert aw.Fst.from_arrays(arrays).arcs(0)[0].nextstate == 1
+    with pytest.raises(aw.InvalidMachineError, match="out of range"):
+        aw.Fst.from_arrays(arrays)
 
 
 @pytest.mark.parametrize(

@@ -935,54 +935,16 @@ pub fn reweight(
     Ok(fst.with_machine(py, machine))
 }
 
-fn condense_typed<W: Semiring>(f: &VectorFst<W>) -> Result<VectorFst<W>> {
-    use arcweight::algorithms::structure::components;
-    use std::collections::BTreeMap;
-    let comps = components(f);
-    let mut out = VectorFst::<W>::new();
-    for _ in 0..comps.num_components {
-        out.add_state();
-    }
-    if let Some(s) = f.start() {
-        out.set_start(comps.component[s as usize]);
-    }
-    // arcs between components with equal labels and endpoints are summed
-    let mut arcs: BTreeMap<(u32, u32, u32, u32), W> = BTreeMap::new();
-    for q in f.states() {
-        let c = comps.component[q as usize];
-        if let Some(w) = f.final_weight(q) {
-            let merged = match out.final_weight(c) {
-                Some(old) => old.plus(w),
-                None => w.clone(),
-            };
-            out.set_final(c, merged);
-        }
-        for a in f.arcs(q) {
-            let d = comps.component[a.nextstate as usize];
-            if c != d {
-                arcs.entry((c, a.ilabel, a.olabel, d))
-                    .and_modify(|w| *w = w.plus(&a.weight))
-                    .or_insert_with(|| a.weight.clone());
-            }
-        }
-    }
-    for ((c, i, o, d), w) in arcs {
-        out.add_arc(c, arcweight::prelude::Arc::new(i, o, w, d));
-    }
-    Ok(out)
-}
-
 /// Returns the condensation: one state per strongly connected component (numbered in a
 /// topological order of the component graph), the arcs between different components
 /// with weights of equal-labelled parallel arcs summed, and the final weights of each
 /// component's states summed.
 ///
-/// Components come from ``arcweight::algorithms::structure::components``; the machine is
-/// rebuilt here because the library returns the component graph as arcs only (KW-24).
+/// Calls ``arcweight::algorithms::condense``.
 #[pyfunction]
 pub fn condense(py: Python<'_>, fst: &PyFst) -> PyResult<PyFst> {
     unary(py, fst, |m| {
-        map_machine!(m, f => condense_typed(f),
+        map_machine!(m, f => arcweight::algorithms::condense(f),
         [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "condense", "a semiring")
     })
 }

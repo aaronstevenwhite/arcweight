@@ -100,7 +100,9 @@ on `MachineArrays`): `int64` offsets, targets and labels (one row per tape), `fl
 weights in the encoding the arrays name (`"negative_log"` for the log semiring), and one
 symbol table per tape. Export moves the core crate's buffers into NumPy without a copy.
 `MachineArrays.from_numpy` refuses an array of the wrong dtype or shape instead of
-converting it, and validates a copy of the arrays; building the machine copies again.
+converting it and validates the arrays in place; `Fst.from_arrays` and
+`MultiTapeFst.from_arrays` read the NumPy buffers without copying them (a non-contiguous
+array is copied once), validate them again, and copy the data once into the machine.
 Provenance (`compose_with_provenance`, `compose_chain`, the `*_with_provenance` functions)
 and index maps (`connect_with_provenance`, `components`, `topological_order`) are NumPy
 arrays too.

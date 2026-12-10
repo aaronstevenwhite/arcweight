@@ -177,6 +177,10 @@ also marked in `CHANGELOG.md`.
 
 - `fn intersect`: same name, `algorithms::compose::intersect` (exact; refuses non-acceptors).
 
+### src/algorithms/isomorphic.rs
+
+- `fn isomorphic`: same name; compares the parts reached from the start states, as OpenFst does, with `isomorphic_with` and `IsomorphicOptions` for a work budget.
+
 ### src/algorithms/minimize.rs
 
 - `fn minimize`: same name; epsilon removal before each determinization.
@@ -363,7 +367,7 @@ also marked in `CHANGELOG.md`.
 - `function arc_sort`: `arc_sort(fst, by)`.
 - `function arc_sum`: `arc_sum(fst)`.
 - `function arc_unique`: `arc_unique(fst)`.
-- `function isomorphic`: `isomorphic(a, b)`.
+- `function isomorphic`: `isomorphic(a, b, *, max_work=)`, comparing the parts reached from the start states; an exhausted budget raises `WorkBudgetExceededError`.
 - `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion.
 - `function compose_parallel`: `compose(a, b, method="parallel")`.
 - `function determinize_parallel`: `determinize(fst, parallel=True)`.

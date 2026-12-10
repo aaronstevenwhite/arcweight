@@ -637,6 +637,35 @@ def test_isomorphic_up_to_state_renumbering():
     assert not aw.isomorphic(a, b)
 
 
+def test_isomorphic_compares_the_parts_reached_from_the_start():
+    a = aw.Fst()
+    a.add_states(3)
+    a.start = 0
+    a.add_arc(0, 1, 1, 1.0, 1)
+    a.set_final(1)
+    a.add_arc(2, 2, 2, 1.0, 2)  # state 2 is not reached
+    assert aw.isomorphic(a, a)
+    b = aw.Fst()
+    b.add_states(2)
+    b.start = 0
+    b.add_arc(0, 1, 1, 1.0, 1)
+    b.set_final(1)
+    assert aw.isomorphic(a, b)
+
+
+def test_isomorphic_reports_an_exhausted_budget_rather_than_an_answer():
+    # three arcs with one label and weight to three alike states: the search pairs them
+    a = aw.Fst()
+    a.add_states(4)
+    a.start = 0
+    for t in (1, 2, 3):
+        a.add_arc(0, 1, 1, 1.0, t)
+        a.set_final(t)
+    with pytest.raises(aw.WorkBudgetExceededError):
+        aw.isomorphic(a, a, max_work=1)
+    assert aw.isomorphic(a, a, max_work=None)
+
+
 def test_operands_must_share_a_semiring():
     with pytest.raises(aw.SemiringError, match="one semiring"):
         aw.compose(aw.Fst("log"), aw.Fst("tropical"))

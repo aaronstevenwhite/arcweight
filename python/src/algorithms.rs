@@ -1006,29 +1006,60 @@ pub fn randgen(
     })
 }
 
-fn iso_typed<W: Semiring + PartialEq>(a: &VectorFst<W>, b: &VectorFst<W>) -> Result<bool> {
-    arcweight::algorithms::isomorphic(a, b)
+fn iso_typed<W: Semiring + PartialEq>(
+    a: &VectorFst<W>,
+    b: &VectorFst<W>,
+    options: &arcweight::algorithms::IsomorphicOptions,
+) -> Result<bool> {
+    arcweight::algorithms::isomorphic_with(a, b, options)
 }
 
-/// Returns whether two machines are isomorphic: equal up to a renumbering of states.
+/// Returns whether two machines are isomorphic: the parts reached from their start states
+/// are equal up to a renumbering of states, as OpenFst's ``Isomorphic`` decides.
+///
+/// Parameters
+/// ----------
+/// a, b : Fst
+///     Machines over one semiring.
+/// max_work : int or None, default 16777216
+///     The largest number of state pairs the search examines, counting a pair again on
+///     every branch of the search; ``None`` for no limit.
 ///
 /// Raises
 /// ------
 /// SemiringError
 ///     If the semirings differ.
+/// WorkBudgetExceededError
+///     If the search examines more than ``max_work`` state pairs: the answer is then
+///     unknown, not ``False``.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::isomorphic_with``.
 #[pyfunction(name = "isomorphic")]
-pub fn py_isomorphic(py: Python<'_>, a: &PyFst, b: &PyFst) -> PyResult<bool> {
+#[pyo3(
+    signature = (a, b, *, max_work = Some(1 << 24)),
+    text_signature = "(a, b, *, max_work=16777216)"
+)]
+pub fn py_isomorphic(
+    py: Python<'_>,
+    a: &PyFst,
+    b: &PyFst,
+    max_work: Option<usize>,
+) -> PyResult<bool> {
     use Machine::*;
+    let options = arcweight::algorithms::IsomorphicOptions { max_work };
+    let options = &options;
     let (ma, mb) = (&a.machine, &b.machine);
     let r = py.detach(|| match (ma, mb) {
-        (Tropical(x), Tropical(y)) => Some(iso_typed(x, y)),
-        (Log(x), Log(y)) => Some(iso_typed(x, y)),
-        (Probability(x), Probability(y)) => Some(iso_typed(x, y)),
-        (Real(x), Real(y)) => Some(iso_typed(x, y)),
-        (Boolean(x), Boolean(y)) => Some(iso_typed(x, y)),
-        (Integer(x), Integer(y)) => Some(iso_typed(x, y)),
-        (Min(x), Min(y)) => Some(iso_typed(x, y)),
-        (Max(x), Max(y)) => Some(iso_typed(x, y)),
+        (Tropical(x), Tropical(y)) => Some(iso_typed(x, y, options)),
+        (Log(x), Log(y)) => Some(iso_typed(x, y, options)),
+        (Probability(x), Probability(y)) => Some(iso_typed(x, y, options)),
+        (Real(x), Real(y)) => Some(iso_typed(x, y, options)),
+        (Boolean(x), Boolean(y)) => Some(iso_typed(x, y, options)),
+        (Integer(x), Integer(y)) => Some(iso_typed(x, y, options)),
+        (Min(x), Min(y)) => Some(iso_typed(x, y, options)),
+        (Max(x), Max(y)) => Some(iso_typed(x, y, options)),
         _ => None,
     });
     match r {

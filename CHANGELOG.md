@@ -62,6 +62,8 @@ lists every renamed or replaced Rust and Python item.
   check_symbols=, matcher=)`, three-way composition (`ThreeWayCompose`) under any pair of
   the exact epsilon filters, returning the machine and provenance over the three leaves;
   under the default filters they are those of `compose_chain`.
+- Python: `isomorphic(a, b, *, max_work=)` compares the parts reached from the start states
+  and raises `WorkBudgetExceededError` when the search exceeds its budget.
 - Python: `n_best_strings(fst, n, tape=, max_work=, closure=, ...)`: the n best distinct
   strings of one tape with their weights, best first, for tropical, log and probability
   machines; checked against enumeration of every path.

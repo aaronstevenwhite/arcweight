@@ -43,7 +43,7 @@ Python API	`function compose_bounded`	changed	compose_bounded	`compose_bounded(a
 Python API	`function arc_sort`	changed	arc_sort	`arc_sort(fst, by)`
 Python API	`function arc_sum`	changed	arc_sum	`arc_sum(fst)`
 Python API	`function arc_unique`	changed	arc_unique	`arc_unique(fst)`
-Python API	`function isomorphic`	changed	isomorphic	`isomorphic(a, b)`
+Python API	`function isomorphic`	changed	isomorphic	`isomorphic(a, b, *, max_work=)`, comparing the parts reached from the start states; an exhausted budget raises `WorkBudgetExceededError`
 Python API	`function replace`	changed	replace	`replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion
 Python API	`function compose_parallel`	replaced	compose	`compose(a, b, method="parallel")`
 Python API	`function determinize_parallel`	replaced	determinize	`determinize(fst, parallel=True)`

@@ -408,7 +408,7 @@ src/algorithms/encode.rs	`fn size`	unchanged	size	same name
 src/algorithms/encode.rs	`fn encode`	unchanged	encode	same name
 src/algorithms/encode.rs	`fn decode`	unchanged	decode	same name
 src/algorithms/intersect.rs	`fn intersect`	changed	intersect	same name, `algorithms::compose::intersect` (exact; refuses non-acceptors)
-src/algorithms/isomorphic.rs	`fn isomorphic`	unchanged	isomorphic	same name
+src/algorithms/isomorphic.rs	`fn isomorphic`	changed	isomorphic	same name; compares the parts reached from the start states, as OpenFst does, with `isomorphic_with` and `IsomorphicOptions` for a work budget
 src/algorithms/minimize.rs	`fn minimize`	changed	minimize	same name; epsilon removal before each determinization
 src/algorithms/minimize_hopcroft.rs	`fn minimize_hopcroft`	changed	minimize_hopcroft	same name; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n)
 src/algorithms/mod.rs	`mod parallel`	unchanged	parallel	same name

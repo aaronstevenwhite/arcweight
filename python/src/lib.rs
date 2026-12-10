@@ -141,6 +141,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(io::create_far, m)?,
         wrap_pyfunction!(algorithms::is_acyclic, m)?,
         wrap_pyfunction!(algorithms::push_labels, m)?,
+        wrap_pyfunction!(algorithms::push_labels_to_final, m)?,
         wrap_pyfunction!(algorithms::state_sort, m)?,
         wrap_pyfunction!(algorithms::arc_sum, m)?,
         wrap_pyfunction!(algorithms::arc_unique, m)?,

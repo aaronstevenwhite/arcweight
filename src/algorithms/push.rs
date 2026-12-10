@@ -21,12 +21,16 @@
 //! final state, the arc `p -a:o/w-> q` emits `P(p)^{-1} o P(q)` (a string,
 //! spread over a chain of arcs when it is longer than one symbol), and the
 //! start state emits `P(s)` first. Each path emits the same output string as
-//! before, so the weighted relation is unchanged.
+//! before, so the weighted relation is unchanged. Pushing toward the final
+//! states uses the longest common suffix `S(q)` of the output strings of the
+//! paths from the start state to `q` the same way: the arc emits
+//! `S(p) o S(q)^{-1}` and each final state emits `S(q)` after its paths end.
 //!
 //! | Task | Item |
 //! | --- | --- |
 //! | Push weights toward the start state | [`push_weights`] |
 //! | Push labels toward the start state | [`push_labels`] |
+//! | Push labels toward the final states | [`push_labels_to_final`] |
 //! | Choose direction, labels, and epsilon removal | [`push`] with [`PushConfig`] |
 //! | Reweight by given potentials | [`reweight`](crate::algorithms::reweight()) |
 //!
@@ -90,7 +94,7 @@ use crate::{Error, Result};
 /// ```rust
 /// use arcweight::algorithms::PushConfig;
 ///
-/// // push weights toward the final states, then labels, then remove epsilons.
+/// // push weights, then labels, toward the final states, then remove epsilons.
 /// let config = PushConfig {
 ///     push_to_initial: false,
 ///     push_labels: true,
@@ -114,7 +118,9 @@ pub struct PushConfig {
     /// Remove epsilon arcs after pushing, with
     /// [`remove_epsilons`](crate::algorithms::remove_epsilons()).
     pub remove_epsilon: bool,
-    /// Push output labels toward the start state after pushing weights.
+    /// Push output labels after pushing weights, in the same direction
+    /// ([`push_labels`] toward the start state, [`push_labels_to_final`]
+    /// toward the final states), as OpenFst's `Push` does.
     pub push_labels: bool,
 }
 
@@ -167,7 +173,11 @@ where
     let result = (|| -> Result<M> {
         let mut result: M = push_weights_impl(fst, &config)?;
         if config.push_labels {
-            result = push_labels(&result)?;
+            result = if config.push_to_initial {
+                push_labels(&result)?
+            } else {
+                push_labels_to_final(&result)?
+            };
         }
         if config.remove_epsilon {
             result = remove_epsilons(&result)?;
@@ -464,6 +474,185 @@ where
     crate::utils::with_symbols(fst, result)
 }
 
+/// Pushes output labels toward the final states.
+///
+/// With `S(q)` the longest common suffix of the output strings of the paths
+/// from the start state to `q`, the arc `p -a:o/w-> q` emits the string
+/// `S(p) o S(q)^{-1}` (spread over a chain of arcs, as in [`push_labels`],
+/// when it is longer than one symbol), and a final state `q` emits `S(q)`
+/// after its paths end: when `S(q)` is not empty, its final weight `ρ`
+/// moves onto a chain of arcs reading epsilon and emitting `S(q)`, the first
+/// carrying `ρ`, into one new final state of weight one shared by every such
+/// chain. `S(s)` is empty at the start state `s`, which has the empty path.
+/// States not on an accepting path are dropped with their arcs. The weighted
+/// relation is unchanged.
+///
+/// This is OpenFst's `Push` with `kPushLabels` and `REWEIGHT_TO_FINAL`. Where
+/// a string longer than one symbol is emitted, ArcWeight emits it on a chain
+/// of new states, and OpenFst emits its first symbol and carries the rest
+/// onto the arcs leaving the next state, which it copies for each such rest.
+/// Where no such string arises the two give the same machine up to the
+/// numbering of its states.
+///
+/// # Semiring requirements
+///
+/// None.
+///
+/// # Complexity
+///
+/// The suffixes are computed by relaxation from the start state: each
+/// relaxation shortens a suffix or sets it for the first time, so there are
+/// at most `L (V + 1)` rounds over the arcs, with `L` the longest suffix set.
+///
+/// # Errors
+///
+/// None; the `Result` is kept for uniformity with [`push`].
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::push_labels_to_final;
+///
+/// # fn main() -> arcweight::Result<()> {
+/// // state 1 is reached emitting 3 or 4, which share no suffix; every path
+/// // into state 2 ends by emitting 5, which moves to the end of the paths.
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// for _ in 0..3 {
+///     fst.add_state();
+/// }
+/// fst.set_start(0);
+/// fst.set_final(2, TropicalWeight::new(1.0));
+/// fst.add_arc(0, Arc::new(1, 3, TropicalWeight::one(), 1));
+/// fst.add_arc(0, Arc::new(1, 4, TropicalWeight::one(), 1));
+/// fst.add_arc(1, Arc::new(2, 5, TropicalWeight::one(), 2));
+///
+/// let pushed: VectorFst<TropicalWeight> = push_labels_to_final(&fst)?;
+/// let arc = pushed.arcs(1).next().unwrap();
+/// assert_eq!((arc.ilabel, arc.olabel), (2, 0));
+/// // state 2 now emits 5 on an epsilon arc carrying its final weight
+/// assert!(pushed.final_weight(2).is_none());
+/// let last = pushed.arcs(2).next().unwrap();
+/// assert_eq!((last.ilabel, last.olabel, last.weight), (0, 5, TropicalWeight::new(1.0)));
+/// assert_eq!(pushed.final_weight(last.nextstate), Some(&TropicalWeight::one()));
+/// # Ok(())
+/// # }
+/// ```
+pub fn push_labels_to_final<W, F, M>(fst: &F) -> Result<M>
+where
+    W: Semiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        let Some(start) = fst.start() else {
+            return Ok(result);
+        };
+        let n = fst.num_states();
+        let acc = accessible(fst);
+        let coacc = coaccessible(fst);
+        let live = |q: usize| acc[q] && coacc[q];
+        if !live(start as usize) {
+            return Ok(result);
+        }
+
+        // suffixes by relaxation from the start state (none = not yet set)
+        let mut suffix: Vec<Option<Vec<Label>>> = vec![None; n];
+        suffix[start as usize] = Some(Vec::new());
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for p in 0..n {
+                if !live(p) {
+                    continue;
+                }
+                let Some(sp) = suffix[p].clone() else {
+                    continue;
+                };
+                for a in fst.arcs(p as StateId) {
+                    let q = a.nextstate as usize;
+                    if !live(q) {
+                        continue;
+                    }
+                    let mut cand = sp.clone();
+                    if a.olabel != 0 {
+                        cand.push(a.olabel);
+                    }
+                    let next = match &suffix[q] {
+                        None => cand,
+                        Some(cur) => {
+                            let k = cur
+                                .iter()
+                                .rev()
+                                .zip(cand.iter().rev())
+                                .take_while(|(x, y)| x == y)
+                                .count();
+                            cur[cur.len() - k..].to_vec()
+                        }
+                    };
+                    if suffix[q].as_ref() != Some(&next) {
+                        suffix[q] = Some(next);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        for _ in 0..n {
+            result.add_state();
+        }
+        let suf = |q: usize| suffix[q].as_deref().unwrap_or(&[]);
+        let mut end: Option<StateId> = None;
+        for p in 0..n {
+            if !live(p) {
+                continue;
+            }
+            let ps = p as StateId;
+            for a in fst.arcs(ps) {
+                let q = a.nextstate as usize;
+                if !live(q) {
+                    continue;
+                }
+                // the emitted string S(p) o S(q)^{-1}
+                let mut full: Vec<Label> = suf(p).to_vec();
+                if a.olabel != 0 {
+                    full.push(a.olabel);
+                }
+                let k = full.len() - suf(q).len();
+                debug_assert!(full.ends_with(suf(q)));
+                emit_chain(
+                    &mut result,
+                    ps,
+                    a.ilabel,
+                    &full[..k],
+                    a.weight.clone(),
+                    a.nextstate,
+                );
+            }
+            if let Some(f) = fst.final_weight(ps) {
+                if suf(p).is_empty() {
+                    result.set_final(ps, f.clone());
+                } else {
+                    let e = *end.get_or_insert_with(|| {
+                        let e = result.add_state();
+                        result.set_final(e, W::one());
+                        e
+                    });
+                    emit_chain(&mut result, ps, 0, suf(p), f.clone(), e);
+                }
+            }
+        }
+        result.set_start(start);
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
+}
+
 /// Adds a chain of arcs from `from` to `to` that reads `ilabel` and emits
 /// `out`: the first arc carries the input label and the weight.
 fn emit_chain<W: Semiring, M: MutableFst<W>>(
@@ -583,6 +772,147 @@ mod tests {
 
         let pushed: VectorFst<TropicalWeight> = push(&fst, config).unwrap();
         assert_eq!(pushed.num_states(), fst.num_states());
+    }
+
+    /// The arcs of a machine as `(source, ilabel, olabel, weight, target)` and
+    /// its final weights as `(state, weight)`.
+    #[allow(clippy::type_complexity, reason = "a test summary of a machine")]
+    fn listing(m: &VectorFst<TropicalWeight>) -> (Vec<(u32, u32, u32, f32, u32)>, Vec<(u32, f32)>) {
+        let arcs = m
+            .states()
+            .flat_map(|q| {
+                m.arcs(q)
+                    .map(move |a| (q, a.ilabel, a.olabel, *a.weight.value(), a.nextstate))
+            })
+            .collect();
+        let finals = m
+            .states()
+            .filter_map(|q| m.final_weight(q).map(|w| (q, *w.value())))
+            .collect();
+        (arcs, finals)
+    }
+
+    fn tw(w: f32) -> TropicalWeight {
+        TropicalWeight::new(w)
+    }
+
+    #[test]
+    fn test_push_labels_to_final_moves_a_common_suffix_to_the_end() {
+        // both arcs into 1 emit 7, so 7 is emitted after the paths end
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        for _ in 0..3 {
+            fst.add_state();
+        }
+        fst.set_start(0);
+        fst.add_arc(0, Arc::new(1, 7, tw(1.0), 1));
+        fst.add_arc(0, Arc::new(2, 7, tw(2.0), 1));
+        fst.add_arc(1, Arc::new(3, 0, tw(3.0), 2));
+        fst.set_final(2, tw(4.0));
+        let pushed: VectorFst<TropicalWeight> = push_labels_to_final(&fst).unwrap();
+        assert_eq!(
+            listing(&pushed),
+            (
+                vec![
+                    (0, 1, 0, 1.0, 1),
+                    (0, 2, 0, 2.0, 1),
+                    (1, 3, 0, 3.0, 2),
+                    (2, 0, 7, 4.0, 3)
+                ],
+                vec![(3, 0.0)]
+            )
+        );
+    }
+
+    #[test]
+    fn test_push_labels_to_final_emits_long_suffixes_on_chains() {
+        // every path into 2 ends by emitting 5 6: the final weight moves onto
+        // a chain emitting 5 then 6 into the shared final state
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        for _ in 0..4 {
+            fst.add_state();
+        }
+        fst.set_start(0);
+        fst.add_arc(0, Arc::new(1, 5, tw(1.0), 1));
+        fst.add_arc(1, Arc::new(2, 6, tw(1.0), 2));
+        fst.add_arc(0, Arc::new(3, 9, tw(1.0), 3));
+        fst.set_final(2, tw(2.0));
+        fst.set_final(3, tw(3.0));
+        let pushed: VectorFst<TropicalWeight> = push_labels_to_final(&fst).unwrap();
+        assert_eq!(
+            listing(&pushed),
+            (
+                vec![
+                    (0, 1, 0, 1.0, 1),
+                    (0, 3, 0, 1.0, 3),
+                    (1, 2, 0, 1.0, 2),
+                    (2, 0, 5, 2.0, 5),
+                    (3, 0, 9, 3.0, 4),
+                    (5, 0, 6, 0.0, 4)
+                ],
+                vec![(4, 0.0)]
+            )
+        );
+    }
+
+    #[test]
+    fn test_push_labels_to_final_on_a_cycle() {
+        // the paths into 1 emit 5, 55, 555, ...: their common suffix is 5
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        for _ in 0..2 {
+            fst.add_state();
+        }
+        fst.set_start(0);
+        fst.add_arc(0, Arc::new(1, 5, tw(1.0), 1));
+        fst.add_arc(1, Arc::new(2, 5, tw(2.0), 1));
+        fst.set_final(1, tw(3.0));
+        let pushed: VectorFst<TropicalWeight> = push_labels_to_final(&fst).unwrap();
+        assert_eq!(
+            listing(&pushed),
+            (
+                vec![(0, 1, 0, 1.0, 1), (1, 2, 5, 2.0, 1), (1, 0, 5, 3.0, 2)],
+                vec![(2, 0.0)]
+            )
+        );
+    }
+
+    #[test]
+    fn test_push_pushes_labels_in_the_direction_of_the_weights() {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        for _ in 0..3 {
+            fst.add_state();
+        }
+        fst.set_start(0);
+        fst.add_arc(0, Arc::new(1, 7, tw(1.0), 1));
+        fst.add_arc(0, Arc::new(2, 7, tw(2.0), 1));
+        fst.add_arc(1, Arc::new(3, 8, tw(3.0), 2));
+        fst.add_arc(1, Arc::new(4, 9, tw(3.0), 2));
+        fst.set_final(2, tw(4.0));
+        for to_initial in [true, false] {
+            let config = PushConfig {
+                push_to_initial: to_initial,
+                push_labels: true,
+                ..Default::default()
+            };
+            let pushed: VectorFst<TropicalWeight> = push(&fst, config).unwrap();
+            let weights: VectorFst<TropicalWeight> = push(
+                &fst,
+                PushConfig {
+                    push_to_initial: to_initial,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let labels: VectorFst<TropicalWeight> = if to_initial {
+                push_labels(&weights).unwrap()
+            } else {
+                push_labels_to_final(&weights).unwrap()
+            };
+            assert_eq!(
+                listing(&pushed),
+                listing(&labels),
+                "to initial: {to_initial}"
+            );
+        }
     }
 
     #[test]

@@ -10,8 +10,9 @@ use arcweight::algorithms::{
     ArcSortType, PRUNE_DELTA, PathSet, ProjectTape, PruneConfig, PushConfig, ReweightType,
     ShortestDistanceOptions, ShortestPathConfig, arc_sort, arc_sum, arc_unique, closure,
     closure_plus, concat, connect, determinize, difference, encode, intersect, invert, minimize,
-    minimize_hopcroft, project, prune, push, push_labels, remove_epsilons_with, reverse, reweight,
-    shortest_distance_with, shortest_path, synchronize, topsort, union,
+    minimize_hopcroft, project, prune, push, push_labels, push_labels_to_final,
+    remove_epsilons_with, reverse, reweight, shortest_distance_with, shortest_path, synchronize,
+    topsort, union,
 };
 use arcweight::prelude::*;
 use ordered_float::OrderedFloat;
@@ -809,35 +810,84 @@ fn push_weights_matches_openfst() {
 }
 
 /// Output label pushing toward the start state (OpenFst's `Push` with
-/// `kPushLabels` and `REWEIGHT_TO_INITIAL`), compared as trimmed machines.
-/// Where a prefix pushed onto an arc has more than one label, ArcWeight
-/// splits the arc into a chain through new states and OpenFst leaves that
-/// prefix where it is; there the two have different numbers of states and
-/// the same relation. Elsewhere they are the same machine up to the
-/// numbering of its states. ArcWeight has no label pushing toward the final
-/// states, so the golden file's `out_final` is not compared.
+/// `kPushLabels` and `REWEIGHT_TO_INITIAL`) and toward the final states
+/// (`REWEIGHT_TO_FINAL`), compared as trimmed machines. Where a string
+/// pushed onto an arc or a final weight has more than one label, ArcWeight
+/// emits it on a chain through new states and OpenFst emits its first label
+/// and carries the rest onto the arcs of a copy of the next state. Only
+/// there may the two differ in their numbers of states (toward the start
+/// state, only by ArcWeight's having more), and there they must have the
+/// same relation wherever ArcWeight builds a chain (a copy of a state can
+/// take as many states as a chain, on a cycle). Elsewhere they are the
+/// same machine up to the numbering of its states. A guard requires that
+/// labels move in enough cases: toward the final states both with and
+/// without chains, and toward the start state at all (there a moved label
+/// nearly always leaves a string of two labels on some arc, since the start
+/// state's arcs emit their own label and the prefix of their target).
 #[test]
 fn push_labels_matches_openfst() {
+    // per direction, the cases whose labels move without and with chains
+    let moved = std::cell::Cell::new([[0usize; 2]; 2]);
     check("push_labels", |c| {
         let m = tropical(c.machine("in"));
-        let ours = push_labels::<_, _, VectorFst<_>>(&m).expect("push_labels");
-        let mut e = Expect::new(
-            c,
-            "out_initial",
-            trim(&raw::<TropicalWeight, _>(&ours)),
-            Agreement::Isomorphic,
-        );
-        e.theirs = trim(&e.theirs);
-        if e.ours.num_states != e.theirs.num_states {
-            assert!(
-                e.ours.num_states > e.theirs.num_states,
-                "{}: ArcWeight's chains only add states",
-                c.label()
-            );
-            e.level = Agreement::SameRelation;
-        }
-        vec![e]
+        let n = m.num_states();
+        let input = trim(&raw::<TropicalWeight, _>(&m));
+        let directions: [(&str, VectorFst<TropicalWeight>); 2] = [
+            ("out_initial", push_labels(&m).expect("push_labels")),
+            (
+                "out_final",
+                push_labels_to_final(&m).expect("push_labels_to_final"),
+            ),
+        ];
+        directions
+            .into_iter()
+            .enumerate()
+            .map(|(d, (role, ours))| {
+                // the states inside ArcWeight's chains: new states that are
+                // not final and that an arc enters (a new start state, which
+                // no arc enters, is not one)
+                let entered: std::collections::HashSet<StateId> = ours
+                    .states()
+                    .flat_map(|q| ours.arcs(q).map(|a| a.nextstate))
+                    .collect();
+                let chains = (n as StateId..ours.num_states() as StateId)
+                    .any(|q| ours.final_weight(q).is_none() && entered.contains(&q));
+                let ours = trim(&raw::<TropicalWeight, _>(&ours));
+                let mut e = Expect::new(c, role, ours, Agreement::Isomorphic);
+                e.theirs = trim(&e.theirs);
+                let counts_differ = e.ours.num_states != e.theirs.num_states;
+                assert!(
+                    chains || !counts_differ,
+                    "{} {role}: different numbers of states without chains",
+                    c.label()
+                );
+                if role == "out_initial" && counts_differ {
+                    assert!(
+                        e.ours.num_states > e.theirs.num_states,
+                        "{}: ArcWeight's chains only add states",
+                        c.label()
+                    );
+                }
+                // a copy of a state can take as many states as a chain, so a
+                // chain alone sets the level
+                if chains {
+                    e.level = Agreement::SameRelation;
+                }
+                if e.ours.arcs != input.arcs || e.ours.finals != input.finals {
+                    let mut k = moved.get();
+                    k[d][usize::from(chains)] += 1;
+                    moved.set(k);
+                }
+                e
+            })
+            .collect()
     });
+    let [initial, last] = moved.get();
+    assert!(
+        last[0] >= 20 && last[1] >= 20 && initial[0] + initial[1] >= 20,
+        "labels moved toward the start in {initial:?} cases and toward the final states in \
+         {last:?} cases, without and with chains"
+    );
 }
 
 /// Epsilon removal: OpenFst's machine up to the numbering of its states
@@ -1480,5 +1530,8 @@ fn isomorphic_matches_openfst() {
         assert_eq!(ours, c.flags["isomorphic"] == 1, "{}", c.label());
         isomorphic_pairs += usize::from(ours);
     }
-    assert!(isomorphic_pairs >= 20, "only {isomorphic_pairs} pairs are isomorphic");
+    assert!(
+        isomorphic_pairs >= 20,
+        "only {isomorphic_pairs} pairs are isomorphic"
+    );
 }

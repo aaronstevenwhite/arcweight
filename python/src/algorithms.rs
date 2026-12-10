@@ -1191,6 +1191,15 @@ unary_fn!(
     "Returns an equivalent machine with output labels pushed toward the start state.\n\nCalls ``arcweight::algorithms::push_labels``."
 );
 
+unary_fn!(
+    push_labels_to_final,
+    arcweight::algorithms::push_labels_to_final,
+    "push_labels_to_final",
+    [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max],
+    "a semiring",
+    "Returns an equivalent machine with output labels pushed toward the final states: each\nfinal state emits, after its paths end, the longest common suffix of the output strings of\nthe paths into it.\n\nCalls ``arcweight::algorithms::push_labels_to_final``."
+);
+
 /// Returns the machine with states renumbered in breadth-first, depth-first or
 /// topological order from the start state.
 ///

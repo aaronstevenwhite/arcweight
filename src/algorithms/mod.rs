@@ -247,7 +247,7 @@ pub use distance::{
 };
 pub use partition::partition;
 pub use prune::{PRUNE_DELTA, PruneConfig, PruneMeasure, PruneReference, PruneStateOrder, prune};
-pub use push::{PushConfig, push, push_labels, push_weights};
+pub use push::{PushConfig, push, push_labels, push_labels_to_final, push_weights};
 pub use randgen::{RandGenConfig, randgen};
 pub use replace::{
     LazyReplace, ReplaceConfig, ReplaceFst, ReturnArcType, from_string_rules, replace,

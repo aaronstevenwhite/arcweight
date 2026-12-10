@@ -194,6 +194,10 @@ lists every renamed or replaced Rust and Python item.
   states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
 - `RankedSemiring`: a total order in which a sum is at least as good as its summands,
   implemented by the tropical, log and probability weights.
+- `push_labels_to_final` (Python `push_labels_to_final`): output label pushing toward the
+  final states, OpenFst's `Push` with `kPushLabels` and `REWEIGHT_TO_FINAL`. Each final
+  state emits, after its paths end, the longest common suffix of the output strings into
+  it; strings longer than one label are emitted on chains of new states.
 - `MinimalAcyclicBuilder` and `minimal_acyclic_acceptor`: the minimal acyclic acceptor of
   words given in lexicographic order, built incrementally (Daciuk, Mihov, Watson and Watson,
   Computational Linguistics 2000) without holding more than the minimal acceptor and the
@@ -202,7 +206,7 @@ lists every renamed or replaced Rust and Python item.
   `determinize` then `minimize` give for the union of the words, up to state numbering.
 - Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written
   through pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push`
-  (weights and labels), `remove_epsilons`, `prune`, `connect`, `topsort`, the rational
+  (weights, and labels in both directions), `isomorphic`, `remove_epsilons`, `prune`, `connect`, `topsort`, the rational
   operations, arc sorting, `arc_sum`, `arc_unique`, shortest distances, `synchronize`,
   `intersect`, `difference`, `reweight`, `encode`, `shortest_path` over all paths (the n
   best paths, and on acceptors without epsilons the n best strings) and `prune`'s `npath`,
@@ -329,6 +333,13 @@ lists every renamed or replaced Rust and Python item.
   (Yen's algorithm), which `shortest_path` with `n > 1` ranked before. Migration: add
   `..Default::default()` to struct literals, and `paths: PathSet::Simple` (Python
   `paths="simple"`) to keep the loopless paths.
+- **Breaking**, library: `push` with `push_labels` pushes labels in the direction of
+  `push_to_initial`, as OpenFst's `Push` does. With `push_to_initial: false` it pushed
+  weights toward the final states and labels toward the start state, silently; now both
+  go toward the final states (`push_labels_to_final`). Migration: for both toward the
+  start state, set `push_to_initial: true`; for weights toward the final states and labels
+  toward the start state, run `push` without `push_labels` and call `push_labels` on its
+  result.
 - **Behaviour**, library and Python: `shortest_path` with `n > 1` returns exactly the
   paths found, as a tree; parallel arcs are distinct paths; `unique` compares strings
   (epsilon dropped, where OpenFst's `unique` reads it as a symbol). Single-best `shortest_path` is correct on cyclic machines with

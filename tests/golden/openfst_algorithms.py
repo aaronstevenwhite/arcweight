@@ -289,6 +289,29 @@ def push_cases(rng):
         end()
 
 
+def push_labels_cases(rng):
+    """More label pushing in both directions, ids after the first block,
+    half of them on machines with cycles. The last third has two labels, few
+    epsilons and few final states, so that more states share a first or last
+    output label (an epsilon path to a final state leaves a state no common
+    prefix)."""
+    for cid in range(CASES, 4 * CASES):
+        sparse = cid >= 3 * CASES
+        f = random_machine(
+            rng,
+            "tropical",
+            epsilons=10 if sparse else 25,
+            acyclic=cid % 2 == 0,
+            labels=2 if sparse else 3,
+            finals=8 if sparse else 2,
+        )
+        case("push_labels", cid, "tropical")
+        emit("in", f)
+        emit("out_initial", fst.push(f, push_labels=True, reweight_type="to_initial"))
+        emit("out_final", fst.push(f, push_labels=True, reweight_type="to_final"))
+        end()
+
+
 def rmepsilon_cases(rng):
     for semiring, acyclic in (("tropical", True), ("tropical", False), ("log", True)):
         for cid in range(CASES):
@@ -712,6 +735,7 @@ def main(build_dir):
     isomorphic_cases(rng)
     nshortest_cases(rng)
     nshortest_unique_cases(rng)
+    push_labels_cases(rng)
     sys.stdout.flush()
 
 

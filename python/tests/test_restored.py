@@ -371,6 +371,9 @@ def test_is_acyclic_agrees_with_a_depth_first_search(fst):
 @given(ALL.flatmap(machines))
 def test_push_labels_and_state_sort_preserve_the_relation(fst):
     assert_same_relation(fst.semiring, relation(aw.push_labels(fst), 24), relation(fst))
+    assert_same_relation(
+        fst.semiring, relation(aw.push_labels_to_final(fst), 24), relation(fst)
+    )
     for order in ("bfs", "dfs", "topological"):
         result = aw.state_sort(fst, order)
         assert_same_relation(fst.semiring, relation(result), relation(fst))

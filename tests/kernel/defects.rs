@@ -611,6 +611,34 @@ where
             ));
         }
     }
+    let r: VectorFst<W> =
+        arcweight::algorithms::push_labels_to_final(&f).map_err(|e| e.to_string())?;
+    same::<W::O>("push_labels_to_final", &expected, &rel::<W, _>(&r)?)?;
+    // labels pushed: into every state of the input other than the start, the
+    // output strings from the start state have no common last symbol
+    let m = machines::to_oracle::<W, _>(&r);
+    for q in 0..spec.num_states.min(m.num_states) {
+        if Some(q) == m.start {
+            continue;
+        }
+        let mut mq = m.clone();
+        mq.finals = vec![None; m.num_states];
+        mq.finals[q] = Some(<W::O as oracle::OSemiring>::one());
+        let outs: Vec<Vec<u32>> = oracle::relation(&mq, m.num_states.max(1))
+            .into_keys()
+            .map(|(_, o)| o)
+            .collect();
+        if !outs.is_empty()
+            && outs
+                .iter()
+                .all(|o| !o.is_empty() && o.last() == outs[0].last())
+        {
+            return Err(format!(
+                "state {q} still has the common output suffix {}",
+                outs[0][outs[0].len() - 1]
+            ));
+        }
+    }
     Ok(())
 }
 

@@ -35294,3 +35294,3610 @@ arc 1 2 2 2.6875 1
 arc 1 2 2 1.6875 1
 path 3.375 -1
 end
+case push_labels 60 tropical
+machine in 4 0
+final 3 3.0
+arc 2 3 1 3.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 61 tropical
+machine in 3 0
+final 0 3.0
+final 2 3.0
+arc 0 3 3 0.0 1
+arc 0 3 0 2.0 1
+arc 0 0 1 0.0 2
+arc 1 0 0 2.0 0
+arc 1 1 1 3.0 2
+arc 2 3 2 0.0 2
+machine out_initial 3 0
+final 0 3.0
+final 2 3.0
+arc 0 3 3 0.0 1
+arc 0 3 0 2.0 1
+arc 0 0 1 0.0 2
+arc 1 0 0 2.0 0
+arc 1 1 1 3.0 2
+arc 2 3 2 0.0 2
+machine out_final 3 0
+final 0 3.0
+final 2 3.0
+arc 0 3 3 0.0 1
+arc 0 3 0 2.0 1
+arc 0 0 1 0.0 2
+arc 1 0 0 2.0 0
+arc 1 1 1 3.0 2
+arc 2 3 2 0.0 2
+end
+case push_labels 62 tropical
+machine in 3 0
+final 0 1.0
+final 2 0.0
+arc 0 2 1 1.0 2
+arc 0 2 2 3.0 1
+arc 1 2 3 3.0 2
+arc 1 3 3 1.0 2
+arc 1 1 0 0.0 2
+arc 1 1 3 0.0 2
+machine out_initial 3 0
+final 0 1.0
+final 1 0.0
+arc 0 2 1 1.0 1
+arc 0 2 2 3.0 2
+arc 2 2 3 3.0 1
+arc 2 3 3 1.0 1
+arc 2 1 0 0.0 1
+arc 2 1 3 0.0 1
+machine out_final 5 0
+final 0 1.0
+final 1 0.0
+final 4 0.0
+arc 0 2 1 1.0 1
+arc 0 2 0 3.0 2
+arc 2 2 2 3.0 3
+arc 2 3 2 1.0 3
+arc 2 1 2 0.0 1
+arc 2 1 2 0.0 3
+arc 3 0 3 0.0 4
+end
+case push_labels 63 tropical
+machine in 2 0
+final 0 3.0
+final 1 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 64 tropical
+machine in 1 0
+final 0 1.0
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 65 tropical
+machine in 3 0
+final 2 1.0
+arc 1 0 0 2.0 1
+arc 1 1 1 1.0 2
+arc 1 1 2 1.0 0
+arc 2 3 0 0.0 1
+arc 2 3 0 0.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 66 tropical
+machine in 6 0
+final 0 1.0
+final 1 2.0
+final 2 0.0
+final 3 2.0
+final 4 3.0
+final 5 2.0
+arc 0 3 0 2.0 5
+arc 1 1 1 1.0 2
+arc 1 3 0 0.0 4
+arc 3 0 3 1.0 4
+machine out_initial 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 0 2.0 1
+machine out_final 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 0 2.0 1
+end
+case push_labels 67 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 68 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 69 tropical
+machine in 2 0
+final 0 2.0
+final 1 3.0
+arc 0 1 1 2.0 0
+arc 0 1 0 1.0 1
+arc 1 3 3 1.0 1
+arc 1 2 0 0.0 0
+machine out_initial 2 0
+final 0 2.0
+final 1 3.0
+arc 0 1 1 2.0 0
+arc 0 1 0 1.0 1
+arc 1 3 3 1.0 1
+arc 1 2 0 0.0 0
+machine out_final 2 0
+final 0 2.0
+final 1 3.0
+arc 0 1 1 2.0 0
+arc 0 1 0 1.0 1
+arc 1 3 3 1.0 1
+arc 1 2 0 0.0 0
+end
+case push_labels 70 tropical
+machine in 6 0
+final 2 0.0
+final 3 0.0
+final 5 3.0
+arc 0 1 1 2.0 2
+arc 1 3 2 3.0 3
+arc 2 2 3 3.0 3
+arc 3 0 3 3.0 4
+arc 3 0 1 3.0 4
+arc 3 2 2 1.0 4
+arc 4 1 3 1.0 5
+arc 4 3 1 3.0 5
+machine out_initial 5 0
+final 1 0.0
+final 2 0.0
+final 4 3.0
+arc 0 1 1 2.0 1
+arc 1 2 3 3.0 2
+arc 2 0 3 3.0 3
+arc 2 0 1 3.0 3
+arc 2 2 2 1.0 3
+arc 3 1 3 1.0 4
+arc 3 3 1 3.0 4
+machine out_final 15 0
+final 14 0.0
+arc 0 1 0 2.0 1
+arc 1 2 0 3.0 2
+arc 1 0 1 0.0 14
+arc 2 0 1 3.0 3
+arc 2 0 1 3.0 4
+arc 2 2 1 1.0 5
+arc 2 0 1 0.0 6
+arc 3 1 3 1.0 7
+arc 3 3 3 3.0 8
+arc 4 1 3 1.0 9
+arc 4 3 3 3.0 10
+arc 5 1 3 1.0 11
+arc 5 3 3 3.0 12
+arc 6 0 3 0.0 14
+arc 7 0 3 3.0 6
+arc 8 0 3 3.0 13
+arc 9 0 1 3.0 6
+arc 10 0 1 3.0 13
+arc 11 0 2 3.0 6
+arc 12 0 2 3.0 13
+arc 13 0 1 0.0 14
+end
+case push_labels 71 tropical
+machine in 6 0
+final 1 0.0
+final 2 2.0
+final 4 3.0
+final 5 3.0
+arc 1 2 0 0.0 0
+arc 2 1 3 0.0 0
+arc 4 3 1 2.0 0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 72 tropical
+machine in 6 0
+final 3 3.0
+final 5 1.0
+arc 0 2 1 3.0 2
+arc 0 0 0 1.0 4
+arc 0 3 2 3.0 3
+arc 0 1 0 0.0 2
+arc 1 3 1 0.0 5
+arc 1 3 0 1.0 4
+arc 2 3 0 2.0 5
+arc 2 1 1 1.0 4
+arc 3 2 1 2.0 4
+arc 3 2 2 3.0 5
+arc 3 1 1 3.0 5
+arc 4 2 1 1.0 5
+arc 4 2 3 1.0 5
+machine out_initial 5 0
+final 3 3.0
+final 4 1.0
+arc 0 2 1 3.0 1
+arc 0 0 0 1.0 2
+arc 0 3 2 3.0 3
+arc 0 1 0 0.0 1
+arc 1 3 0 2.0 4
+arc 1 1 1 1.0 2
+arc 2 2 1 1.0 4
+arc 2 2 3 1.0 4
+arc 3 2 1 2.0 2
+arc 3 2 2 3.0 4
+arc 3 1 1 3.0 4
+machine out_final 10 0
+final 4 1.0
+final 9 0.0
+arc 0 2 1 3.0 1
+arc 0 0 0 1.0 2
+arc 0 3 0 3.0 3
+arc 0 1 0 0.0 1
+arc 1 3 0 2.0 4
+arc 1 1 1 1.0 2
+arc 2 2 1 1.0 4
+arc 2 2 3 1.0 4
+arc 3 2 2 2.0 5
+arc 3 2 2 3.0 6
+arc 3 1 2 3.0 7
+arc 3 0 2 3.0 9
+arc 5 2 1 1.0 7
+arc 5 2 1 1.0 8
+arc 6 0 2 1.0 9
+arc 7 0 1 1.0 9
+arc 8 0 3 1.0 9
+end
+case push_labels 73 tropical
+machine in 3 0
+final 2 3.0
+arc 1 2 3 1.0 2
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 74 tropical
+machine in 4 0
+final 0 2.0
+final 3 0.0
+arc 1 1 1 1.0 2
+arc 1 3 0 1.0 3
+arc 2 1 0 3.0 3
+arc 2 1 3 1.0 3
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 75 tropical
+machine in 6 0
+final 0 2.0
+final 5 3.0
+arc 1 3 1 3.0 2
+arc 2 0 1 3.0 5
+arc 2 2 0 1.0 0
+arc 4 0 1 2.0 2
+arc 5 0 3 0.0 3
+arc 5 3 0 1.0 2
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 76 tropical
+machine in 4 0
+final 1 2.0
+final 2 0.0
+final 3 1.0
+arc 0 3 2 2.0 2
+arc 0 0 2 2.0 1
+arc 2 2 0 1.0 3
+machine out_initial 4 0
+final 1 0.0
+final 2 2.0
+final 3 1.0
+arc 0 3 2 2.0 1
+arc 0 0 2 2.0 2
+arc 1 2 0 1.0 3
+machine out_final 5 0
+final 4 0.0
+arc 0 3 0 2.0 1
+arc 0 0 0 2.0 2
+arc 1 2 0 1.0 3
+arc 1 0 2 0.0 4
+arc 2 0 2 2.0 4
+arc 3 0 2 1.0 4
+end
+case push_labels 77 tropical
+machine in 1 0
+final 0 0.0
+arc 0 1 0 1.0 0
+machine out_initial 1 0
+final 0 0.0
+arc 0 1 0 1.0 0
+machine out_final 1 0
+final 0 0.0
+arc 0 1 0 1.0 0
+end
+case push_labels 78 tropical
+machine in 2 0
+final 1 2.0
+arc 0 0 0 3.0 1
+arc 0 0 1 1.0 1
+arc 0 3 0 0.0 1
+arc 0 2 0 1.0 1
+arc 0 1 1 3.0 1
+machine out_initial 2 0
+final 1 2.0
+arc 0 0 0 3.0 1
+arc 0 0 1 1.0 1
+arc 0 3 0 0.0 1
+arc 0 2 0 1.0 1
+arc 0 1 1 3.0 1
+machine out_final 2 0
+final 1 2.0
+arc 0 0 0 3.0 1
+arc 0 0 1 1.0 1
+arc 0 3 0 0.0 1
+arc 0 2 0 1.0 1
+arc 0 1 1 3.0 1
+end
+case push_labels 79 tropical
+machine in 5 0
+final 2 1.0
+final 4 2.0
+arc 0 2 0 1.0 1
+arc 0 3 0 1.0 2
+arc 0 1 3 0.0 4
+arc 1 1 3 3.0 1
+arc 2 3 3 1.0 1
+arc 3 1 1 0.0 1
+arc 3 0 3 3.0 3
+machine out_initial 4 0
+final 2 1.0
+final 3 2.0
+arc 0 2 0 1.0 1
+arc 0 3 0 1.0 2
+arc 0 1 3 0.0 3
+arc 1 1 3 3.0 1
+arc 2 3 3 1.0 1
+machine out_final 5 0
+final 2 1.0
+final 4 0.0
+arc 0 2 0 1.0 1
+arc 0 3 0 1.0 2
+arc 0 1 0 0.0 3
+arc 1 1 3 3.0 1
+arc 2 3 3 1.0 1
+arc 3 0 3 2.0 4
+end
+case push_labels 80 tropical
+machine in 5 0
+final 0 1.0
+final 1 3.0
+final 3 3.0
+final 4 1.0
+arc 0 1 2 2.0 1
+arc 1 3 1 0.0 3
+arc 2 2 2 1.0 4
+arc 2 1 0 1.0 3
+machine out_initial 3 0
+final 0 1.0
+final 1 3.0
+final 2 3.0
+arc 0 1 2 2.0 1
+arc 1 3 1 0.0 2
+machine out_final 5 0
+final 0 1.0
+final 4 0.0
+arc 0 1 0 2.0 1
+arc 1 3 0 0.0 2
+arc 1 0 2 3.0 4
+arc 2 0 2 3.0 3
+arc 3 0 1 0.0 4
+end
+case push_labels 81 tropical
+machine in 3 0
+final 2 0.0
+arc 1 1 3 0.0 2
+arc 1 2 3 0.0 1
+arc 2 0 3 3.0 0
+arc 2 0 2 1.0 2
+arc 2 2 2 0.0 2
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 82 tropical
+machine in 5 0
+final 1 3.0
+final 2 1.0
+final 4 1.0
+arc 1 2 1 1.0 4
+arc 2 0 3 0.0 4
+arc 2 2 0 2.0 3
+arc 2 3 3 3.0 3
+arc 2 1 3 0.0 4
+arc 3 2 3 2.0 4
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 83 tropical
+machine in 3 0
+final 0 3.0
+final 1 3.0
+final 2 1.0
+arc 0 0 2 3.0 0
+arc 0 0 0 1.0 2
+arc 0 1 3 1.0 0
+arc 0 3 0 2.0 1
+arc 1 3 2 2.0 1
+arc 2 3 3 0.0 0
+machine out_initial 3 0
+final 0 3.0
+final 1 1.0
+final 2 3.0
+arc 0 0 2 3.0 0
+arc 0 0 0 1.0 1
+arc 0 1 3 1.0 0
+arc 0 3 0 2.0 2
+arc 1 3 3 0.0 0
+arc 2 3 2 2.0 2
+machine out_final 3 0
+final 0 3.0
+final 1 1.0
+final 2 3.0
+arc 0 0 2 3.0 0
+arc 0 0 0 1.0 1
+arc 0 1 3 1.0 0
+arc 0 3 0 2.0 2
+arc 1 3 3 0.0 0
+arc 2 3 2 2.0 2
+end
+case push_labels 84 tropical
+machine in 5 0
+final 2 3.0
+final 3 3.0
+final 4 3.0
+arc 0 2 3 1.0 1
+arc 1 2 3 2.0 3
+arc 1 1 0 1.0 2
+arc 2 3 3 1.0 4
+machine out_initial 5 0
+final 2 3.0
+final 3 3.0
+final 4 3.0
+arc 0 2 3 1.0 1
+arc 1 2 3 2.0 2
+arc 1 1 0 1.0 3
+arc 3 3 3 1.0 4
+machine out_final 7 0
+final 6 0.0
+arc 0 2 0 1.0 1
+arc 1 2 0 2.0 2
+arc 1 1 0 1.0 3
+arc 2 0 3 3.0 4
+arc 3 3 0 1.0 5
+arc 3 0 3 3.0 6
+arc 4 0 3 0.0 6
+arc 5 0 3 3.0 4
+end
+case push_labels 85 tropical
+machine in 3 0
+final 0 2.0
+final 2 2.0
+arc 0 0 3 1.0 2
+arc 0 0 2 1.0 1
+arc 1 0 2 0.0 0
+arc 2 1 1 2.0 1
+arc 2 1 3 3.0 0
+arc 2 2 3 0.0 0
+machine out_initial 3 0
+final 0 2.0
+final 1 2.0
+arc 0 0 3 1.0 1
+arc 0 0 2 1.0 2
+arc 1 1 1 2.0 2
+arc 1 1 3 3.0 0
+arc 1 2 3 0.0 0
+arc 2 0 2 0.0 0
+machine out_final 8 0
+final 0 2.0
+final 7 0.0
+arc 0 0 0 1.0 1
+arc 0 0 2 1.0 2
+arc 1 1 3 2.0 3
+arc 1 1 3 3.0 4
+arc 1 2 3 0.0 4
+arc 1 0 3 2.0 7
+arc 2 0 2 0.0 0
+arc 3 0 1 0.0 5
+arc 4 0 3 1.0 1
+arc 4 0 3 1.0 6
+arc 4 0 3 2.0 7
+arc 5 0 2 1.0 1
+arc 5 0 2 1.0 6
+arc 5 0 2 2.0 7
+arc 6 0 2 0.0 5
+end
+case push_labels 86 tropical
+machine in 4 0
+final 2 2.0
+final 3 2.0
+arc 0 3 3 3.0 1
+arc 1 0 2 0.0 3
+arc 1 3 0 3.0 2
+arc 2 3 1 3.0 3
+machine out_initial 4 0
+final 2 2.0
+final 3 2.0
+arc 0 3 3 3.0 1
+arc 1 0 2 0.0 2
+arc 1 3 0 3.0 3
+arc 3 3 1 3.0 2
+machine out_final 6 0
+final 5 0.0
+arc 0 3 0 3.0 1
+arc 1 0 3 0.0 2
+arc 1 3 0 3.0 3
+arc 2 0 2 2.0 5
+arc 3 3 3 3.0 4
+arc 3 0 3 2.0 5
+arc 4 0 1 2.0 5
+end
+case push_labels 87 tropical
+machine in 3 0
+final 1 0.0
+final 2 1.0
+arc 1 0 2 2.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 88 tropical
+machine in 6 0
+final 3 1.0
+final 4 2.0
+final 5 2.0
+arc 0 3 0 2.0 2
+arc 2 0 0 2.0 3
+arc 3 0 1 0.0 4
+machine out_initial 4 0
+final 2 1.0
+final 3 2.0
+arc 0 3 0 2.0 1
+arc 1 0 0 2.0 2
+arc 2 0 1 0.0 3
+machine out_final 5 0
+final 2 1.0
+final 4 0.0
+arc 0 3 0 2.0 1
+arc 1 0 0 2.0 2
+arc 2 0 0 0.0 3
+arc 3 0 1 2.0 4
+end
+case push_labels 89 tropical
+machine in 1 0
+final 0 2.0
+arc 0 3 3 3.0 0
+arc 0 3 3 3.0 0
+machine out_initial 1 0
+final 0 2.0
+arc 0 3 3 3.0 0
+arc 0 3 3 3.0 0
+machine out_final 1 0
+final 0 2.0
+arc 0 3 3 3.0 0
+arc 0 3 3 3.0 0
+end
+case push_labels 90 tropical
+machine in 2 0
+final 0 2.0
+final 1 2.0
+arc 0 2 3 0.0 1
+machine out_initial 2 0
+final 0 2.0
+final 1 2.0
+arc 0 2 3 0.0 1
+machine out_final 3 0
+final 0 2.0
+final 2 0.0
+arc 0 2 0 0.0 1
+arc 1 0 3 2.0 2
+end
+case push_labels 91 tropical
+machine in 6 0
+final 2 2.0
+final 4 2.0
+final 5 3.0
+arc 1 2 0 2.0 2
+arc 2 0 2 0.0 1
+arc 2 1 0 1.0 5
+arc 4 2 3 0.0 5
+arc 4 1 0 3.0 2
+arc 5 2 2 1.0 3
+arc 5 0 1 0.0 4
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 92 tropical
+machine in 2 0
+final 1 3.0
+arc 0 0 2 2.0 1
+arc 0 2 2 0.0 1
+arc 0 3 1 0.0 1
+arc 0 2 0 2.0 1
+machine out_initial 2 0
+final 1 3.0
+arc 0 0 2 2.0 1
+arc 0 2 2 0.0 1
+arc 0 3 1 0.0 1
+arc 0 2 0 2.0 1
+machine out_final 2 0
+final 1 3.0
+arc 0 0 2 2.0 1
+arc 0 2 2 0.0 1
+arc 0 3 1 0.0 1
+arc 0 2 0 2.0 1
+end
+case push_labels 93 tropical
+machine in 6 0
+final 1 1.0
+final 5 2.0
+arc 1 3 0 3.0 4
+arc 1 0 1 1.0 3
+arc 2 1 3 2.0 0
+arc 2 1 1 2.0 3
+arc 3 2 0 0.0 4
+arc 3 3 0 3.0 4
+arc 4 0 0 0.0 1
+arc 4 0 3 1.0 5
+arc 4 2 2 0.0 4
+arc 5 0 1 0.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 94 tropical
+machine in 5 0
+final 1 0.0
+final 2 1.0
+final 3 1.0
+final 4 0.0
+arc 3 0 1 1.0 4
+arc 3 1 2 0.0 4
+arc 3 1 3 3.0 4
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 95 tropical
+machine in 6 0
+final 2 3.0
+final 3 3.0
+final 4 1.0
+final 5 3.0
+arc 0 3 0 3.0 5
+arc 0 1 0 2.0 3
+arc 0 1 2 0.0 2
+arc 1 2 1 2.0 4
+arc 1 2 2 0.0 5
+arc 2 1 0 3.0 3
+arc 2 2 0 2.0 2
+arc 3 0 0 0.0 2
+arc 3 3 1 2.0 5
+arc 3 1 0 0.0 4
+arc 5 3 2 1.0 3
+arc 5 1 3 2.0 4
+machine out_initial 5 0
+final 1 3.0
+final 2 3.0
+final 3 3.0
+final 4 1.0
+arc 0 3 0 3.0 1
+arc 0 1 0 2.0 2
+arc 0 1 2 0.0 3
+arc 1 3 2 1.0 2
+arc 1 1 3 2.0 4
+arc 2 0 0 0.0 3
+arc 2 3 1 2.0 1
+arc 2 1 0 0.0 4
+arc 3 1 0 3.0 2
+arc 3 2 0 2.0 3
+machine out_final 5 0
+final 1 3.0
+final 2 3.0
+final 3 3.0
+final 4 1.0
+arc 0 3 0 3.0 1
+arc 0 1 0 2.0 2
+arc 0 1 2 0.0 3
+arc 1 3 2 1.0 2
+arc 1 1 3 2.0 4
+arc 2 0 0 0.0 3
+arc 2 3 1 2.0 1
+arc 2 1 0 0.0 4
+arc 3 1 0 3.0 2
+arc 3 2 0 2.0 3
+end
+case push_labels 96 tropical
+machine in 1 0
+final 0 1.0
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 97 tropical
+machine in 4 0
+final 1 0.0
+final 2 2.0
+final 3 3.0
+arc 0 2 0 1.0 2
+arc 2 2 1 3.0 1
+arc 2 3 2 1.0 1
+machine out_initial 3 0
+final 1 2.0
+final 2 0.0
+arc 0 2 0 1.0 1
+arc 1 2 1 3.0 2
+arc 1 3 2 1.0 2
+machine out_final 3 0
+final 1 2.0
+final 2 0.0
+arc 0 2 0 1.0 1
+arc 1 2 1 3.0 2
+arc 1 3 2 1.0 2
+end
+case push_labels 98 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 99 tropical
+machine in 1 0
+final 0 1.0
+arc 0 1 3 1.0 0
+arc 0 0 0 2.0 0
+arc 0 2 0 2.0 0
+machine out_initial 1 0
+final 0 1.0
+arc 0 1 3 1.0 0
+arc 0 0 0 2.0 0
+arc 0 2 0 2.0 0
+machine out_final 1 0
+final 0 1.0
+arc 0 1 3 1.0 0
+arc 0 0 0 2.0 0
+arc 0 2 0 2.0 0
+end
+case push_labels 100 tropical
+machine in 5 0
+final 0 2.0
+final 1 1.0
+final 3 0.0
+final 4 0.0
+arc 1 0 3 0.0 4
+arc 2 2 0 3.0 3
+arc 3 0 2 3.0 4
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 101 tropical
+machine in 3 0
+final 2 2.0
+arc 0 2 3 1.0 1
+arc 2 2 3 0.0 1
+arc 2 2 0 1.0 2
+arc 2 0 3 2.0 0
+arc 2 3 1 2.0 0
+machine out_initial 2 0
+arc 0 2 3 1.0 1
+machine out_final 2 0
+arc 0 2 0 1.0 1
+end
+case push_labels 102 tropical
+machine in 3 0
+final 0 0.0
+final 1 3.0
+final 2 3.0
+machine out_initial 1 0
+final 0 0.0
+machine out_final 1 0
+final 0 0.0
+end
+case push_labels 103 tropical
+machine in 6 0
+final 0 2.0
+final 2 0.0
+final 5 2.0
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 104 tropical
+machine in 4 0
+final 0 1.0
+final 3 3.0
+arc 1 2 2 2.0 3
+arc 1 2 2 1.0 2
+arc 1 2 2 1.0 2
+arc 2 2 2 2.0 3
+arc 2 2 1 0.0 3
+arc 2 1 3 3.0 3
+arc 2 0 1 2.0 3
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 105 tropical
+machine in 6 0
+final 2 3.0
+final 3 2.0
+final 5 3.0
+arc 2 2 2 0.0 5
+arc 4 0 1 2.0 0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 106 tropical
+machine in 5 0
+final 1 2.0
+final 2 3.0
+final 4 0.0
+arc 0 0 1 3.0 1
+arc 0 0 3 2.0 4
+arc 1 3 0 1.0 2
+arc 1 1 3 3.0 4
+arc 2 0 2 3.0 3
+arc 2 1 2 3.0 3
+arc 3 1 1 1.0 4
+arc 3 3 3 2.0 4
+arc 3 0 2 1.0 4
+arc 3 0 1 1.0 4
+machine out_initial 5 0
+final 1 2.0
+final 2 0.0
+final 3 3.0
+arc 0 0 1 3.0 1
+arc 0 0 3 2.0 2
+arc 1 3 0 1.0 3
+arc 1 1 3 3.0 2
+arc 3 0 2 3.0 4
+arc 3 1 2 3.0 4
+arc 4 1 1 1.0 2
+arc 4 3 3 2.0 2
+arc 4 0 2 1.0 2
+arc 4 0 1 1.0 2
+machine out_final 13 0
+final 2 0.0
+final 12 0.0
+arc 0 0 0 3.0 1
+arc 0 0 3 2.0 2
+arc 1 3 0 1.0 3
+arc 1 1 1 3.0 4
+arc 1 0 1 2.0 12
+arc 3 0 0 3.0 5
+arc 3 1 0 3.0 5
+arc 3 0 1 3.0 12
+arc 4 0 3 0.0 12
+arc 5 1 1 1.0 6
+arc 5 3 1 2.0 7
+arc 5 0 1 1.0 8
+arc 5 0 1 1.0 6
+arc 6 0 2 0.0 9
+arc 7 0 2 0.0 10
+arc 8 0 2 0.0 11
+arc 9 0 1 0.0 12
+arc 10 0 3 0.0 12
+arc 11 0 2 0.0 12
+end
+case push_labels 107 tropical
+machine in 5 0
+final 0 0.0
+final 1 0.0
+final 4 0.0
+arc 0 3 0 1.0 4
+arc 1 1 1 0.0 2
+arc 2 2 2 2.0 4
+arc 3 0 3 3.0 2
+arc 4 3 1 2.0 0
+machine out_initial 2 0
+final 0 0.0
+final 1 0.0
+arc 0 3 0 1.0 1
+arc 1 3 1 2.0 0
+machine out_final 2 0
+final 0 0.0
+final 1 0.0
+arc 0 3 0 1.0 1
+arc 1 3 1 2.0 0
+end
+case push_labels 108 tropical
+machine in 3 0
+final 1 1.0
+final 2 1.0
+arc 0 1 2 3.0 1
+machine out_initial 2 0
+final 1 1.0
+arc 0 1 2 3.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 1 0 3.0 1
+arc 1 0 2 1.0 2
+end
+case push_labels 109 tropical
+machine in 6 0
+final 0 2.0
+final 1 2.0
+final 3 3.0
+final 4 1.0
+final 5 1.0
+arc 0 0 1 2.0 3
+arc 1 2 1 2.0 1
+arc 1 0 1 2.0 2
+arc 4 0 2 3.0 5
+machine out_initial 2 0
+final 0 2.0
+final 1 3.0
+arc 0 0 1 2.0 1
+machine out_final 3 0
+final 0 2.0
+final 2 0.0
+arc 0 0 0 2.0 1
+arc 1 0 1 3.0 2
+end
+case push_labels 110 tropical
+machine in 3 0
+final 0 2.0
+final 2 3.0
+arc 0 1 3 2.0 2
+arc 1 2 3 1.0 2
+machine out_initial 2 0
+final 0 2.0
+final 1 3.0
+arc 0 1 3 2.0 1
+machine out_final 3 0
+final 0 2.0
+final 2 0.0
+arc 0 1 0 2.0 1
+arc 1 0 3 3.0 2
+end
+case push_labels 111 tropical
+machine in 2 0
+final 0 2.0
+final 1 0.0
+arc 0 3 1 2.0 1
+machine out_initial 2 0
+final 0 2.0
+final 1 0.0
+arc 0 3 1 2.0 1
+machine out_final 3 0
+final 0 2.0
+final 2 0.0
+arc 0 3 0 2.0 1
+arc 1 0 1 0.0 2
+end
+case push_labels 112 tropical
+machine in 3 0
+final 2 0.0
+arc 0 0 1 3.0 2
+arc 1 1 1 2.0 2
+machine out_initial 2 0
+final 1 0.0
+arc 0 0 1 3.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 0 0 3.0 1
+arc 1 0 1 0.0 2
+end
+case push_labels 113 tropical
+machine in 4 0
+final 0 1.0
+final 1 0.0
+final 3 3.0
+arc 1 1 1 0.0 3
+arc 2 3 1 2.0 1
+arc 3 1 1 3.0 0
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 114 tropical
+machine in 5 0
+final 0 2.0
+final 1 3.0
+final 3 1.0
+final 4 0.0
+arc 1 2 1 3.0 4
+arc 1 2 2 1.0 3
+arc 1 1 2 1.0 2
+arc 1 2 2 3.0 4
+arc 1 1 1 2.0 2
+arc 1 1 3 3.0 4
+arc 2 2 2 3.0 4
+arc 2 1 2 3.0 3
+arc 2 1 2 2.0 4
+arc 3 3 3 3.0 4
+arc 3 1 2 0.0 4
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 115 tropical
+machine in 5 0
+final 0 2.0
+final 3 2.0
+final 4 0.0
+arc 0 2 3 1.0 0
+arc 1 3 1 0.0 3
+arc 3 1 2 0.0 4
+arc 4 1 1 3.0 1
+arc 4 3 0 2.0 2
+machine out_initial 1 0
+final 0 2.0
+arc 0 2 3 1.0 0
+machine out_final 1 0
+final 0 2.0
+arc 0 2 3 1.0 0
+end
+case push_labels 116 tropical
+machine in 6 0
+final 0 2.0
+final 2 3.0
+final 3 0.0
+final 4 3.0
+final 5 0.0
+arc 0 0 3 0.0 1
+arc 0 2 1 2.0 1
+arc 4 1 3 0.0 5
+arc 4 2 3 1.0 5
+machine out_initial 2 0
+final 0 2.0
+arc 0 0 3 0.0 1
+arc 0 2 1 2.0 1
+machine out_final 2 0
+final 0 2.0
+arc 0 0 3 0.0 1
+arc 0 2 1 2.0 1
+end
+case push_labels 117 tropical
+machine in 3 0
+final 0 2.0
+final 2 2.0
+arc 1 2 1 0.0 2
+arc 1 0 1 1.0 0
+arc 1 1 1 0.0 2
+arc 2 2 1 0.0 2
+arc 2 2 0 3.0 2
+arc 2 0 1 1.0 0
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 118 tropical
+machine in 5 0
+final 0 3.0
+final 1 3.0
+final 3 2.0
+final 4 1.0
+arc 0 2 1 1.0 3
+arc 1 0 2 1.0 3
+arc 1 1 2 1.0 4
+arc 1 0 3 0.0 2
+arc 2 1 2 1.0 3
+arc 2 2 2 3.0 4
+arc 3 1 1 1.0 4
+arc 3 1 3 0.0 4
+machine out_initial 3 0
+final 0 3.0
+final 1 2.0
+final 2 1.0
+arc 0 2 1 1.0 1
+arc 1 1 1 1.0 2
+arc 1 1 3 0.0 2
+machine out_final 5 0
+final 0 3.0
+final 4 0.0
+arc 0 2 0 1.0 1
+arc 1 1 1 1.0 2
+arc 1 1 1 0.0 3
+arc 1 0 1 2.0 4
+arc 2 0 1 1.0 4
+arc 3 0 3 1.0 4
+end
+case push_labels 119 tropical
+machine in 5 0
+final 1 3.0
+final 2 3.0
+final 3 0.0
+final 4 0.0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 120 tropical
+machine in 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 0 1.0 1
+machine out_initial 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 0 1.0 1
+machine out_final 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 0 1.0 1
+end
+case push_labels 121 tropical
+machine in 2 0
+final 1 3.0
+arc 0 3 0 2.0 1
+arc 0 2 2 2.0 1
+arc 0 1 2 3.0 1
+arc 1 1 1 1.0 1
+arc 1 0 3 3.0 1
+machine out_initial 2 0
+final 1 3.0
+arc 0 3 0 2.0 1
+arc 0 2 2 2.0 1
+arc 0 1 2 3.0 1
+arc 1 1 1 1.0 1
+arc 1 0 3 3.0 1
+machine out_final 2 0
+final 1 3.0
+arc 0 3 0 2.0 1
+arc 0 2 2 2.0 1
+arc 0 1 2 3.0 1
+arc 1 1 1 1.0 1
+arc 1 0 3 3.0 1
+end
+case push_labels 122 tropical
+machine in 6 0
+final 1 1.0
+final 3 3.0
+final 5 2.0
+arc 0 3 2 2.0 4
+arc 0 3 3 3.0 1
+arc 4 0 2 2.0 5
+arc 4 0 2 1.0 5
+machine out_initial 4 0
+final 2 1.0
+final 3 2.0
+arc 0 3 2 2.0 1
+arc 0 3 3 3.0 2
+arc 1 0 2 2.0 3
+arc 1 0 2 1.0 3
+machine out_final 6 0
+final 5 0.0
+arc 0 3 0 2.0 1
+arc 0 3 0 3.0 2
+arc 1 0 0 2.0 3
+arc 1 0 0 1.0 3
+arc 2 0 3 1.0 5
+arc 3 0 2 2.0 4
+arc 4 0 2 0.0 5
+end
+case push_labels 123 tropical
+machine in 3 0
+final 1 3.0
+final 2 0.0
+arc 0 0 2 1.0 2
+arc 0 0 3 0.0 2
+arc 0 0 0 3.0 1
+arc 2 1 0 2.0 1
+arc 2 3 0 0.0 0
+machine out_initial 3 0
+final 1 0.0
+final 2 3.0
+arc 0 0 2 1.0 1
+arc 0 0 3 0.0 1
+arc 0 0 0 3.0 2
+arc 1 1 0 2.0 2
+arc 1 3 0 0.0 0
+machine out_final 3 0
+final 1 0.0
+final 2 3.0
+arc 0 0 2 1.0 1
+arc 0 0 3 0.0 1
+arc 0 0 0 3.0 2
+arc 1 1 0 2.0 2
+arc 1 3 0 0.0 0
+end
+case push_labels 124 tropical
+machine in 3 0
+final 0 2.0
+final 1 1.0
+final 2 2.0
+arc 0 2 1 0.0 1
+arc 0 0 1 1.0 2
+arc 0 0 1 3.0 2
+arc 0 0 1 2.0 1
+arc 0 1 0 2.0 1
+arc 0 2 3 1.0 2
+arc 1 2 1 2.0 2
+machine out_initial 3 0
+final 0 2.0
+final 1 1.0
+final 2 2.0
+arc 0 2 1 0.0 1
+arc 0 0 1 1.0 2
+arc 0 0 1 3.0 2
+arc 0 0 1 2.0 1
+arc 0 1 0 2.0 1
+arc 0 2 3 1.0 2
+arc 1 2 1 2.0 2
+machine out_final 3 0
+final 0 2.0
+final 1 1.0
+final 2 2.0
+arc 0 2 1 0.0 1
+arc 0 0 1 1.0 2
+arc 0 0 1 3.0 2
+arc 0 0 1 2.0 1
+arc 0 1 0 2.0 1
+arc 0 2 3 1.0 2
+arc 1 2 1 2.0 2
+end
+case push_labels 125 tropical
+machine in 3 0
+final 0 0.0
+final 2 3.0
+arc 2 0 3 1.0 1
+arc 2 3 2 0.0 1
+machine out_initial 1 0
+final 0 0.0
+machine out_final 1 0
+final 0 0.0
+end
+case push_labels 126 tropical
+machine in 5 0
+final 2 2.0
+final 3 2.0
+final 4 1.0
+arc 1 1 1 1.0 2
+arc 1 2 1 3.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 127 tropical
+machine in 1 0
+final 0 3.0
+arc 0 1 0 3.0 0
+arc 0 0 0 1.0 0
+arc 0 3 3 0.0 0
+machine out_initial 1 0
+final 0 3.0
+arc 0 1 0 3.0 0
+arc 0 0 0 1.0 0
+arc 0 3 3 0.0 0
+machine out_final 1 0
+final 0 3.0
+arc 0 1 0 3.0 0
+arc 0 0 0 1.0 0
+arc 0 3 3 0.0 0
+end
+case push_labels 128 tropical
+machine in 5 0
+final 2 1.0
+final 3 1.0
+final 4 2.0
+arc 0 0 3 0.0 2
+arc 1 0 3 0.0 3
+arc 1 2 2 2.0 4
+arc 2 0 3 2.0 4
+arc 2 2 0 2.0 3
+arc 2 2 3 2.0 4
+arc 2 2 2 3.0 3
+arc 2 3 2 2.0 3
+arc 2 0 3 1.0 4
+arc 2 2 3 2.0 4
+arc 3 1 1 1.0 4
+machine out_initial 4 0
+final 1 1.0
+final 2 2.0
+final 3 1.0
+arc 0 0 3 0.0 1
+arc 1 0 3 2.0 2
+arc 1 2 0 2.0 3
+arc 1 2 3 2.0 2
+arc 1 2 2 3.0 3
+arc 1 3 2 2.0 3
+arc 1 0 3 1.0 2
+arc 1 2 3 2.0 2
+arc 3 1 1 1.0 2
+machine out_final 8 0
+final 3 1.0
+final 5 2.0
+final 7 0.0
+arc 0 0 0 0.0 1
+arc 1 0 3 2.0 2
+arc 1 2 3 2.0 3
+arc 1 2 3 2.0 2
+arc 1 2 3 3.0 4
+arc 1 3 3 2.0 4
+arc 1 0 3 1.0 2
+arc 1 2 3 2.0 2
+arc 1 0 3 1.0 7
+arc 2 0 3 2.0 7
+arc 3 1 1 1.0 5
+arc 4 1 2 1.0 6
+arc 4 0 2 1.0 7
+arc 6 0 1 2.0 7
+end
+case push_labels 129 tropical
+machine in 3 0
+final 1 0.0
+final 2 2.0
+arc 0 1 2 0.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 1 2 0.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 1 0 0.0 1
+arc 1 0 2 0.0 2
+end
+case push_labels 130 tropical
+machine in 6 0
+final 2 1.0
+final 3 3.0
+final 5 0.0
+arc 0 3 0 0.0 3
+arc 0 2 3 1.0 1
+arc 0 3 3 3.0 5
+arc 0 3 2 0.0 3
+arc 1 2 0 0.0 2
+arc 1 1 3 0.0 5
+arc 1 0 2 0.0 3
+arc 2 0 3 1.0 5
+arc 3 1 3 2.0 4
+arc 4 0 2 0.0 5
+machine out_initial 6 0
+final 1 3.0
+final 3 0.0
+final 5 1.0
+arc 0 3 0 0.0 1
+arc 0 2 3 1.0 2
+arc 0 3 3 3.0 3
+arc 0 3 2 0.0 1
+arc 1 1 3 2.0 4
+arc 2 2 0 0.0 5
+arc 2 1 3 0.0 3
+arc 2 0 2 0.0 1
+arc 4 0 2 0.0 3
+arc 5 0 3 1.0 3
+machine out_final 10 0
+final 1 3.0
+final 3 0.0
+final 9 0.0
+arc 0 3 0 0.0 1
+arc 0 2 0 1.0 2
+arc 0 3 3 3.0 3
+arc 0 3 2 0.0 1
+arc 1 1 0 2.0 4
+arc 2 2 0 0.0 5
+arc 2 1 3 0.0 6
+arc 2 0 3 0.0 7
+arc 4 0 3 0.0 8
+arc 5 0 3 1.0 6
+arc 5 0 3 1.0 9
+arc 6 0 3 0.0 9
+arc 7 1 2 2.0 4
+arc 7 0 2 3.0 9
+arc 8 0 2 0.0 9
+end
+case push_labels 131 tropical
+machine in 4 0
+final 0 2.0
+final 1 1.0
+final 2 0.0
+final 3 3.0
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 132 tropical
+machine in 3 0
+final 0 1.0
+final 1 2.0
+final 2 1.0
+arc 0 3 2 1.0 1
+arc 0 1 2 2.0 2
+arc 0 0 3 3.0 2
+arc 0 2 3 1.0 2
+arc 1 2 2 2.0 2
+arc 1 3 1 1.0 2
+arc 1 1 3 0.0 2
+machine out_initial 3 0
+final 0 1.0
+final 1 2.0
+final 2 1.0
+arc 0 3 2 1.0 1
+arc 0 1 2 2.0 2
+arc 0 0 3 3.0 2
+arc 0 2 3 1.0 2
+arc 1 2 2 2.0 2
+arc 1 3 1 1.0 2
+arc 1 1 3 0.0 2
+machine out_final 7 0
+final 0 1.0
+final 2 1.0
+final 6 0.0
+arc 0 3 0 1.0 1
+arc 0 1 2 2.0 2
+arc 0 0 3 3.0 2
+arc 0 2 3 1.0 2
+arc 1 2 2 2.0 3
+arc 1 3 2 1.0 4
+arc 1 1 2 0.0 5
+arc 1 0 2 2.0 6
+arc 3 0 2 1.0 6
+arc 4 0 1 1.0 6
+arc 5 0 3 1.0 6
+end
+case push_labels 133 tropical
+machine in 6 0
+final 2 2.0
+final 4 2.0
+final 5 0.0
+arc 0 1 1 0.0 2
+arc 1 2 0 2.0 1
+arc 1 2 2 2.0 0
+arc 2 3 0 3.0 1
+arc 2 1 1 2.0 1
+arc 2 1 3 3.0 3
+arc 2 0 3 1.0 1
+arc 2 2 0 2.0 2
+arc 3 0 2 0.0 4
+arc 3 0 3 1.0 5
+arc 4 0 0 2.0 3
+arc 4 1 3 1.0 4
+arc 5 1 3 1.0 3
+machine out_initial 10 0
+final 2 2.0
+final 8 2.0
+final 9 0.0
+arc 0 0 1 0.0 1
+arc 1 1 0 0.0 2
+arc 2 3 2 3.0 3
+arc 2 1 1 2.0 4
+arc 2 1 3 3.0 5
+arc 2 0 3 1.0 4
+arc 2 2 0 2.0 2
+arc 3 2 1 2.0 6
+arc 3 2 1 2.0 1
+arc 4 2 2 2.0 3
+arc 4 2 2 2.0 7
+arc 5 0 2 0.0 8
+arc 5 0 3 1.0 9
+arc 6 2 0 2.0 6
+arc 6 2 0 2.0 1
+arc 7 1 1 0.0 2
+arc 8 0 0 2.0 5
+arc 8 1 3 1.0 8
+arc 9 1 3 1.0 5
+machine out_final 13 0
+final 11 2.0
+final 12 0.0
+arc 0 1 0 0.0 1
+arc 1 3 1 3.0 2
+arc 1 1 1 2.0 3
+arc 1 1 1 3.0 4
+arc 1 0 1 1.0 5
+arc 1 2 0 2.0 1
+arc 1 0 1 2.0 12
+arc 2 2 0 2.0 2
+arc 2 2 2 2.0 0
+arc 3 2 1 2.0 2
+arc 3 2 1 2.0 6
+arc 4 0 3 0.0 7
+arc 4 0 3 1.0 8
+arc 5 2 3 2.0 2
+arc 5 2 3 2.0 6
+arc 6 1 2 0.0 1
+arc 7 0 2 2.0 9
+arc 7 1 2 1.0 10
+arc 7 0 2 2.0 12
+arc 8 1 3 1.0 4
+arc 8 0 3 0.0 12
+arc 9 0 2 0.0 11
+arc 9 0 0 1.0 8
+arc 10 0 3 2.0 9
+arc 10 1 3 1.0 10
+arc 10 0 3 2.0 12
+arc 11 0 0 2.0 9
+arc 11 1 3 1.0 11
+end
+case push_labels 134 tropical
+machine in 3 0
+final 2 2.0
+arc 0 2 2 2.0 2
+machine out_initial 2 0
+final 1 2.0
+arc 0 2 2 2.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 2 0 2.0 1
+arc 1 0 2 2.0 2
+end
+case push_labels 135 tropical
+machine in 3 0
+final 0 3.0
+final 2 2.0
+arc 0 1 0 1.0 0
+arc 1 2 3 3.0 2
+arc 1 3 0 2.0 2
+arc 2 1 0 2.0 2
+arc 2 3 1 1.0 0
+machine out_initial 1 0
+final 0 3.0
+arc 0 1 0 1.0 0
+machine out_final 1 0
+final 0 3.0
+arc 0 1 0 1.0 0
+end
+case push_labels 136 tropical
+machine in 6 0
+final 0 1.0
+final 1 3.0
+final 3 3.0
+final 5 0.0
+arc 0 0 2 2.0 5
+arc 2 3 3 2.0 5
+arc 2 1 2 2.0 5
+arc 2 1 1 0.0 3
+machine out_initial 2 0
+final 0 1.0
+final 1 0.0
+arc 0 0 2 2.0 1
+machine out_final 3 0
+final 0 1.0
+final 2 0.0
+arc 0 0 0 2.0 1
+arc 1 0 2 0.0 2
+end
+case push_labels 137 tropical
+machine in 3 0
+final 0 1.0
+final 2 0.0
+arc 1 0 3 2.0 1
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 138 tropical
+machine in 2 0
+final 1 0.0
+arc 0 0 2 3.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 0 2 3.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 0 0 3.0 1
+arc 1 0 2 0.0 2
+end
+case push_labels 139 tropical
+machine in 1 0
+final 0 2.0
+arc 0 0 1 3.0 0
+arc 0 0 2 1.0 0
+machine out_initial 1 0
+final 0 2.0
+arc 0 0 1 3.0 0
+arc 0 0 2 1.0 0
+machine out_final 1 0
+final 0 2.0
+arc 0 0 1 3.0 0
+arc 0 0 2 1.0 0
+end
+case push_labels 140 tropical
+machine in 5 0
+final 4 3.0
+arc 0 3 3 0.0 3
+arc 0 3 1 0.0 3
+machine out_initial 2 0
+arc 0 3 3 0.0 1
+arc 0 3 1 0.0 1
+machine out_final 2 0
+arc 0 3 3 0.0 1
+arc 0 3 1 0.0 1
+end
+case push_labels 141 tropical
+machine in 4 0
+final 0 3.0
+final 1 1.0
+final 2 1.0
+final 3 2.0
+arc 1 2 0 3.0 0
+arc 1 2 3 2.0 1
+arc 3 0 3 2.0 0
+arc 3 0 2 2.0 0
+arc 3 2 2 0.0 1
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 142 tropical
+machine in 5 0
+final 3 2.0
+final 4 2.0
+arc 1 3 1 2.0 4
+arc 1 1 0 2.0 4
+arc 1 0 0 1.0 3
+arc 2 0 3 3.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 143 tropical
+machine in 2 0
+final 1 0.0
+arc 1 0 3 1.0 0
+arc 1 3 0 0.0 0
+arc 1 3 3 0.0 0
+arc 1 0 0 3.0 0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 144 tropical
+machine in 5 0
+final 1 1.0
+final 3 2.0
+final 4 3.0
+arc 0 1 0 0.0 2
+arc 0 0 0 3.0 1
+arc 1 1 0 2.0 3
+arc 2 2 3 1.0 3
+machine out_initial 4 0
+final 2 1.0
+final 3 2.0
+arc 0 1 3 0.0 1
+arc 0 0 0 3.0 2
+arc 1 2 0 1.0 3
+arc 2 1 0 2.0 3
+machine out_final 4 0
+final 2 1.0
+final 3 2.0
+arc 0 1 0 0.0 1
+arc 0 0 0 3.0 2
+arc 1 2 3 1.0 3
+arc 2 1 0 2.0 3
+end
+case push_labels 145 tropical
+machine in 3 0
+final 1 1.0
+final 2 1.0
+arc 1 3 1 3.0 2
+arc 1 1 0 2.0 1
+arc 2 3 1 0.0 0
+arc 2 2 2 2.0 1
+arc 2 3 2 0.0 2
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 146 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 147 tropical
+machine in 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 1 2.0 0
+arc 0 1 3 2.0 1
+arc 0 0 2 1.0 1
+machine out_initial 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 1 2.0 0
+arc 0 1 3 2.0 1
+arc 0 0 2 1.0 1
+machine out_final 2 0
+final 0 1.0
+final 1 2.0
+arc 0 3 1 2.0 0
+arc 0 1 3 2.0 1
+arc 0 0 2 1.0 1
+end
+case push_labels 148 tropical
+machine in 3 0
+final 0 0.0
+final 1 1.0
+final 2 1.0
+arc 0 2 3 1.0 1
+arc 0 3 3 2.0 2
+arc 0 2 0 3.0 1
+arc 0 3 1 1.0 1
+arc 0 2 1 0.0 1
+arc 0 3 0 0.0 1
+arc 1 2 2 2.0 2
+machine out_initial 3 0
+final 0 0.0
+final 1 1.0
+final 2 1.0
+arc 0 2 3 1.0 1
+arc 0 3 3 2.0 2
+arc 0 2 0 3.0 1
+arc 0 3 1 1.0 1
+arc 0 2 1 0.0 1
+arc 0 3 0 0.0 1
+arc 1 2 2 2.0 2
+machine out_final 3 0
+final 0 0.0
+final 1 1.0
+final 2 1.0
+arc 0 2 3 1.0 1
+arc 0 3 3 2.0 2
+arc 0 2 0 3.0 1
+arc 0 3 1 1.0 1
+arc 0 2 1 0.0 1
+arc 0 3 0 0.0 1
+arc 1 2 2 2.0 2
+end
+case push_labels 149 tropical
+machine in 5 0
+final 4 0.0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 150 tropical
+machine in 3 0
+final 0 1.0
+final 2 1.0
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 151 tropical
+machine in 6 0
+final 5 1.0
+arc 0 2 3 3.0 1
+arc 2 0 2 1.0 3
+arc 2 3 3 2.0 1
+arc 2 0 0 0.0 0
+arc 3 2 3 3.0 4
+arc 4 2 1 2.0 3
+arc 4 1 2 3.0 4
+arc 5 2 0 3.0 2
+machine out_initial 2 0
+arc 0 2 3 3.0 1
+machine out_final 2 0
+arc 0 2 0 3.0 1
+end
+case push_labels 152 tropical
+machine in 4 0
+final 3 1.0
+arc 0 3 2 1.0 1
+arc 1 1 0 3.0 2
+arc 1 2 3 1.0 3
+arc 2 0 0 3.0 3
+machine out_initial 4 0
+final 3 1.0
+arc 0 3 2 1.0 1
+arc 1 1 0 3.0 2
+arc 1 2 3 1.0 3
+arc 2 0 0 3.0 3
+machine out_final 6 0
+final 4 1.0
+final 5 0.0
+arc 0 3 0 1.0 1
+arc 1 1 0 3.0 2
+arc 1 2 2 1.0 3
+arc 2 0 2 3.0 4
+arc 3 0 3 1.0 5
+end
+case push_labels 153 tropical
+machine in 6 0
+final 1 0.0
+final 2 2.0
+final 3 1.0
+final 4 0.0
+final 5 2.0
+arc 2 1 2 0.0 4
+arc 3 1 2 0.0 1
+arc 3 1 1 0.0 0
+arc 4 1 3 2.0 3
+arc 5 1 2 1.0 5
+arc 5 1 0 3.0 2
+arc 5 3 3 2.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 154 tropical
+machine in 6 0
+final 0 1.0
+final 1 0.0
+final 2 1.0
+final 3 3.0
+final 5 2.0
+arc 0 1 3 3.0 3
+arc 0 0 0 0.0 5
+arc 0 3 3 3.0 2
+arc 1 0 1 0.0 4
+arc 1 3 0 0.0 5
+arc 2 3 3 0.0 3
+arc 2 0 3 3.0 5
+arc 3 2 3 2.0 4
+arc 3 2 1 3.0 4
+arc 3 1 1 3.0 4
+arc 4 0 0 1.0 5
+arc 4 3 2 2.0 5
+arc 4 2 3 0.0 5
+machine out_initial 5 0
+final 0 1.0
+final 1 3.0
+final 2 2.0
+final 3 1.0
+arc 0 1 3 3.0 1
+arc 0 0 0 0.0 2
+arc 0 3 3 3.0 3
+arc 1 2 3 2.0 4
+arc 1 2 1 3.0 4
+arc 1 1 1 3.0 4
+arc 3 3 3 0.0 1
+arc 3 0 3 3.0 2
+arc 4 0 0 1.0 2
+arc 4 3 2 2.0 2
+arc 4 2 3 0.0 2
+machine out_final 9 0
+final 0 1.0
+final 2 2.0
+final 8 0.0
+arc 0 1 0 3.0 1
+arc 0 0 0 0.0 2
+arc 0 3 0 3.0 3
+arc 1 2 3 2.0 4
+arc 1 2 3 3.0 5
+arc 1 1 3 3.0 5
+arc 1 0 3 3.0 8
+arc 3 3 3 0.0 1
+arc 3 0 3 3.0 6
+arc 3 0 3 1.0 8
+arc 4 0 3 1.0 2
+arc 4 3 3 2.0 7
+arc 4 2 3 0.0 6
+arc 5 0 1 1.0 2
+arc 5 3 1 2.0 7
+arc 5 2 1 0.0 6
+arc 6 0 3 2.0 8
+arc 7 0 2 2.0 8
+end
+case push_labels 155 tropical
+machine in 1 0
+final 0 3.0
+arc 0 3 2 1.0 0
+arc 0 2 0 0.0 0
+arc 0 0 1 3.0 0
+machine out_initial 1 0
+final 0 3.0
+arc 0 3 2 1.0 0
+arc 0 2 0 0.0 0
+arc 0 0 1 3.0 0
+machine out_final 1 0
+final 0 3.0
+arc 0 3 2 1.0 0
+arc 0 2 0 0.0 0
+arc 0 0 1 3.0 0
+end
+case push_labels 156 tropical
+machine in 4 0
+final 1 3.0
+final 2 1.0
+final 3 1.0
+arc 0 3 0 2.0 1
+arc 0 0 1 2.0 1
+arc 0 2 0 3.0 2
+arc 0 3 3 0.0 1
+arc 1 3 1 1.0 2
+arc 2 3 2 2.0 3
+arc 2 2 0 3.0 3
+machine out_initial 4 0
+final 1 3.0
+final 2 1.0
+final 3 1.0
+arc 0 3 0 2.0 1
+arc 0 0 1 2.0 1
+arc 0 2 0 3.0 2
+arc 0 3 3 0.0 1
+arc 1 3 1 1.0 2
+arc 2 3 2 2.0 3
+arc 2 2 0 3.0 3
+machine out_final 4 0
+final 1 3.0
+final 2 1.0
+final 3 1.0
+arc 0 3 0 2.0 1
+arc 0 0 1 2.0 1
+arc 0 2 0 3.0 2
+arc 0 3 3 0.0 1
+arc 1 3 1 1.0 2
+arc 2 3 2 2.0 3
+arc 2 2 0 3.0 3
+end
+case push_labels 157 tropical
+machine in 3 0
+final 0 2.0
+final 2 3.0
+arc 0 0 0 2.0 1
+arc 1 2 1 3.0 1
+arc 1 3 1 1.0 1
+arc 1 3 3 1.0 2
+arc 2 2 2 1.0 0
+machine out_initial 3 0
+final 0 2.0
+final 2 3.0
+arc 0 0 0 2.0 1
+arc 1 2 1 3.0 1
+arc 1 3 1 1.0 1
+arc 1 3 3 1.0 2
+arc 2 2 2 1.0 0
+machine out_final 5 0
+final 0 2.0
+final 4 0.0
+arc 0 0 0 2.0 1
+arc 1 2 1 3.0 1
+arc 1 3 1 1.0 1
+arc 1 3 0 1.0 2
+arc 2 2 3 1.0 3
+arc 2 0 3 3.0 4
+arc 3 0 2 2.0 1
+arc 3 0 2 2.0 4
+end
+case push_labels 158 tropical
+machine in 3 0
+final 2 1.0
+arc 0 0 3 1.0 1
+arc 1 0 3 2.0 2
+machine out_initial 3 0
+final 2 1.0
+arc 0 0 3 1.0 1
+arc 1 0 3 2.0 2
+machine out_final 5 0
+final 4 0.0
+arc 0 0 0 1.0 1
+arc 1 0 0 2.0 2
+arc 2 0 3 1.0 3
+arc 3 0 3 0.0 4
+end
+case push_labels 159 tropical
+machine in 5 0
+final 1 3.0
+final 4 1.0
+arc 0 0 1 3.0 4
+arc 0 2 0 0.0 3
+arc 0 2 3 0.0 3
+arc 0 3 3 0.0 2
+arc 1 0 2 1.0 4
+arc 2 2 2 1.0 0
+arc 3 3 3 3.0 1
+arc 4 1 0 1.0 3
+arc 4 1 3 1.0 3
+machine out_initial 6 0
+final 1 1.0
+final 5 3.0
+arc 0 0 1 3.0 1
+arc 0 2 3 0.0 2
+arc 0 2 3 0.0 3
+arc 0 3 3 0.0 4
+arc 1 1 3 1.0 2
+arc 1 1 3 1.0 3
+arc 2 3 0 3.0 5
+arc 3 3 3 3.0 5
+arc 4 2 2 1.0 0
+arc 5 0 2 1.0 1
+machine out_final 10 0
+final 1 1.0
+final 9 0.0
+arc 0 0 1 3.0 1
+arc 0 2 0 0.0 2
+arc 0 2 3 0.0 2
+arc 0 3 0 0.0 3
+arc 1 1 0 1.0 2
+arc 1 1 3 1.0 2
+arc 2 3 0 3.0 4
+arc 3 2 3 1.0 5
+arc 4 0 3 1.0 6
+arc 4 0 3 3.0 9
+arc 5 0 2 3.0 7
+arc 5 2 2 0.0 2
+arc 5 2 2 0.0 8
+arc 5 3 2 0.0 3
+arc 6 1 2 1.0 2
+arc 6 1 2 1.0 8
+arc 6 0 2 1.0 9
+arc 7 1 1 1.0 2
+arc 7 1 1 1.0 8
+arc 7 0 1 1.0 9
+arc 8 3 3 3.0 4
+end
+case push_labels 160 tropical
+machine in 3 0
+final 0 1.0
+final 2 0.0
+arc 1 0 1 1.0 2
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 161 tropical
+machine in 4 0
+final 0 3.0
+final 1 1.0
+final 2 1.0
+final 3 2.0
+arc 0 3 0 1.0 2
+arc 0 1 0 2.0 0
+arc 1 2 2 1.0 2
+arc 2 0 1 3.0 3
+arc 3 1 2 2.0 0
+machine out_initial 3 0
+final 0 3.0
+final 1 1.0
+final 2 2.0
+arc 0 3 0 1.0 1
+arc 0 1 0 2.0 0
+arc 1 0 1 3.0 2
+arc 2 1 2 2.0 0
+machine out_final 5 0
+final 0 3.0
+final 1 1.0
+final 4 0.0
+arc 0 3 0 1.0 1
+arc 0 1 0 2.0 0
+arc 1 0 0 3.0 2
+arc 2 1 1 2.0 3
+arc 2 0 1 2.0 4
+arc 3 3 2 1.0 1
+arc 3 1 2 2.0 0
+arc 3 0 2 3.0 4
+end
+case push_labels 162 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 163 tropical
+machine in 5 0
+final 0 1.0
+final 4 1.0
+arc 0 3 0 2.0 3
+arc 1 0 3 1.0 2
+arc 1 0 3 2.0 3
+arc 1 3 3 2.0 2
+arc 1 0 3 1.0 2
+arc 2 0 2 2.0 3
+arc 3 2 0 3.0 4
+machine out_initial 3 0
+final 0 1.0
+final 2 1.0
+arc 0 3 0 2.0 1
+arc 1 2 0 3.0 2
+machine out_final 3 0
+final 0 1.0
+final 2 1.0
+arc 0 3 0 2.0 1
+arc 1 2 0 3.0 2
+end
+case push_labels 164 tropical
+machine in 6 0
+final 1 1.0
+final 3 1.0
+final 4 0.0
+final 5 3.0
+arc 0 2 0 0.0 2
+arc 1 2 3 1.0 3
+arc 1 0 0 1.0 5
+arc 1 0 3 1.0 5
+arc 2 2 3 2.0 3
+arc 2 0 2 3.0 3
+arc 2 3 2 3.0 4
+arc 2 3 2 1.0 5
+arc 3 3 0 1.0 4
+arc 4 3 1 1.0 5
+arc 4 1 2 3.0 5
+arc 4 2 2 2.0 5
+machine out_initial 5 0
+final 2 1.0
+final 3 0.0
+final 4 3.0
+arc 0 2 0 0.0 1
+arc 1 2 3 2.0 2
+arc 1 0 2 3.0 2
+arc 1 3 2 3.0 3
+arc 1 3 2 1.0 4
+arc 2 3 0 1.0 3
+arc 3 3 1 1.0 4
+arc 3 1 2 3.0 4
+arc 3 2 2 2.0 4
+machine out_final 5 0
+final 2 1.0
+final 3 0.0
+final 4 3.0
+arc 0 2 0 0.0 1
+arc 1 2 3 2.0 2
+arc 1 0 2 3.0 2
+arc 1 3 2 3.0 3
+arc 1 3 2 1.0 4
+arc 2 3 0 1.0 3
+arc 3 3 1 1.0 4
+arc 3 1 2 3.0 4
+arc 3 2 2 2.0 4
+end
+case push_labels 165 tropical
+machine in 1 0
+final 0 1.0
+arc 0 3 1 2.0 0
+arc 0 1 3 3.0 0
+arc 0 2 1 3.0 0
+machine out_initial 1 0
+final 0 1.0
+arc 0 3 1 2.0 0
+arc 0 1 3 3.0 0
+arc 0 2 1 3.0 0
+machine out_final 1 0
+final 0 1.0
+arc 0 3 1 2.0 0
+arc 0 1 3 3.0 0
+arc 0 2 1 3.0 0
+end
+case push_labels 166 tropical
+machine in 6 0
+final 0 3.0
+final 3 1.0
+final 4 1.0
+final 5 1.0
+arc 0 2 2 1.0 5
+arc 0 0 0 1.0 1
+arc 1 0 0 3.0 3
+arc 1 2 2 3.0 3
+arc 2 1 3 1.0 5
+arc 3 1 3 2.0 5
+machine out_initial 4 0
+final 0 3.0
+final 1 1.0
+final 3 1.0
+arc 0 2 2 1.0 1
+arc 0 0 0 1.0 2
+arc 2 0 0 3.0 3
+arc 2 2 2 3.0 3
+arc 3 1 3 2.0 1
+machine out_final 4 0
+final 0 3.0
+final 1 1.0
+final 3 1.0
+arc 0 2 2 1.0 1
+arc 0 0 0 1.0 2
+arc 2 0 0 3.0 3
+arc 2 2 2 3.0 3
+arc 3 1 3 2.0 1
+end
+case push_labels 167 tropical
+machine in 2 0
+final 0 0.0
+final 1 1.0
+arc 1 3 0 2.0 1
+machine out_initial 1 0
+final 0 0.0
+machine out_final 1 0
+final 0 0.0
+end
+case push_labels 168 tropical
+machine in 6 0
+final 3 1.0
+final 4 0.0
+final 5 2.0
+arc 1 3 0 1.0 4
+arc 1 1 3 2.0 2
+arc 3 3 3 2.0 5
+arc 3 2 3 3.0 4
+arc 4 0 2 2.0 5
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 169 tropical
+machine in 6 0
+final 3 1.0
+final 5 3.0
+arc 0 2 0 3.0 1
+arc 0 1 0 2.0 0
+arc 0 0 2 0.0 2
+arc 1 2 1 3.0 2
+arc 1 1 1 1.0 1
+arc 2 1 3 0.0 5
+arc 2 0 2 0.0 0
+arc 2 0 3 2.0 2
+arc 3 2 2 2.0 1
+arc 4 1 0 3.0 0
+arc 5 2 0 2.0 1
+arc 5 3 3 0.0 1
+machine out_initial 5 0
+final 3 3.0
+arc 0 2 1 3.0 1
+arc 0 1 0 2.0 0
+arc 0 0 2 0.0 2
+arc 1 2 0 3.0 2
+arc 1 1 1 1.0 1
+arc 2 1 3 0.0 3
+arc 2 0 2 0.0 0
+arc 2 0 3 2.0 2
+arc 3 2 1 2.0 1
+arc 3 3 3 0.0 4
+arc 4 2 1 3.0 2
+arc 4 1 1 1.0 4
+machine out_final 11 0
+final 10 0.0
+arc 0 2 0 3.0 1
+arc 0 1 0 2.0 0
+arc 0 0 2 0.0 2
+arc 1 2 1 3.0 2
+arc 1 1 1 1.0 1
+arc 2 1 0 0.0 3
+arc 2 0 2 0.0 0
+arc 2 0 3 2.0 2
+arc 3 2 3 2.0 1
+arc 3 3 3 0.0 4
+arc 3 0 3 3.0 10
+arc 4 2 3 3.0 5
+arc 4 1 3 1.0 6
+arc 5 1 1 0.0 3
+arc 5 0 1 0.0 7
+arc 5 0 1 2.0 8
+arc 6 2 1 3.0 5
+arc 6 1 1 1.0 6
+arc 7 2 2 3.0 1
+arc 7 1 2 2.0 0
+arc 7 0 2 0.0 9
+arc 8 1 3 0.0 3
+arc 8 0 3 0.0 7
+arc 8 0 3 2.0 8
+arc 9 1 2 0.0 3
+arc 9 0 2 0.0 7
+arc 9 0 2 2.0 8
+end
+case push_labels 170 tropical
+machine in 4 0
+final 0 3.0
+final 3 0.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 171 tropical
+machine in 3 0
+final 0 0.0
+final 1 1.0
+final 2 3.0
+arc 0 2 3 0.0 1
+arc 1 2 1 2.0 2
+arc 1 1 3 0.0 2
+arc 1 3 2 0.0 0
+arc 2 0 1 3.0 2
+arc 2 1 2 3.0 2
+arc 2 0 0 1.0 2
+machine out_initial 3 0
+final 0 0.0
+final 1 1.0
+final 2 3.0
+arc 0 2 3 0.0 1
+arc 1 2 1 2.0 2
+arc 1 1 3 0.0 2
+arc 1 3 2 0.0 0
+arc 2 0 1 3.0 2
+arc 2 1 2 3.0 2
+arc 2 0 0 1.0 2
+machine out_final 8 0
+final 0 0.0
+final 6 3.0
+final 7 0.0
+arc 0 2 0 0.0 1
+arc 1 2 3 2.0 2
+arc 1 1 3 0.0 3
+arc 1 3 3 0.0 4
+arc 1 0 3 1.0 7
+arc 2 0 1 3.0 2
+arc 2 1 1 3.0 5
+arc 2 0 1 1.0 6
+arc 2 0 1 3.0 7
+arc 3 0 3 3.0 2
+arc 3 1 3 3.0 5
+arc 3 0 3 1.0 6
+arc 3 0 3 3.0 7
+arc 4 2 2 0.0 1
+arc 4 0 2 0.0 7
+arc 5 0 2 3.0 2
+arc 5 1 2 3.0 5
+arc 5 0 2 1.0 6
+arc 5 0 2 3.0 7
+arc 6 0 1 3.0 6
+arc 6 1 2 3.0 6
+arc 6 0 0 1.0 6
+end
+case push_labels 172 tropical
+machine in 1 0
+final 0 0.0
+machine out_initial 1 0
+final 0 0.0
+machine out_final 1 0
+final 0 0.0
+end
+case push_labels 173 tropical
+machine in 6 0
+final 0 1.0
+final 3 1.0
+final 5 3.0
+arc 0 3 1 1.0 5
+arc 0 2 3 0.0 3
+arc 1 3 0 2.0 0
+arc 1 2 1 1.0 4
+arc 2 1 2 1.0 2
+arc 3 0 1 2.0 1
+arc 4 3 3 3.0 2
+arc 4 3 3 3.0 3
+arc 4 2 2 2.0 1
+arc 5 2 0 0.0 2
+arc 5 2 1 3.0 2
+arc 5 3 2 0.0 3
+arc 5 1 3 1.0 0
+machine out_initial 6 0
+final 0 1.0
+final 1 3.0
+final 2 1.0
+arc 0 3 1 1.0 1
+arc 0 2 3 0.0 2
+arc 1 2 0 0.0 3
+arc 1 2 1 3.0 3
+arc 1 3 2 0.0 2
+arc 1 1 3 1.0 0
+arc 2 0 1 2.0 4
+arc 3 1 2 1.0 3
+arc 4 3 0 2.0 0
+arc 4 2 1 1.0 5
+arc 5 3 3 3.0 3
+arc 5 3 3 3.0 2
+arc 5 2 2 2.0 4
+machine out_final 15 0
+final 0 1.0
+final 2 1.0
+final 14 0.0
+arc 0 3 0 1.0 1
+arc 0 2 3 0.0 2
+arc 1 2 1 0.0 3
+arc 1 2 1 3.0 4
+arc 1 3 1 0.0 5
+arc 1 1 1 1.0 6
+arc 1 0 1 3.0 14
+arc 2 0 1 2.0 7
+arc 3 1 2 1.0 3
+arc 4 1 1 1.0 8
+arc 5 0 2 2.0 9
+arc 5 0 2 1.0 14
+arc 6 3 3 1.0 1
+arc 6 2 3 0.0 10
+arc 6 0 3 1.0 14
+arc 7 3 0 2.0 0
+arc 7 2 0 1.0 11
+arc 8 1 2 1.0 8
+arc 9 3 1 2.0 0
+arc 9 2 1 1.0 11
+arc 10 0 3 2.0 9
+arc 10 0 3 1.0 14
+arc 11 3 1 3.0 12
+arc 11 3 1 3.0 10
+arc 11 2 1 2.0 13
+arc 12 1 3 1.0 8
+arc 13 3 2 2.0 0
+arc 13 2 2 1.0 11
+end
+case push_labels 174 tropical
+machine in 4 0
+final 1 1.0
+final 2 1.0
+final 3 1.0
+arc 0 0 1 0.0 1
+arc 0 3 2 2.0 1
+arc 0 2 3 0.0 1
+arc 0 1 1 0.0 2
+arc 2 0 0 3.0 3
+machine out_initial 4 0
+final 1 1.0
+final 2 1.0
+final 3 1.0
+arc 0 0 1 0.0 1
+arc 0 3 2 2.0 1
+arc 0 2 3 0.0 1
+arc 0 1 1 0.0 2
+arc 2 0 0 3.0 3
+machine out_final 5 0
+final 1 1.0
+final 4 0.0
+arc 0 0 1 0.0 1
+arc 0 3 2 2.0 1
+arc 0 2 3 0.0 1
+arc 0 1 0 0.0 2
+arc 2 0 0 3.0 3
+arc 2 0 1 1.0 4
+arc 3 0 1 1.0 4
+end
+case push_labels 175 tropical
+machine in 3 0
+final 2 0.0
+arc 1 2 3 3.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 176 tropical
+machine in 2 0
+final 1 3.0
+arc 0 3 2 3.0 1
+arc 0 3 0 2.0 1
+arc 0 1 1 1.0 1
+arc 0 3 0 3.0 1
+machine out_initial 2 0
+final 1 3.0
+arc 0 3 2 3.0 1
+arc 0 3 0 2.0 1
+arc 0 1 1 1.0 1
+arc 0 3 0 3.0 1
+machine out_final 2 0
+final 1 3.0
+arc 0 3 2 3.0 1
+arc 0 3 0 2.0 1
+arc 0 1 1 1.0 1
+arc 0 3 0 3.0 1
+end
+case push_labels 177 tropical
+machine in 6 0
+final 1 3.0
+final 2 1.0
+final 3 2.0
+final 4 1.0
+final 5 0.0
+arc 0 1 3 0.0 2
+arc 1 3 1 0.0 0
+arc 1 3 1 2.0 5
+arc 1 1 0 1.0 2
+arc 2 3 3 2.0 2
+arc 3 1 3 3.0 5
+arc 3 2 2 3.0 2
+arc 4 3 3 3.0 0
+arc 4 3 3 1.0 0
+arc 5 0 0 1.0 4
+arc 5 2 1 1.0 2
+arc 5 2 3 3.0 5
+arc 5 2 3 3.0 4
+machine out_initial 2 0
+final 1 1.0
+arc 0 1 3 0.0 1
+arc 1 3 3 2.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 1 0 0.0 1
+arc 1 3 3 2.0 1
+arc 1 0 3 1.0 2
+end
+case push_labels 178 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 179 tropical
+machine in 4 0
+final 2 3.0
+final 3 3.0
+arc 0 3 3 1.0 1
+arc 0 1 0 1.0 2
+arc 1 1 3 0.0 0
+arc 2 3 0 3.0 2
+arc 2 0 0 2.0 2
+arc 2 0 3 0.0 1
+arc 3 2 1 0.0 0
+arc 3 2 2 0.0 1
+machine out_initial 3 0
+final 2 3.0
+arc 0 3 3 1.0 1
+arc 0 1 0 1.0 2
+arc 1 1 3 0.0 0
+arc 2 3 0 3.0 2
+arc 2 0 0 2.0 2
+arc 2 0 3 0.0 1
+machine out_final 4 0
+final 2 3.0
+arc 0 3 0 1.0 1
+arc 0 1 0 1.0 2
+arc 1 1 3 0.0 3
+arc 2 3 0 3.0 2
+arc 2 0 0 2.0 2
+arc 2 0 0 0.0 1
+arc 3 3 3 1.0 1
+arc 3 1 3 1.0 2
+end
+case push_labels 180 tropical
+machine in 1 0
+final 0 2.0
+machine out_initial 1 0
+final 0 2.0
+machine out_final 1 0
+final 0 2.0
+end
+case push_labels 181 tropical
+machine in 5 0
+final 4 2.0
+arc 0 1 2 2.0 3
+arc 1 1 2 0.0 1
+arc 1 1 2 0.0 2
+arc 2 1 1 1.0 0
+arc 2 1 1 2.0 2
+arc 3 1 2 2.0 2
+arc 4 1 1 2.0 0
+arc 4 2 1 1.0 1
+arc 4 2 2 0.0 3
+machine out_initial 3 0
+arc 0 1 2 2.0 1
+arc 1 1 2 2.0 2
+arc 2 1 1 1.0 0
+arc 2 1 1 2.0 2
+machine out_final 5 0
+arc 0 1 0 2.0 1
+arc 1 1 2 2.0 2
+arc 2 1 2 1.0 3
+arc 2 1 2 2.0 4
+arc 3 1 1 2.0 1
+arc 4 1 1 1.0 3
+arc 4 1 1 2.0 4
+end
+case push_labels 182 tropical
+machine in 4 0
+final 1 0.0
+final 3 2.0
+arc 0 1 1 2.0 1
+arc 1 2 1 2.0 3
+arc 2 1 1 1.0 3
+arc 2 1 1 2.0 3
+machine out_initial 3 0
+final 1 0.0
+final 2 2.0
+arc 0 1 1 2.0 1
+arc 1 2 1 2.0 2
+machine out_final 5 0
+final 4 0.0
+arc 0 1 0 2.0 1
+arc 1 2 0 2.0 2
+arc 1 0 1 0.0 4
+arc 2 0 1 2.0 3
+arc 3 0 1 0.0 4
+end
+case push_labels 183 tropical
+machine in 2 0
+final 0 2.0
+final 1 3.0
+arc 0 1 2 2.0 0
+arc 0 1 1 1.0 0
+arc 1 1 1 2.0 1
+machine out_initial 1 0
+final 0 2.0
+arc 0 1 2 2.0 0
+arc 0 1 1 1.0 0
+machine out_final 1 0
+final 0 2.0
+arc 0 1 2 2.0 0
+arc 0 1 1 1.0 0
+end
+case push_labels 184 tropical
+machine in 3 0
+final 2 1.0
+arc 0 1 2 3.0 2
+arc 0 1 2 1.0 2
+arc 1 1 2 1.0 2
+arc 1 2 1 3.0 2
+arc 1 1 2 0.0 2
+arc 1 1 2 3.0 2
+arc 1 2 1 1.0 2
+machine out_initial 2 0
+final 1 1.0
+arc 0 1 2 3.0 1
+arc 0 1 2 1.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 1 0 3.0 1
+arc 0 1 0 1.0 1
+arc 1 0 2 1.0 2
+end
+case push_labels 185 tropical
+machine in 1 0
+final 0 0.0
+arc 0 1 1 1.0 0
+machine out_initial 1 0
+final 0 0.0
+arc 0 1 1 1.0 0
+machine out_final 1 0
+final 0 0.0
+arc 0 1 1 1.0 0
+end
+case push_labels 186 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 187 tropical
+machine in 4 0
+final 3 0.0
+arc 1 2 2 2.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 188 tropical
+machine in 6 0
+final 5 3.0
+arc 2 1 2 2.0 5
+arc 2 2 0 0.0 3
+arc 3 1 1 3.0 4
+arc 4 1 2 1.0 5
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 189 tropical
+machine in 2 0
+final 1 0.0
+arc 0 2 2 2.0 1
+arc 1 2 2 3.0 1
+arc 1 0 2 2.0 1
+arc 1 2 0 1.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 2 2 2.0 1
+arc 1 2 2 3.0 1
+arc 1 0 2 2.0 1
+arc 1 2 0 1.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 2 0 2.0 1
+arc 1 2 2 3.0 1
+arc 1 0 2 2.0 1
+arc 1 2 0 1.0 1
+arc 1 0 2 0.0 2
+end
+case push_labels 190 tropical
+machine in 4 0
+final 3 1.0
+arc 1 1 2 3.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 191 tropical
+machine in 5 0
+final 4 2.0
+arc 0 0 0 2.0 2
+arc 1 1 2 2.0 0
+arc 2 1 1 0.0 2
+arc 2 0 1 2.0 0
+arc 2 1 2 2.0 4
+arc 3 0 1 1.0 0
+arc 3 1 2 3.0 1
+arc 3 1 1 1.0 3
+arc 4 1 1 3.0 0
+arc 4 2 1 3.0 4
+arc 4 1 1 3.0 1
+machine out_initial 4 0
+final 2 2.0
+arc 0 0 0 2.0 1
+arc 1 1 1 0.0 1
+arc 1 0 1 2.0 0
+arc 1 1 2 2.0 2
+arc 2 1 1 3.0 0
+arc 2 2 1 3.0 2
+arc 2 1 1 3.0 3
+arc 3 1 2 2.0 0
+machine out_final 5 0
+final 2 2.0
+arc 0 0 0 2.0 1
+arc 1 1 1 0.0 1
+arc 1 0 1 2.0 0
+arc 1 1 2 2.0 2
+arc 2 1 1 3.0 0
+arc 2 2 1 3.0 2
+arc 2 1 0 3.0 3
+arc 3 1 1 2.0 4
+arc 4 0 2 2.0 1
+end
+case push_labels 192 tropical
+machine in 2 0
+final 1 1.0
+arc 0 1 0 1.0 1
+arc 0 2 2 3.0 1
+arc 0 1 1 2.0 1
+arc 0 2 2 2.0 1
+machine out_initial 2 0
+final 1 1.0
+arc 0 1 0 1.0 1
+arc 0 2 2 3.0 1
+arc 0 1 1 2.0 1
+arc 0 2 2 2.0 1
+machine out_final 2 0
+final 1 1.0
+arc 0 1 0 1.0 1
+arc 0 2 2 3.0 1
+arc 0 1 1 2.0 1
+arc 0 2 2 2.0 1
+end
+case push_labels 193 tropical
+machine in 1 0
+final 0 0.0
+machine out_initial 1 0
+final 0 0.0
+machine out_final 1 0
+final 0 0.0
+end
+case push_labels 194 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 195 tropical
+machine in 6 0
+final 5 0.0
+arc 0 2 2 3.0 4
+arc 5 1 0 3.0 4
+machine out_initial 2 0
+arc 0 2 2 3.0 1
+machine out_final 2 0
+arc 0 2 0 3.0 1
+end
+case push_labels 196 tropical
+machine in 4 0
+final 3 2.0
+arc 0 2 1 2.0 2
+arc 1 1 2 2.0 2
+arc 2 2 2 3.0 3
+arc 2 2 1 1.0 3
+machine out_initial 3 0
+final 2 2.0
+arc 0 2 1 2.0 1
+arc 1 2 2 3.0 2
+arc 1 2 1 1.0 2
+machine out_final 5 0
+final 4 0.0
+arc 0 2 0 2.0 1
+arc 1 2 1 3.0 2
+arc 1 2 1 1.0 3
+arc 2 0 2 2.0 4
+arc 3 0 1 2.0 4
+end
+case push_labels 197 tropical
+machine in 1 0
+final 0 3.0
+arc 0 1 1 1.0 0
+machine out_initial 1 0
+final 0 3.0
+arc 0 1 1 1.0 0
+machine out_final 1 0
+final 0 3.0
+arc 0 1 1 1.0 0
+end
+case push_labels 198 tropical
+machine in 4 0
+final 2 2.0
+final 3 0.0
+arc 0 1 2 1.0 1
+arc 1 1 2 0.0 3
+arc 2 2 1 3.0 3
+machine out_initial 3 0
+final 2 0.0
+arc 0 1 2 1.0 1
+arc 1 1 2 0.0 2
+machine out_final 5 0
+final 4 0.0
+arc 0 1 0 1.0 1
+arc 1 1 0 0.0 2
+arc 2 0 2 0.0 3
+arc 3 0 2 0.0 4
+end
+case push_labels 199 tropical
+machine in 4 0
+final 3 2.0
+arc 0 1 2 0.0 1
+arc 1 2 2 3.0 3
+machine out_initial 3 0
+final 2 2.0
+arc 0 1 2 0.0 1
+arc 1 2 2 3.0 2
+machine out_final 5 0
+final 4 0.0
+arc 0 1 0 0.0 1
+arc 1 2 0 3.0 2
+arc 2 0 2 2.0 3
+arc 3 0 2 0.0 4
+end
+case push_labels 200 tropical
+machine in 1 0
+final 0 3.0
+machine out_initial 1 0
+final 0 3.0
+machine out_final 1 0
+final 0 3.0
+end
+case push_labels 201 tropical
+machine in 5 0
+final 4 1.0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 202 tropical
+machine in 5 0
+final 4 0.0
+arc 3 1 1 0.0 4
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 203 tropical
+machine in 5 0
+final 4 1.0
+arc 1 1 1 2.0 4
+arc 2 2 2 3.0 1
+arc 2 1 2 3.0 3
+arc 2 1 1 1.0 0
+arc 2 2 2 0.0 1
+arc 3 0 2 0.0 0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 204 tropical
+machine in 2 0
+final 1 0.0
+arc 0 2 1 0.0 1
+arc 0 1 1 0.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 2 1 0.0 1
+arc 0 1 1 0.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 2 0 0.0 1
+arc 0 1 0 0.0 1
+arc 1 0 1 0.0 2
+end
+case push_labels 205 tropical
+machine in 4 0
+final 3 0.0
+arc 1 2 1 3.0 2
+arc 1 1 1 0.0 0
+arc 2 2 2 3.0 0
+arc 3 2 2 1.0 1
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 206 tropical
+machine in 4 0
+final 1 1.0
+final 3 0.0
+arc 0 2 2 1.0 2
+arc 0 1 1 0.0 1
+arc 1 2 1 3.0 2
+arc 1 2 1 3.0 2
+arc 2 1 0 1.0 3
+arc 2 0 2 3.0 3
+arc 2 1 0 0.0 3
+machine out_initial 4 0
+final 2 1.0
+final 3 0.0
+arc 0 2 2 1.0 1
+arc 0 1 1 0.0 2
+arc 1 1 0 1.0 3
+arc 1 0 2 3.0 3
+arc 1 1 0 0.0 3
+arc 2 2 1 3.0 1
+arc 2 2 1 3.0 1
+machine out_final 7 0
+final 3 0.0
+final 6 0.0
+arc 0 2 2 1.0 1
+arc 0 1 0 0.0 2
+arc 1 1 0 1.0 3
+arc 1 0 2 3.0 3
+arc 1 1 0 0.0 3
+arc 2 2 1 3.0 4
+arc 2 2 1 3.0 4
+arc 2 0 1 1.0 6
+arc 4 1 1 1.0 3
+arc 4 0 1 3.0 5
+arc 4 1 1 0.0 3
+arc 5 0 2 0.0 6
+end
+case push_labels 207 tropical
+machine in 4 0
+final 3 3.0
+arc 0 1 0 0.0 3
+arc 1 2 1 0.0 1
+arc 3 1 2 2.0 0
+machine out_initial 2 0
+final 1 3.0
+arc 0 1 0 0.0 1
+arc 1 1 2 2.0 0
+machine out_final 2 0
+final 1 3.0
+arc 0 1 0 0.0 1
+arc 1 1 2 2.0 0
+end
+case push_labels 208 tropical
+machine in 4 0
+final 1 0.0
+final 3 1.0
+arc 1 1 1 0.0 2
+arc 2 2 2 2.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 209 tropical
+machine in 2 0
+final 1 2.0
+arc 0 1 1 3.0 0
+arc 0 1 1 3.0 0
+arc 0 1 1 0.0 0
+machine out_initial 1 0
+arc 0 1 1 3.0 0
+arc 0 1 1 3.0 0
+arc 0 1 1 0.0 0
+machine out_final 1 0
+arc 0 1 1 3.0 0
+arc 0 1 1 3.0 0
+arc 0 1 1 0.0 0
+end
+case push_labels 210 tropical
+machine in 1 0
+final 0 1.0
+machine out_initial 1 0
+final 0 1.0
+machine out_final 1 0
+final 0 1.0
+end
+case push_labels 211 tropical
+machine in 4 0
+final 3 2.0
+arc 0 2 0 3.0 3
+arc 0 2 2 0.0 1
+arc 0 1 2 3.0 0
+arc 1 0 2 3.0 1
+arc 2 1 1 1.0 1
+arc 3 0 1 0.0 3
+arc 3 1 2 0.0 0
+machine out_initial 3 0
+final 1 2.0
+arc 0 2 0 3.0 1
+arc 0 2 2 0.0 2
+arc 0 1 2 3.0 0
+arc 1 0 1 0.0 1
+arc 1 1 2 0.0 0
+arc 2 0 2 3.0 2
+machine out_final 3 0
+final 1 2.0
+arc 0 2 0 3.0 1
+arc 0 2 0 0.0 2
+arc 0 1 2 3.0 0
+arc 1 0 1 0.0 1
+arc 1 1 2 0.0 0
+arc 2 0 2 3.0 2
+end
+case push_labels 212 tropical
+machine in 6 0
+final 1 1.0
+final 5 0.0
+arc 0 2 0 2.0 5
+arc 0 2 2 2.0 1
+arc 1 2 1 2.0 4
+arc 1 2 2 2.0 4
+arc 3 1 0 1.0 5
+machine out_initial 4 0
+final 1 0.0
+final 2 1.0
+arc 0 2 0 2.0 1
+arc 0 2 2 2.0 2
+arc 2 2 1 2.0 3
+arc 2 2 2 2.0 3
+machine out_final 6 0
+final 1 0.0
+final 5 0.0
+arc 0 2 0 2.0 1
+arc 0 2 0 2.0 2
+arc 2 2 2 2.0 3
+arc 2 2 2 2.0 4
+arc 2 0 2 1.0 5
+end
+case push_labels 213 tropical
+machine in 3 0
+final 2 2.0
+arc 0 2 2 1.0 2
+arc 0 2 0 2.0 1
+arc 1 2 1 2.0 1
+arc 2 2 1 0.0 0
+arc 2 1 1 1.0 0
+arc 2 1 2 2.0 0
+machine out_initial 5 0
+final 2 2.0
+arc 0 0 2 0.0 1
+arc 1 2 0 1.0 2
+arc 1 2 0 2.0 3
+arc 2 2 1 0.0 4
+arc 2 1 1 1.0 4
+arc 2 1 2 2.0 4
+arc 3 2 1 2.0 3
+arc 4 2 2 1.0 2
+arc 4 2 2 2.0 3
+machine out_final 6 0
+final 5 0.0
+arc 0 2 0 1.0 1
+arc 0 2 0 2.0 2
+arc 1 2 2 0.0 3
+arc 1 1 2 1.0 3
+arc 1 1 2 2.0 4
+arc 1 0 2 2.0 5
+arc 2 2 1 2.0 2
+arc 3 2 1 1.0 1
+arc 3 2 1 2.0 2
+arc 4 2 2 1.0 1
+arc 4 2 2 2.0 2
+end
+case push_labels 214 tropical
+machine in 4 0
+final 1 1.0
+final 2 3.0
+final 3 1.0
+arc 1 2 2 0.0 3
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 215 tropical
+machine in 2 0
+final 1 0.0
+arc 0 2 1 1.0 1
+arc 1 1 1 0.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 2 1 1.0 1
+arc 1 1 1 0.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 2 0 1.0 1
+arc 1 1 1 0.0 1
+arc 1 0 1 0.0 2
+end
+case push_labels 216 tropical
+machine in 4 0
+final 3 1.0
+arc 0 2 0 0.0 3
+arc 2 0 0 3.0 3
+machine out_initial 2 0
+final 1 1.0
+arc 0 2 0 0.0 1
+machine out_final 2 0
+final 1 1.0
+arc 0 2 0 0.0 1
+end
+case push_labels 217 tropical
+machine in 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+arc 0 2 1 2.0 0
+arc 0 2 1 2.0 0
+machine out_initial 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+arc 0 2 1 2.0 0
+arc 0 2 1 2.0 0
+machine out_final 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+arc 0 2 1 2.0 0
+arc 0 2 1 2.0 0
+end
+case push_labels 218 tropical
+machine in 6 0
+final 5 1.0
+arc 0 1 1 2.0 1
+arc 0 2 2 0.0 5
+arc 1 1 0 2.0 3
+arc 1 1 0 1.0 5
+arc 1 1 2 1.0 3
+arc 2 1 1 2.0 3
+arc 3 1 1 3.0 4
+arc 3 1 2 0.0 5
+arc 3 1 1 0.0 4
+arc 4 0 2 1.0 5
+arc 4 1 1 2.0 5
+machine out_initial 5 0
+final 2 1.0
+arc 0 1 1 2.0 1
+arc 0 2 2 0.0 2
+arc 1 1 0 2.0 3
+arc 1 1 0 1.0 2
+arc 1 1 2 1.0 3
+arc 3 1 1 3.0 4
+arc 3 1 2 0.0 2
+arc 3 1 1 0.0 4
+arc 4 0 2 1.0 2
+arc 4 1 1 2.0 2
+machine out_final 9 0
+final 2 1.0
+final 8 0.0
+arc 0 1 0 2.0 1
+arc 0 2 2 0.0 2
+arc 1 1 1 2.0 3
+arc 1 1 1 1.0 2
+arc 1 1 1 1.0 4
+arc 3 1 0 3.0 5
+arc 3 1 2 0.0 2
+arc 3 1 0 0.0 5
+arc 4 1 2 3.0 5
+arc 4 1 2 0.0 6
+arc 4 1 2 0.0 5
+arc 5 0 1 1.0 6
+arc 5 1 1 2.0 7
+arc 6 0 2 1.0 8
+arc 7 0 1 1.0 8
+end
+case push_labels 219 tropical
+machine in 5 0
+final 4 0.0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 220 tropical
+machine in 2 0
+final 1 0.0
+arc 0 2 1 0.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 2 1 0.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 2 0 0.0 1
+arc 1 0 1 0.0 2
+end
+case push_labels 221 tropical
+machine in 4 0
+final 3 3.0
+arc 0 2 1 2.0 0
+arc 0 2 0 1.0 0
+machine out_initial 1 0
+arc 0 2 1 2.0 0
+arc 0 2 0 1.0 0
+machine out_final 1 0
+arc 0 2 1 2.0 0
+arc 0 2 0 1.0 0
+end
+case push_labels 222 tropical
+machine in 2 0
+final 1 0.0
+arc 0 2 2 0.0 1
+arc 0 2 1 0.0 1
+arc 0 2 1 2.0 1
+arc 0 1 2 3.0 1
+arc 0 2 2 2.0 1
+machine out_initial 2 0
+final 1 0.0
+arc 0 2 2 0.0 1
+arc 0 2 1 0.0 1
+arc 0 2 1 2.0 1
+arc 0 1 2 3.0 1
+arc 0 2 2 2.0 1
+machine out_final 2 0
+final 1 0.0
+arc 0 2 2 0.0 1
+arc 0 2 1 0.0 1
+arc 0 2 1 2.0 1
+arc 0 1 2 3.0 1
+arc 0 2 2 2.0 1
+end
+case push_labels 223 tropical
+machine in 6 0
+final 5 1.0
+arc 0 1 2 1.0 1
+arc 1 1 1 0.0 5
+arc 1 2 2 0.0 5
+arc 3 2 2 0.0 5
+arc 4 2 1 2.0 4
+arc 4 2 2 0.0 5
+arc 5 1 1 2.0 5
+arc 5 2 2 3.0 2
+machine out_initial 4 0
+final 2 1.0
+arc 0 1 2 1.0 1
+arc 1 1 1 0.0 2
+arc 1 2 2 0.0 2
+arc 2 1 1 2.0 2
+arc 2 2 2 3.0 3
+machine out_final 6 0
+final 5 0.0
+arc 0 1 0 1.0 1
+arc 1 1 2 0.0 2
+arc 1 2 2 0.0 3
+arc 2 1 1 2.0 2
+arc 2 2 1 3.0 4
+arc 2 0 1 1.0 5
+arc 3 1 2 2.0 2
+arc 3 2 2 3.0 4
+arc 3 0 2 1.0 5
+end
+case push_labels 224 tropical
+machine in 5 0
+final 0 1.0
+final 4 1.0
+arc 0 1 1 3.0 1
+arc 2 1 1 1.0 4
+arc 3 1 1 3.0 4
+machine out_initial 2 0
+final 0 1.0
+arc 0 1 1 3.0 1
+machine out_final 2 0
+final 0 1.0
+arc 0 1 0 3.0 1
+end
+case push_labels 225 tropical
+machine in 5 0
+final 3 2.0
+final 4 1.0
+arc 0 1 1 0.0 2
+arc 0 2 2 3.0 0
+arc 0 1 1 0.0 3
+arc 1 2 0 2.0 2
+arc 2 2 1 1.0 2
+arc 2 1 2 2.0 1
+arc 2 1 2 1.0 3
+arc 2 1 2 0.0 1
+machine out_initial 4 0
+final 2 2.0
+arc 0 1 1 0.0 1
+arc 0 2 2 3.0 0
+arc 0 1 1 0.0 2
+arc 1 2 1 1.0 1
+arc 1 1 2 2.0 3
+arc 1 1 2 1.0 2
+arc 1 1 2 0.0 3
+arc 3 2 0 2.0 1
+machine out_final 4 0
+final 2 2.0
+arc 0 1 1 0.0 1
+arc 0 2 2 3.0 0
+arc 0 1 1 0.0 2
+arc 1 2 1 1.0 1
+arc 1 1 0 2.0 3
+arc 1 1 2 1.0 2
+arc 1 1 0 0.0 3
+arc 3 2 2 2.0 1
+end
+case push_labels 226 tropical
+machine in 5 0
+final 2 0.0
+final 4 0.0
+arc 0 2 2 2.0 2
+arc 0 1 2 2.0 1
+arc 0 2 1 2.0 2
+arc 0 1 2 3.0 2
+arc 0 2 1 1.0 4
+arc 1 2 2 0.0 2
+arc 2 2 1 3.0 4
+machine out_initial 4 0
+final 1 0.0
+final 3 0.0
+arc 0 2 2 2.0 1
+arc 0 1 2 2.0 2
+arc 0 2 1 2.0 1
+arc 0 1 2 3.0 1
+arc 0 2 1 1.0 3
+arc 1 2 1 3.0 3
+arc 2 2 2 0.0 1
+machine out_final 6 0
+final 1 0.0
+final 5 0.0
+arc 0 2 2 2.0 1
+arc 0 1 0 2.0 2
+arc 0 2 1 2.0 1
+arc 0 1 2 3.0 1
+arc 0 2 0 1.0 3
+arc 1 2 0 3.0 3
+arc 2 2 2 0.0 4
+arc 3 0 1 0.0 5
+arc 4 2 2 3.0 3
+arc 4 0 2 0.0 5
+end
+case push_labels 227 tropical
+machine in 3 0
+final 2 3.0
+arc 1 0 0 2.0 1
+arc 1 2 1 3.0 0
+arc 2 1 1 0.0 1
+arc 2 2 1 3.0 1
+arc 2 1 2 3.0 0
+arc 2 2 1 1.0 0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 228 tropical
+machine in 2 0
+final 1 1.0
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 229 tropical
+machine in 5 0
+final 4 3.0
+arc 3 2 1 3.0 4
+arc 4 1 2 0.0 4
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 230 tropical
+machine in 3 0
+final 2 3.0
+arc 0 2 1 2.0 1
+machine out_initial 2 0
+arc 0 2 1 2.0 1
+machine out_final 2 0
+arc 0 2 0 2.0 1
+end
+case push_labels 231 tropical
+machine in 3 0
+final 2 0.0
+arc 0 2 2 3.0 0
+arc 1 1 2 3.0 2
+machine out_initial 1 0
+arc 0 2 2 3.0 0
+machine out_final 1 0
+arc 0 2 2 3.0 0
+end
+case push_labels 232 tropical
+machine in 2 0
+final 1 1.0
+arc 0 1 1 2.0 1
+machine out_initial 2 0
+final 1 1.0
+arc 0 1 1 2.0 1
+machine out_final 3 0
+final 2 0.0
+arc 0 1 0 2.0 1
+arc 1 0 1 1.0 2
+end
+case push_labels 233 tropical
+machine in 3 0
+final 2 0.0
+arc 0 2 1 1.0 1
+arc 0 2 1 1.0 2
+arc 1 2 2 1.0 0
+arc 2 1 2 2.0 2
+arc 2 1 1 2.0 2
+machine out_initial 4 0
+final 3 0.0
+arc 0 0 1 0.0 1
+arc 1 2 2 1.0 2
+arc 1 2 0 1.0 3
+arc 2 2 1 1.0 1
+arc 3 1 2 2.0 3
+arc 3 1 1 2.0 3
+machine out_final 7 0
+final 2 0.0
+final 6 0.0
+arc 0 2 0 1.0 1
+arc 0 2 1 1.0 2
+arc 1 2 1 1.0 3
+arc 2 1 2 2.0 2
+arc 2 1 1 2.0 2
+arc 3 2 2 1.0 1
+arc 3 2 2 1.0 4
+arc 4 1 1 2.0 5
+arc 4 1 1 2.0 4
+arc 4 0 1 0.0 6
+arc 5 1 2 2.0 5
+arc 5 1 2 2.0 4
+arc 5 0 2 0.0 6
+end
+case push_labels 234 tropical
+machine in 4 0
+final 3 2.0
+arc 0 1 1 0.0 1
+arc 0 0 1 0.0 3
+arc 0 1 2 1.0 3
+arc 1 1 0 2.0 3
+arc 1 1 2 1.0 3
+arc 2 1 2 3.0 3
+arc 2 2 2 0.0 3
+machine out_initial 3 0
+final 2 2.0
+arc 0 1 1 0.0 1
+arc 0 0 1 0.0 2
+arc 0 1 2 1.0 2
+arc 1 1 0 2.0 2
+arc 1 1 2 1.0 2
+machine out_final 5 0
+final 2 2.0
+final 4 0.0
+arc 0 1 0 0.0 1
+arc 0 0 1 0.0 2
+arc 0 1 2 1.0 2
+arc 1 1 1 2.0 2
+arc 1 1 1 1.0 3
+arc 3 0 2 2.0 4
+end
+case push_labels 235 tropical
+machine in 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+machine out_initial 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+machine out_final 1 0
+final 0 0.0
+arc 0 2 1 1.0 0
+end
+case push_labels 236 tropical
+machine in 4 0
+final 3 3.0
+arc 0 2 1 0.0 2
+arc 0 0 2 0.0 3
+arc 0 2 1 1.0 3
+arc 0 2 1 2.0 2
+arc 0 1 1 1.0 2
+arc 1 2 2 3.0 2
+arc 2 0 2 0.0 3
+arc 2 1 0 2.0 3
+machine out_initial 3 0
+final 2 3.0
+arc 0 2 1 0.0 1
+arc 0 0 2 0.0 2
+arc 0 2 1 1.0 2
+arc 0 2 1 2.0 1
+arc 0 1 1 1.0 1
+arc 1 0 2 0.0 2
+arc 1 1 0 2.0 2
+machine out_final 5 0
+final 2 3.0
+final 4 0.0
+arc 0 2 0 0.0 1
+arc 0 0 2 0.0 2
+arc 0 2 1 1.0 2
+arc 0 2 0 2.0 1
+arc 0 1 0 1.0 1
+arc 1 0 1 0.0 3
+arc 1 1 1 2.0 2
+arc 3 0 2 3.0 4
+end
+case push_labels 237 tropical
+machine in 3 0
+final 2 1.0
+arc 1 0 2 3.0 1
+arc 1 2 1 1.0 2
+machine out_initial 1 0
+machine out_final 1 0
+end
+case push_labels 238 tropical
+machine in 5 0
+final 1 0.0
+final 3 3.0
+final 4 1.0
+arc 0 2 2 0.0 1
+arc 1 1 1 3.0 3
+arc 1 0 2 3.0 2
+arc 1 0 2 3.0 2
+arc 3 2 2 2.0 4
+arc 3 2 2 3.0 4
+arc 3 1 1 3.0 4
+machine out_initial 5 0
+final 1 0.0
+final 2 3.0
+final 4 1.0
+arc 0 2 2 0.0 1
+arc 1 1 1 3.0 2
+arc 1 0 2 3.0 3
+arc 1 0 2 3.0 3
+arc 2 2 2 2.0 4
+arc 2 2 2 3.0 4
+arc 2 1 1 3.0 4
+machine out_final 9 0
+final 8 0.0
+arc 0 2 0 0.0 1
+arc 1 1 0 3.0 2
+arc 1 0 0 3.0 3
+arc 1 0 0 3.0 3
+arc 1 0 2 0.0 8
+arc 2 2 2 2.0 4
+arc 2 2 2 3.0 4
+arc 2 1 2 3.0 5
+arc 2 0 2 3.0 6
+arc 4 0 1 1.0 7
+arc 5 0 1 1.0 6
+arc 6 0 1 0.0 8
+arc 7 0 2 0.0 8
+end
+case push_labels 239 tropical
+machine in 5 0
+final 4 2.0
+arc 0 2 0 3.0 3
+arc 1 2 1 0.0 4
+arc 1 2 2 1.0 2
+arc 1 2 0 2.0 1
+arc 3 2 2 2.0 2
+arc 3 1 1 0.0 1
+arc 3 2 2 3.0 2
+arc 4 0 2 0.0 3
+arc 4 2 1 2.0 3
+machine out_initial 9 0
+final 4 2.0
+arc 0 2 1 3.0 1
+arc 1 2 1 2.0 2
+arc 1 1 1 0.0 3
+arc 1 2 1 3.0 2
+arc 3 2 0 0.0 4
+arc 3 2 2 1.0 5
+arc 3 2 0 2.0 3
+arc 4 0 2 0.0 6
+arc 4 2 1 2.0 6
+arc 6 2 1 2.0 7
+arc 6 1 1 0.0 8
+arc 6 2 1 3.0 7
+arc 8 2 1 0.0 4
+arc 8 2 1 1.0 2
+arc 8 2 1 2.0 3
+machine out_final 13 0
+final 12 0.0
+arc 0 2 0 3.0 1
+arc 1 2 0 2.0 2
+arc 1 1 0 0.0 3
+arc 1 2 0 3.0 2
+arc 3 2 0 0.0 4
+arc 3 2 1 1.0 2
+arc 3 2 0 2.0 3
+arc 4 0 1 0.0 5
+arc 4 2 1 2.0 6
+arc 4 0 1 2.0 7
+arc 5 2 1 2.0 8
+arc 5 1 1 0.0 9
+arc 5 2 1 3.0 8
+arc 6 2 1 2.0 10
+arc 6 1 1 0.0 11
+arc 6 2 1 3.0 10
+arc 7 0 1 0.0 12
+arc 9 2 2 0.0 4
+arc 9 2 2 1.0 10
+arc 9 2 2 2.0 3
+arc 11 2 1 0.0 4
+arc 11 2 1 1.0 10
+arc 11 2 1 2.0 3
+end

@@ -21,6 +21,7 @@
 //! | Match sigma, rho, or phi (failure) arcs | [`ComposeOptions::special`], [`SpecialMatcher`] |
 //! | Record where every state and arc came from | [`compose_with_provenance`], [`Provenance`] |
 //! | Expand states only when read | [`LazyCompose`] |
+//! | Compose three or more machines without intermediate machines | [`compose_chain`], [`ThreeWayCompose`], [`compose_three`] |
 //! | Intersect two acceptors | [`intersect`] |
 //! | Filters | [`SequenceFilter`], [`AltSequenceFilter`], [`MatchFilter`], [`TrivialFilter`], [`NullFilter`], [`LookaheadFilter`], [`PushWeightsFilter`], [`PushLabelsFilter`] |
 //!
@@ -84,12 +85,13 @@ mod parallel;
 mod provenance;
 mod source;
 pub mod special;
+mod three;
 
 pub use chain::{ComposeChain, compose_chain, compose_chain_materialize};
 pub use engine::MatcherKind;
 pub use filter::{
-    AltSequenceFilter, ComposeFilter, MatchFilter, Move, NullFilter, PredicateFilter,
-    SequenceFilter, StateView, TrivialFilter,
+    AltSequenceFilter, ComposeFilter, EpsilonFilter, EpsilonSummary, MatchFilter, Move, MoveKind,
+    NullFilter, PredicateFilter, SequenceFilter, StateView, TrivialFilter,
 };
 pub use lazy::LazyCompose;
 pub use lookahead::{LookaheadFilter, PushLabelsFilter, PushWeightsFilter};
@@ -97,6 +99,7 @@ pub use parallel::compose_parallel;
 pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};
 pub use special::{MatchSide, RewriteMode, SpecialKind, SpecialMatcher};
+pub use three::{ComposeThree, ThreeWayCompose, compose_three};
 
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;

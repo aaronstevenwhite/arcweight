@@ -113,12 +113,12 @@ pub(crate) struct StateTable<FS> {
     max_states: Option<usize>,
     /// Moves examined so far, and the budget for them.
     pub work: usize,
-    max_work: Option<usize>,
+    pub(crate) max_work: Option<usize>,
     algorithm: &'static str,
 }
 
 impl<FS: Clone + Eq + std::hash::Hash> StateTable<FS> {
-    fn new(max_states: Option<usize>, algorithm: &'static str) -> Self {
+    pub(crate) fn new(max_states: Option<usize>, algorithm: &'static str) -> Self {
         StateTable {
             tuples: Vec::new(),
             index: FxHashMap::default(),
@@ -132,7 +132,7 @@ impl<FS: Clone + Eq + std::hash::Hash> StateTable<FS> {
     }
 
     /// Charges `n` examined moves against the work budget.
-    fn charge(&mut self, n: usize) -> Result<()> {
+    pub(crate) fn charge(&mut self, n: usize) -> Result<()> {
         self.work += n;
         match self.max_work {
             Some(limit) if self.work > limit => Err(Error::WorkBudgetExceeded {
@@ -153,7 +153,7 @@ impl<FS: Clone + Eq + std::hash::Hash> StateTable<FS> {
         i
     }
 
-    fn find_or_add(&mut self, s1: StateId, s2: StateId, fs: FS) -> Result<StateId> {
+    pub(crate) fn find_or_add(&mut self, s1: StateId, s2: StateId, fs: FS) -> Result<StateId> {
         let fi = self.intern_filter(fs);
         let key = (s1, s2, fi);
         if let Some(&s) = self.index.get(&key) {
@@ -706,7 +706,7 @@ enum Factor {
 /// composed weight multiplied in this order, the left part first, is the
 /// product the provenance law forms; floating-point products are not
 /// associative, so the grouping decides the last bits.
-fn times_part<W: Semiring, S: ArcSource<W> + ?Sized>(
+pub(crate) fn times_part<W: Semiring, S: ArcSource<W> + ?Sized>(
     src: &S,
     mut acc: Option<W>,
     arcs: &[ArcRef],
@@ -752,7 +752,7 @@ fn times_part<W: Semiring, S: ArcSource<W> + ?Sized>(
 /// Returns `a ⊗ b` for an arc `a` of the left operand and the arc at
 /// `position` of right state `s2`, weight `b`, multiplied in the canonical
 /// order of [`times_part`].
-fn times_right_arc<W: Semiring, B: ArcSource<W> + ?Sized>(
+pub(crate) fn times_right_arc<W: Semiring, B: ArcSource<W> + ?Sized>(
     right: &B,
     a: &W,
     (s2, position): (StateId, u32),

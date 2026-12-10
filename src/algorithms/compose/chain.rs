@@ -26,10 +26,11 @@ pub type ComposeChain<'a, W> = Box<dyn ArcSource<W> + 'a>;
 /// [`ArcSource`] methods or, for the whole reachable result, through
 /// [`compose_chain_materialize`].
 ///
-/// This is composition by nested on-demand expansion. It is not the 3-way
-/// composition algorithm of Allauzen and Mohri, which matches the outer
-/// machines' arcs together against the middle one; each node here may
-/// expand states of its left operand that the next machine cannot read.
+/// This is composition by nested on-demand expansion: each node may form
+/// arcs and states of its left operand that the next machine cannot read.
+/// [`ThreeWayCompose`](super::ThreeWayCompose) composes three machines into
+/// the same machine without forming them, by matching the outer machines'
+/// arcs together against the middle one.
 ///
 /// # Semiring requirements
 ///

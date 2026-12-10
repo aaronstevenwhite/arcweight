@@ -807,6 +807,25 @@ mod tests {
         assert_eq!(w, vec![0.0, 1.0]);
     }
 
+    #[test]
+    fn refinement_queues_the_smaller_of_uneven_blocks() {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        for _ in 0..8 {
+            fst.add_state();
+        }
+        fst.set_start(0);
+        fst.set_final(7, TropicalWeight::one());
+
+        // The arc entering the final-state block marks three of the seven
+        // non-final states, leaving four states in the other half.
+        for source in 0..3 {
+            fst.add_arc(source, Arc::new(1, 1, TropicalWeight::one(), 7));
+        }
+
+        let result: VectorFst<TropicalWeight> = merge_equivalent_states(&fst).unwrap();
+        assert_eq!(result.num_states(), 3);
+    }
+
     /// Two states equivalent in exact arithmetic whose pushed weights differ
     /// in the last bit (`0.1 + (0.2 + 0.3)` against `0.3 + (0.2 + 0.1)`):
     /// merged, since weights are compared after rounding to a grid of step

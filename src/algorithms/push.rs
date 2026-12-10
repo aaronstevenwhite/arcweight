@@ -250,8 +250,11 @@ where
             });
         }
     }
-    let divide = |a: &W, b: &W, at: usize| {
-        a.divide(b).ok_or_else(|| Error::Precondition {
+    // toward the initial state a weight is the potential of its source
+    // times the pushed weight (left division); toward the final states the
+    // pushed weight times the potential of its target (right division)
+    let divide = |a: &W, b: &W, at: usize, side: crate::semiring::DivideType| {
+        a.divide(b, side)?.ok_or_else(|| Error::Precondition {
             algorithm: "push",
             message: format!("the potential of state {at} does not divide its weights"),
         })
@@ -269,7 +272,7 @@ where
         }
         if let Some(f) = fst.final_weight(ps) {
             let fw = if to_initial {
-                divide(f, &v[p], p)?
+                divide(f, &v[p], p, crate::semiring::DivideType::Left)?
             } else {
                 v[p].times(f)
             };
@@ -281,9 +284,19 @@ where
                 continue;
             }
             let w = if to_initial {
-                divide(&a.weight.times(&v[q]), &v[p], p)?
+                divide(
+                    &a.weight.times(&v[q]),
+                    &v[p],
+                    p,
+                    crate::semiring::DivideType::Left,
+                )?
             } else {
-                divide(&v[p].times(&a.weight), &v[q], q)?
+                divide(
+                    &v[p].times(&a.weight),
+                    &v[q],
+                    q,
+                    crate::semiring::DivideType::Right,
+                )?
             };
             result.add_arc(ps, Arc::new(a.ilabel, a.olabel, w, a.nextstate));
         }

@@ -136,6 +136,7 @@ macro_rules! float_tropical {
                     commutative: true,
                     idempotent: true,
                     path: true,
+                    zero_sum_free: true,
                 }
             }
 
@@ -167,14 +168,15 @@ macro_rules! float_tropical {
         }
 
         impl DivisibleSemiring for $name {
-            fn divide(&self, other: &Self) -> Option<Self> {
-                if <Self as num_traits::Zero>::is_zero(other) {
+            /// Commutative: every side divides alike (subtraction).
+            fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+                Ok(if <Self as num_traits::Zero>::is_zero(other) {
                     None
                 } else if <Self as num_traits::Zero>::is_zero(self) {
                     Some(Self::zero())
                 } else {
                     Some(Self(self.0 - other.0))
-                }
+                })
             }
         }
 
@@ -445,12 +447,12 @@ mod tests {
         let w1 = TropicalWeight::new(8.0);
         let w2 = TropicalWeight::new(3.0);
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.value(), 5.0);
 
         // Division by zero should return None
         let zero = TropicalWeight::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

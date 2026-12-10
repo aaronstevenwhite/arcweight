@@ -284,6 +284,7 @@ impl Semiring for BooleanWeight {
             commutative: true,
             idempotent: true,
             path: true,
+            zero_sum_free: true,
         }
     }
 }
@@ -292,8 +293,9 @@ impl Semiring for BooleanWeight {
 /// `x ∧ true = a`. Division by `false`, the zero, is undefined and returns
 /// `None`, as division by zero is in every divisible semiring.
 impl DivisibleSemiring for BooleanWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        other.0.then_some(*self)
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(other.0.then_some(*self))
     }
 }
 

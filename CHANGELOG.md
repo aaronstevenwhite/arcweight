@@ -148,6 +148,8 @@ lists every renamed or replaced Rust and Python item.
   the crossovers measured on the Linux, Windows and macOS runners (the largest of the three,
   or never in parallel where a runner measured none; `docs/benchmarks.md`), and
   `set_threshold` sets them for the process.
+- `SemiringProperties::zero_sum_free`, declared by every semiring and checked against a
+  search over sample weights, and `DivideType`.
 - `PushLabelsFilter`: a composition filter that reads the right machine's arc for a label
   the left machine must output next as early as the left epsilon move before it
   (OpenFst's label pushing), with the composed relation unchanged under every inner filter.
@@ -428,6 +430,19 @@ lists every renamed or replaced Rust and Python item.
 - The workspace has one version, in `[workspace.package]`; `Cargo.lock` is committed.
 - Releases are tag-driven and publish to crates.io and PyPI by trusted publishing
   (`PUBLISHING.md`); a failed upload fails the release.
+- **Breaking** `DivisibleSemiring::divide` takes the side of the product it undoes,
+  `DivideType::Left`, `Right` or `Any`, as OpenFst's `DivideType`, and returns
+  `Result<Option<W>>`: `Ok(None)` when no quotient exists, and
+  `Error::SemiringRequirement` naming the side when the semiring does not divide on it.
+  `GallicWeight` divides on the left (its divisor's string removed from the front) and on
+  the right (from the end), and refuses `Any`. To migrate, `a.divide(&b)` becomes
+  `a.divide(&b, DivideType::Right)?` where a caller relied on the previous meaning, which
+  was right division for Gallic weights and either side for commutative semirings.
+- Weighted determinization normalizes each subset by the sum of its weights in a
+  zero-sum-free semiring, as Mohri's construction does, and by its least non-zero weight
+  otherwise, dividing on the left. Determinized log and probability weights now carry the
+  subset's sum where they carried its least weight; the relation is unchanged. Tropical
+  and Boolean results are unchanged.
 - **Breaking** `minimize_hopcroft` and `parallel::minimize_parallel` require a
   `DivisibleSemiring` (with `Eq + Hash`). They trim the machine and push its weights toward
   the start state before the refinement, then compare weights quantized to a grid of step `1e-6`
@@ -515,6 +530,13 @@ lists every renamed or replaced Rust and Python item.
   distances to convergence (forward distances stopped after as many queue pops as
   states, short of the distance on a cycle), and the states kept by `state_order: Best`
   keep their order (they were numbered in hash order).
+- Weighted determinization (`determinize`, `minimize`, `n_best_strings`) no longer drops
+  a transition when a subset's residual does not divide one of its weights; it refuses
+  with `Error::Precondition` naming `determinize`. Subsets of Gallic weights, divided on
+  the right before, are divided on the left, so a min-Gallic machine whose arcs were dropped
+  keeps them and its relation.
+  `RestrictGallic` weights are not zero-sum-free (summands with different strings sum to
+  zero) and are normalized by their least weight.
 - `compile_plan` and the other plan compilers form every arc and final weight of a join,
   composition or intersection from the leaf weights its provenance lists,
   in the canonical order of `Provenance` (`((w1 ⊗ w2) ⊗ w3) ⊗ ...`). A composition whose

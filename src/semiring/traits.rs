@@ -192,6 +192,7 @@ pub enum Closure<W> {
 ///             commutative: true,
 ///             idempotent: false,
 ///             path: false,
+///             zero_sum_free: false,
 ///         }
 ///     }
 ///     
@@ -380,6 +381,12 @@ pub trait Semiring:
 /// - **Optimization:** Enables shortest-path semantics
 /// - **Determinism:** Reproducible results with consistent tie-breaking
 ///
+/// ## Zero-sum-freeness
+/// No two non-zero weights sum to zero, as in the tropical, log,
+/// probability and Boolean semirings and not in the real or integer ones.
+/// Weighted determinization takes a subset's sum as its residual exactly
+/// when this holds.
+///
 /// ## Commutativity
 /// Allows reordering optimizations:
 /// - **Parallel computation:** Operations can be reordered safely
@@ -450,6 +457,12 @@ pub struct SemiringProperties {
     pub idempotent: bool,
     /// Path property: a ⊕ b ∈ {a, b}
     pub path: bool,
+    /// Zero-sum-free: a ⊕ b = 0̄ only when a = b = 0̄. Weighted
+    /// determinization normalizes a subset by the sum of its weights where
+    /// this holds; where it does not (signed weights), a subset of non-zero
+    /// weights can sum to zero, and it is normalized by its least non-zero
+    /// weight instead.
+    pub zero_sum_free: bool,
 }
 
 impl Default for SemiringProperties {
@@ -460,24 +473,77 @@ impl Default for SemiringProperties {
             commutative: false,
             idempotent: false,
             path: false,
+            zero_sum_free: false,
+        }
+    }
+}
+
+/// The side of a product a division undoes, as OpenFst's `DivideType`.
+///
+/// For $`c = a \otimes b`$, left division by $`a`$ recovers $`b`$ and right
+/// division by $`b`$ recovers $`a`$. In a commutative semiring the two
+/// coincide and [`DivideType::Any`] names either; a non-commutative
+/// semiring refuses [`DivideType::Any`], since the side decides the
+/// quotient there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DivideType {
+    /// Left division: `c.divide(a, Left)` is a $`b`$ with
+    /// $`a \otimes b = c`$ (OpenFst's `DIVIDE_LEFT`).
+    Left,
+    /// Right division: `c.divide(b, Right)` is an $`a`$ with
+    /// $`a \otimes b = c`$ (OpenFst's `DIVIDE_RIGHT`).
+    Right,
+    /// Division in a commutative semiring, where left and right division
+    /// coincide (OpenFst's `DIVIDE_ANY`).
+    Any,
+}
+
+impl DivideType {
+    /// The requirement a semiring that refuses this side names, for
+    /// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement).
+    pub fn requirement(self) -> &'static str {
+        match self {
+            DivideType::Left => "left division",
+            DivideType::Right => "right division",
+            DivideType::Any => "division on either side (a commutative semiring)",
+        }
+    }
+
+    /// The error with which a semiring refuses division on this side.
+    pub fn refused(self) -> crate::Error {
+        crate::Error::SemiringRequirement {
+            algorithm: "divide",
+            requirement: self.requirement(),
         }
     }
 }
 
 /// Trait for weights that can be divided.
 ///
-/// A **divisible semiring** supports a division operation, enabling specialized
-/// algorithms like weight pushing and composition optimization. The division
-/// operation is the partial inverse of multiplication.
+/// A **divisible semiring** supports a division operation, the partial
+/// inverse of multiplication, enabling algorithms such as weighted
+/// determinization, weight pushing and minimization. In a non-commutative
+/// semiring division has a side ([`DivideType`]); each algorithm states the
+/// side it needs.
 ///
-/// # Mathematical Definition
+/// # Contract
 ///
-/// For a divisible semiring, if $`a \otimes b = c`$, then `c.divide(&b) = Some(a)`
-/// (when the division is defined).
+/// For $`c = a \otimes b`$:
 ///
-/// Division may be undefined when:
-/// - Dividing by zero ($`\bar{0}`$)
-/// - The result would be outside the semiring's domain
+/// - `c.divide(&a, DivideType::Left)` is `Ok(Some(q))` with
+///   $`a \otimes q = c`$, when such a $`q`$ exists;
+/// - `c.divide(&b, DivideType::Right)` is `Ok(Some(q))` with
+///   $`q \otimes b = c`$, when such a $`q`$ exists;
+/// - `c.divide(&x, DivideType::Any)` is either, in a commutative semiring,
+///   where they coincide.
+///
+/// The result is `Ok(None)` when no quotient exists, for instance when
+/// dividing by zero ($`\bar{0}`$), or, for strings, when the divisor's
+/// string is not a prefix (left) or suffix (right) of the dividend's. A
+/// semiring that does not implement a side refuses it with
+/// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement) naming
+/// the side ([`DivideType::refused`]); every non-commutative semiring
+/// refuses [`DivideType::Any`].
 ///
 /// # Examples
 ///
@@ -489,10 +555,10 @@ impl Default for SemiringProperties {
 /// let b = TropicalWeight::new(2.0);
 /// let c = a.times(&b); // 5.0 + 2.0 = 7.0
 ///
-/// // Division: c / b = a
-/// if let Some(result) = c.divide(&b) {
-///     assert_eq!(result, a); // 7.0 - 2.0 = 5.0
-/// }
+/// // Division: c / b = a, on either side (the semiring is commutative)
+/// assert_eq!(c.divide(&b, DivideType::Any)?, Some(a)); // 7.0 - 2.0 = 5.0
+/// assert_eq!(c.divide(&b, DivideType::Left)?, Some(a));
+/// # Ok::<(), arcweight::Error>(())
 /// ```
 ///
 /// # See Also
@@ -502,6 +568,9 @@ impl Default for SemiringProperties {
 /// - [`ProbabilityWeight`] implements this trait (standard division)
 /// - [`BooleanWeight`] implements this trait (`a / true = a`; division by
 ///   `false`, the zero, is undefined)
+/// - [`GallicWeight`] implements left division (its divisor's string removed
+///   from the front) and right division (from the end), and refuses
+///   [`DivideType::Any`]
 ///
 /// # References
 ///
@@ -512,9 +581,17 @@ impl Default for SemiringProperties {
 /// [`LogWeight`]: crate::semiring::LogWeight
 /// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
+/// [`GallicWeight`]: crate::semiring::gallic::GallicWeight
 pub trait DivisibleSemiring: Semiring {
-    /// Division operation
-    fn divide(&self, other: &Self) -> Option<Self>;
+    /// Divides `self` by `other` on the side `side`: `Ok(None)` when no
+    /// quotient exists, and an error naming the side when the semiring does
+    /// not implement it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement)
+    /// when the semiring does not divide on `side`.
+    fn divide(&self, other: &Self, side: DivideType) -> crate::Result<Option<Self>>;
 }
 
 /// Trait for weights that support star operation (Kleene closure).
@@ -982,13 +1059,14 @@ mod tests {
         let b = TropicalWeight::new(2.0);
         let c = a.times(&b); // 5.0 + 2.0 = 7.0
 
-        // Test division: c / b should equal a
-        let result = c.divide(&b).unwrap();
-        assert_eq!(result, a); // 7.0 - 2.0 = 5.0
+        // Test division: c / b should equal a, on every side
+        for side in [DivideType::Left, DivideType::Right, DivideType::Any] {
+            assert_eq!(c.divide(&b, side).unwrap(), Some(a)); // 7.0 - 2.0 = 5.0
+        }
 
         // Test division by zero should return None
         let zero = TropicalWeight::zero();
-        assert!(c.divide(&zero).is_none());
+        assert!(c.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

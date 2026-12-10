@@ -556,7 +556,7 @@ mod float64 {
             prop_assert_eq!(star, if x >= 0.0 { 0.0 } else { f64::NEG_INFINITY });
             prop_assert_eq!(f64::from(*n.star().value()), star);
             // division is subtraction; dividing by zero is refused
-            match (a.divide(&b), n.divide(&m)) {
+            match (a.divide(&b, DivideType::Any).unwrap(), n.divide(&m, DivideType::Any).unwrap()) {
                 (Some(q), Some(r)) => {
                     prop_assert!(q.value().is_nan() && r.value().is_nan() || *q.value() == f64::from(*r.value()));
                 }
@@ -722,4 +722,168 @@ mod float64 {
             Tropical64Weight::new(0.1)
         );
     }
+}
+
+/// Whether some two weights of `samples`, not both zero, sum to zero: a
+/// witness that the semiring is not zero-sum-free.
+fn zero_sum_witness<W: Semiring>(samples: &[W]) -> Option<(W, W)> {
+    for a in samples {
+        for b in samples {
+            if Semiring::is_zero(&a.plus(b)) && !(Semiring::is_zero(a) && Semiring::is_zero(b)) {
+                return Some((a.clone(), b.clone()));
+            }
+        }
+    }
+    None
+}
+
+/// Requires the declared `zero_sum_free` of `W` to match a search over
+/// `samples`: a declared zero-sum-free semiring has no two weights, not both
+/// zero, that sum to zero among them; any other has a witness among them.
+fn check_zero_sum_free<W: Semiring>(name: &str, samples: &[W]) {
+    let witness = zero_sum_witness(samples);
+    assert_eq!(
+        W::properties().zero_sum_free,
+        witness.is_none(),
+        "{name}: declared zero_sum_free = {}, witness {witness:?}",
+        W::properties().zero_sum_free
+    );
+}
+
+/// Every semiring's declared zero-sum-freeness, which picks the residual of
+/// weighted determinization, matches a brute-force search over sample
+/// weights: signed values, zero, one, and the infinities where they are
+/// weights.
+#[test]
+fn declared_zero_sum_freeness_matches_a_search() {
+    use arcweight::semiring::gallic::{
+        GallicWeight, LeftGallic, MinGallic, RestrictGallic, RightGallic, UnionGallicWeight,
+    };
+    use arcweight::semiring::{ExpectationWeight, RightStringWeight, SecondOrderExpectationWeight};
+    let signed = [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0];
+    let unsigned = [0.0, 0.25, 0.5, 1.0, 2.0, 7.5];
+    let costs = [f64::NEG_INFINITY, -2.0, -1.0, 0.0, 1.0, 2.0, f64::INFINITY];
+    let with_ends = |w: Vec<f64>| w;
+
+    check_zero_sum_free("tropical", &costs.map(|x| TropicalWeight::new(x as f32)));
+    check_zero_sum_free("tropical64", &costs.map(Tropical64Weight::new));
+    check_zero_sum_free(
+        "log",
+        &with_ends(costs.to_vec())
+            .into_iter()
+            .map(LogWeight::new)
+            .collect::<Vec<_>>(),
+    );
+    check_zero_sum_free("probability", &unsigned.map(ProbabilityWeight::new));
+    check_zero_sum_free("real", &signed.map(RealWeight::new));
+    check_zero_sum_free(
+        "boolean",
+        &[BooleanWeight::new(false), BooleanWeight::new(true)],
+    );
+    check_zero_sum_free("integer", &[-3i64, -1, 0, 1, 2].map(IntegerWeight::new));
+    check_zero_sum_free("min", &costs.map(|x| MinWeight::new(x as f32)));
+    check_zero_sum_free("max", &costs.map(|x| MaxWeight::new(x as f32)));
+    check_zero_sum_free("min64", &costs.map(Min64Weight::new));
+    check_zero_sum_free("max64", &costs.map(Max64Weight::new));
+    let strings = ["", "a", "ab", "b", "ba"];
+    let mut sw: Vec<StringWeight> = strings
+        .iter()
+        .map(|s| StringWeight::from_string(s))
+        .collect();
+    sw.push(StringWeight::zero());
+    check_zero_sum_free("string", &sw);
+    let mut rsw: Vec<RightStringWeight> = strings
+        .iter()
+        .map(|s| RightStringWeight::new(Some(s.as_bytes().to_vec())))
+        .collect();
+    rsw.push(RightStringWeight::zero());
+    check_zero_sum_free("right string", &rsw);
+    let pairs: Vec<(f64, f64)> = signed
+        .iter()
+        .flat_map(|&p| signed.iter().map(move |&r| (p, r)))
+        .collect();
+    check_zero_sum_free(
+        "expectation",
+        &pairs
+            .iter()
+            .map(|&(p, r)| ExpectationWeight::from_parts(p, r))
+            .collect::<Vec<_>>(),
+    );
+    check_zero_sum_free(
+        "second-order expectation",
+        &pairs
+            .iter()
+            .map(|&(p, r)| SecondOrderExpectationWeight::from_parts(p, r, r, p))
+            .collect::<Vec<_>>(),
+    );
+    let lex: Vec<LexicographicWeight<TropicalWeight, TropicalWeight>> = costs
+        .iter()
+        .flat_map(|&x| {
+            costs.iter().map(move |&y| {
+                LexicographicWeight::new(
+                    TropicalWeight::new(x as f32),
+                    TropicalWeight::new(y as f32),
+                )
+            })
+        })
+        .collect();
+    check_zero_sum_free("lexicographic", &lex);
+    let tropical_log: Vec<ProductWeight<TropicalWeight, LogWeight>> = costs
+        .iter()
+        .flat_map(|&x| {
+            costs
+                .iter()
+                .map(move |&y| ProductWeight::new(TropicalWeight::new(x as f32), LogWeight::new(y)))
+        })
+        .collect();
+    check_zero_sum_free("product of tropical and log", &tropical_log);
+    let real_tropical: Vec<ProductWeight<RealWeight, TropicalWeight>> = signed
+        .iter()
+        .flat_map(|&x| {
+            costs.iter().map(move |&y| {
+                ProductWeight::new(RealWeight::new(x), TropicalWeight::new(y as f32))
+            })
+        })
+        .collect();
+    check_zero_sum_free("product of real and tropical", &real_tropical);
+
+    // Gallic weights: strings with tropical or real weights
+    let labels: [&[u32]; 4] = [&[], &[1], &[1, 2], &[2]];
+    macro_rules! gallic {
+        ($name:expr, $ty:ty, $w:expr, $values:expr) => {
+            gallic!($name, $ty, $w, $values, |l: &[u32], w| <$ty>::from_labels(
+                l, w
+            ))
+        };
+        ($name:expr, $ty:ty, $w:expr, $values:expr, $make:expr) => {{
+            let mut v: Vec<$ty> = Vec::new();
+            for l in labels {
+                for &x in $values.iter() {
+                    v.push($make(l, $w(x)));
+                }
+            }
+            v.push(<$ty>::zero());
+            check_zero_sum_free($name, &v);
+        }};
+    }
+    let trop = |x: f64| TropicalWeight::new(x as f32);
+    gallic!("left gallic over tropical", GallicWeight<TropicalWeight, LeftGallic>, trop, costs);
+    gallic!("right gallic over tropical", GallicWeight<TropicalWeight, RightGallic>, trop, costs);
+    gallic!("restrict gallic over tropical", GallicWeight<TropicalWeight, RestrictGallic>, trop, costs);
+    gallic!("min gallic over tropical", GallicWeight<TropicalWeight, MinGallic>, trop, costs);
+    gallic!(
+        "union gallic over tropical",
+        UnionGallicWeight<TropicalWeight>,
+        trop,
+        costs,
+        |l: &[u32], w| UnionGallicWeight::singleton(l.to_vec(), w)
+    );
+    gallic!("left gallic over real", GallicWeight<RealWeight, LeftGallic>, RealWeight::new, signed);
+    gallic!(
+        "union gallic over real",
+        UnionGallicWeight<RealWeight>,
+        RealWeight::new,
+        signed,
+        |l: &[u32], w| UnionGallicWeight::singleton(l.to_vec(), w)
+    );
 }

@@ -269,7 +269,7 @@ use std::sync::OnceLock;
 /// );
 ///
 /// // Component-wise division for conditional probabilities
-/// if let Some(conditional) = joint.divide(&marginal) {
+/// if let Some(conditional) = joint.divide(&marginal, DivideType::Any).unwrap() {
 ///     // conditional.w1 ≈ P(A|B), conditional.w2 ≈ 1.0
 /// }
 /// ```
@@ -647,6 +647,7 @@ where
             commutative: p1.commutative && p2.commutative,
             idempotent: p1.idempotent && p2.idempotent,
             path: p1.path && p2.path,
+            zero_sum_free: p1.zero_sum_free && p2.zero_sum_free,
         }
     }
 
@@ -666,11 +667,18 @@ where
     W1::Value: Clone + Send + Sync,
     W2::Value: Clone + Send + Sync,
 {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        match (self.w1.divide(&other.w1), self.w2.divide(&other.w2)) {
-            (Some(w1), Some(w2)) => Some(Self::new(w1, w2)),
-            _ => None,
-        }
+    /// Divides componentwise on `side`; a component that refuses the side
+    /// refuses it for the product.
+    fn divide(&self, other: &Self, side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(
+            match (
+                self.w1.divide(&other.w1, side)?,
+                self.w2.divide(&other.w2, side)?,
+            ) {
+                (Some(w1), Some(w2)) => Some(Self::new(w1, w2)),
+                _ => None,
+            },
+        )
     }
 }
 
@@ -753,13 +761,13 @@ mod tests {
         let w1 = ProductWeight::new(TropicalWeight::new(5.0), ProbabilityWeight::new(0.6));
         let w2 = ProductWeight::new(TropicalWeight::new(2.0), ProbabilityWeight::new(0.3));
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.w1.value(), 3.0); // 5 - 2
         assert_eq!(*result.w2.value(), 2.0); // 0.6 / 0.3
 
         // Division by zero in either component should return None
         let zero = ProductWeight::<TropicalWeight, ProbabilityWeight>::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

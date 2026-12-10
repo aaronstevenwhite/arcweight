@@ -170,10 +170,11 @@ pub use crate::{
 
     // semirings
     semiring::{
-        BooleanWeight, DivisibleSemiring, IntegerWeight, InvertibleSemiring, LexicographicWeight,
-        LogWeight, Max64Weight, MaxWeight, Min64Weight, MinWeight, NaturallyOrderedSemiring,
-        ProbabilityWeight, ProductWeight, RankedSemiring, RealWeight, Semiring, SemiringProperties,
-        StarSemiring, StringWeight, Tropical64Weight, TropicalWeight, UnitWeight,
+        BooleanWeight, DivideType, DivisibleSemiring, IntegerWeight, InvertibleSemiring,
+        LexicographicWeight, LogWeight, Max64Weight, MaxWeight, Min64Weight, MinWeight,
+        NaturallyOrderedSemiring, ProbabilityWeight, ProductWeight, RankedSemiring, RealWeight,
+        Semiring, SemiringProperties, StarSemiring, StringWeight, Tropical64Weight, TropicalWeight,
+        UnitWeight,
     },
 
     // utilities

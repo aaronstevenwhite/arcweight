@@ -19,7 +19,7 @@
 use super::variant::GallicVariant;
 use super::weight::GallicWeight;
 use crate::fst::Label;
-use crate::semiring::{DivisibleSemiring, Semiring, SemiringProperties};
+use crate::semiring::{DivideType, DivisibleSemiring, Semiring, SemiringProperties};
 
 // === Semiring Trait ===
 
@@ -91,20 +91,31 @@ where
     V: GallicVariant,
     W::Value: Clone + Send + Sync,
 {
-    /// Removes `other`'s string from the end of `self`'s and divides the
-    /// weights; `None` when `other`'s string is not a suffix or the weights
-    /// do not divide.
-    fn divide(&self, other: &Self) -> Option<Self> {
+    /// Left division removes `other`'s string from the front of `self`'s,
+    /// right division from the end, and both divide the weights on the same
+    /// side; `None` when `other`'s string is not a prefix (left) or suffix
+    /// (right) of `self`'s, or the weights do not divide. Strings do not
+    /// commute, so [`DivideType::Any`] is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement) for
+    /// [`DivideType::Any`], and the errors of dividing the weights.
+    fn divide(&self, other: &Self, side: DivideType) -> crate::Result<Option<Self>> {
         let (sl, ol) = (self.labels(), other.labels());
-        if sl.len() >= ol.len() {
-            let start_idx = sl.len() - ol.len();
-            if &sl[start_idx..] == ol {
-                if let Some(result_weight) = self.weight().divide(other.weight()) {
-                    return Some(Self::new(sl[..start_idx].to_vec(), result_weight));
-                }
-            }
+        if sl.len() < ol.len() {
+            return Ok(None);
         }
-        None
+        let rest = match side {
+            DivideType::Left if sl.starts_with(ol) => sl[ol.len()..].to_vec(),
+            DivideType::Right if sl.ends_with(ol) => sl[..sl.len() - ol.len()].to_vec(),
+            DivideType::Left | DivideType::Right => return Ok(None),
+            DivideType::Any => return Err(side.refused()),
+        };
+        Ok(self
+            .weight()
+            .divide(other.weight(), side)?
+            .map(|w| Self::new(rest, w)))
     }
 }
 
@@ -244,14 +255,35 @@ mod tests {
         let w1 = GW::from_labels(&[1, 2, 3, 4], TropicalWeight::new(7.0));
         let w2 = GW::from_labels(&[3, 4], TropicalWeight::new(2.0));
 
-        // w1 / w2 should give ([1, 2], 5.0)
-        let result = w1.divide(&w2).unwrap();
+        // right division removes a suffix: w1 / w2 gives ([1, 2], 5.0)
+        let result = w1.divide(&w2, DivideType::Right).unwrap().unwrap();
         assert_eq!(result.labels(), &[1, 2]);
         assert_eq!(*result.weight().value(), 5.0); // 7.0 - 2.0 in tropical
+        assert_eq!(result.times(&w2), w1);
+        // [3, 4] is no prefix of [1, 2, 3, 4]: no left quotient
+        assert!(w1.divide(&w2, DivideType::Left).unwrap().is_none());
+
+        // left division removes a prefix: w4 \ w1 gives ([3, 4], 4.0)
+        let w4 = GW::from_labels(&[1, 2], TropicalWeight::new(3.0));
+        let left = w1.divide(&w4, DivideType::Left).unwrap().unwrap();
+        assert_eq!(left.labels(), &[3, 4]);
+        assert_eq!(*left.weight().value(), 4.0);
+        assert_eq!(w4.times(&left), w1);
+        assert!(w1.divide(&w4, DivideType::Right).unwrap().is_none());
 
         // Division with incompatible labels
         let w3 = GW::from_labels(&[5, 6], TropicalWeight::new(1.0));
-        assert!(w1.divide(&w3).is_none());
+        assert!(w1.divide(&w3, DivideType::Right).unwrap().is_none());
+        assert!(w1.divide(&w3, DivideType::Left).unwrap().is_none());
+
+        // strings do not commute: no side is no division
+        assert!(matches!(
+            w1.divide(&w2, DivideType::Any),
+            Err(crate::Error::SemiringRequirement {
+                algorithm: "divide",
+                requirement: "division on either side (a commutative semiring)"
+            })
+        ));
     }
 
     #[test]

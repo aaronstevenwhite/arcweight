@@ -187,6 +187,7 @@ impl Semiring for RightStringWeight {
             commutative: false,
             idempotent: true,
             path: false,
+            zero_sum_free: true,
         }
     }
 }

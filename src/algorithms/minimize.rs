@@ -400,7 +400,7 @@ where
 /// identified after quantizing by a delta: the machine and its initial
 /// weight, or `None` when every initial weight is zero.
 type DeterminizeFrom<W> =
-    fn(&VectorFst<W>, Vec<(StateId, W)>, Option<f64>) -> Option<(VectorFst<W>, W)>;
+    fn(&VectorFst<W>, Vec<(StateId, W)>, Option<f64>) -> Result<Option<(VectorFst<W>, W)>>;
 
 /// Brzozowski's construction with `det` as the determinization.
 fn brzozowski<W, F, M>(fst: &F, det: DeterminizeFrom<W>) -> Result<M>
@@ -420,14 +420,14 @@ where
             return Ok(M::default());
         };
         let (r1, i1) = reversed(&a, start, W::one());
-        let Some((d1, l1)) = det(&r1, i1, delta) else {
+        let Some((d1, l1)) = det(&r1, i1, delta)? else {
             return Ok(M::default());
         };
         let s1 = d1
             .start()
             .expect("a determinized machine has a start state");
         let (r2, i2) = reversed(&d1, s1, l1);
-        let Some((mut d2, l2)) = det(&r2, i2, delta) else {
+        let Some((mut d2, l2)) = det(&r2, i2, delta)? else {
             return Ok(M::default());
         };
         put_initial_weight(&mut d2, l2);

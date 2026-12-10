@@ -234,7 +234,7 @@ where
                     break;
                 }
             }
-            Kind::Prefix => search.extend(entry.node),
+            Kind::Prefix => search.extend(entry.node)?,
         }
     }
     Ok(out)
@@ -365,12 +365,16 @@ where
 
     /// Queues the prefix `node` as a complete string, if its subset is
     /// final, and every one-label extension of it.
-    fn extend(&mut self, node: u32) {
+    ///
+    /// # Errors
+    ///
+    /// The errors of determinizing the subset of `node`.
+    fn extend(&mut self, node: u32) -> Result<()> {
         let s = self.nodes[node as usize].subset as usize;
         let expansion = match &self.subsets[s].expansion {
             Some(e) => e.clone(),
             None => {
-                let (final_weight, transitions) = expand_subset(self.a, &self.subsets[s].subset);
+                let (final_weight, transitions) = expand_subset(self.a, &self.subsets[s].subset)?;
                 let transitions = transitions
                     .into_iter()
                     .map(|((label, _), next, w)| (label, self.intern(next), w))
@@ -390,6 +394,7 @@ where
         for (label, t, w) in &expansion.1 {
             self.offer_prefix(node, *label, *t, weight.times(w));
         }
+        Ok(())
     }
 
     /// Returns the labels of prefix `node`.

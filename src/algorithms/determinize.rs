@@ -96,7 +96,7 @@
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
-use crate::semiring::{DivisibleSemiring, Semiring};
+use crate::semiring::{DivideType, DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use core::hash::Hash;
 use rustc_hash::FxHashMap;
@@ -147,69 +147,68 @@ impl<W: Semiring> WeightedSubset<W> {
             .or_insert(weight);
     }
 
-    /// Normalize weights by dividing by the minimum weight
+    /// Divides every weight of the subset on the left by its residual and
+    /// returns the residual; `Ok(None)` when no weight is left (every one is
+    /// zero).
     ///
-    /// This prevents exponential weight growth during subset construction.
-    /// Returns the normalization factor (minimum weight) if successful.
+    /// The residual depends on one declared property of the semiring,
+    /// [`SemiringProperties::zero_sum_free`](crate::semiring::SemiringProperties::zero_sum_free):
     ///
-    /// # Edge Cases
+    /// - zero-sum-free (tropical, log, probability, Boolean, strings, Gallic
+    ///   weights over such a semiring): the sum of the subset's weights, the
+    ///   residual of weighted determinization over a weakly left-divisible
+    ///   semiring (Mohri 1997), which is never zero for a non-empty subset;
+    /// - otherwise (real, integer and other signed weights): the least
+    ///   non-zero weight under [`Ord`]. A non-empty subset can sum to zero
+    ///   there (entries 1 and −1), so the sum is no residual; any non-zero
+    ///   common left divisor keeps the relation, and the least weight is
+    ///   one.
     ///
-    /// - If all weights are infinity (zero element), returns `None` because
-    ///   division by infinity is undefined. This indicates that there are
-    ///   no valid paths from this subset, so the transition should be skipped.
-    /// - If the subset is empty, returns `None`.
+    /// The residual divides each weight on the left
+    /// ([`DivideType::Left`]): the subset state's weight is the residual
+    /// times its normalized weight, as the arc into it reads first.
     ///
-    /// # Examples
+    /// # Errors
     ///
-    /// For tropical semiring:
-    /// - If weights are [5.0, 3.0, 7.0], min is 3.0
-    /// - After normalization: [2.0, 0.0, 4.0] (5-3, 3-3, 7-3)
-    /// - Returns Some(3.0)
-    ///
-    /// If all weights are infinity:
-    /// - Returns None (no valid path)
-    fn normalize(&mut self) -> Option<W>
+    /// [`Error::Precondition`] naming `determinize` when the residual does
+    /// not left-divide a weight of the subset (the semiring is not weakly
+    /// left-divisible there, as Gallic weights over min are not), and
+    /// [`Error::SemiringRequirement`] when the semiring has no left
+    /// division. A transition is never dropped silently.
+    fn normalize(&mut self) -> Result<Option<W>>
     where
         W: DivisibleSemiring + Ord,
     {
         // entries whose weights cancelled to zero (possible in the real
         // semiring) carry no path: drop them before choosing the residual
         self.states.retain(|_, w| !Semiring::is_zero(w));
-        // Check if subset is empty
-        if self.states.is_empty() {
-            return None;
+        let mut weights = self.states.values();
+        let Some(first) = weights.next() else {
+            return Ok(None);
+        };
+        let residual = if W::properties().zero_sum_free {
+            weights.fold(first.clone(), |acc, w| acc.plus(w))
+        } else {
+            self.states
+                .values()
+                .min()
+                .expect("the subset is not empty")
+                .clone()
+        };
+        for (&q, weight) in self.states.iter_mut() {
+            *weight =
+                weight
+                    .divide(&residual, DivideType::Left)?
+                    .ok_or_else(|| Error::Precondition {
+                        algorithm: "determinize",
+                        message: format!(
+                            "the residual {residual:?} of a subset does not left-divide the \
+                         weight {weight:?} of its state {q}; weighted determinization \
+                         needs a weakly left-divisible semiring"
+                        ),
+                    })?;
         }
-
-        // Find minimum weight
-        let min_weight = self.states.values().min()?.clone();
-
-        // Check if minimum weight is the semiring's additive identity (zero element).
-        // In semiring terminology:
-        //   - Zero element = additive identity (a + 0 = a) = "worst" or "no path"
-        //   - One element = multiplicative identity (a * 1 = a) = "neutral cost"
-        //
-        // For tropical semiring: zero = f32::INFINITY (worst cost), one = 0.0 (no cost)
-        // For log semiring: zero = f32::INFINITY (log(0)), one = 0.0 (log(1))
-        //
-        // The `is_zero` check tests for the semiring zero, NOT the floating-point value 0.0.
-        // Division by the zero element is undefined (no valid normalization possible).
-        if <W as num_traits::Zero>::is_zero(&min_weight) {
-            return None;
-        }
-
-        // Divide all weights by minimum
-        for weight in self.states.values_mut() {
-            match weight.divide(&min_weight) {
-                Some(normalized) => *weight = normalized,
-                None => {
-                    // Division failed (shouldn't happen if min_weight is not zero)
-                    // But handle gracefully by returning None
-                    return None;
-                }
-            }
-        }
-
-        Some(min_weight)
+        Ok(Some(residual))
     }
 }
 
@@ -224,10 +223,14 @@ pub(crate) type SubsetTransition<W> = ((Label, Label), WeightedSubset<W>, W);
 /// This is the single step of the weighted subset construction shared by
 /// [`determinize`] and
 /// [`determinize_parallel`](crate::algorithms::parallel::determinize_parallel).
+///
+/// # Errors
+///
+/// The errors of normalizing a destination subset.
 pub(crate) fn expand_subset<W, F>(
     fst: &F,
     subset: &WeightedSubset<W>,
-) -> (Option<W>, Vec<SubsetTransition<W>>)
+) -> Result<(Option<W>, Vec<SubsetTransition<W>>)>
 where
     W: DivisibleSemiring + Ord,
     F: Fst<W>,
@@ -248,20 +251,28 @@ where
                 .insert(arc.nextstate, next_weight);
         }
     }
-    let mut out: Vec<SubsetTransition<W>> = transitions
-        .into_iter()
-        .filter_map(|(labels, mut next)| next.normalize().map(|w| (labels, next, w)))
-        .collect();
+    let mut out: Vec<SubsetTransition<W>> = Vec::with_capacity(transitions.len());
+    for (labels, mut next) in transitions {
+        if let Some(w) = next.normalize()? {
+            out.push((labels, next, w));
+        }
+    }
     out.sort_unstable_by_key(|t| t.0);
     let final_weight = (!Semiring::is_zero(&final_weight)).then_some(final_weight);
-    (final_weight, out)
+    Ok((final_weight, out))
 }
 
 impl<W: Semiring> WeightedSubset<W> {
     /// The normalized subset of the states `initial` with their initial
     /// weights (summed where a state repeats), and the residual of the
-    /// normalization; `None` when every weight is zero.
-    pub(crate) fn initial(initial: impl IntoIterator<Item = (StateId, W)>) -> Option<(Self, W)>
+    /// normalization; `Ok(None)` when every weight is zero.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`normalize`](Self::normalize).
+    pub(crate) fn initial(
+        initial: impl IntoIterator<Item = (StateId, W)>,
+    ) -> Result<Option<(Self, W)>>
     where
         W: DivisibleSemiring + Ord,
     {
@@ -269,8 +280,7 @@ impl<W: Semiring> WeightedSubset<W> {
         for (q, w) in initial {
             subset.insert(q, w);
         }
-        let residual = subset.normalize()?;
-        Some((subset, residual))
+        Ok(subset.normalize()?.map(|residual| (subset, residual)))
     }
 
     /// The subset with its weights rounded to the grid of step `delta`
@@ -294,7 +304,7 @@ impl<W: Semiring> WeightedSubset<W> {
 /// Returns the deterministic machine, whose start state is the normalized
 /// initial subset, and the residual of the normalization, the initial
 /// weight of that machine; or `None` when every initial weight is zero.
-/// With `delta`, subsets are identified after rounding their weights to the
+/// Fails as [`WeightedSubset::normalize`] does. With `delta`, subsets are identified after rounding their weights to the
 /// grid of step `delta` ([`Semiring::quantize`]), as OpenFst's
 /// determinization compares them within its delta; each state is expanded
 /// from the first subset that reached it in breadth-first order, which the
@@ -305,13 +315,15 @@ pub(crate) fn determinize_from<W, F, M>(
     fst: &F,
     initial: impl IntoIterator<Item = (StateId, W)>,
     delta: Option<f64>,
-) -> Option<(M, W)>
+) -> Result<Option<(M, W)>>
 where
     W: DivisibleSemiring + Hash + Eq + Ord,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let (start_subset, residual) = WeightedSubset::initial(initial)?;
+    let Some((start_subset, residual)) = WeightedSubset::initial(initial)? else {
+        return Ok(None);
+    };
     let key = |s: &WeightedSubset<W>| match delta {
         Some(d) => s.quantized(d),
         None => s.clone(),
@@ -331,7 +343,7 @@ where
         None => queue.pop_back(),
     };
     while let Some((subset, current_state)) = next(&mut queue) {
-        let (final_weight, transitions) = expand_subset(fst, &subset);
+        let (final_weight, transitions) = expand_subset(fst, &subset)?;
         if let Some(w) = final_weight {
             result.set_final(current_state, w);
         }
@@ -356,7 +368,7 @@ where
         Some(_) => numbered_as_determinize(&result),
         None => result,
     };
-    Some((result, residual))
+    Ok(Some((result, residual)))
 }
 
 /// Returns `m`, a machine built by the subset construction in breadth-first
@@ -521,19 +533,35 @@ pub(crate) fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m
 /// }
 /// ```
 ///
+/// # Residuals
+///
+/// Each subset is normalized by a residual, which becomes the weight of the
+/// arc into it, and its weights are divided by the residual on the left
+/// ([`DivideType::Left`]). The residual follows one declared property of the
+/// semiring, [`SemiringProperties::zero_sum_free`](crate::semiring::SemiringProperties::zero_sum_free):
+///
+/// - in a zero-sum-free semiring (tropical, log, probability, Boolean,
+///   strings, and Gallic weights over these), the sum of the subset's
+///   weights. This is the residual of Mohri's construction, defined over
+///   weakly left-divisible semirings, which are zero-sum-free \[1\];
+/// - otherwise (real, integer and other signed weights), the least non-zero
+///   weight of the subset in [`Ord`]. A subset of non-zero weights can sum
+///   to zero there, so its sum is no residual; any non-zero common left
+///   divisor keeps the relation, and the least weight is one.
+///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`] if:
-/// - The input FST has no start state or is malformed
-/// - Memory allocation fails during subset construction
-/// - The semiring doesn't support required division operations
-/// - Weight normalization fails due to division by zero
-/// - Subset construction creates invalid state combinations
+/// - [`Error::Algorithm`] when the input has no start state.
+/// - [`Error::Precondition`] naming `determinize` when a subset's residual
+///   does not left-divide one of its weights: the semiring is not weakly
+///   left-divisible on that subset (Gallic weights over min, whose sum is one
+///   of the summands, are not). No transition is dropped instead.
+/// - [`Error::SemiringRequirement`] when the semiring has no left division.
 ///
 /// # References
 ///
 /// \[1\] Mohri, M. 1997. Finite-state transducers in language and speech processing.
-///     *Computational Linguistics* 23, 2 (June 1997), 269-311.
+///     *Computational Linguistics* 23, 2, 269-311. <https://aclanthology.org/J97-2003/>
 ///
 /// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
 ///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
@@ -563,7 +591,7 @@ where
         let start = fst
             .start()
             .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-        let (result, _) = determinize_from(fst, [(start, W::one())], None)
+        let (result, _) = determinize_from(fst, [(start, W::one())], None)?
             .expect("the initial weight one is not zero");
         Ok(result)
     })();
@@ -645,7 +673,7 @@ mod tests {
         subset.insert(2, zero);
 
         // Normalization should return None when all weights are infinity
-        let result = subset.normalize();
+        let result = subset.normalize().unwrap();
         assert!(
             result.is_none(),
             "Normalization should return None for all-infinity weights"
@@ -661,7 +689,7 @@ mod tests {
         subset.insert(2, TropicalWeight::zero()); // infinity
 
         // Normalization should work (min is 3.0, not infinity)
-        let result = subset.normalize();
+        let result = subset.normalize().unwrap();
         assert!(
             result.is_some(),
             "Normalization should work with finite minimum"
@@ -679,7 +707,7 @@ mod tests {
     fn test_determinize_normalization_empty_subset() {
         // Test normalization on empty subset
         let mut subset = WeightedSubset::<TropicalWeight>::new();
-        let result = subset.normalize();
+        let result = subset.normalize().unwrap();
         assert!(
             result.is_none(),
             "Normalization should return None for empty subset"

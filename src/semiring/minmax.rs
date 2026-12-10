@@ -124,6 +124,7 @@ macro_rules! float_lattice {
                     commutative: true,
                     idempotent: true,
                     path: true,
+                    zero_sum_free: true,
                 }
             }
         }

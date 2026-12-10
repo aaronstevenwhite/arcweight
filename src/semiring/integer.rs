@@ -288,6 +288,7 @@ impl Semiring for IntegerWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: false,
         }
     }
 }

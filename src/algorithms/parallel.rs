@@ -849,7 +849,7 @@ where
         let start = fst
             .start()
             .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-        let (result, _) = determinize_parallel_from(fst, [(start, W::one())], None)
+        let (result, _) = determinize_parallel_from(fst, [(start, W::one())], None)?
             .expect("the initial weight one is not zero");
         Ok(result)
     })();
@@ -862,13 +862,13 @@ where
 /// each breadth-first level of subsets in parallel, with subsets identified
 /// after quantizing by `delta` when given. Returns the machine numbered as
 /// the sequential form numbers it, and the initial weight, or `None` when
-/// every initial weight is zero.
+/// every initial weight is zero; fails as the sequential form does.
 #[cfg(feature = "parallel")]
 pub(crate) fn determinize_parallel_from<W, F, M>(
     fst: &F,
     initial: impl IntoIterator<Item = (StateId, W)>,
     delta: Option<f64>,
-) -> Option<(M, W)>
+) -> Result<Option<(M, W)>>
 where
     W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
     F: Fst<W> + Sync,
@@ -876,7 +876,9 @@ where
 {
     use crate::algorithms::determinize::{WeightedSubset, expand_subset};
 
-    let (start_subset, residual) = WeightedSubset::initial(initial)?;
+    let Some((start_subset, residual)) = WeightedSubset::initial(initial)? else {
+        return Ok(None);
+    };
     let key = |s: &WeightedSubset<W>| match delta {
         Some(d) => s.quantized(d),
         None => s.clone(),
@@ -895,7 +897,9 @@ where
         // thread.
         let expansions: Vec<_> = map_in_order(&frontier, parallel, |(subset, _)| {
             expand_subset(fst, subset)
-        });
+        })
+        .into_iter()
+        .collect::<Result<_>>()?;
         let mut next = Vec::new();
         for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
             if let Some(w) = final_weight {
@@ -917,10 +921,10 @@ where
         }
         frontier = next;
     }
-    Some((
+    Ok(Some((
         crate::algorithms::determinize::numbered_as_determinize(&result),
         residual,
-    ))
+    )))
 }
 
 /// Non-parallel fallback for determinize_parallel
@@ -946,7 +950,7 @@ pub(crate) fn determinize_parallel_from<W, F, M>(
     fst: &F,
     initial: impl IntoIterator<Item = (StateId, W)>,
     delta: Option<f64>,
-) -> Option<(M, W)>
+) -> Result<Option<(M, W)>>
 where
     W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
     F: Fst<W> + Sync,

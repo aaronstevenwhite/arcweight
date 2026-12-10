@@ -69,6 +69,52 @@ def test_compose_chain_matches_nested_composition(triple):
     check_factors(out, prov, [a, b, c])
 
 
+def _provenance_rows(prov: aw.ProvenanceArrays) -> list[list[int]]:
+    """Every index array of ``prov``, as lists."""
+    return [
+        prov.state_leaves.tolist(), prov.state_filters.tolist(),
+        prov.arc_source_offsets.tolist(), prov.arc_source_kinds.tolist(),
+        prov.arc_source_indices.tolist(),
+        prov.final_offsets.tolist(), prov.final_states.tolist(),
+        prov.final_arc_offsets.tolist(), prov.final_arc_indices.tolist(),
+    ]
+
+
+@settings(max_examples=150)
+@given(ALL.flatmap(lambda s: st.tuples(machines(s, max_states=4), machines(s, max_states=4), machines(s, max_states=4))))
+def test_compose_three_is_the_nested_composition(triple):
+    # under the default filter at both nodes, three-way composition returns compose_chain's
+    # machine state for state with the same weights and provenance; under the other exact
+    # filters, the same relation, and its provenance law holds
+    a, b, c = triple
+    chain, chain_prov = aw.compose_chain([a, b, c])
+    three, prov = aw.compose_three(a, b, c)
+    assert three == chain
+    assert _provenance_rows(prov) == _provenance_rows(chain_prov)
+    methods: list[Literal["default", "alt_sequence", "match"]] = ["default", "alt_sequence", "match"]
+    expected = relation(chain, 30)
+    for inner in methods:
+        for outer in methods:
+            out, p = aw.compose_three(a, b, c, method=inner, outer_method=outer)
+            assert_same_relation(a.semiring, relation(out, 30), expected)
+            check_factors(out, p, [a, b, c])
+
+
+def test_compose_three_refuses_what_it_cannot_compose():
+    a = aw.Fst()
+    with pytest.raises(ValueError, match="unknown compose_three method"):
+        aw.compose_three(a, a, a, method="lookahead")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(aw.SemiringError):
+        aw.compose_three(a, aw.Fst("log"), a)
+    line = aw.Fst()
+    line.add_states(2)
+    line.start = 0
+    line.set_final(1)
+    line.add_arc(0, 1, 1, 1.0, 1)
+    with pytest.raises(aw.BudgetExceededError):
+        aw.compose_three(line, line, line, max_states=1)
+
+
 @pytest.mark.parametrize("semiring", ["log", "probability", "real"])
 def test_composed_weights_multiply_in_the_canonical_order(semiring):
     # products whose grouping shows in the last bit: composition folds the factors from

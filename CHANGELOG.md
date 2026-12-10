@@ -58,6 +58,10 @@ lists every renamed or replaced Rust and Python item.
   `"push_weights"`, `"push_labels"`, beside `"default"` and `"lookahead"`), and
   `matcher="auto" | "sorted"` (`ComposeOptions::matcher`) on every function that takes
   `special=`.
+- Python: `compose_three(a, b, c, method=, outer_method=, max_states=, max_work=,
+  check_symbols=, matcher=)`, three-way composition (`ThreeWayCompose`) under any pair of
+  the exact epsilon filters, returning the machine and provenance over the three leaves;
+  under the default filters they are those of `compose_chain`.
 - Python: `minimize(fst, parallel=True)` runs both determinizations of Brzozowski's
   construction in parallel (`minimize_with`) and returns the machine `minimize(fst)`
   returns.

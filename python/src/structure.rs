@@ -7,9 +7,10 @@
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::compose::{
-    AltSequenceFilter, ComposeStats, Leaf, LookaheadFilter, MatchFilter, NullFilter, Provenance,
-    PushLabelsFilter, PushWeightsFilter, SequenceFilter, TrivialFilter, compose_chain_materialize,
-    compose_with_provenance as core_compose, compose_with_provenance_stats as core_compose_stats,
+    AltSequenceFilter, ComposeStats, EpsilonFilter, Leaf, LookaheadFilter, MatchFilter, NullFilter,
+    Provenance, PushLabelsFilter, PushWeightsFilter, SequenceFilter, ThreeWayCompose,
+    TrivialFilter, compose_chain_materialize, compose_with_provenance as core_compose,
+    compose_with_provenance_stats as core_compose_stats,
 };
 use arcweight::algorithms::rational::{self, ProjectTape};
 use arcweight::algorithms::structure::{self, EpsilonTapes, StateMap};
@@ -405,6 +406,210 @@ pub fn compose_chain(
     };
     let out = PyFst::wrap(machine);
     Ok((out, arrays))
+}
+
+/// The three-way composition of three machines of one semiring under the filters
+/// `inner` and `outer`, materialized with its provenance.
+fn three_typed<W, F, G>(
+    leaves: [&VectorFst<W>; 3],
+    inner: F,
+    outer: G,
+    options: &ComposeOptions,
+) -> Result<WithProv<W>>
+where
+    W: Semiring,
+    F: EpsilonFilter,
+    G: EpsilonFilter,
+{
+    let [a, b, c] = leaves;
+    ThreeWayCompose::new(Leaf(a), Leaf(b), Leaf(c), inner, outer, options)?.materialize()
+}
+
+/// The epsilon filters of three-way composition, by the ``method`` names of
+/// :func:`compose`.
+const THREE_WAY_METHODS: &str = "\"default\", \"alt_sequence\" or \"match\"";
+
+macro_rules! three_arm {
+    ($py:expr, $leaves:expr, $variant:ident, $inner:expr, $outer:expr, $options:expr) => {{
+        let leaves: Vec<&VectorFst<_>> = $leaves
+            .iter()
+            .map(|m| match &m.machine {
+                Machine::$variant(f) => Ok(f),
+                other => Err(SemiringError::new_err(format!(
+                    "compose_three needs machines over one semiring, got {}",
+                    other.kind().name()
+                ))),
+            })
+            .collect::<PyResult<_>>()?;
+        let three = [leaves[0], leaves[1], leaves[2]];
+        let (out, prov): WithProv<_> = $py
+            .detach(|| match ($inner, $outer) {
+                ("default", "default") => three_typed(
+                    three,
+                    SequenceFilter::default(),
+                    SequenceFilter::default(),
+                    $options,
+                ),
+                ("default", "alt_sequence") => three_typed(
+                    three,
+                    SequenceFilter::default(),
+                    AltSequenceFilter::default(),
+                    $options,
+                ),
+                ("default", "match") => three_typed(
+                    three,
+                    SequenceFilter::default(),
+                    MatchFilter::default(),
+                    $options,
+                ),
+                ("alt_sequence", "default") => three_typed(
+                    three,
+                    AltSequenceFilter::default(),
+                    SequenceFilter::default(),
+                    $options,
+                ),
+                ("alt_sequence", "alt_sequence") => three_typed(
+                    three,
+                    AltSequenceFilter::default(),
+                    AltSequenceFilter::default(),
+                    $options,
+                ),
+                ("alt_sequence", "match") => three_typed(
+                    three,
+                    AltSequenceFilter::default(),
+                    MatchFilter::default(),
+                    $options,
+                ),
+                ("match", "default") => three_typed(
+                    three,
+                    MatchFilter::default(),
+                    SequenceFilter::default(),
+                    $options,
+                ),
+                ("match", "alt_sequence") => three_typed(
+                    three,
+                    MatchFilter::default(),
+                    AltSequenceFilter::default(),
+                    $options,
+                ),
+                ("match", "match") => three_typed(
+                    three,
+                    MatchFilter::default(),
+                    MatchFilter::default(),
+                    $options,
+                ),
+                _ => unreachable!("checked by the caller"),
+            })
+            .map_err(to_py_err)?;
+        let arrays = PyProvenanceArrays::build($py, &prov, &leaves)?;
+        (Machine::$variant(out), arrays)
+    }};
+}
+
+/// Composes ``a ∘ b ∘ c`` by three-way composition, and returns the result with its
+/// provenance over the three leaves.
+///
+/// Calls ``arcweight::algorithms::compose::ThreeWayCompose`` (Allauzen and Mohri's 3-way
+/// composition): the arcs of ``a ∘ b`` are formed only for the labels ``c`` reads. The
+/// result is the machine :func:`compose_chain` returns for the same machines under the
+/// same filters, state for state, with the same weights and provenance; only the work
+/// differs.
+///
+/// Parameters
+/// ----------
+/// a, b, c : Fst
+///     Three machines over one commutative semiring.
+/// method : {"default", "alt_sequence", "match"}, default "default"
+///     The epsilon filter of ``a ∘ b`` (see :func:`compose`).
+/// outer_method : {"default", "alt_sequence", "match"}, optional
+///     The epsilon filter of its composition with ``c``; ``None`` (the default) is
+///     ``method``.
+/// max_states : int, optional
+///     A state budget for the result (:class:`BudgetExceededError`).
+/// max_work : int, optional
+///     A budget on the moves examined at both nodes (:class:`WorkBudgetExceededError`).
+/// check_symbols : bool, default True
+///     Whether to refuse incompatible tables on the identified tapes (see
+///     :func:`compose`).
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label (see :func:`compose`).
+///
+/// Returns
+/// -------
+/// tuple of (Fst, ProvenanceArrays)
+///     The composition and its provenance over ``a``, ``b`` and ``c``.
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the machines' semirings differ or the semiring is not commutative.
+/// IncompatibleSymbolsError
+///     If ``check_symbols`` is true and the identified tapes' tables are incompatible.
+/// BudgetExceededError
+///     If a budget is exceeded.
+/// InvalidMachineError
+///     If ``matcher="sorted"`` meets a state of ``b`` or ``c`` not sorted by input label.
+/// ValueError
+///     If a method or the matcher is unknown.
+///
+/// Examples
+/// --------
+/// >>> import arcweight as aw
+/// >>> def line(i, o):
+/// ...     f = aw.Fst(); _ = f.add_states(2); f.start = 0; f.set_final(1)
+/// ...     f.add_arc(0, i, o, 1.0, 1)
+/// ...     return f
+/// >>> out, prov = aw.compose_three(line(1, 2), line(2, 3), line(3, 6))
+/// >>> [(a.ilabel, a.olabel, a.weight) for a in out.arcs(out.start)]
+/// [(1, 6, 3.0)]
+/// >>> prov.num_leaves
+/// 3
+#[pyfunction]
+#[pyo3(signature = (a, b, c, *, method = "default", outer_method = None, max_states = None, max_work = None, check_symbols = true, matcher = "auto"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the keyword arguments of a Python function"
+)]
+pub fn compose_three(
+    py: Python<'_>,
+    a: PyRef<'_, PyFst>,
+    b: PyRef<'_, PyFst>,
+    c: PyRef<'_, PyFst>,
+    method: &str,
+    outer_method: Option<&str>,
+    max_states: Option<usize>,
+    max_work: Option<usize>,
+    check_symbols: bool,
+    matcher: &str,
+) -> PyResult<(PyFst, PyProvenanceArrays)> {
+    let outer = outer_method.unwrap_or(method);
+    for m in [method, outer] {
+        if !matches!(m, "default" | "alt_sequence" | "match") {
+            return Err(PyValueError::new_err(format!(
+                "unknown compose_three method {m:?}; expected {THREE_WAY_METHODS}"
+            )));
+        }
+    }
+    let options = ComposeOptions {
+        max_states,
+        max_work,
+        check_symbols,
+        special: None,
+        matcher: matcher_kind(matcher)?,
+    };
+    let leaves = [a, b, c];
+    use crate::weights::SemiringKind as K;
+    let (machine, arrays) = match leaves[0].machine.kind() {
+        K::Tropical => three_arm!(py, leaves, Tropical, method, outer, &options),
+        K::Log => three_arm!(py, leaves, Log, method, outer, &options),
+        K::Probability => three_arm!(py, leaves, Probability, method, outer, &options),
+        K::Real => three_arm!(py, leaves, Real, method, outer, &options),
+        K::Boolean => three_arm!(py, leaves, Boolean, method, outer, &options),
+        K::Integer => three_arm!(py, leaves, Integer, method, outer, &options),
+        K::Min => three_arm!(py, leaves, Min, method, outer, &options),
+        K::Max => three_arm!(py, leaves, Max, method, outer, &options),
+    };
+    Ok((PyFst::wrap(machine), arrays))
 }
 
 /// Returns the union of two machines with its provenance (leaves ``a``, ``b``).

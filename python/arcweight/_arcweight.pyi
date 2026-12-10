@@ -793,6 +793,18 @@ def compose_chain(
     check_symbols: bool = True, special: SpecialMatcher | None = None,
     matcher: Literal["auto", "sorted"] = "auto",
 ) -> tuple[Fst, ProvenanceArrays]: ...
+def compose_three(
+    a: Fst,
+    b: Fst,
+    c: Fst,
+    *,
+    method: Literal["default", "alt_sequence", "match"] = "default",
+    outer_method: Literal["default", "alt_sequence", "match"] | None = None,
+    max_states: int | None = None,
+    max_work: int | None = None,
+    check_symbols: bool = True,
+    matcher: Literal["auto", "sorted"] = "auto",
+) -> tuple[Fst, ProvenanceArrays]: ...
 def evaluate_batch(jobs: Sequence[tuple[PlanEvaluator, _F64]]) -> list[Evaluation]: ...
 def compile_plan_batch(
     jobs: Sequence[tuple[Sequence[MultiTapeFst | Fst], Recipe, Sequence[Sequence[int] | None] | None]],

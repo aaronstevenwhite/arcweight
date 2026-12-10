@@ -598,4 +598,62 @@ mod tests {
             );
         }
     }
+
+    /// In a non-commutative semiring (Gallic weights over min, whose labels
+    /// form strings) the minimal machine of `a^n ↦ (zx)^n z` is one state
+    /// that re-enters itself with `z` as its final weight: `minimize`
+    /// returns it with the relation kept for every `n`. The residual
+    /// initial weight is one here, so no weight is moved across the cycle
+    /// (`z (xz)^n` is the same string, formed differently).
+    #[test]
+    fn a_noncommutative_minimal_machine_re_enters_its_start() {
+        use crate::semiring::gallic::{GallicWeight, MinGallic};
+        type G = GallicWeight<TropicalWeight, MinGallic>;
+        let g = |labels: &[Label], w: f32| G::from_labels(labels, TropicalWeight::new(w));
+        assert!(!G::properties().commutative);
+        let (z, x) = (7, 8);
+        let mut f = VectorFst::<G>::new();
+        let p = f.add_state();
+        f.set_start(p);
+        f.set_final(p, g(&[z], 1.0));
+        f.add_arc(p, Arc::new(1, 1, g(&[z, x], 2.0), p));
+        let m: VectorFst<G> = minimize(&f).unwrap();
+        // the weight of the string 1^n: the sum over its paths, epsilon arcs
+        // included, of the product along the path in order
+        fn weight(m: &VectorFst<G>, n: usize) -> G {
+            let mut total = G::zero();
+            let mut stack = vec![(m.start().unwrap(), 0usize, G::one())];
+            while let Some((q, read, w)) = stack.pop() {
+                if read == n {
+                    if let Some(fw) = m.final_weight(q) {
+                        total = total.plus(&w.times(fw));
+                    }
+                }
+                for a in m.arcs(q) {
+                    match a.ilabel {
+                        0 => stack.push((a.nextstate, read, w.times(&a.weight))),
+                        _ if read < n => stack.push((a.nextstate, read + 1, w.times(&a.weight))),
+                        _ => {}
+                    }
+                }
+            }
+            total
+        }
+        for n in 0..5 {
+            let mut labels = Vec::new();
+            for _ in 0..n {
+                labels.extend([z, x]);
+            }
+            labels.push(z);
+            let expected = g(&labels, 2.0 * n as f32 + 1.0);
+            assert_eq!(weight(&f, n), expected, "n = {n}");
+            assert_eq!(weight(&m, n), expected, "n = {n}: {m:?}");
+        }
+        assert_eq!(m.num_states(), 1);
+        let s = m.start().unwrap();
+        assert_eq!(m.final_weight(s), Some(&g(&[z], 1.0)));
+        let a: Vec<_> = m.arcs(s).collect();
+        assert_eq!((a.len(), a[0].nextstate), (1, s));
+        assert_eq!(a[0].weight, g(&[z, x], 2.0));
+    }
 }

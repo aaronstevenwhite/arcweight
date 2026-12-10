@@ -502,6 +502,12 @@ lists every renamed or replaced Rust and Python item.
   distances to convergence (forward distances stopped after as many queue pops as
   states, short of the distance on a cycle), and the states kept by `state_order: Best`
   keep their order (they were numbered in hash order).
+- `compile_plan` and the other plan compilers form every arc and final weight of a join,
+  composition or intersection from the leaf weights its provenance lists,
+  in the canonical order of `Provenance` (`((w1 ⊗ w2) ⊗ w3) ⊗ ...`). A composition whose
+  right operand is itself a composition, such as `compose([a, compose([b, c])])`, multiplied
+  `a ⊗ (b ⊗ c)`, which differs from the provenance law in the last bits in the log,
+  probability and real semirings.
 - `minimize` and `minimize_with` determinize each reversed machine from the weighted
   subset of its initial states, as Brzozowski's construction requires, rather than from a
   new start state with epsilon arcs to them. A minimal machine that re-enters its start

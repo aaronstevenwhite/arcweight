@@ -1094,7 +1094,7 @@ fn join_parts<W: Semiring>(
         PlanFilter::Match => join_with_options(&l.m, lt, &r.m, rt, MatchFilter::default(), &opts)?,
     };
     charge(ctx, s, "plan (join)")?;
-    lift(m, &p, &[l, r])
+    refold(ctx, lift(m, &p, &[l, r])?)
 }
 
 fn auto_intersect_part<W: Semiring>(
@@ -1107,7 +1107,83 @@ fn auto_intersect_part<W: Semiring>(
     let opts = compose_options(ctx);
     let (m, p, s) = auto_intersect_with(&c.m, a, b, max_delay, &opts)?;
     charge(ctx, s, "plan (auto-intersection)")?;
+    // each arc and final weight copies one of `c`'s, already in canonical
+    // order, so there is nothing to refold
     lift(m, &p, &[&c])
+}
+
+/// Sets every arc and final weight of `c` to the product of the leaf
+/// weights its provenance lists, multiplied in the canonical order of
+/// [`Provenance`]: leaf by leaf, each factor times the product of those
+/// before it.
+///
+/// A join multiplies the stored weights of its operands, and an operand
+/// that is itself a composition stores the product of its own leaves:
+/// joining `a` with the composition of `b` and `c` forms `a ⊗ (b ⊗ c)`,
+/// where the provenance law requires `(a ⊗ b) ⊗ c`. The two groupings differ in the last bits in the log,
+/// probability and real semirings, so the weights are formed again from
+/// the leaves, as [`compose`](crate::algorithms::compose) forms them
+/// through nested operands. Acceptor leaves (conditions and observations)
+/// have weight one.
+fn refold<W: Semiring>(ctx: &Ctx<'_, W>, mut c: Part<W>) -> Result<Part<W>> {
+    use crate::algorithms::compose::WeightSource;
+    if c.p.is_reweighted() || c.leaves.len() < 2 {
+        return Ok(c);
+    }
+    let missing =
+        || Error::Algorithm("plan provenance names a leaf weight that does not exist".into());
+    let arc_weight = |k: usize, r: &ArcRef| -> Result<W> {
+        match ctx.inputs.get(c.leaves[k]) {
+            Some(m) => m
+                .arcs(r.state)
+                .get(r.position as usize)
+                .map(|a| a.weight.clone())
+                .ok_or_else(missing),
+            None => Ok(W::one()),
+        }
+    };
+    let final_weight = |k: usize, q: StateId| -> Result<W> {
+        match ctx.inputs.get(c.leaves[k]) {
+            Some(m) => m.final_weight(q).cloned().ok_or_else(missing),
+            None => Ok(W::one()),
+        }
+    };
+    let times = |acc: Option<W>, w: W| Some(acc.map_or(w.clone(), |a| a.times(&w)));
+    let n = c.leaves.len();
+    let mut g = 0usize;
+    for q in 0..c.m.num_states() as StateId {
+        let mut arcs = c.m.arcs(q).to_vec();
+        for a in &mut arcs {
+            let mut acc = None;
+            for k in 0..n {
+                for src in c.p.arc_sources(g, k) {
+                    acc = times(
+                        acc,
+                        match src {
+                            WeightSource::Arc(r) => arc_weight(k, r)?,
+                            WeightSource::Final(s) => final_weight(k, *s)?,
+                        },
+                    );
+                }
+            }
+            a.weight = acc.unwrap_or_else(W::one);
+            g += 1;
+        }
+        c.m.set_arcs_unchecked(q, arcs);
+        if c.m.final_weight(q).is_some() {
+            let mut acc = None;
+            for k in 0..n {
+                for r in c.p.final_arc_sources(q, k) {
+                    acc = times(acc, arc_weight(k, r)?);
+                }
+                for &s in c.p.final_sources(q, k) {
+                    acc = times(acc, final_weight(k, s)?);
+                }
+            }
+            c.m.set_final(q, acc.unwrap_or_else(W::one));
+        }
+    }
+    Ok(c)
 }
 
 /// Projection and permutation keep states and arcs, so the provenance is

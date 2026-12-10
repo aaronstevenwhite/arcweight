@@ -433,6 +433,7 @@ fn check<W: Bridge>(
     expected.retain(|_, w| w.0 != 0.0);
     let actual = plan_rel(&plan, &inputs, p)?;
     same(&expected, &actual)?;
+    canonical_fold(&plan, &inputs)?;
     // trimmed, components topological, cyclic flags consistent
     let m = &plan.machine;
     for q in 0..m.num_states() as StateId {
@@ -453,6 +454,129 @@ fn check<W: Bridge>(
         return Err("provenance arrays disagree with the machine".into());
     }
     Ok(())
+}
+
+/// Requires every arc and final weight of `plan` to equal, bit for bit, the
+/// canonical left fold of the leaf weights its provenance lists: leaf by
+/// leaf in order, within a leaf its sources in list order (for a final
+/// weight, its final arcs, then its final weights), each factor times the
+/// product of those before it. Acceptor leaves have weight one.
+fn canonical_fold<W: Semiring + std::fmt::Debug>(
+    plan: &Plan<W>,
+    inputs: &[MultiTapeFst<W>],
+) -> std::result::Result<(), String> {
+    use arcweight::algorithms::compose::WeightSource;
+    let prov = &plan.provenance;
+    if prov.is_reweighted() {
+        return Err("a plan is not reweighted".into());
+    }
+    let m = &plan.machine;
+    let leaf_arc = |l: usize, r: &arcweight::algorithms::compose::ArcRef| match inputs
+        .get(plan.leaf_inputs[l])
+    {
+        Some(x) => x.arcs(r.state)[r.position as usize].weight.clone(),
+        None => W::one(),
+    };
+    let leaf_final = |l: usize, q: StateId| match inputs.get(plan.leaf_inputs[l]) {
+        Some(x) => x.final_weight(q).expect("a final source is final").clone(),
+        None => W::one(),
+    };
+    let fold = |acc: Option<W>, w: W| Some(acc.map_or(w.clone(), |a| a.times(&w)));
+    let mut a = 0usize;
+    for q in 0..m.num_states() as StateId {
+        for arc in m.arcs(q) {
+            let mut acc = None;
+            for l in 0..prov.num_leaves() {
+                for src in prov.arc_sources(a, l) {
+                    acc = fold(
+                        acc,
+                        match src {
+                            WeightSource::Arc(r) => leaf_arc(l, r),
+                            WeightSource::Final(s) => leaf_final(l, *s),
+                        },
+                    );
+                }
+            }
+            let w = acc.unwrap_or_else(W::one);
+            if w != arc.weight {
+                return Err(format!(
+                    "arc {a}: the left fold of its provenance is {w:?}, the plan has {:?}",
+                    arc.weight
+                ));
+            }
+            a += 1;
+        }
+        if let Some(fw) = m.final_weight(q) {
+            let mut acc = None;
+            for l in 0..prov.num_leaves() {
+                for r in prov.final_arc_sources(q, l) {
+                    acc = fold(acc, leaf_arc(l, r));
+                }
+                for &s in prov.final_sources(q, l) {
+                    acc = fold(acc, leaf_final(l, s));
+                }
+            }
+            let w = acc.unwrap_or_else(W::one);
+            if w != *fw {
+                return Err(format!(
+                    "final {q}: the left fold of its provenance is {w:?}, the plan has {fw:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The two-tape machine of `spec` with full-mantissa weights: its `k`-th
+/// arc or final weight (arcs first) is `0.1 k + 0.0123 + 0.37 salt`, so
+/// that products grouped differently differ in their last bits.
+fn spread_leaf<W: Semiring>(s: &Spec, salt: usize, weight: fn(f64) -> W) -> MultiTapeFst<W> {
+    let mut k = 0u32;
+    let mut next = || {
+        k += 1;
+        weight(0.1 * f64::from(k) + 0.0123 + 0.37 * salt as f64)
+    };
+    let mut m = MultiTapeFst::<W>::new(2);
+    for _ in 0..s.num_states {
+        m.add_state();
+    }
+    m.set_start(s.start as StateId);
+    for &(src, i, o, _, dst) in &s.arcs {
+        m.add_arc(src as StateId, &[i, o], next(), dst as StateId)
+            .unwrap();
+    }
+    for (q, c) in s.finals.iter().enumerate() {
+        if c.is_some() {
+            m.set_final(q as StateId, next());
+        }
+    }
+    m
+}
+
+/// Compositions of the leaves 0..4 nested every way up to depth 3.
+fn nested_compositions() -> Vec<Recipe> {
+    let l = Recipe::Leaf;
+    let c = Recipe::Compose;
+    vec![
+        c(vec![l(0), l(1), l(2)]),
+        c(vec![c(vec![l(0), l(1)]), l(2)]),
+        c(vec![l(0), c(vec![l(1), l(2)])]),
+        c(vec![l(0), l(1), l(2), l(3)]),
+        c(vec![c(vec![c(vec![l(0), l(1)]), l(2)]), l(3)]),
+        c(vec![l(0), c(vec![l(1), c(vec![l(2), l(3)])])]),
+        c(vec![c(vec![l(0), l(1)]), c(vec![l(2), l(3)])]),
+        c(vec![l(0), c(vec![c(vec![l(1), l(2)]), l(3)])]),
+        c(vec![c(vec![l(0), c(vec![l(1), l(2)])]), l(3)]),
+        c(vec![l(0), c(vec![l(1), l(2), l(3)])]),
+        Recipe::Intersect(vec![l(0), c(vec![l(1), l(2)])]),
+        Recipe::Join {
+            left: Box::new(l(0)),
+            right: Box::new(c(vec![l(1), c(vec![l(2), l(3)])])),
+            left_tape: 1,
+            right_tape: 0,
+            keep_shared: true,
+        },
+    ]
 }
 
 fn real(w: &RealWeight) -> f64 {
@@ -488,6 +612,41 @@ proptest! {
         let b = [[64, 64]; 3];
         check::<RealWeight>(&specs, &r, &observation, real, filter, &b).map_err(TestCaseError::fail)?;
         check::<LogWeight>(&specs, &r, &observation, log, filter, &b).map_err(TestCaseError::fail)?;
+    }
+
+    /// Every arc and final weight of a plan is the canonical left fold of
+    /// its provenance, bit for bit, with full-mantissa log and real weights:
+    /// on compositions nested every way up to depth 3 under every filter,
+    /// and on random recipes.
+    #[test]
+    fn plan_weights_are_the_canonical_fold_of_their_provenance(
+        l0 in acyclic_spec(small()),
+        l1 in acyclic_spec(small()),
+        l2 in acyclic_spec(small()),
+        l3 in acyclic_spec(small()),
+        random in recipe(2, 3, 4),
+        filter in prop_oneof![Just(PlanFilter::Sequence), Just(PlanFilter::AltSequence), Just(PlanFilter::Match)],
+    ) {
+        let specs = [l0, l1, l2, l3];
+        let logs: Vec<MultiTapeFst<LogWeight>> =
+            specs.iter().enumerate().map(|(i, s)| spread_leaf(s, i, LogWeight::new)).collect();
+        let reals: Vec<MultiTapeFst<RealWeight>> =
+            specs.iter().enumerate().map(|(i, s)| spread_leaf(s, i, RealWeight::new)).collect();
+        let options = PlanOptions { filter, ..PlanOptions::default() };
+        for r in nested_compositions() {
+            let plan = compile_plan(&logs, &r, &[], &options).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            canonical_fold(&plan, &logs).map_err(|e| TestCaseError::fail(format!("{r:?}: {e}")))?;
+            let plan = compile_plan(&reals, &r, &[], &options).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            canonical_fold(&plan, &reals).map_err(|e| TestCaseError::fail(format!("{r:?}: {e}")))?;
+        }
+        // a random recipe may be refused (an unbounded auto-intersection);
+        // the relation tests check those refusals
+        if let Ok(plan) = compile_plan(&logs, &random, &[], &options) {
+            canonical_fold(&plan, &logs).map_err(|e| TestCaseError::fail(format!("{random:?}: {e}")))?;
+        }
+        if let Ok(plan) = compile_plan(&reals, &random, &[], &options) {
+            canonical_fold(&plan, &reals).map_err(|e| TestCaseError::fail(format!("{random:?}: {e}")))?;
+        }
     }
 
     #[test]

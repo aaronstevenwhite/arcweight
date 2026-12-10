@@ -592,9 +592,10 @@ impl<W: Semiring> StateCache<W> {
             return;
         };
         for (state, entry) in entries {
-            if let Some(lazy_state) = entry.state()
-                && let Err(e) = provider.store_state(*state, &lazy_state)
-            {
+            let Some(lazy_state) = entry.state() else {
+                continue;
+            };
+            if let Err(e) = provider.store_state(*state, &lazy_state) {
                 self.defer(Error::InvalidOperation(format!(
                     "the memory provider did not store state {state}: {e}"
                 )));
@@ -622,10 +623,10 @@ impl<W: Semiring> StateCache<W> {
                 .collect()
         };
         dropped.sort_unstable_by_key(|(q, _)| *q);
-        if let Some(file) = &self.storage.checkpoint
-            && let Err(e) = file.append(&dropped)
-        {
-            self.defer(e);
+        if let Some(file) = &self.storage.checkpoint {
+            if let Err(e) = file.append(&dropped) {
+                self.defer(e);
+            }
         }
         self.spill(&dropped);
         dropped.len()
@@ -665,12 +666,14 @@ impl<W: Semiring> StateCache<W> {
     /// [`checkpoint`](Self::checkpoint) does when checkpointing is enabled;
     /// a failure is deferred.
     pub(crate) fn checkpoint_on_read(&self) {
-        let written = self.drop_where(|_| true);
-        if written > 0
-            && let Some(file) = &self.storage.checkpoint
-            && let Err(e) = file.sync()
-        {
-            self.defer(e);
+        if self.drop_where(|_| true) == 0 {
+            return;
+        }
+
+        if let Some(file) = &self.storage.checkpoint {
+            if let Err(e) = file.sync() {
+                self.defer(e);
+            }
         }
     }
 

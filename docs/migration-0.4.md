@@ -278,6 +278,8 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/streaming.rs
 
+- `struct StreamingShortestPath`: same name; tracks discovered states sparsely, so a lazy machine may have an unknown state count.
+- `fn process_next`: same name; yields shortest distances in order for non-improving extensions and resumes when the state limit is raised.
 - `fn compose_bounded`: same name, `algorithms::compose_bounded` returns `(machine, complete)`; empty operands give the empty machine (0.3.0: error).
 
 ### src/algorithms/synchronize.rs

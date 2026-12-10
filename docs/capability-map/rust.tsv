@@ -474,9 +474,9 @@ src/algorithms/shortest_path.rs	`fn shortest_path`	changed	shortest_path	same na
 src/algorithms/shortest_path.rs	`fn shortest_path_single`	unchanged	shortest_path_single	same name (shortest_path with n = 1)
 src/algorithms/state_sort.rs	`enum StateSortType`	unchanged	StateSortType	same name
 src/algorithms/state_sort.rs	`fn state_sort`	unchanged	state_sort	same name
-src/algorithms/streaming.rs	`struct StreamingShortestPath`	unchanged	StreamingShortestPath	same name
+src/algorithms/streaming.rs	`struct StreamingShortestPath`	changed	StreamingShortestPath	same name; tracks discovered states sparsely, so a lazy machine may have an unknown state count
 src/algorithms/streaming.rs	`fn new`	unchanged	new	same name
-src/algorithms/streaming.rs	`fn process_next`	unchanged	process_next	same name
+src/algorithms/streaming.rs	`fn process_next`	changed	process_next	same name; yields shortest distances in order for non-improving extensions and resumes when the state limit is raised
 src/algorithms/streaming.rs	`fn compose_bounded`	changed	compose_bounded	same name, `algorithms::compose_bounded` returns `(machine, complete)`; empty operands give the empty machine (0.3.0: error)
 src/algorithms/synchronize.rs	`fn synchronize`	changed	synchronize	same name; rewritten as Mohri/OpenFst construction, unbounded delay refused
 src/algorithms/topsort.rs	`fn topsort`	changed	topsort	same name, `algorithms::structure::topsort` (refuses cyclic input; 0.3.0 renumbered cyclic input in a non-topological order); `topological_order` returns the order

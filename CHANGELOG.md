@@ -528,6 +528,9 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- `StreamingShortestPath` settles each reachable state once and keeps its
+  queue when a caller raises the state limit. The search tracks state IDs
+  sparsely, supporting on-demand machines with no known state count.
 - The tropical and log cost minus infinity (the star of a negative cost) is written `-∞`
   (it was written `∞`, the zero, so a text round trip turned a divergent weight into no
   path).

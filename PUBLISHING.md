@@ -94,7 +94,6 @@ Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
 Once the release commit is on `main`, rehearse without publishing through **Actions,
 Release, Run workflow** on `main`. Check that the run uses the release commit and that
 `verify`, `wheels`, `sdist` and `verify-distributions` all pass.
-Pull requests that change the release workflow also run these checks.
 
 ## When a step fails
 

@@ -1,8 +1,8 @@
 # Release: build, verify and publish one version of ArcWeight to crates.io and PyPI.
 #
 # Triggered by pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) that points to a commit on
-# main and names the version in the workspace manifest. Manual runs and pull requests
-# that change this workflow build and smoke-test the artifacts without publishing.
+# main and names the version in the workspace manifest. Manual runs build and
+# smoke-test the artifacts without publishing.
 # The procedure is in PUBLISHING.md.
 #
 # Publishing uses trusted publishing (OIDC) on both registries: no registry token is
@@ -13,8 +13,6 @@ name: Release
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
-  pull_request:
-    paths: [".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions: {}

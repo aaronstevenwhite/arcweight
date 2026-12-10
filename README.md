@@ -249,7 +249,7 @@ static ALLOCATOR: arcweight::FastAlloc = arcweight::FastAlloc;
 Available performance features:
 - `fast-alloc` - Makes `arcweight::FastAlloc` (mimalloc) available; the library never installs a global allocator itself
 - `parallel` - Enable Rayon-based parallel algorithms (enabled by default)
-- `gpu` - Shortest distance, reductions and elementwise semiring operations on the GPU through wgpu; `cargo run --release --features gpu --example gpu_report` times them against the CPU on your machine
+- `gpu` - Shortest distance, reductions and elementwise semiring operations on the GPU through wgpu; `cargo run --release --features gpu --example gpu_report` times them against the CPU on your machine (the rows measured on an Apple M1 Max are in [docs/benchmarks.md](docs/benchmarks.md#gpu))
 
 ## Contributing
 

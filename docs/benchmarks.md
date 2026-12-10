@@ -1,7 +1,8 @@
 # Benchmarks
 
-ArcWeight has two benchmark programs: the Criterion suite and the comparison harness
-(`bench-compare/`), which also measures the parallel crossover. No number below is a
+ArcWeight has three benchmark programs: the Criterion suite, the comparison harness
+(`bench-compare/`), which also measures the parallel crossover, and the `gpu_report`
+example, which times the GPU against the CPU on a machine with a GPU. No number below is a
 promise about another machine; each table names the machine it was measured on and how to
 reproduce it. The reference machines are GitHub-hosted runners (Linux, Windows and macOS),
 and a runner table is comparable within a row (the same runner in the same run), not
@@ -112,6 +113,81 @@ input machine (`evaluate_inputs`):
 
 The two layouts cost the same within noise: the per-input form gathers into the flat
 layout and scatters back, O(parameters) copies.
+
+## GPU
+
+`gpu_report` (`cargo run --release --features gpu --example gpu_report`) runs the GPU tests
+and then times each GPU path against its CPU counterpart on one CPU thread, from input in
+host memory to result in host memory, so the GPU times include the transfers. The rows
+below were measured on an Apple M1 Max through Metal (integrated GPU), macOS 15.7.4,
+ArcWeight `65c9567`, with the median of 10 timed runs after one warm-up run and the load
+average at 15 at the start; the 24 GPU tests passed. The ratio is the CPU median over the
+GPU median, so above 1 means the GPU is faster. Every sample, the adapter and the limits
+are in [`results/gpu-report-65c9567.json`](results/gpu-report-65c9567.json).
+
+On this machine and against one CPU thread, the rows show:
+
+- reductions, elementwise operations and batched reductions are slower on the GPU at every
+  size measured (ratios 0.01 to 0.77);
+- shortest distance is faster on the GPU at scale: acyclic 1.15 to 1.62 at 102,400 to
+  1,024,000 states, cyclic tropical 3.83 and cyclic log 16.1 at 100,000 states, and batched
+  log 1.37 at 128 and 1,024 machines;
+- below about 10,000 states the CPU is faster.
+
+No row compares the GPU with more than one CPU thread, and other GPUs and drivers may
+order the paths differently; `gpu_report` measures them on the machine it runs on.
+
+### Shortest distance
+
+| Path | Size | CPU, one thread (ms) | GPU with transfer (ms) | CPU / GPU |
+|---|---|---:|---:|---:|
+| `shortest_distance_acyclic_tropical` | 10,240 states, 36,864 arcs, 10 layers | 0.96 | 1.72 | 0.56 |
+| `shortest_distance_acyclic_log` | 10,240 states, 36,864 arcs, 10 layers | 1.38 | 2.04 | 0.68 |
+| `shortest_distance_acyclic_tropical` | 102,400 states, 405,504 arcs, 100 layers | 14.9 | 13.0 | 1.15 |
+| `shortest_distance_acyclic_log` | 102,400 states, 405,504 arcs, 100 layers | 20.1 | 13.2 | 1.52 |
+| `shortest_distance_acyclic_tropical` | 1,024,000 states, 4,091,904 arcs, 1,000 layers | 159.7 | 127.5 | 1.25 |
+| `shortest_distance_acyclic_log` | 1,024,000 states, 4,091,904 arcs, 1,000 layers | 238.7 | 147.1 | 1.62 |
+| `shortest_distance_cyclic_tropical` | 1,000 states, 4,000 arcs | 0.235 | 1.44 | 0.16 |
+| `shortest_distance_cyclic_log` | 1,000 states, 4,000 arcs | 0.736 | 1.54 | 0.48 |
+| `shortest_distance_cyclic_tropical` | 10,000 states, 40,000 arcs | 4.26 | 4.13 | 1.03 |
+| `shortest_distance_cyclic_log` | 10,000 states, 40,000 arcs | 10.3 | 4.45 | 2.31 |
+| `shortest_distance_cyclic_tropical` | 100,000 states, 400,000 arcs | 70.9 | 18.5 | 3.83 |
+| `shortest_distance_cyclic_log` | 100,000 states, 400,000 arcs | 263.0 | 16.3 | 16.11 |
+| `shortest_distance_batch_log` | 16 machines, 32,000 states, 124,800 arcs, 40 layers per machine | 4.65 | 4.87 | 0.96 |
+| `shortest_distance_batch_log` | 128 machines, 256,000 states, 998,400 arcs, 40 layers per machine | 39.2 | 28.7 | 1.37 |
+| `shortest_distance_batch_log` | 1,024 machines, 2,048,000 states, 7,987,200 arcs, 40 layers per machine | 332.1 | 242.2 | 1.37 |
+
+### Reductions and elementwise operations
+
+| Path | Size | CPU, one thread (ms) | GPU with transfer (ms) | CPU / GPU |
+|---|---|---:|---:|---:|
+| `reduce_min` | 65,536 values | 0.012 | 1.42 | 0.01 |
+| `reduce_sum` | 65,536 values | 0.0648 | 1.45 | 0.04 |
+| `log_sum_exp` | 65,536 values | 0.119 | 1.54 | 0.08 |
+| `reduce_min` | 1,048,576 values | 0.0926 | 4.52 | 0.02 |
+| `reduce_sum` | 1,048,576 values | 1.18 | 3.63 | 0.33 |
+| `log_sum_exp` | 1,048,576 values | 1.87 | 4.92 | 0.38 |
+| `reduce_min` | 16,777,216 values | 1.51 | 49.7 | 0.03 |
+| `reduce_sum` | 16,777,216 values | 19.4 | 52.2 | 0.37 |
+| `log_sum_exp` | 16,777,216 values | 29.9 | 39.1 | 0.77 |
+| `elementwise_min` | 65,536 values | 0.0653 | 0.962 | 0.07 |
+| `elementwise_add` | 65,536 values | 0.0665 | 0.82 | 0.08 |
+| `elementwise_mul` | 65,536 values | 0.0668 | 0.851 | 0.08 |
+| `elementwise_min` | 1,048,576 values | 1.34 | 6.9 | 0.19 |
+| `elementwise_add` | 1,048,576 values | 1.3 | 7.08 | 0.18 |
+| `elementwise_mul` | 1,048,576 values | 1.29 | 7.14 | 0.18 |
+| `elementwise_min` | 16,777,216 values | 16.9 | 92.4 | 0.18 |
+| `elementwise_add` | 16,777,216 values | 31.8 | 121.2 | 0.26 |
+| `elementwise_mul` | 16,777,216 values | 33.1 | 114.4 | 0.29 |
+| `batch_reduce_min` | 64 arrays, 4,096 values per array | 0.0614 | 3.24 | 0.02 |
+| `batch_reduce_sum` | 64 arrays, 4,096 values per array | 0.382 | 3.4 | 0.11 |
+| `batch_log_sum_exp` | 64 arrays, 4,096 values per array | 0.469 | 1.29 | 0.36 |
+| `batch_reduce_min` | 1,024 arrays, 4,096 values per array | 0.46 | 15.2 | 0.03 |
+| `batch_reduce_sum` | 1,024 arrays, 4,096 values per array | 4.17 | 22.4 | 0.19 |
+| `batch_log_sum_exp` | 1,024 arrays, 4,096 values per array | 7.95 | 18.1 | 0.44 |
+| `batch_reduce_min` | 4,096 arrays, 4,096 values per array | 1.63 | 57.1 | 0.03 |
+| `batch_reduce_sum` | 4,096 arrays, 4,096 values per array | 16.1 | 78.0 | 0.21 |
+| `batch_log_sum_exp` | 4,096 arrays, 4,096 values per array | 30.0 | 50.6 | 0.59 |
 
 ## Comparison with rustfst and OpenFst
 

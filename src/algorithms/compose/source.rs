@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::arc::Arc;
-use crate::fst::{ExpandedFst, StateId};
+use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
 use std::borrow::Cow;
 
@@ -23,7 +23,7 @@ pub struct ArcRef {
 
 /// A machine that composition can read state by state.
 ///
-/// An arc source is either a leaf machine (an [`ExpandedFst`] wrapped in
+/// An arc source is either a leaf machine (any [`Fst`] wrapped in
 /// [`Leaf`]) or an on-demand composition
 /// ([`LazyCompose`](super::LazyCompose)), whose states are computed when
 /// first read and may fail to compute, for example when a state budget is
@@ -88,11 +88,13 @@ pub trait ArcSource<W: Semiring> {
     }
 }
 
-/// A leaf machine: an [`ExpandedFst`] read as an [`ArcSource`].
+/// A leaf machine: any [`Fst`] read as an [`ArcSource`], borrowing the
+/// arcs of a machine that stores them as a slice ([`Fst::stored_arcs`])
+/// and collecting them from [`Fst::arcs`] otherwise.
 #[derive(Debug, Clone, Copy)]
 pub struct Leaf<'a, F>(pub &'a F);
 
-impl<W: Semiring, F: ExpandedFst<W>> ArcSource<W> for Leaf<'_, F> {
+impl<W: Semiring, F: Fst<W>> ArcSource<W> for Leaf<'_, F> {
     fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
         self.0.input_symbols()
     }
@@ -110,7 +112,12 @@ impl<W: Semiring, F: ExpandedFst<W>> ArcSource<W> for Leaf<'_, F> {
     }
 
     fn arcs(&self, state: StateId) -> Result<Cow<'_, [Arc<W>]>> {
-        Ok(Cow::Borrowed(self.0.arcs_slice(state)))
+        // the stored slice when the machine keeps one, else the arcs
+        // collected from its iterator (computed, packed or columnar storage)
+        Ok(match self.0.stored_arcs(state) {
+            Some(arcs) => Cow::Borrowed(arcs),
+            None => Cow::Owned(self.0.arcs(state).collect()),
+        })
     }
 
     fn num_leaves(&self) -> usize {

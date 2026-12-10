@@ -419,7 +419,7 @@ fn distance_options(
     closure: &str,
     queue: &str,
     delta: f64,
-    max_relaxations: usize,
+    max_relaxations: Option<usize>,
     exact_threshold: usize,
 ) -> PyResult<arcweight::algorithms::ShortestDistanceOptions> {
     use arcweight::algorithms::distance::{Direction, DistanceMethod, QueueDiscipline};
@@ -433,9 +433,10 @@ fn distance_options(
             "auto" => DistanceMethod::Auto,
             "exact" => DistanceMethod::Exact,
             "iterative" => DistanceMethod::Iterative,
+            "shortest_first" => DistanceMethod::ShortestFirst,
             other => {
                 return Err(PyValueError::new_err(format!(
-                    "closure must be \"auto\", \"exact\" or \"iterative\", not {other:?}"
+                    "closure must be \"auto\", \"exact\", \"iterative\" or \"shortest_first\", not {other:?}"
                 )));
             }
         },
@@ -503,14 +504,21 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
 ///     calls ``parallel::shortest_distance_parallel`` (forward only).
 /// reverse : bool, default False
 ///     Reverse distances (methods ``"generic"`` and ``"acyclic"``).
-/// closure : {"auto", "exact", "iterative"}, default "auto"
-///     How ``"generic"`` closes cyclic components (``DistanceMethod``).
+/// closure : {"auto", "exact", "iterative", "shortest_first"}, default "auto"
+///     How ``"generic"`` closes cyclic components (``DistanceMethod``). ``"auto"`` closes
+///     small components exactly and, in a path semiring, larger components whose arcs
+///     cannot improve a path (tropical: nonnegative costs) in Dijkstra's order;
+///     ``"shortest_first"`` uses that order for every cyclic component and refuses one
+///     where it does not apply.
 /// queue : {"fifo", "lifo", "state"}, default "fifo"
 ///     The queue discipline of the iterative method.
 /// delta : float, default 1e-6
 ///     The convergence tolerance of the iterative method.
-/// max_relaxations : int, default 1000000
-///     The relaxations per component after which the iterative method refuses.
+/// max_relaxations : int or None, default None
+///     The relaxations per component after which the iterative method refuses. ``None``
+///     scales the budget with the component (``ShortestDistanceOptions::relaxation_budget``:
+///     ``(m + 1) * E`` for a component of ``m`` states and ``E`` arcs in a path semiring,
+///     otherwise 1000 passes over its arcs and at least 1,000,000).
 /// exact_threshold : int, default 64
 ///     The largest component ``closure="auto"`` closes exactly.
 ///
@@ -541,7 +549,7 @@ fn distances_with<'py, W: PyWeight + PartialEq + Send + Sync>(
 /// 0.306853
 #[pyfunction]
 #[pyo3(signature = (fst, *, method = "generic", reverse = false, closure = "auto", queue = "fifo",
-    delta = 1e-6, max_relaxations = 1_000_000, exact_threshold = 64))]
+    delta = 1e-6, max_relaxations = None, exact_threshold = 64))]
 #[allow(clippy::too_many_arguments)]
 pub fn shortest_distance<'py>(
     py: Python<'py>,
@@ -551,7 +559,7 @@ pub fn shortest_distance<'py>(
     closure: &str,
     queue: &str,
     delta: f64,
-    max_relaxations: usize,
+    max_relaxations: Option<usize>,
     exact_threshold: usize,
 ) -> PyResult<Bound<'py, PyAny>> {
     match (method, reverse) {
@@ -595,7 +603,7 @@ pub fn shortest_distance<'py>(
 /// [1.0, 1.0]
 #[pyfunction]
 #[pyo3(signature = (fst, *, reverse = false, closure = "auto", queue = "fifo",
-    delta = 1e-6, max_relaxations = 1_000_000, exact_threshold = 64))]
+    delta = 1e-6, max_relaxations = None, exact_threshold = 64))]
 #[allow(clippy::too_many_arguments)]
 pub fn shortest_distance_f64<'py>(
     py: Python<'py>,
@@ -604,7 +612,7 @@ pub fn shortest_distance_f64<'py>(
     closure: &str,
     queue: &str,
     delta: f64,
-    max_relaxations: usize,
+    max_relaxations: Option<usize>,
     exact_threshold: usize,
 ) -> PyResult<Bound<'py, PyAny>> {
     let options = distance_options(

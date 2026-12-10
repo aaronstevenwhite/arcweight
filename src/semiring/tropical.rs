@@ -26,6 +26,8 @@ macro_rules! float_tropical {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
         #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        // one float in memory, so a slice of weights reads as a slice of costs
+        #[repr(transparent)]
         pub struct $name(OrderedFloat<$float>);
 
         impl $name {

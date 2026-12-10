@@ -356,6 +356,35 @@ pub trait Fst<W: Semiring>: Debug + Send + Sync {
     fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
         None
     }
+
+    /// Returns the arcs of `state` as a slice the machine already stores,
+    /// or `None` when it holds them in another form (computed on demand,
+    /// packed, or in columns). The default returns `None`; the machines
+    /// that implement [`ExpandedFst`] return
+    /// [`arcs_slice`](ExpandedFst::arcs_slice).
+    ///
+    /// Algorithms that read every machine through [`arcs`](Fst::arcs) use
+    /// it to borrow the arcs instead of collecting them; the arcs are the
+    /// same either way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::CsrFst;
+    ///
+    /// let mut f = VectorFst::<TropicalWeight>::new();
+    /// let s = f.add_state();
+    /// f.add_arc(s, Arc::new(1, 1, TropicalWeight::one(), s));
+    /// assert_eq!(f.stored_arcs(s).map(<[_]>::len), Some(1));
+    /// // a CSR machine stores its arcs in columns
+    /// assert!(CsrFst::from_fst(&f)?.stored_arcs(s).is_none());
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    fn stored_arcs(&self, state: StateId) -> Option<&[Arc<W>]> {
+        let _ = state;
+        None
+    }
 }
 
 /// Trait for FSTs that support modification operations.

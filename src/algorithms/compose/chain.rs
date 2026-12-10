@@ -5,7 +5,7 @@ use super::filter::SequenceFilter;
 use super::lazy::LazyCompose;
 use super::provenance::Provenance;
 use super::source::{ArcSource, Leaf};
-use crate::fst::{ExpandedFst, MutableFst};
+use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 
@@ -81,7 +81,7 @@ pub fn compose_chain<'a, W, F>(
 ) -> Result<ComposeChain<'a, W>>
 where
     W: Semiring,
-    F: ExpandedFst<W>,
+    F: Fst<W>,
 {
     let (first, rest) = machines.split_first().ok_or_else(|| {
         Error::InvalidOperation("composition of an empty list of machines".into())
@@ -111,7 +111,7 @@ pub fn compose_chain_materialize<W, F, M>(
 ) -> Result<(M, Provenance)>
 where
     W: Semiring,
-    F: ExpandedFst<W>,
+    F: Fst<W>,
     M: MutableFst<W> + Default,
 {
     let (first, rest) = machines.split_first().ok_or_else(|| {

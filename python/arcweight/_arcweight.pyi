@@ -419,20 +419,20 @@ def shortest_distance(
     *,
     method: Literal["generic", "acyclic", "auto", "parallel"] = "generic",
     reverse: bool = False,
-    closure: Literal["auto", "exact", "iterative"] = "auto",
+    closure: Literal["auto", "exact", "iterative", "shortest_first"] = "auto",
     queue: Literal["fifo", "lifo", "state"] = "fifo",
     delta: float = 1e-06,
-    max_relaxations: int = 1000000,
+    max_relaxations: int | None = None,
     exact_threshold: int = 64,
 ) -> npt.NDArray[np.generic]: ...
 def shortest_distance_f64(
     fst: Fst,
     *,
     reverse: bool = False,
-    closure: Literal["auto", "exact", "iterative"] = "auto",
+    closure: Literal["auto", "exact", "iterative", "shortest_first"] = "auto",
     queue: Literal["fifo", "lifo", "state"] = "fifo",
     delta: float = 1e-06,
-    max_relaxations: int = 1000000,
+    max_relaxations: int | None = None,
     exact_threshold: int = 64,
 ) -> npt.NDArray[np.float64]: ...
 def total_weight(fst: Fst) -> float: ...

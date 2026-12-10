@@ -64,6 +64,64 @@ fn check_most_probable(
     Ok(())
 }
 
+/// The n-best and unique n-best paths of `spec`'s machine in a min-plus
+/// weight are the k best paths and the k best strings of the enumeration.
+fn check_nbest<W>(spec: &machines::Spec, k: usize) -> std::result::Result<(), TestCaseError>
+where
+    W: machines::Bridge<O = oracle::MinPlus> + NaturallyOrderedSemiring,
+{
+    let f = machines::build::<W>(spec);
+    let all: Vec<(Labels, f64)> = oracle::paths(&to_oracle::<W, _>(&f), spec.num_states)
+        .into_iter()
+        .filter(|p| p.2.0.is_finite())
+        .map(|(i, o, w)| ((i, o), w.0))
+        .collect();
+    let best: VectorFst<W> = shortest_path(
+        &f,
+        ShortestPathConfig {
+            nshortest: k,
+            unique: false,
+        },
+    )
+    .unwrap();
+    let found: Vec<(Labels, f64)> =
+        oracle::paths(&to_oracle::<W, _>(&best), best.num_states().max(1))
+            .into_iter()
+            .map(|(i, o, w)| ((i, o), w.0))
+            .collect();
+    // tropical: best means least, so negate to reuse the mass check.
+    let neg = |v: &[(Labels, f64)]| v.iter().map(|(l, w)| (l.clone(), -w)).collect::<Vec<_>>();
+    check_most_probable(&neg(&all), &neg(&found), k)?;
+
+    // unique: distinct strings, each with its best weight.
+    let mut best_per: std::collections::BTreeMap<Labels, f64> = Default::default();
+    for (l, w) in &all {
+        let e = best_per.entry(l.clone()).or_insert(f64::INFINITY);
+        if *w < *e {
+            *e = *w;
+        }
+    }
+    let per_string: Vec<(Labels, f64)> = best_per.into_iter().collect();
+    let ub: VectorFst<W> = shortest_path(
+        &f,
+        ShortestPathConfig {
+            nshortest: k,
+            unique: true,
+        },
+    )
+    .unwrap();
+    let ufound: Vec<(Labels, f64)> = oracle::paths(&to_oracle::<W, _>(&ub), ub.num_states().max(1))
+        .into_iter()
+        .map(|(i, o, w)| ((i, o), w.0))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for (l, _) in &ufound {
+        prop_assert!(seen.insert(l.clone()), "strings {:?} returned twice", l);
+    }
+    check_most_probable(&neg(&per_string), &neg(&ufound), k)?;
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
 
@@ -74,33 +132,8 @@ proptest! {
     fn nbest_tropical_paths_are_the_k_best_paths(
         spec in acyclic_spec(GenParams::default()), k in 1usize..6
     ) {
-        let f = machines::build::<TropicalWeight>(&spec);
-        let all: Vec<(Labels, f64)> = oracle::paths(&to_oracle::<TropicalWeight, _>(&f), spec.num_states)
-            .into_iter().filter(|p| p.2.0.is_finite()).map(|(i, o, w)| ((i, o), w.0)).collect();
-        let best: VectorFst<TropicalWeight> =
-            shortest_path(&f, ShortestPathConfig { nshortest: k, unique: false }).unwrap();
-        let found: Vec<(Labels, f64)> = oracle::paths(&to_oracle::<TropicalWeight, _>(&best), best.num_states().max(1))
-            .into_iter().map(|(i, o, w)| ((i, o), w.0)).collect();
-        // tropical: best means least, so negate to reuse the mass check.
-        let neg = |v: &[(Labels, f64)]| v.iter().map(|(l, w)| (l.clone(), -w)).collect::<Vec<_>>();
-        check_most_probable(&neg(&all), &neg(&found), k)?;
-
-        // unique: distinct strings, each with its best weight.
-        let mut best_per: std::collections::BTreeMap<Labels, f64> = Default::default();
-        for (l, w) in &all {
-            let e = best_per.entry(l.clone()).or_insert(f64::INFINITY);
-            if *w < *e { *e = *w; }
-        }
-        let per_string: Vec<(Labels, f64)> = best_per.into_iter().collect();
-        let ub: VectorFst<TropicalWeight> =
-            shortest_path(&f, ShortestPathConfig { nshortest: k, unique: true }).unwrap();
-        let ufound: Vec<(Labels, f64)> = oracle::paths(&to_oracle::<TropicalWeight, _>(&ub), ub.num_states().max(1))
-            .into_iter().map(|(i, o, w)| ((i, o), w.0)).collect();
-        let mut seen = std::collections::BTreeSet::new();
-        for (l, _) in &ufound {
-            prop_assert!(seen.insert(l.clone()), "strings {:?} returned twice", l);
-        }
-        check_most_probable(&neg(&per_string), &neg(&ufound), k)?;
+        check_nbest::<TropicalWeight>(&spec, k)?;
+        check_nbest::<Tropical64Weight>(&spec, k)?;
     }
 
     #[test]
@@ -435,10 +468,11 @@ fn best_with_labels(c: &Costs, k: Sel, labels: &[(u32, u32)]) -> Option<f64> {
 
 /// Reads a linear result machine (one path) into its label pairs and its
 /// path weight.
-fn linear_path<W: Semiring<Value = f32>>(
-    f: &VectorFst<W>,
-    k: Sel,
-) -> Option<(Vec<(u32, u32)>, f64)> {
+fn linear_path<W>(f: &VectorFst<W>, k: Sel) -> Option<(Vec<(u32, u32)>, f64)>
+where
+    W: Semiring,
+    W::Value: Copy + Into<f64>,
+{
     let mut q = f.start()?;
     let mut labels = Vec::new();
     let mut total = k.one;
@@ -446,12 +480,15 @@ fn linear_path<W: Semiring<Value = f32>>(
         let arcs: Vec<_> = f.arcs(q).collect();
         match arcs.as_slice() {
             [] => {
-                return Some((labels, (k.times)(total, *f.final_weight(q)?.value() as f64)));
+                return Some((
+                    labels,
+                    (k.times)(total, (*f.final_weight(q)?.value()).into()),
+                ));
             }
             [a] => {
                 assert!(f.final_weight(q).is_none(), "a single best path is linear");
                 labels.push((a.ilabel, a.olabel));
-                total = (k.times)(total, *a.weight.value() as f64);
+                total = (k.times)(total, (*a.weight.value()).into());
                 q = a.nextstate;
             }
             _ => panic!("a single best path has one arc per state"),
@@ -476,7 +513,11 @@ fn signed_costs(spec: &machines::Spec) -> Costs {
     }
 }
 
-fn build_costs<W: Semiring<Value = f32>>(c: &Costs) -> VectorFst<W> {
+fn build_costs<W>(c: &Costs) -> VectorFst<W>
+where
+    W: Semiring,
+    W::Value: num_traits::FromPrimitive,
+{
     let mut f = VectorFst::<W>::new();
     for _ in 0..c.n {
         f.add_state();
@@ -484,11 +525,22 @@ fn build_costs<W: Semiring<Value = f32>>(c: &Costs) -> VectorFst<W> {
     f.set_start(0);
     for (q, v) in c.finals.iter().enumerate() {
         if let Some(v) = v {
-            f.set_final(q as u32, W::new(*v as f32));
+            f.set_final(
+                q as u32,
+                W::new(num_traits::FromPrimitive::from_f64(*v).unwrap()),
+            );
         }
     }
     for &(s, i, o, v, d) in &c.arcs {
-        f.add_arc(s as u32, Arc::new(i, o, W::new(v as f32), d as u32));
+        f.add_arc(
+            s as u32,
+            Arc::new(
+                i,
+                o,
+                W::new(num_traits::FromPrimitive::from_f64(v).unwrap()),
+                d as u32,
+            ),
+        );
     }
     f
 }
@@ -499,7 +551,8 @@ fn check_single_best<W>(
     improving_cycle: bool,
 ) -> std::result::Result<(), TestCaseError>
 where
-    W: NaturallyOrderedSemiring<Value = f32>,
+    W: NaturallyOrderedSemiring,
+    W::Value: num_traits::FromPrimitive + Copy + Into<f64>,
 {
     let f = build_costs::<W>(c);
     let got = shortest_path::<W, _, VectorFst<W>>(&f, ShortestPathConfig::default());
@@ -547,8 +600,10 @@ proptest! {
     ) {
         let c = signed_costs(&spec);
         check_single_best::<TropicalWeight>(&c, MIN_PLUS, negative_useful_cycle(&c))?;
+        check_single_best::<Tropical64Weight>(&c, MIN_PLUS, negative_useful_cycle(&c))?;
         // the bottleneck semiring has no improving cycle: min is idempotent.
         check_single_best::<MaxWeight>(&c, MAX_MIN, false)?;
+        check_single_best::<Max64Weight>(&c, MAX_MIN, false)?;
     }
 }
 
@@ -610,4 +665,67 @@ fn single_best_path_ignores_an_improving_cycle_off_every_accepting_path() {
     let f = build_costs::<TropicalWeight>(&c);
     let p: VectorFst<TropicalWeight> = shortest_path(&f, ShortestPathConfig::default()).unwrap();
     assert_eq!(linear_path(&p, MIN_PLUS), Some((vec![(1, 1)], 1.0)));
+}
+
+/// `most_probable_path` ranks paths by costs in 64 bits: two arcs whose
+/// probabilities differ in the tenth significant digit (`-ln p` equal in
+/// `f32`, distinct in `f64`) are ordered by probability whichever is added
+/// first, and the 2-best list holds both in that order.
+#[test]
+fn most_probable_path_ranks_in_64_bits() {
+    let (lo, hi): (f64, f64) = (0.3, 0.3 * (1.0 + 1e-9));
+    assert_eq!(-lo.ln() as f32, -hi.ln() as f32);
+    for order in [[lo, hi], [hi, lo]] {
+        let mut f = VectorFst::<ProbabilityWeight>::new();
+        let (s, t) = (f.add_state(), f.add_state());
+        f.set_start(s);
+        f.set_final(t, ProbabilityWeight::one());
+        for (k, p) in order.iter().enumerate() {
+            f.add_arc(
+                s,
+                Arc::new(k as u32 + 1, k as u32 + 1, ProbabilityWeight::new(*p), t),
+            );
+        }
+        let best: VectorFst<ProbabilityWeight> =
+            most_probable_path(&f, ShortestPathConfig::default()).unwrap();
+        let arcs: Vec<_> = best.arcs(best.start().unwrap()).collect();
+        assert_eq!(arcs.len(), 1);
+        assert_eq!(*arcs[0].weight.value(), hi, "{order:?}");
+        let two: VectorFst<ProbabilityWeight> = most_probable_path(
+            &f,
+            ShortestPathConfig {
+                nshortest: 2,
+                unique: false,
+            },
+        )
+        .unwrap();
+        let masses: Vec<f64> = mass_paths(&two).into_iter().map(|(_, m)| m).collect();
+        assert_eq!(masses.len(), 2);
+        assert!(masses.contains(&hi) && masses.contains(&lo));
+    }
+}
+
+/// A chain of 200,000 states: the single-best search orders the states by
+/// a depth-first search, which once recursed per state and exhausted the
+/// stack of a test thread (2 MiB) on a chain this long; it keeps an
+/// explicit stack now.
+#[test]
+fn the_best_path_of_a_long_chain_is_found() {
+    let n = 200_000;
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..n {
+        f.add_state();
+    }
+    f.set_start(0);
+    for q in 0..n - 1 {
+        f.add_arc(
+            q as StateId,
+            Arc::new(1, 1, TropicalWeight::new(1.0), q as StateId + 1),
+        );
+    }
+    f.set_final((n - 1) as StateId, TropicalWeight::one());
+    let p: VectorFst<TropicalWeight> = shortest_path_single(&f).unwrap();
+    assert_eq!(p.num_states(), n);
+    let d = shortest_distance(&p).unwrap();
+    assert_eq!(d[n - 1], TropicalWeight::new((n - 1) as f32));
 }

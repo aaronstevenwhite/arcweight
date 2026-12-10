@@ -5,7 +5,7 @@ use super::engine::{Engine, Moves, compute_moves};
 use super::filter::ComposeFilter;
 use super::source::Leaf;
 use crate::Result;
-use crate::fst::{ExpandedFst, MutableFst, StateId};
+use crate::fst::{Fst, MutableFst, StateId};
 use crate::semiring::Semiring;
 
 /// Returns the composition of `left` with `right` under `filter` and
@@ -70,8 +70,8 @@ pub fn compose_parallel<W, F1, F2, M, F>(
 ) -> Result<M>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     M: MutableFst<W> + Default,
     F: ComposeFilter<W> + Clone + Send + Sync,
     F::State: Send + Sync,
@@ -126,8 +126,8 @@ fn frontier_moves<W, F1, F2, F>(
 ) -> FrontierMoves<W, F::State>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     F: ComposeFilter<W> + Clone + Send + Sync,
     F::State: Send + Sync,
 {
@@ -149,8 +149,8 @@ fn frontier_moves<W, F1, F2, F>(
 ) -> FrontierMoves<W, F::State>
 where
     W: Semiring,
-    F1: ExpandedFst<W>,
-    F2: ExpandedFst<W>,
+    F1: Fst<W>,
+    F2: Fst<W>,
     F: ComposeFilter<W> + Clone + Send + Sync,
     F::State: Send + Sync,
 {

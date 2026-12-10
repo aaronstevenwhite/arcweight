@@ -75,7 +75,7 @@ machine; this crate uses the terms above.
 | [`algorithms`](https://docs.rs/arcweight/latest/arcweight/algorithms/) | composition and its filters, rational operations, structure passes, shortest distance and path, determinization, minimization, pushing, epsilon removal, sampling, and the rest |
 | [`multitape`](https://docs.rs/arcweight/latest/arcweight/multitape/) | multi-tape machines, join, auto-intersection |
 | [`plan`](https://docs.rs/arcweight/latest/arcweight/plan/) | compiling a recipe of operations into one trimmed machine with provenance |
-| [`interchange`](https://docs.rs/arcweight/latest/arcweight/interchange/) | flat arrays of machines and provenance, versioned ([`interchange::SCHEMA_VERSION`](https://docs.rs/arcweight/latest/arcweight/interchange/const.SCHEMA_VERSION.html)) |
+| [`interchange`](https://docs.rs/arcweight/latest/arcweight/interchange/) | flat arrays of machines and provenance, versioned ([`interchange::SCHEMA_VERSION`](https://docs.rs/arcweight/latest/arcweight/interchange/constant.SCHEMA_VERSION.html)) |
 | [`io`](https://docs.rs/arcweight/latest/arcweight/io/) | text, native binary, OpenFst binary, FST archive, and zero-copy (`rkyv`) formats |
 | [`properties`](https://docs.rs/arcweight/latest/arcweight/properties/) | machine properties (determinism, cycles, sorting, epsilons) |
 | [`optimization`](https://docs.rs/arcweight/latest/arcweight/optimization/) | SIMD weight operations and cache-friendly layouts |

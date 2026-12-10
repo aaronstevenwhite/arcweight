@@ -93,11 +93,12 @@ fn parse() -> Vec<Case> {
     cases
 }
 
-fn sizes<F: ComposeFilter<LogWeight>>(
-    l: &VectorFst<LogWeight>,
-    r: &VectorFst<LogWeight>,
-    filter: F,
-) -> ((usize, usize), (usize, usize), VectorFst<LogWeight>) {
+fn sizes<A, B, F>(l: &A, r: &B, filter: F) -> ((usize, usize), (usize, usize), VectorFst<LogWeight>)
+where
+    A: Fst<LogWeight>,
+    B: Fst<LogWeight>,
+    F: ComposeFilter<LogWeight>,
+{
     let c: VectorFst<LogWeight> = compose_with(l, r, filter, &ComposeOptions::default()).unwrap();
     let t: VectorFst<LogWeight> = connect(&c).unwrap();
     (
@@ -111,6 +112,64 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-5 * a.abs().max(b.abs()).max(1.0)
 }
 
+/// Compares the composition of `l` with `r` with OpenFst's in `case`:
+/// sizes under every filter, before and after trimming, and the trimmed
+/// sequence-filter relation where both results are acyclic. Returns whether
+/// the relation was compared.
+fn check_against_openfst<A, B>(case: &Case, name: &str, l: &A, r: &B) -> bool
+where
+    A: Fst<LogWeight>,
+    B: Fst<LogWeight>,
+{
+    let mut trimmed_seq = None;
+    for (filter, conn, ns, na) in &case.counts {
+        let (acc, trim, t) = match filter.as_str() {
+            "sequence" => sizes(l, r, SequenceFilter::default()),
+            "alt_sequence" => sizes(l, r, AltSequenceFilter::default()),
+            "match" => sizes(l, r, MatchFilter::default()),
+            f => panic!("unknown filter {f}"),
+        };
+        let got = if *conn { trim } else { acc };
+        assert_eq!(
+            got,
+            (*ns, *na),
+            "case {} ({name}): filter {filter}, connect {conn}: arcweight {got:?}, OpenFst {:?}",
+            case.id,
+            (ns, na)
+        );
+        if filter == "sequence" {
+            trimmed_seq = Some(t);
+        }
+    }
+    // Relation comparison where enumeration is exhaustive.
+    let ours = machines::to_oracle::<LogWeight, _>(&trimmed_seq.unwrap());
+    let theirs = case.result.as_ref().unwrap();
+    if ours.is_cyclic() || theirs.is_cyclic() {
+        return false;
+    }
+    let a = oracle::relation(&ours, ours.num_states.max(1));
+    let b = oracle::relation(theirs, theirs.num_states.max(1));
+    assert_eq!(
+        a.len(),
+        b.len(),
+        "case {} ({name}): relation supports differ",
+        case.id
+    );
+    for (k, wa) in &a {
+        let wb = b
+            .get(k)
+            .unwrap_or_else(|| panic!("case {} ({name}): {k:?} missing", case.id));
+        assert!(
+            close(wa.0, wb.0),
+            "case {} ({name}): {k:?}: {} vs {}",
+            case.id,
+            wa.0,
+            wb.0
+        );
+    }
+    true
+}
+
 #[test]
 fn composition_matches_openfst() {
     let cases = parse();
@@ -119,50 +178,7 @@ fn composition_matches_openfst() {
     for case in &cases {
         let l = machines::build::<LogWeight>(case.left.as_ref().unwrap());
         let r = machines::build::<LogWeight>(case.right.as_ref().unwrap());
-        let mut trimmed_seq = None;
-        for (filter, conn, ns, na) in &case.counts {
-            let (acc, trim, t) = match filter.as_str() {
-                "sequence" => sizes(&l, &r, SequenceFilter::default()),
-                "alt_sequence" => sizes(&l, &r, AltSequenceFilter::default()),
-                "match" => sizes(&l, &r, MatchFilter::default()),
-                f => panic!("unknown filter {f}"),
-            };
-            let got = if *conn { trim } else { acc };
-            assert_eq!(
-                got,
-                (*ns, *na),
-                "case {}: filter {filter}, connect {conn}: arcweight {got:?}, OpenFst {:?}",
-                case.id,
-                (ns, na)
-            );
-            if filter == "sequence" {
-                trimmed_seq = Some(t);
-            }
-        }
-        // Relation comparison where enumeration is exhaustive.
-        let ours = machines::to_oracle::<LogWeight, _>(&trimmed_seq.unwrap());
-        let theirs = case.result.as_ref().unwrap();
-        if !ours.is_cyclic() && !theirs.is_cyclic() {
-            let a = oracle::relation(&ours, ours.num_states.max(1));
-            let b = oracle::relation(theirs, theirs.num_states.max(1));
-            assert_eq!(
-                a.len(),
-                b.len(),
-                "case {}: relation supports differ",
-                case.id
-            );
-            for (k, wa) in &a {
-                let wb = b
-                    .get(k)
-                    .unwrap_or_else(|| panic!("case {}: {k:?} missing", case.id));
-                assert!(
-                    close(wa.0, wb.0),
-                    "case {}: {k:?}: {} vs {}",
-                    case.id,
-                    wa.0,
-                    wb.0
-                );
-            }
+        if check_against_openfst(case, "vector", &l, &r) {
             acyclic_compared += 1;
         }
     }
@@ -172,6 +188,26 @@ fn composition_matches_openfst() {
         acyclic_compared >= 100,
         "only {acyclic_compared} acyclic results compared"
     );
+}
+
+/// The OpenFst cases with both operands held in each machine type
+/// ([`for_every_type`](crate::compose::for_every_type)), and with the left
+/// one so held and the right one a `VectorFst`.
+#[test]
+fn composition_matches_openfst_over_every_machine_type() {
+    let cases = parse();
+    assert_eq!(cases.len(), 300);
+    let mut compared = 0;
+    for case in &cases {
+        let l = machines::build::<LogWeight>(case.left.as_ref().unwrap());
+        let r = machines::build::<LogWeight>(case.right.as_ref().unwrap());
+        crate::compose::for_every_type!(&l, &r, |name, m1, m2| {
+            check_against_openfst(case, name, m1, m2);
+            check_against_openfst(case, &format!("{name} left"), m1, &r);
+            compared += 1;
+        });
+    }
+    assert_eq!(compared, 300 * 9);
 }
 
 /// `tests/golden/openfst_replace.txt`: 200 random non-recursive grammars

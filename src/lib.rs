@@ -35,7 +35,7 @@
 //! | [`algorithms`] | composition and its filters, rational operations, structure passes, shortest distance and path, determinization, minimization, pushing, epsilon removal, sampling, and the rest |
 //! | [`multitape`] | multi-tape machines, join, auto-intersection |
 //! | [`plan`] | compiling a recipe of operations into one trimmed machine with provenance |
-//! | [`interchange`] | flat arrays of machines and provenance, versioned ([`interchange::SCHEMA_VERSION`]) |
+//! | [`interchange`] | flat arrays of machines and provenance, versioned ([`interchange::SCHEMA_VERSION`](https://docs.rs/arcweight/latest/arcweight/interchange/constant.SCHEMA_VERSION.html)) |
 //! | [`io`] | text, native binary, OpenFst binary, FST archive, and zero-copy (`rkyv`) formats |
 //! | [`properties`] | machine properties (determinism, cycles, sorting, epsilons) |
 //! | [`optimization`] | SIMD weight operations and cache-friendly layouts |
@@ -139,6 +139,9 @@ pub mod semiring;
 pub mod utils;
 
 pub mod prelude;
+
+#[cfg(test)]
+pub(crate) mod test_support;
 
 // Re-export key items at crate root
 pub use arc::{Arc, ArcIterator};

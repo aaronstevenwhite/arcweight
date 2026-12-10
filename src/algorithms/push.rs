@@ -218,9 +218,11 @@ where
             Direction::Forward
         },
         delta: config.delta,
-        max_relaxations: config
-            .max_iterations
-            .saturating_mul(fst.num_states().max(1)),
+        max_relaxations: Some(
+            config
+                .max_iterations
+                .saturating_mul(fst.num_states().max(1)),
+        ),
         ..ShortestDistanceOptions::default()
     };
     let v = shortest_distance_with(fst, &options)?;

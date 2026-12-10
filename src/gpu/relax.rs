@@ -633,7 +633,9 @@ impl GpuContext {
     ///
     /// As for the CPU method. A cyclic machine is swept until it converges:
     /// at most `V + 1` sweeps for the tropical semiring, at most
-    /// `max(V + 1, options.max_relaxations / E)` for the others.
+    /// `max(V + 1, B / E)` for the others, where `B` is
+    /// [`relaxation_budget`](crate::algorithms::distance::ShortestDistanceOptions::relaxation_budget)
+    /// for the whole machine without the path property.
     ///
     /// # Preconditions
     ///
@@ -752,7 +754,8 @@ impl GpuContext {
         }
         let max_sweeps = match encoding.semiring {
             GpuSemiring::Tropical => n + 1,
-            GpuSemiring::Log => (n + 1).max(options.max_relaxations / graph.num_arcs.max(1)),
+            GpuSemiring::Log => (n + 1)
+                .max(options.relaxation_budget(n, graph.num_arcs, false) / graph.num_arcs.max(1)),
         };
         let init = self.create_weight_buffer(&init)?;
         let d = self.path_sums(

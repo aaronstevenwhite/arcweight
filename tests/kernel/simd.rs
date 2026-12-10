@@ -87,3 +87,85 @@ fn tropical64_lanes_keep_64_bit_costs() {
     assert_eq!(*Tropical64Weight::simd_min(&both).value(), 1e3);
     assert_eq!(Tropical64Weight::simd_max(&both), fine);
 }
+
+// === CsrFst's arc search ===
+//
+// `CsrFst::find_arcs`, `best_arc`, `arc_weight_sum` and `arc_weight_product`
+// read the parallel arrays eight at a time on x86_64 with AVX2; here they
+// must agree with the machine's arcs as `arcs` yields them, through the
+// semiring's own operations. The AVX2 forms are compared with the scalar
+// forms in `fst::csr_fst`'s unit tests.
+
+fn cost() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        4 => (-8i8..9).prop_map(f32::from),
+        2 => -1.0e3f32..1.0e3,
+        1 => Just(0.0f32),
+        1 => Just(-0.0f32),
+        1 => Just(f32::INFINITY),
+        1 => Just(f32::NEG_INFINITY),
+        1 => Just(f32::NAN),
+    ]
+}
+
+/// A machine whose states have up to 40 arcs with labels 0 to 3.
+fn wide_rows() -> impl Strategy<Value = VectorFst<TropicalWeight>> {
+    prop::collection::vec(prop::collection::vec((0u32..4, cost()), 0..41), 1..5).prop_map(|rows| {
+        let mut f = VectorFst::<TropicalWeight>::new();
+        for _ in &rows {
+            f.add_state();
+        }
+        f.set_start(0);
+        for (q, row) in rows.iter().enumerate() {
+            for &(label, c) in row {
+                f.add_arc(q as StateId, Arc::new(label, 1, TropicalWeight::new(c), 0));
+            }
+        }
+        f
+    })
+}
+
+fn same_cost(a: &TropicalWeight, b: &TropicalWeight) -> bool {
+    a.value().to_bits() == b.value().to_bits() || (a.value().is_nan() && b.value().is_nan())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    #[test]
+    fn csr_arc_search_agrees_with_the_arcs(f in wide_rows(), label in 0u32..5) {
+        let csr = arcweight::fst::CsrFst::from_fst(&f).unwrap();
+        for q in f.states() {
+            let arcs: Vec<_> = f.arcs(q).collect();
+            let want: Vec<usize> =
+                (0..arcs.len()).filter(|&p| arcs[p].ilabel == label).collect();
+            prop_assert_eq!(csr.find_arcs(q, label), want, "find_arcs({})", q);
+
+            let sum = arcs.iter().fold(TropicalWeight::zero(), |a, arc| a.plus(&arc.weight));
+            let got = csr.arc_weight_sum(q);
+            prop_assert_eq!(got.value().to_bits(), sum.value().to_bits(), "sum({})", q);
+            match csr.best_arc(q) {
+                Some(p) => {
+                    prop_assert_eq!(arcs[p].weight.value().to_bits(), sum.value().to_bits());
+                    // the first arc that carries the sum
+                    prop_assert!(arcs[..p].iter().all(|a| a.weight.value().is_nan() || a.weight > sum));
+                }
+                None => prop_assert!(arcs.iter().all(|a| a.weight.value().is_nan())),
+            }
+
+            let product = arcs.iter().fold(TropicalWeight::one(), |a, arc| a.times(&arc.weight));
+            let got = csr.arc_weight_product(q);
+            let exact = arcs.iter().all(|a| {
+                let c = *a.weight.value();
+                c.fract() == 0.0 && c.abs() <= 8.0
+            });
+            if arcs.len() < 8 || exact {
+                // left to right, or exact sums: the fixed order cannot show
+                prop_assert!(same_cost(&got, &product), "product({}): {} vs {}", q, got, product);
+            }
+            if arcs.iter().any(|a| Semiring::is_zero(&a.weight)) {
+                prop_assert!(Semiring::is_zero(&got), "product({}) with a zero: {}", q, got);
+            }
+        }
+    }
+}

@@ -361,7 +361,7 @@ also marked in `CHANGELOG.md`.
 - `function replace`: `replace(root, rules, max_depth=None)` (the 0.3.0 `rules_dict` argument is named `rules`; `max_depth`, ignored in 0.3.0, now bounds the expansion of recursive grammars through `replace_bounded`; right-linear recursive grammars expand without it). On-demand form: `LazyReplace(root, rules, max_states=)`, an operand of `LazyComposition`, for grammars with any recursion.
 - `function compose_parallel`: `compose(a, b, method="parallel")`.
 - `function determinize_parallel`: `determinize(fst, parallel=True)`.
-- `function minimize_parallel`: `minimize(fst, parallel=True)`.
+- `function minimize_parallel`: `minimize(fst, method="hopcroft", parallel=True)`.
 - `function shortest_distance_parallel`: `shortest_distance(fst, method="parallel")`.
 - `class PyArc`: `Arc` (NamedTuple with `epsilon`, `is_epsilon*`).
 - `class PyVectorFst`: `Fst(semiring)` (every semiring; methods kept, `num_arcs(state)` is `num_arcs_of`).

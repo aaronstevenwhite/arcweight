@@ -80,7 +80,7 @@ def test_parallel_determinize_preserves_the_relation(fst):
 
 @pytest.mark.parametrize("kwargs", [
     {"method": "hopcroft"},
-    {"parallel": True},
+    {"method": "hopcroft", "parallel": True},
 ])
 @settings(max_examples=100)
 @given(data=st.data())
@@ -89,6 +89,24 @@ def test_minimize_variants_preserve_the_relation(kwargs, data):
         lambda s: machines(s, acceptor=True, epsilons=False)))
     det = aw.determinize(fst)
     assert_same_relation(fst.semiring, relation(aw.minimize(det, **kwargs), 24), relation(fst))
+
+
+@settings(max_examples=100)
+@given(data=st.data())
+def test_parallel_minimization_is_hopcrofts_refinement(data):
+    # the parallel form reaches the partition minimize_hopcroft reaches, state for state
+    fst = data.draw(st.sampled_from(["tropical", "log"]).flatmap(
+        lambda s: machines(s, acceptor=True, epsilons=False)))
+    det = aw.determinize(fst)
+    sequential = aw.minimize(det, method="hopcroft")
+    parallel = aw.minimize(det, method="hopcroft", parallel=True)
+    assert parallel.num_states == sequential.num_states
+    assert parallel.num_arcs == sequential.num_arcs
+
+
+def test_default_minimization_has_no_parallel_form():
+    with pytest.raises(ValueError, match="hopcroft"):
+        aw.minimize(aw.Fst("tropical"), parallel=True)
 
 
 def test_minimize_hopcroft_merges_equivalent_states():

@@ -779,14 +779,18 @@ pub fn determinize(py: Python<'_>, fst: &PyFst, parallel: bool) -> PyResult<PyFs
 ///     partition refinement); ``"hopcroft"`` calls ``minimize_hopcroft``, Hopcroft's
 ///     O(n log n) refinement treating weights as part of the labels.
 /// parallel : bool, default False
-///     Call ``arcweight::algorithms::parallel::minimize_parallel`` (method "default" only).
+///     With ``method="hopcroft"``, call ``arcweight::algorithms::parallel::minimize_parallel``,
+///     the same refinement with each round in parallel: it reaches the partition
+///     ``minimize_hopcroft`` reaches and does not push weights, so on a weighted machine
+///     it can return more states than ``method="default"``. ``"default"`` has no parallel
+///     form.
 ///
 /// Raises
 /// ------
 /// SemiringError
 ///     If the semiring is not supported by the chosen method.
 /// ValueError
-///     If ``method`` is unknown or combined with ``parallel``.
+///     If ``method`` is unknown, or ``"default"`` is combined with ``parallel``.
 #[pyfunction]
 #[pyo3(signature = (fst, *, method = "default", parallel = false))]
 pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> PyResult<PyFst> {
@@ -797,19 +801,20 @@ pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> Py
             fst,
             |m| map_machine!(m, f => arcweight::algorithms::minimize(f), [Tropical, Log, Real], "minimize", req),
         ),
-        ("default", true) => unary(
-            py,
-            fst,
-            |m| map_machine!(m, f => arcweight::algorithms::parallel::minimize_parallel(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
-        ),
+        ("default", true) => Err(PyValueError::new_err(
+            "method=\"default\" (weight pushing, then refinement) has no parallel form; \
+             parallel=True runs Hopcroft's refinement in parallel: use method=\"hopcroft\"",
+        )),
         ("hopcroft", false) => unary(
             py,
             fst,
             |m| map_machine!(m, f => arcweight::algorithms::minimize_hopcroft(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
         ),
-        ("hopcroft", true) => Err(PyValueError::new_err(
-            "method=\"hopcroft\" has no parallel variant",
-        )),
+        ("hopcroft", true) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::parallel::minimize_parallel(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
+        ),
         (other, _) => Err(PyValueError::new_err(format!(
             "unknown minimization method {other:?}"
         ))),

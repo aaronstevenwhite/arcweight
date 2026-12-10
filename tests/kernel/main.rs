@@ -19,6 +19,7 @@ mod golden;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod interchange;
+mod lookahead;
 mod multitape;
 mod observed;
 mod parallel;

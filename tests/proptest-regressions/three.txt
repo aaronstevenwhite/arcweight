@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc af7631e87e4d945f9d137544d1f77b90f444217ae5288f93fc9d6a6f8b74d8fc # shrinks to specs = [Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 1, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 1, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0), (0, 0, 1, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [] }]
+cc d398427ac69f2221cce1099e4d50d25f897b374c2d9c92765da3941b5caf5999 # shrinks to a = Spec { num_states: 1, start: 0, finals: [None], arcs: [] }, b = Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0)] }, c = Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0), (0, 1, 0, 1, 0)] }
+cc 36c6c28c729453a2ffe94cad94d1a7df3d75ebde47a4e186d90406e1760de2a6 # shrinks to specs = [Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 3, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 1, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 1, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [(0, 0, 0, 1, 0)] }, Spec { num_states: 1, start: 0, finals: [None], arcs: [] }]

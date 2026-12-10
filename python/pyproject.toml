@@ -33,7 +33,7 @@ classifiers = [
 ]
 # NumPy is the array interchange format; 1.26 is the oldest release with wheels for
 # CPython 3.11 and 3.12 that the numpy crate supports.
-dependencies = ["numpy>=1.26"]
+dependencies = ["numpy>=2.4.6"]
 
 [project.urls]
 Homepage = "https://github.com/aaronstevenwhite/arcweight"
@@ -42,7 +42,7 @@ Repository = "https://github.com/aaronstevenwhite/arcweight"
 Changelog = "https://github.com/aaronstevenwhite/arcweight/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-test = ["pytest>=8.3", "hypothesis>=6.120", "mypy>=1.13"]
+test = ["pytest>=9.2.0", "hypothesis>=6.170.32", "mypy>=2.4.1"]
 dev = [{ include-group = "test" }, "maturin>=1.16,<2"]
 
 [tool.maturin]

@@ -77,6 +77,59 @@ pub trait ArcSource<W: Semiring> {
         position: u32,
         visit: &mut dyn FnMut(usize, ArcRef),
     ) -> Result<()>;
+
+    /// Returns the weight of arc `r` of leaf `leaf`: a factor
+    /// [`arc_leaves`](Self::arc_leaves) or
+    /// [`final_arc_leaves`](Self::final_arc_leaves) reported.
+    ///
+    /// The default serves a source that is its own single leaf: the weight
+    /// of its own arc.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// leaf or the arc does not exist, and the errors of
+    /// [`arcs`](Self::arcs).
+    fn leaf_arc_weight(&self, leaf: usize, r: ArcRef) -> Result<W> {
+        if leaf != 0 || self.num_leaves() != 1 {
+            return Err(crate::Error::InvalidOperation(format!(
+                "a source of {} leaves has no leaf {leaf} of its own",
+                self.num_leaves()
+            )));
+        }
+        self.arcs(r.state)?
+            .get(r.position as usize)
+            .map(|a| a.weight.clone())
+            .ok_or_else(|| {
+                crate::Error::InvalidOperation(format!(
+                    "state {} has no arc {}",
+                    r.state, r.position
+                ))
+            })
+    }
+
+    /// Returns the final weight of state `state` of leaf `leaf`: a factor
+    /// [`final_leaves`](Self::final_leaves) reported.
+    ///
+    /// The default serves a source that is its own single leaf: its own
+    /// final weight.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when the
+    /// leaf does not exist or the state is not final, and the errors of
+    /// [`final_weight`](Self::final_weight).
+    fn leaf_final_weight(&self, leaf: usize, state: StateId) -> Result<W> {
+        if leaf != 0 || self.num_leaves() != 1 {
+            return Err(crate::Error::InvalidOperation(format!(
+                "a source of {} leaves has no leaf {leaf} of its own",
+                self.num_leaves()
+            )));
+        }
+        self.final_weight(state)?
+            .ok_or_else(|| crate::Error::InvalidOperation(format!("state {state} is not final")))
+    }
+
     /// Returns the states created and moves examined by every composition
     /// inside this source so far; zero for a leaf.
     fn stats(&self) -> super::ComposeStats {
@@ -237,6 +290,14 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
     ) -> Result<()> {
         (**self).arc_leaves(state, position, visit)
     }
+
+    fn leaf_arc_weight(&self, leaf: usize, r: ArcRef) -> Result<W> {
+        (**self).leaf_arc_weight(leaf, r)
+    }
+
+    fn leaf_final_weight(&self, leaf: usize, state: StateId) -> Result<W> {
+        (**self).leaf_final_weight(leaf, state)
+    }
     fn stats(&self) -> super::ComposeStats {
         (**self).stats()
     }
@@ -292,6 +353,14 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for &S {
         visit: &mut dyn FnMut(usize, ArcRef),
     ) -> Result<()> {
         (**self).arc_leaves(state, position, visit)
+    }
+
+    fn leaf_arc_weight(&self, leaf: usize, r: ArcRef) -> Result<W> {
+        (**self).leaf_arc_weight(leaf, r)
+    }
+
+    fn leaf_final_weight(&self, leaf: usize, state: StateId) -> Result<W> {
+        (**self).leaf_final_weight(leaf, state)
     }
 
     fn stats(&self) -> super::ComposeStats {

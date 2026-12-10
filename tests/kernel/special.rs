@@ -375,40 +375,72 @@ proptest! {
         check_all::<TropicalWeight>(&t1, &t2, sp).map_err(TestCaseError::fail)?;
     }
 
-    /// A composition whose matched operand is itself a composition: the
-    /// failure arcs are arcs of the inner composition, and the provenance of
-    /// the outer one reaches through them to the three leaves.
+    /// A composition whose matched operand is itself a composition, on
+    /// either side: the failure arcs are arcs of the inner composition, and
+    /// the provenance of the outer one reaches through them to the three
+    /// leaves. In the log semiring the law holds exactly only if the engine
+    /// multiplies the leaf factors in the order the law reads them.
     #[test]
     fn special_labels_compose_through_a_nested_operand((other, matched, sp) in case()) {
-        let sp = SpecialMatcher { side: MatchSide::Left, ..sp };
-        // The inner composition copies `matched` (shared tape on its
-        // output) through an identity over every label it writes.
-        let inner_left = swap(&matched);
-        let mut id = Spec::new(1, &[(0, 1)], &[]);
-        for l in 1..=4 {
-            id.arcs.push((0, l, l, 1, 0));
-        }
-        let (a, b, c) = (
-            machines::build::<IntegerWeight>(&inner_left),
-            machines::build::<IntegerWeight>(&id),
-            machines::build::<IntegerWeight>(&swap(&other)),
-        );
-        let inner = LazyCompose::new(
-            Leaf(&a),
-            Leaf(&b),
-            SequenceFilter::default(),
-            &ComposeOptions::default(),
-        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
-        let outer = LazyCompose::new(&inner, Leaf(&c), SequenceFilter::default(), &options(sp))
-            .map_err(|e| TestCaseError::fail(e.to_string()))?;
-        let (m, p): (VectorFst<IntegerWeight>, _) =
-            outer.materialize().map_err(|e| TestCaseError::fail(e.to_string()))?;
-        check_laws::<IntegerWeight, _, _>(&[&a, &b, &c], &m, &p).map_err(TestCaseError::fail)?;
-        let want = expected::<IntegerWeight>(&inner_left, &swap(&other), &sp);
-        if let Some(d) = diff_relations(&want, &relation_of::<IntegerWeight, _>(&m)) {
-            return Err(TestCaseError::fail(format!("nested {sp:?}: {d}")));
+        for side in [MatchSide::Left, MatchSide::Right] {
+            let sp = SpecialMatcher { side, ..sp };
+            nested_case::<IntegerWeight>(&other, &matched, sp).map_err(TestCaseError::fail)?;
+            nested_case::<LogWeight>(&other, &matched, sp).map_err(TestCaseError::fail)?;
         }
     }
+}
+
+/// Composes `other` with `matched` copied through an identity by an inner
+/// composition, with `matched` on side `sp.side`, and checks the
+/// provenance law over the three leaves and the relation against the
+/// expansion oracle.
+fn nested_case<W: Bridge>(other: &Spec, matched: &Spec, sp: SpecialMatcher) -> TestResult {
+    // the identity over every label, with weights one in every semiring
+    let mut b = VectorFst::<W>::new();
+    let q = b.add_state();
+    b.set_start(q);
+    b.set_final(q, W::one());
+    for l in 1..=4 {
+        b.add_arc(q, Arc::new(l, l, W::one(), q));
+    }
+    let plain = ComposeOptions::default();
+    let (a, c, want) = match sp.side {
+        // matched (shared tape on its output) through the identity
+        MatchSide::Left => (
+            machines::build::<W>(&swap(matched)),
+            machines::build::<W>(&swap(other)),
+            expected::<W>(&swap(matched), &swap(other), &sp),
+        ),
+        // the identity, then matched (shared tape on its input)
+        MatchSide::Right => (
+            machines::build::<W>(other),
+            machines::build::<W>(matched),
+            expected::<W>(other, matched, &sp),
+        ),
+    };
+    let (m, p): (VectorFst<W>, _) = match sp.side {
+        MatchSide::Left => {
+            let inner = LazyCompose::new(Leaf(&a), Leaf(&b), SequenceFilter::default(), &plain)
+                .map_err(|e| e.to_string())?;
+            LazyCompose::new(&inner, Leaf(&c), SequenceFilter::default(), &options(sp))
+                .map_err(|e| e.to_string())?
+                .materialize()
+                .map_err(|e| e.to_string())?
+        }
+        MatchSide::Right => {
+            let inner = LazyCompose::new(Leaf(&b), Leaf(&c), SequenceFilter::default(), &plain)
+                .map_err(|e| e.to_string())?;
+            LazyCompose::new(Leaf(&a), &inner, SequenceFilter::default(), &options(sp))
+                .map_err(|e| e.to_string())?
+                .materialize()
+                .map_err(|e| e.to_string())?
+        }
+    };
+    check_laws::<W, _, _>(&[&a, &b, &c], &m, &p).map_err(|e| format!("nested {sp:?}: {e}"))?;
+    if let Some(d) = diff_relations(&want, &relation_of::<W, _>(&m)) {
+        return Err(format!("nested {sp:?}: {d}"));
+    }
+    Ok(())
 }
 
 /// The random cases exercise what they are for: over 300 fixed-seed cases
@@ -974,4 +1006,67 @@ fn failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter() {
     .unwrap();
     let rel = relation_of::<TropicalWeight, _>(&c);
     assert_eq!(rel.keys().collect::<Vec<_>>(), vec![&(vec![5, 1], vec![1])]);
+}
+
+/// A phi chain of two failure arcs on the right operand, in the log
+/// semiring: the composed final weight and arc weight are the products of
+/// their factors from left to right along the path (the other operand's
+/// weight, then the failure arcs, then the matched arc or final weight), as
+/// the provenance law multiplies them. Grouping the matched operand's part
+/// first gives a different last bit on these weights (checked below), so
+/// the test fails if the engine groups that way.
+#[test]
+fn phi_chain_weights_multiply_in_provenance_order() {
+    let half = LogWeight::new(-(0.5f64).ln());
+    let three_halves = LogWeight::new(-(1.5f64).ln());
+    // the other operand: a final state of weight 1/2, and an arc 5:5 of
+    // weight 1/2 to a final state
+    let mut other = VectorFst::<LogWeight>::new();
+    let (o0, o1) = (other.add_state(), other.add_state());
+    other.set_start(o0);
+    other.set_final(o0, half);
+    other.set_final(o1, LogWeight::one());
+    other.add_arc(o0, Arc::new(5, 5, half, o1));
+    // the matched operand: failure arcs 0 -> 1 -> 2 of weight 1/2 each, and
+    // state 2 final with weight 3/2 and an arc 5:5 of weight 3/2
+    let mut matched = VectorFst::<LogWeight>::new();
+    let (m0, m1, m2, m3) = (
+        matched.add_state(),
+        matched.add_state(),
+        matched.add_state(),
+        matched.add_state(),
+    );
+    matched.set_start(m0);
+    matched.set_final(m2, three_halves);
+    matched.set_final(m3, LogWeight::one());
+    matched.add_arc(m0, Arc::new(SPECIAL, 0, half, m1));
+    matched.add_arc(m1, Arc::new(SPECIAL, 0, half, m2));
+    matched.add_arc(m2, Arc::new(5, 5, three_halves, m3));
+    let o = options(SpecialMatcher {
+        kind: SpecialKind::Phi { self_loops: false },
+        rewrite: RewriteMode::Never,
+        ..SpecialMatcher::phi(SPECIAL)
+    });
+    let in_order = half.times(&half).times(&half).times(&three_halves);
+    let grouped = half.times(&half.times(&half).times(&three_halves));
+    assert_ne!(
+        in_order, grouped,
+        "the case does not tell the groupings apart"
+    );
+    let (c, prov): (VectorFst<LogWeight>, _) =
+        compose_with_provenance(&other, &matched, SequenceFilter::default(), &o).unwrap();
+    let lazy =
+        LazyCompose::new(Leaf(&other), Leaf(&matched), SequenceFilter::default(), &o).unwrap();
+    let (m, p): (VectorFst<LogWeight>, _) = lazy.materialize().unwrap();
+    let par: VectorFst<LogWeight> =
+        compose_parallel(&other, &matched, SequenceFilter::default(), &o).unwrap();
+    for (name, f) in [("eager", &c), ("lazy", &m), ("parallel", &par)] {
+        let s = f.start().unwrap();
+        assert_eq!(f.final_weight(s), Some(&in_order), "{name}: final weight");
+        let arcs: Vec<_> = f.arcs(s).collect();
+        assert_eq!(arcs.len(), 1, "{name}");
+        assert_eq!(arcs[0].weight, in_order, "{name}: arc weight");
+    }
+    check_laws::<LogWeight, _, _>(&[&other, &matched], &c, &prov).unwrap();
+    check_laws::<LogWeight, _, _>(&[&other, &matched], &m, &p).unwrap();
 }

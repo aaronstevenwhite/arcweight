@@ -521,7 +521,12 @@ where
 
     let final_weight = match (&f1, &f2) {
         (Some(w1), Some(w2)) => {
-            let mut w = w1.times(w2);
+            let mut w = if right.num_leaves() == 1 {
+                w1.times(w2)
+            } else {
+                times_part(right, Some(w1.clone()), &[], Some(s2))?
+                    .expect("the left factor is present")
+            };
             filter.filter_final(&mut w);
             (!Semiring::is_zero(&w)).then_some(w)
         }
@@ -590,7 +595,7 @@ where
                     let p2 = position_at(k);
                     let a2 = &arcs2[p2];
                     examined += 1;
-                    let mut w = a1.weight.times(&a2.weight);
+                    let mut w = times_right_arc(right, &a1.weight, (s2, p2 as u32), &a2.weight)?;
                     let mv = Move::Push {
                         left: a1,
                         right: a2,
@@ -628,7 +633,7 @@ where
             let p2 = position_at(k);
             let a2 = &arcs2[p2];
             examined += 1;
-            let mut w = a1.weight.times(&a2.weight);
+            let mut w = times_right_arc(right, &a1.weight, (s2, p2 as u32), &a2.weight)?;
             let mv = Move::Match {
                 left: a1,
                 right: a2,
@@ -681,6 +686,86 @@ fn partition_point(n: usize, pred: impl Fn(usize) -> bool) -> usize {
         }
     }
     lo
+}
+
+/// A factor of a composed weight inside one operand: a leaf arc or a leaf
+/// final weight.
+enum Factor {
+    Arc(ArcRef),
+    Final(StateId),
+}
+
+/// Multiplies `acc` (one when `None`) by the factors of one operand's part
+/// of a composed weight: the operand arcs `arcs`, followed in path order,
+/// then the final weight of `final_state`, if given.
+///
+/// The factors are multiplied in the canonical order of
+/// [`Provenance`](super::Provenance): leaf by leaf in leaf order, and
+/// within a leaf its arcs in path order, then its final arcs, then its
+/// final weight. The left operand's leaves precede the right's, so a
+/// composed weight multiplied in this order, the left part first, is the
+/// product the provenance law forms; floating-point products are not
+/// associative, so the grouping decides the last bits.
+fn times_part<W: Semiring, S: ArcSource<W> + ?Sized>(
+    src: &S,
+    mut acc: Option<W>,
+    arcs: &[ArcRef],
+    final_state: Option<StateId>,
+) -> Result<Option<W>> {
+    let times = |acc: &mut Option<W>, w: &W| {
+        *acc = Some(match acc.take() {
+            Some(a) => a.times(w),
+            None => w.clone(),
+        });
+    };
+    if src.num_leaves() == 1 {
+        for &r in arcs {
+            times(&mut acc, &src.leaf_arc_weight(0, r)?);
+        }
+        if let Some(q) = final_state {
+            times(&mut acc, &src.leaf_final_weight(0, q)?);
+        }
+        return Ok(acc);
+    }
+    let mut factors: Vec<(usize, u8, Factor)> = Vec::new();
+    for &r in arcs {
+        src.arc_leaves(r.state, r.position, &mut |l, a| {
+            factors.push((l, 0, Factor::Arc(a)));
+        })?;
+    }
+    if let Some(q) = final_state {
+        src.final_arc_leaves(q, &mut |l, a| factors.push((l, 0, Factor::Arc(a))))?;
+        src.final_leaves(q, &mut |l, f| factors.push((l, 1, Factor::Final(f))))?;
+    }
+    // stable: each leaf keeps the path order of its factors
+    factors.sort_by_key(|f| (f.0, f.1));
+    for (l, _, f) in factors {
+        let w = match f {
+            Factor::Arc(a) => src.leaf_arc_weight(l, a)?,
+            Factor::Final(q) => src.leaf_final_weight(l, q)?,
+        };
+        times(&mut acc, &w);
+    }
+    Ok(acc)
+}
+
+/// Returns `a ⊗ b` for an arc `a` of the left operand and the arc at
+/// `position` of right state `s2`, weight `b`, multiplied in the canonical
+/// order of [`times_part`].
+fn times_right_arc<W: Semiring, B: ArcSource<W> + ?Sized>(
+    right: &B,
+    a: &W,
+    (s2, position): (StateId, u32),
+    b: &W,
+) -> Result<W> {
+    if right.num_leaves() == 1 {
+        return Ok(a.times(b));
+    }
+    let r = ArcRef {
+        state: s2,
+        position,
+    };
+    Ok(times_part(right, Some(a.clone()), &[r], None)?.expect("the left factor is present"))
 }
 
 /// Offers one move to the filter and keeps it when admitted.
@@ -792,7 +877,26 @@ where
     filter.set_state(&view, fs);
     let (final_weight, final_chain) = match (&e1, &e2) {
         (Some(w1), Some(w2)) => {
-            let mut w = w1.times(w2);
+            let (_, chain, end) = matched_final
+                .as_ref()
+                .expect("the matched operand is final");
+            let mut w = if on_right {
+                // the left part, then the right's failure arcs and final weight
+                times_part(right, Some(w1.clone()), chain, Some(*end))?
+                    .expect("the left factor is present")
+            } else {
+                let part = if chain.is_empty() || left.num_leaves() == 1 {
+                    w1.clone()
+                } else {
+                    times_part(left, None, chain, Some(*end))?.expect("the left part has a factor")
+                };
+                if right.num_leaves() == 1 {
+                    part.times(w2)
+                } else {
+                    times_part(right, Some(part), &[], Some(s2))?
+                        .expect("the left factor is present")
+                }
+            };
             filter.filter_final(&mut w);
             if Semiring::is_zero(&w) {
                 (None, None)
@@ -893,14 +997,27 @@ where
                 ),
             });
         }
-        let mut matched = |am: &Arc<W>, pm: Option<u32>, chain: Option<Box<[ArcRef]>>| {
-            let chain = chain.map(|c| (op, c));
+        let mut matched = |am: &Arc<W>,
+                           pm: Option<u32>,
+                           chain: Option<Box<[ArcRef]>>|
+         -> Result<()> {
+            // the matched operand's arcs: the failure arcs and the arc they
+            // reach, or its own arc
+            let at = |pm: Option<u32>| ArcRef {
+                state: if on_right { s2 } else { s1 },
+                position: pm.expect("an arc without failure arcs has a position"),
+            };
             if on_right {
+                let w = match &chain {
+                    None => times_right_arc(right, &ao.weight, (s2, at(pm).position), &am.weight)?,
+                    Some(c) => times_part(right, Some(ao.weight.clone()), c, None)?
+                        .expect("the left factor is present"),
+                };
+                let chain = chain.map(|c| (op, c));
                 let mv = Move::Match {
                     left: ao,
                     right: am,
                 };
-                let w = ao.weight.times(&am.weight);
                 let labels = (ao.ilabel, am.olabel);
                 let target = (ao.nextstate, am.nextstate);
                 offer(
@@ -915,11 +1032,21 @@ where
                     chain,
                 );
             } else {
+                // `am.weight` is the product of the failure arcs and the
+                // arc they reach, in path order: the left part, unless the
+                // left operand has leaves to regroup
+                let part = match &chain {
+                    Some(c) if left.num_leaves() > 1 => {
+                        times_part(left, None, c, None)?.expect("the left part has a factor")
+                    }
+                    _ => am.weight.clone(),
+                };
+                let w = times_right_arc(right, &part, (s2, po), &ao.weight)?;
+                let chain = chain.map(|c| (op, c));
                 let mv = Move::Match {
                     left: am,
                     right: ao,
                 };
-                let w = am.weight.times(&ao.weight);
                 let labels = (am.ilabel, ao.olabel);
                 let target = (am.nextstate, ao.nextstate);
                 offer(
@@ -934,11 +1061,12 @@ where
                     chain,
                 );
             }
+            Ok(())
         };
         let mut explicit = false;
         for pm in lookup.find(sp, l) {
             explicit = true;
-            matched(&lookup.arcs[pm], Some(pm as u32), None);
+            matched(&lookup.arcs[pm], Some(pm as u32), None)?;
         }
         if l != 0 {
             let hits = match sp.side {
@@ -951,7 +1079,7 @@ where
             };
             for h in hits {
                 let chain = (!h.chain.is_empty()).then(|| h.chain.into_boxed_slice());
-                matched(&h.arc, h.at, chain);
+                matched(&h.arc, h.at, chain)?;
             }
         }
     }

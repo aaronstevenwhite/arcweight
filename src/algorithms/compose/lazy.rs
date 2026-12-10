@@ -393,4 +393,24 @@ where
             }
         })
     }
+
+    fn leaf_arc_weight(&self, leaf: usize, r: ArcRef) -> Result<W> {
+        let engine = self.lock();
+        if leaf < self.left_leaves {
+            engine.left.leaf_arc_weight(leaf, r)
+        } else {
+            engine.right.leaf_arc_weight(leaf - self.left_leaves, r)
+        }
+    }
+
+    fn leaf_final_weight(&self, leaf: usize, state: StateId) -> Result<W> {
+        let engine = self.lock();
+        if leaf < self.left_leaves {
+            engine.left.leaf_final_weight(leaf, state)
+        } else {
+            engine
+                .right
+                .leaf_final_weight(leaf - self.left_leaves, state)
+        }
+    }
 }

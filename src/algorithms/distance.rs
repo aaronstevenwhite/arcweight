@@ -55,8 +55,8 @@
 //!     shortest-distance problems. *Journal of Automata, Languages and
 //!     Combinatorics* 7, 3, 321–350. <https://doi.org/10.25596/jalc-2002-321>
 
-use crate::algorithms::structure::components;
-use crate::fst::Fst;
+use crate::algorithms::structure::components_of_graph;
+use crate::fst::{Fst, StateId};
 use crate::interchange::ArrayWeight;
 use crate::semiring::{Closure, Semiring};
 use crate::{Error, Result};
@@ -268,43 +268,50 @@ impl Default for ShortestDistanceOptions {
     }
 }
 
-/// An arc of the propagation graph: from `src` to `dst` with weight `w`.
-struct Edge<W> {
-    src: usize,
-    dst: usize,
-    w: W,
-}
-
-/// The propagation graph's edges by source, in flat arrays: the edges
-/// leaving `q` are `edges[list[i]]` for `i` in `start[q]..start[q + 1]`, in
-/// edge order.
-struct Graph<'a, W> {
-    edges: &'a [Edge<W>],
+/// The propagation graph in flat arrays: the edges leaving `q` are the
+/// indices `start[q]..start[q + 1]` of `dst` (their targets) and `w`
+/// (their weights), in edge order.
+struct Graph<W> {
     start: Vec<usize>,
-    list: Vec<usize>,
+    dst: Vec<StateId>,
+    w: Vec<W>,
 }
 
-impl<'a, W> Graph<'a, W> {
-    fn new(n: usize, edges: &'a [Edge<W>]) -> Self {
+impl<W: Clone> Graph<W> {
+    /// The indices of the edges leaving `q`, in edge order.
+    fn out(&self, q: usize) -> std::ops::Range<usize> {
+        self.start[q]..self.start[q + 1]
+    }
+
+    /// The graph with every edge reversed. The edges entering each state
+    /// keep their order in this graph's edge order.
+    fn transposed(&self) -> Graph<W> {
+        let n = self.start.len() - 1;
         let mut start = vec![0usize; n + 1];
-        for e in edges {
-            start[e.src + 1] += 1;
+        for &t in &self.dst {
+            start[t as usize + 1] += 1;
         }
         for q in 0..n {
             start[q + 1] += start[q];
         }
         let mut fill = start.clone();
-        let mut list = vec![0usize; edges.len()];
-        for (i, e) in edges.iter().enumerate() {
-            list[fill[e.src]] = i;
-            fill[e.src] += 1;
+        let mut dst: Vec<StateId> = vec![0; self.dst.len()];
+        let mut w: Vec<Option<W>> = vec![None; self.dst.len()];
+        for q in 0..n {
+            for i in self.out(q) {
+                let t = self.dst[i] as usize;
+                dst[fill[t]] = q as StateId;
+                w[fill[t]] = Some(self.w[i].clone());
+                fill[t] += 1;
+            }
         }
-        Graph { edges, start, list }
-    }
-
-    /// The indices of the edges leaving `q`, in edge order.
-    fn out(&self, q: usize) -> &[usize] {
-        &self.list[self.start[q]..self.start[q + 1]]
+        Graph {
+            start,
+            dst,
+            w: w.into_iter()
+                .map(|w| w.expect("every edge is placed once"))
+                .collect(),
+        }
     }
 }
 
@@ -401,22 +408,21 @@ fn distances<W: Semiring, F: Fst<W>>(
 ) -> Result<Vec<W>> {
     let n = fst.num_states();
     let reverse = options.direction == Direction::Reverse;
-    // Propagation graph and initial values.
-    let mut edges: Vec<Edge<W>> = Vec::with_capacity(fst.num_arcs_total());
+    // The machine's arcs by source, in arc order, and the initial values.
+    let arcs = fst.num_arcs_total();
+    let mut forward = Graph {
+        start: Vec::with_capacity(n + 1),
+        dst: Vec::with_capacity(arcs),
+        w: Vec::with_capacity(arcs),
+    };
+    forward.start.push(0);
     let mut init = vec![W::zero(); n];
     for q in fst.states() {
         for a in fst.arcs(q) {
-            let (src, dst) = if reverse {
-                (a.nextstate as usize, q as usize)
-            } else {
-                (q as usize, a.nextstate as usize)
-            };
-            edges.push(Edge {
-                src,
-                dst,
-                w: a.weight,
-            });
+            forward.dst.push(a.nextstate);
+            forward.w.push(a.weight);
         }
+        forward.start.push(forward.dst.len());
         if reverse {
             if let Some(f) = fst.final_weight(q) {
                 init[q as usize] = f.clone();
@@ -433,8 +439,16 @@ fn distances<W: Semiring, F: Fst<W>>(
     // (w ⊗ d), since the edge stands before the path to a final state.
     let extend = |d: &W, w: &W| if reverse { w.times(d) } else { d.times(w) };
 
-    // Components in topological order of the propagation graph.
-    let comps = components(fst);
+    // Components in topological order of the machine's arcs (reversed for
+    // reverse distances, below).
+    let comps = components_of_graph(&forward.start, &forward.dst);
+    // The propagation graph: the machine's arcs, reversed for reverse
+    // distances.
+    let graph = if reverse {
+        forward.transposed()
+    } else {
+        forward
+    };
     let k = comps.num_components;
     let order_of = |c: u32| {
         if reverse {
@@ -458,7 +472,6 @@ fn distances<W: Semiring, F: Fst<W>>(
         member_list[fill[c]] = q;
         fill[c] += 1;
     }
-    let graph = Graph::new(n, &edges);
 
     let mut acc = init;
     let mut dist = vec![W::zero(); n];
@@ -471,8 +484,7 @@ fn distances<W: Semiring, F: Fst<W>>(
         let cyclic = comp.iter().any(|&q| {
             graph
                 .out(q)
-                .iter()
-                .any(|&i| local[edges[i].dst] != usize::MAX)
+                .any(|i| local[graph.dst[i] as usize] != usize::MAX)
         });
         if !cyclic {
             for &q in comp {
@@ -483,16 +495,10 @@ fn distances<W: Semiring, F: Fst<W>>(
             // state; reverse: to a final state), so every distance in it is
             // zero whatever its cycles weigh; `dist` already holds zero.
         } else {
-            let internal: Vec<usize> = comp
-                .iter()
-                .flat_map(|&q| graph.out(q).iter().copied())
-                .filter(|&i| local[edges[i].dst] != usize::MAX)
-                .collect();
             let closed = close_component(
                 comp,
                 &local,
                 &graph,
-                &internal,
                 &acc,
                 &extend,
                 options,
@@ -507,10 +513,10 @@ fn distances<W: Semiring, F: Fst<W>>(
             if Semiring::is_zero(&dist[q]) {
                 continue;
             }
-            for &i in graph.out(q) {
-                let e = &edges[i];
-                if local[e.dst] == usize::MAX {
-                    acc[e.dst] = acc[e.dst].plus(&extend(&dist[q], &e.w));
+            for i in graph.out(q) {
+                let t = graph.dst[i] as usize;
+                if local[t] == usize::MAX {
+                    acc[t] = acc[t].plus(&extend(&dist[q], &graph.w[i]));
                 }
             }
         }
@@ -526,22 +532,20 @@ fn distances<W: Semiring, F: Fst<W>>(
 fn close_component<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    graph: &Graph<'_, W>,
-    internal: &[usize],
+    graph: &Graph<W>,
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
     options: &ShortestDistanceOptions,
     new_queue: Option<&mut (dyn FnMut(usize) -> Box<dyn DistanceQueue> + '_)>,
 ) -> Result<Vec<W>> {
     let m = comp.len();
-    let edges = graph.edges;
     let exact = match options.method {
         DistanceMethod::Exact => true,
         DistanceMethod::Iterative | DistanceMethod::ShortestFirst => false,
         DistanceMethod::Auto => m <= options.exact_threshold,
     };
     if exact {
-        match close_exact(comp, local, edges, internal, acc, extend)? {
+        match close_exact(comp, local, graph, acc, extend)? {
             Some(d) => return Ok(d),
             None if options.method == DistanceMethod::Exact => {
                 return Err(Error::Precondition {
@@ -558,14 +562,20 @@ fn close_component<W: Semiring>(
     let shortest_first = match options.method {
         DistanceMethod::ShortestFirst | DistanceMethod::Auto => {
             W::properties().path
-                && internal
-                    .iter()
-                    .all(|&i| W::one().plus(&edges[i].w) == W::one())
+                && internal_edges(comp, local, graph)
+                    .all(|i| W::one().plus(&graph.w[i]) == W::one())
         }
         _ => false,
     };
     if shortest_first {
-        return Ok(close_shortest_first(comp, local, graph, acc, extend));
+        let d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
+        if options.method == DistanceMethod::Auto {
+            let edges: usize = comp.iter().map(|&q| graph.out(q).len()).sum();
+            let cap = LABEL_CORRECTING_PASSES * edges;
+            return Ok(close_label_correcting(comp, local, graph, d, extend, cap));
+        }
+        let pending: Vec<usize> = (0..m).filter(|&i| !Semiring::is_zero(&d[i])).collect();
+        return Ok(close_shortest_first(comp, local, graph, d, pending, extend));
     }
     if options.method == DistanceMethod::ShortestFirst {
         let why = if W::properties().path {
@@ -583,11 +593,11 @@ fn close_component<W: Semiring>(
     match new_queue {
         Some(make) => {
             let mut q = make(m);
-            close_iterative(comp, local, graph, internal, acc, extend, options, &mut *q)
+            close_iterative(comp, local, graph, acc, extend, options, &mut *q)
         }
         None => {
             let mut q = options.queue.queue();
-            close_iterative(comp, local, graph, internal, acc, extend, options, &mut q)
+            close_iterative(comp, local, graph, acc, extend, options, &mut q)
         }
     }
 }
@@ -597,8 +607,7 @@ fn close_component<W: Semiring>(
 fn close_exact<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    edges: &[Edge<W>],
-    internal: &[usize],
+    graph: &Graph<W>,
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
 ) -> Result<Option<Vec<W>>> {
@@ -609,10 +618,13 @@ fn close_exact<W: Semiring>(
     // representing M as values combined with `extend` (forward: x ⊗ w;
     // reverse: w ⊗ x), which is matrix multiplication in the right order.
     let mut a = vec![vec![W::zero(); m]; m];
-    for &i in internal {
-        let e = &edges[i];
-        let (u, v) = (local[e.src], local[e.dst]);
-        a[u][v] = a[u][v].plus(&e.w);
+    for (u, &q) in comp.iter().enumerate() {
+        for i in graph.out(q) {
+            let v = local[graph.dst[i] as usize];
+            if v != usize::MAX {
+                a[u][v] = a[u][v].plus(&graph.w[i]);
+            }
+        }
     }
     // Composition of two edge weights in path order: first x then y.
     let seq = |x: &W, y: &W| extend(&extend(&W::one(), x), y);
@@ -660,38 +672,136 @@ fn close_exact<W: Semiring>(
     Ok(Some(d))
 }
 
+/// The indices of the edges inside the component, by source in component
+/// order, then in edge order.
+fn internal_edges<'a, W: Clone>(
+    comp: &'a [usize],
+    local: &'a [usize],
+    graph: &'a Graph<W>,
+) -> impl Iterator<Item = usize> + 'a {
+    comp.iter()
+        .flat_map(|&q| graph.out(q))
+        .filter(|&i| local[graph.dst[i] as usize] != usize::MAX)
+}
+
+/// The passes over a component's edges that [`close_label_correcting`]
+/// makes before it continues in shortest-first order.
+///
+/// A speed setting only: the distances are exact for every value. First-in
+/// first-out relaxation settles sparse random machines within 1.2 to 3.2
+/// passes (out-degree 2 to 8, up to 262,144 states), with no heap, so four
+/// passes leave them a margin. A long grid needs many more (18 passes at
+/// 300 by 300), and there the cap bounds the waste: the worst case is the
+/// four passes plus shortest-first order from the states still queued,
+/// about 1.6 times shortest-first order alone on that grid, where two
+/// passes give about 1.4 times, eight passes 2.3 times, and no cap 3.4
+/// times.
+const LABEL_CORRECTING_PASSES: usize = 4;
+
 /// Dijkstra's algorithm restricted to the component, for a semiring with
 /// the path property whose internal arcs satisfy `1 + w = 1`: by
-/// distributivity `x + extend(x, w) = extend(x, 1 + w) = x`, so a settled
-/// state's distance is final, and the sum over paths is the best path.
+/// distributivity `x + extend(x, w) = extend(x, 1 + w) = x`, so extending
+/// a path never improves it.
+///
+/// `d` holds the values reached so far, each the incoming sum of its state
+/// plus the weights of some paths into it, and `pending` the states whose
+/// edges are still to be relaxed at their current values: every other
+/// state has relaxed its edges at its current value or is zero. With `d`
+/// the incoming sums, `pending` is every state that is not zero.
+///
+/// The pending state with the best value is settled next. Its value is
+/// final: the best path into it leaves the states relaxed at their final
+/// values through an edge that has been relaxed, or starts at it. Each
+/// value the heap receives is a settled value times an edge weight, no
+/// better than that settled value, so the settled values come in
+/// shortest-first order and no settled state improves again.
 fn close_shortest_first<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    graph: &Graph<'_, W>,
-    acc: &[W],
+    graph: &Graph<W>,
+    mut d: Vec<W>,
+    pending: impl IntoIterator<Item = usize>,
     extend: &impl Fn(&W, &W) -> W,
 ) -> Vec<W> {
     let m = comp.len();
-    let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut settled = vec![false; m];
     let mut heap = BestFirst::new(m);
-    for i in 0..m {
-        if !Semiring::is_zero(&d[i]) {
-            heap.improved(i, &d);
-        }
+    for i in pending {
+        heap.improved(i, &d);
     }
     while let Some(q) = heap.pop(&d) {
         settled[q] = true;
-        for &i in graph.out(comp[q]) {
-            let e = &graph.edges[i];
-            let v = local[e.dst];
+        for i in graph.out(comp[q]) {
+            let v = local[graph.dst[i] as usize];
             if v == usize::MAX || settled[v] {
                 continue;
             }
-            let better = d[v].plus(&extend(&d[q], &e.w));
+            let better = d[v].plus(&extend(&d[q], &graph.w[i]));
             if better != d[v] {
                 d[v] = better;
                 heap.improved(v, &d);
+            }
+        }
+    }
+    d
+}
+
+/// Label-correcting relaxation in first-in first-out order, under the
+/// conditions of [`close_shortest_first`], until the edges of the states
+/// popped reach `cap`; then [`close_shortest_first`] continues from the
+/// values reached, with the states still queued pending.
+///
+/// A state is queued whenever its value improves, and relaxes its edges at
+/// its current value when popped. Under those conditions no cycle improves
+/// a path, so the values settle to the best paths within as many passes
+/// over the edges as the component has states. On sparse machines with
+/// random weights they settle within two to three passes, each one
+/// relaxation per edge with no heap, which costs less than settling every
+/// state through a heap; on long grids they need many more. When the cap
+/// is reached first, the states not queued have relaxed their edges at
+/// their current values, as [`close_shortest_first`] requires, and only the
+/// queued states and those they improve pass through its heap, each at most
+/// once. The cost is thus at most the cap plus that of shortest-first
+/// order, and the result is the shortest-first result: at each state, the
+/// weight of the best path.
+fn close_label_correcting<W: Semiring>(
+    comp: &[usize],
+    local: &[usize],
+    graph: &Graph<W>,
+    mut d: Vec<W>,
+    extend: &impl Fn(&W, &W) -> W,
+    cap: usize,
+) -> Vec<W> {
+    let m = comp.len();
+    let mut queued = vec![false; m];
+    let mut queue = VecDeque::with_capacity(m);
+    for (i, w) in d.iter().enumerate() {
+        if !Semiring::is_zero(w) {
+            queued[i] = true;
+            queue.push_back(i);
+        }
+    }
+    let mut relaxed = 0usize;
+    while let Some(q) = queue.pop_front() {
+        if relaxed >= cap {
+            queue.push_front(q);
+            return close_shortest_first(comp, local, graph, d, queue, extend);
+        }
+        queued[q] = false;
+        let out = graph.out(comp[q]);
+        relaxed += out.len();
+        for i in out {
+            let v = local[graph.dst[i] as usize];
+            if v == usize::MAX {
+                continue;
+            }
+            let better = d[v].plus(&extend(&d[q], &graph.w[i]));
+            if better != d[v] {
+                d[v] = better;
+                if !queued[v] {
+                    queued[v] = true;
+                    queue.push_back(v);
+                }
             }
         }
     }
@@ -783,15 +893,14 @@ impl BestFirst {
 fn close_iterative<W: Semiring>(
     comp: &[usize],
     local: &[usize],
-    graph: &Graph<'_, W>,
-    internal: &[usize],
+    graph: &Graph<W>,
     acc: &[W],
     extend: &impl Fn(&W, &W) -> W,
     options: &ShortestDistanceOptions,
     queue: &mut dyn DistanceQueue,
 ) -> Result<Vec<W>> {
     let m = comp.len();
-    let edges = graph.edges;
+    let internal = internal_edges(comp, local, graph).count();
     let mut d: Vec<W> = comp.iter().map(|&q| acc[q].clone()).collect();
     let mut r: Vec<W> = d.clone();
     // d[q] = base[q] + r[q]: the distance when q was last popped (or zero
@@ -805,7 +914,7 @@ fn close_iterative<W: Semiring>(
             queue.push(i);
         }
     }
-    let budget = options.relaxation_budget(m, internal.len(), W::properties().path);
+    let budget = options.relaxation_budget(m, internal, W::properties().path);
     let mut relaxations = 0usize;
     while let Some(q) = queue.pop() {
         if q >= m {
@@ -816,9 +925,8 @@ fn close_iterative<W: Semiring>(
         queued[q] = false;
         let rq = std::mem::replace(&mut r[q], W::zero());
         base[q] = d[q].clone();
-        for &i in graph.out(comp[q]) {
-            let e = &edges[i];
-            let v = local[e.dst];
+        for i in graph.out(comp[q]) {
+            let v = local[graph.dst[i] as usize];
             if v == usize::MAX {
                 continue;
             }
@@ -829,12 +937,11 @@ fn close_iterative<W: Semiring>(
                     message: format!(
                         "no convergence within {budget} relaxations in a component of {m} states \
                          and {} arcs (state {}); the path sum may diverge",
-                        internal.len(),
-                        comp[v]
+                        internal, comp[v]
                     ),
                 });
             }
-            let x = extend(&rq, &e.w);
+            let x = extend(&rq, &graph.w[i]);
             d[v] = d[v].plus(&x);
             r[v] = r[v].plus(&x);
             if !queued[v] && !d[v].approx_eq(&base[v], options.delta) {

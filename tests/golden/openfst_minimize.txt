@@ -1,0 +1,6049 @@
+case 0
+machine 6 0
+final 2 1
+final 3 0
+final 4 3
+final 5 1
+arc 0 3 1 3
+arc 4 2 3 5
+arc 0 1 3 5
+arc 0 2 2 4
+arc 3 2 0 4
+arc 3 1 3 5
+arc 0 3 1 4
+arc 4 3 0 5
+arc 3 2 3 4
+arc 0 3 3 2
+arc 4 1 3 5
+arc 3 1 0 4
+arc 2 3 0 5
+arc 4 3 0 5
+arc 2 3 0 3
+arc 1 3 3 5
+arc 4 2 1 5
+result 6 0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 3.0 2
+rarc 0 3 3 1.0 3
+rfinal 1 0.0
+rfinal 2 2.0
+rarc 2 1 1 3.0 1
+rarc 2 2 2 1.0 1
+rarc 2 3 3 0.0 1
+rfinal 3 0.0
+rarc 3 3 3 1.0 5
+rarc 3 2 2 1.0 4
+rarc 3 1 1 1.0 2
+rfinal 4 1.0
+rarc 4 1 1 3.0 1
+rarc 4 2 2 1.0 1
+rarc 4 3 3 0.0 1
+rfinal 5 0.0
+rarc 5 1 1 2.0 2
+rarc 5 2 2 2.0 2
+end
+case 1
+machine 7 0
+final 0 1
+final 4 0
+final 6 0
+arc 1 1 2 2
+arc 4 2 0 6
+arc 0 3 1 6
+arc 2 1 3 5
+arc 5 1 2 6
+arc 1 2 2 6
+arc 1 1 0 6
+arc 0 2 0 6
+arc 5 2 3 6
+arc 2 1 3 6
+arc 0 1 3 2
+arc 5 3 3 6
+arc 1 2 0 2
+arc 4 2 1 5
+arc 2 2 0 5
+arc 4 3 0 6
+result 5 0
+rfinal 0 1.0
+rarc 0 1 1 5.0 1
+rarc 0 2 2 0.0 2
+rarc 0 3 3 1.0 2
+rarc 1 2 2 0.0 4
+rarc 1 1 1 1.0 3
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 1 1 2.0 2
+rarc 3 2 2 3.0 2
+rarc 3 3 3 3.0 2
+rarc 4 3 3 1.0 2
+rarc 4 1 1 0.0 2
+rarc 4 2 2 1.0 2
+end
+case 2
+machine 6 0
+final 3 2
+final 5 2
+arc 2 2 3 4
+arc 3 3 0 5
+arc 4 3 1 5
+arc 3 3 3 4
+arc 4 1 0 5
+arc 3 3 0 5
+arc 2 1 2 4
+arc 2 1 0 3
+arc 3 1 1 5
+arc 1 1 3 2
+arc 4 3 1 5
+arc 0 1 2 4
+result 3 0
+rarc 0 1 1 4.0 1
+rarc 1 1 1 0.0 2
+rarc 1 3 3 1.0 2
+rfinal 2 0.0
+end
+case 3
+machine 2 0
+final 0 1
+final 1 1
+arc 0 3 3 1
+arc 0 1 3 1
+arc 0 2 1 1
+arc 0 1 3 1
+arc 0 3 1 1
+result 2 0
+rfinal 0 1.0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 2.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 4
+machine 5 0
+final 0 3
+final 2 0
+final 4 0
+arc 1 2 2 4
+result 1 0
+rfinal 0 3.0
+end
+case 5
+machine 6 0
+final 0 0
+final 1 0
+final 2 1
+final 5 2
+arc 4 1 3 5
+arc 2 2 0 5
+arc 0 1 1 1
+arc 1 2 0 2
+arc 4 1 2 5
+result 4 0
+rfinal 0 0.0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+rarc 1 2 2 1.0 2
+rfinal 2 0.0
+rarc 2 2 2 1.0 3
+rfinal 3 0.0
+end
+case 6
+machine 9 0
+final 2 2
+final 8 3
+arc 0 1 2 7
+arc 3 1 2 4
+arc 0 2 1 7
+arc 0 1 1 8
+arc 1 1 3 6
+arc 0 3 2 4
+arc 0 1 3 2
+arc 5 2 1 8
+arc 4 2 1 7
+result 2 0
+rarc 0 1 1 4.0 1
+rfinal 1 0.0
+end
+case 7
+machine 8 0
+final 3 1
+final 4 0
+final 5 1
+final 6 2
+final 7 2
+arc 0 1 2 4
+arc 2 2 3 6
+result 2 0
+rarc 0 1 1 2.0 1
+rfinal 1 0.0
+end
+case 8
+machine 8 0
+final 1 1
+final 7 3
+arc 1 2 0 2
+arc 4 3 3 6
+arc 3 1 1 6
+arc 2 1 2 5
+arc 1 1 1 6
+arc 6 2 0 7
+arc 3 1 0 4
+arc 2 2 1 4
+arc 2 1 2 3
+arc 1 3 0 3
+arc 2 3 0 6
+arc 6 1 2 7
+arc 3 3 0 4
+result 0 -1
+end
+case 9
+machine 7 0
+final 6 3
+arc 2 3 3 4
+arc 2 2 1 5
+arc 0 3 3 4
+arc 4 1 2 6
+arc 2 2 1 3
+arc 0 2 3 3
+arc 2 1 2 4
+arc 1 1 1 4
+arc 1 2 2 4
+arc 1 1 0 2
+arc 4 1 2 6
+arc 1 3 1 2
+arc 4 1 1 5
+arc 0 2 2 1
+arc 3 2 1 4
+result 8 0
+rarc 0 2 2 8.0 1
+rarc 0 3 3 8.0 2
+rarc 1 1 1 0.0 3
+rarc 1 2 2 1.0 2
+rarc 1 3 3 2.0 4
+rarc 2 1 1 0.0 5
+rarc 3 1 1 0.0 6
+rarc 3 2 2 1.0 7
+rarc 3 3 3 2.0 2
+rarc 4 1 1 0.0 2
+rarc 4 2 2 0.0 7
+rarc 4 3 3 1.0 2
+rfinal 5 0.0
+rfinal 6 0.0
+rarc 6 1 1 1.0 5
+rarc 7 2 2 0.0 2
+end
+case 10
+machine 5 0
+final 3 1
+final 4 1
+arc 1 3 2 3
+arc 0 1 1 4
+arc 2 1 1 4
+arc 1 1 3 3
+arc 0 3 3 3
+arc 1 3 1 3
+arc 3 3 2 4
+arc 3 3 1 4
+arc 1 2 2 4
+arc 0 1 3 3
+result 4 0
+rarc 0 1 1 2.0 1
+rarc 0 3 3 4.0 2
+rfinal 1 0.0
+rarc 1 3 3 3.0 3
+rfinal 2 0.0
+rarc 2 3 3 1.0 3
+rfinal 3 0.0
+end
+case 11
+machine 9 0
+final 6 1
+final 7 1
+final 8 1
+arc 1 1 0 8
+arc 4 1 0 6
+arc 4 1 0 5
+arc 5 3 3 6
+arc 3 3 3 8
+arc 0 1 3 4
+arc 4 3 1 6
+arc 0 3 0 7
+arc 5 2 2 6
+arc 5 1 1 6
+arc 2 3 1 3
+arc 7 1 1 8
+arc 4 1 1 8
+arc 3 1 1 8
+arc 2 1 2 7
+arc 0 1 2 4
+arc 2 1 1 6
+arc 5 2 3 6
+arc 4 3 2 5
+arc 0 1 2 4
+arc 2 1 2 7
+arc 0 2 3 4
+arc 1 3 1 6
+arc 7 2 2 8
+arc 2 1 0 8
+arc 2 2 3 8
+result 6 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 4.0 1
+rarc 0 3 3 1.0 2
+rarc 1 3 3 1.0 4
+rarc 1 1 1 0.0 3
+rfinal 2 0.0
+rarc 2 1 1 1.0 5
+rarc 2 2 2 2.0 5
+rfinal 3 0.0
+rarc 3 1 1 1.0 5
+rarc 3 2 2 2.0 5
+rarc 3 3 3 3.0 5
+rfinal 4 0.0
+rarc 4 1 1 2.0 5
+rarc 4 2 2 3.0 5
+rarc 4 3 3 4.0 5
+rfinal 5 0.0
+end
+case 12
+machine 4 0
+final 0 0
+final 2 2
+final 3 2
+arc 1 3 3 2
+arc 2 2 2 3
+arc 2 2 3 3
+arc 0 1 1 3
+result 2 0
+rfinal 0 0.0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 13
+machine 7 0
+final 0 1
+final 3 0
+final 6 3
+arc 1 3 1 5
+arc 0 1 1 3
+arc 1 1 2 2
+result 2 0
+rfinal 0 1.0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+end
+case 14
+machine 5 0
+final 0 3
+final 4 0
+arc 3 3 2 4
+arc 2 1 1 3
+arc 1 2 0 3
+arc 1 3 1 3
+arc 1 2 2 4
+arc 1 3 1 4
+arc 1 1 2 3
+result 1 0
+rfinal 0 3.0
+end
+case 15
+machine 6 0
+final 0 2
+final 1 3
+final 2 1
+final 4 1
+final 5 3
+arc 3 3 3 5
+arc 4 1 3 5
+arc 3 3 3 5
+arc 0 1 0 3
+arc 0 1 3 3
+arc 2 3 2 4
+arc 2 3 3 5
+arc 3 2 0 4
+arc 4 1 2 5
+arc 0 1 1 1
+arc 4 2 2 5
+arc 1 2 0 3
+arc 3 2 1 5
+arc 1 3 3 3
+result 6 0
+rfinal 0 2.0
+rarc 0 1 1 1.0 1
+rfinal 1 3.0
+rarc 1 2 2 0.0 2
+rarc 1 3 3 4.0 3
+rfinal 2 0.0
+rarc 2 1 1 4.0 4
+rarc 2 2 2 1.0 5
+rarc 2 3 3 6.0 4
+rfinal 3 1.0
+rarc 3 2 2 0.0 5
+rarc 3 3 3 5.0 4
+rfinal 4 0.0
+rfinal 5 0.0
+rarc 5 1 1 4.0 4
+rarc 5 2 2 4.0 4
+end
+case 16
+machine 8 0
+final 1 2
+final 2 1
+final 4 1
+final 7 1
+arc 3 1 1 6
+arc 4 2 1 5
+arc 4 1 1 5
+arc 0 3 2 6
+arc 3 3 0 5
+result 0 -1
+end
+case 17
+machine 7 0
+final 2 2
+final 6 1
+arc 1 2 2 4
+arc 0 3 1 2
+arc 5 1 1 6
+arc 3 1 2 5
+arc 0 1 3 6
+arc 1 1 2 4
+arc 5 1 2 6
+arc 0 1 0 5
+arc 1 1 2 6
+arc 4 1 1 5
+arc 4 1 1 6
+arc 3 3 2 5
+arc 3 2 1 5
+arc 2 3 3 5
+arc 0 2 0 4
+arc 5 1 1 6
+arc 2 2 0 6
+result 7 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 2.0 2
+rarc 0 3 3 2.0 3
+rfinal 1 2.0
+rarc 1 1 1 0.0 4
+rarc 2 1 1 0.0 5
+rfinal 3 1.0
+rarc 3 2 2 0.0 4
+rarc 3 3 3 4.0 6
+rfinal 4 0.0
+rfinal 5 0.0
+rarc 5 1 1 1.0 4
+rarc 6 1 1 0.0 4
+end
+case 18
+machine 6 0
+final 5 1
+arc 3 2 2 4
+arc 3 1 3 4
+result 0 -1
+end
+case 19
+machine 3 0
+final 2 3
+arc 0 1 3 2
+arc 1 1 2 2
+arc 0 1 1 1
+arc 1 3 1 2
+arc 1 2 3 2
+arc 0 1 0 2
+arc 0 1 2 2
+arc 1 2 0 2
+result 3 0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 1.0 2
+rarc 1 3 3 2.0 2
+rfinal 2 0.0
+end
+case 20
+machine 2 0
+final 0 3
+final 1 2
+arc 0 1 2 1
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 4.0 1
+rfinal 1 0.0
+end
+case 21
+machine 8 0
+final 1 3
+final 6 1
+final 7 2
+arc 2 3 3 3
+arc 0 3 3 4
+arc 6 1 2 7
+arc 0 3 1 5
+arc 5 1 0 7
+arc 3 1 1 5
+arc 6 2 2 7
+arc 2 1 0 6
+arc 5 3 0 7
+arc 5 3 2 6
+arc 3 3 2 6
+arc 2 2 1 4
+result 4 0
+rarc 0 3 3 3.0 1
+rarc 1 1 1 0.0 2
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 1 1 4.0 2
+rarc 3 2 2 4.0 2
+end
+case 22
+machine 3 0
+final 0 3
+final 1 3
+final 2 2
+arc 0 3 3 2
+arc 1 3 1 2
+arc 1 1 0 2
+arc 0 2 3 2
+arc 1 3 1 2
+arc 1 2 3 2
+result 2 0
+rfinal 0 3.0
+rarc 0 2 2 5.0 1
+rarc 0 3 3 5.0 1
+rfinal 1 0.0
+end
+case 23
+machine 3 0
+final 2 2
+result 0 -1
+end
+case 24
+machine 8 0
+final 2 2
+final 4 2
+final 5 1
+final 7 1
+arc 6 3 0 7
+arc 3 1 1 5
+arc 1 2 0 3
+arc 2 3 3 7
+arc 3 2 0 6
+arc 1 3 1 7
+arc 4 2 2 5
+arc 2 3 1 3
+arc 2 2 3 4
+arc 0 2 2 3
+arc 5 3 2 7
+arc 0 1 2 6
+arc 4 2 3 7
+arc 0 1 3 7
+arc 4 3 3 7
+arc 0 2 1 2
+arc 0 2 1 1
+arc 0 2 0 3
+arc 4 2 0 7
+arc 0 3 3 5
+result 9 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 1.0 2
+rarc 0 3 3 4.0 3
+rfinal 1 1.0
+rarc 1 3 3 0.0 4
+rfinal 2 2.0
+rarc 2 1 1 1.0 3
+rarc 2 2 2 0.0 5
+rarc 2 3 3 2.0 6
+rfinal 3 0.0
+rarc 3 3 3 2.0 4
+rfinal 4 0.0
+rfinal 5 5.0
+rarc 5 2 2 1.0 7
+rarc 5 3 3 0.0 4
+rarc 5 1 1 2.0 3
+rfinal 6 0.0
+rarc 6 1 1 1.0 3
+rarc 6 2 2 0.0 8
+rfinal 7 3.0
+rarc 7 3 3 0.0 4
+rarc 8 3 3 0.0 4
+end
+case 25
+machine 2 0
+final 1 2
+result 0 -1
+end
+case 26
+machine 7 0
+final 6 2
+arc 2 3 1 4
+arc 4 3 3 5
+arc 1 1 0 2
+arc 3 3 1 6
+result 0 -1
+end
+case 27
+machine 6 0
+final 5 3
+result 0 -1
+end
+case 28
+machine 9 0
+final 0 1
+final 2 2
+final 8 3
+arc 4 3 1 6
+arc 0 1 0 8
+arc 3 2 3 8
+arc 1 3 1 2
+arc 4 2 3 5
+arc 2 2 1 4
+arc 1 3 1 8
+arc 7 3 3 8
+arc 6 2 2 8
+result 2 0
+rfinal 0 1.0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 29
+machine 5 0
+final 4 1
+arc 0 2 2 1
+arc 1 3 1 4
+arc 0 1 2 2
+arc 0 3 0 2
+arc 2 1 3 4
+arc 2 3 2 4
+result 4 0
+rarc 0 1 1 5.0 1
+rarc 0 2 2 4.0 2
+rarc 0 3 3 3.0 1
+rarc 1 1 1 1.0 3
+rarc 1 3 3 0.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+end
+case 30
+machine 3 0
+final 0 1
+final 2 3
+arc 1 3 3 2
+arc 0 1 0 2
+arc 1 1 0 2
+result 2 0
+rfinal 0 1.0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 31
+machine 7 0
+final 0 1
+final 1 3
+final 2 0
+final 5 0
+final 6 0
+arc 5 1 0 6
+arc 1 3 2 2
+arc 4 2 2 5
+result 1 0
+rfinal 0 1.0
+end
+case 32
+machine 5 0
+final 0 0
+final 4 3
+arc 1 1 3 2
+arc 3 2 1 4
+arc 0 2 3 1
+arc 2 3 2 3
+arc 1 1 3 2
+arc 1 3 2 2
+arc 0 1 0 1
+arc 3 2 2 4
+arc 3 3 2 4
+arc 1 3 0 3
+arc 3 3 1 4
+arc 0 3 1 1
+result 7 0
+rfinal 0 0.0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 7.0 1
+rarc 0 3 3 5.0 1
+rarc 1 1 1 5.0 2
+rarc 1 3 3 0.0 3
+rarc 2 3 3 0.0 4
+rarc 3 3 3 0.0 6
+rarc 3 2 2 0.0 5
+rarc 4 3 3 0.0 5
+rarc 4 2 2 0.0 5
+rfinal 5 0.0
+rfinal 6 0.0
+rarc 6 2 2 4.0 5
+rarc 6 3 3 4.0 5
+end
+case 33
+machine 5 0
+final 0 2
+final 4 1
+arc 0 3 3 4
+result 2 0
+rfinal 0 2.0
+rarc 0 3 3 4.0 1
+rfinal 1 0.0
+end
+case 34
+machine 8 0
+final 5 3
+final 6 1
+final 7 1
+arc 1 2 1 4
+arc 2 1 1 4
+arc 3 2 1 7
+arc 1 1 0 7
+arc 1 1 0 6
+arc 5 2 0 7
+arc 3 3 0 4
+arc 2 2 3 6
+arc 1 2 0 5
+arc 4 3 0 6
+arc 3 3 2 4
+arc 6 3 0 7
+arc 2 1 1 7
+arc 4 2 2 7
+result 0 -1
+end
+case 35
+machine 3 0
+final 2 1
+arc 1 3 0 2
+arc 1 3 2 2
+arc 1 2 3 2
+arc 1 1 0 2
+arc 1 1 0 2
+result 0 -1
+end
+case 36
+machine 9 0
+final 0 2
+final 1 1
+final 3 2
+final 5 2
+final 7 0
+final 8 0
+result 1 0
+rfinal 0 2.0
+end
+case 37
+machine 9 0
+final 0 0
+final 8 3
+arc 1 2 0 6
+arc 6 3 1 7
+arc 4 3 0 5
+arc 3 1 1 8
+arc 5 2 3 6
+arc 0 2 2 7
+arc 2 1 3 3
+arc 6 2 3 7
+arc 4 3 0 6
+arc 5 1 2 6
+arc 4 2 1 5
+arc 6 2 0 7
+arc 3 2 2 6
+result 1 0
+rfinal 0 0.0
+end
+case 38
+machine 8 0
+final 1 3
+final 4 2
+final 6 3
+final 7 3
+arc 2 1 0 5
+arc 0 1 2 1
+arc 6 1 2 7
+arc 1 1 3 5
+arc 4 1 2 6
+arc 2 1 3 7
+arc 4 2 2 6
+arc 5 3 3 7
+arc 3 2 3 4
+arc 2 3 0 4
+arc 2 1 1 5
+arc 6 1 2 7
+arc 0 3 3 2
+arc 5 3 2 7
+arc 2 1 0 3
+arc 4 1 0 5
+arc 1 3 0 7
+arc 3 3 0 6
+arc 6 1 3 7
+arc 6 1 2 7
+arc 5 2 1 7
+arc 6 2 0 7
+arc 2 1 2 7
+result 10 0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 5.0 2
+rfinal 1 0.0
+rarc 1 1 1 4.0 3
+rarc 1 3 3 0.0 4
+rarc 2 3 3 0.0 6
+rarc 2 1 1 1.0 5
+rarc 3 2 2 0.0 4
+rarc 3 3 3 1.0 4
+rfinal 4 0.0
+rfinal 5 2.0
+rarc 5 3 3 0.0 9
+rarc 5 2 2 1.0 7
+rfinal 6 0.0
+rarc 6 1 1 2.0 8
+rarc 6 2 2 3.0 9
+rfinal 7 0.0
+rarc 7 1 1 3.0 8
+rarc 7 2 2 4.0 9
+rfinal 8 1.0
+rarc 8 2 2 0.0 4
+rarc 8 3 3 1.0 4
+rarc 8 1 1 3.0 4
+rfinal 9 0.0
+rarc 9 2 2 0.0 4
+rarc 9 1 1 2.0 4
+end
+case 39
+machine 5 0
+final 1 2
+final 2 2
+final 4 3
+arc 1 3 3 4
+arc 1 1 2 3
+arc 3 2 2 4
+arc 0 2 0 3
+arc 0 1 0 1
+arc 3 2 1 4
+arc 3 3 0 4
+arc 0 1 2 1
+arc 3 3 1 4
+arc 3 2 0 4
+arc 3 1 1 4
+arc 0 1 2 2
+arc 1 2 0 3
+result 4 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 3.0 2
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 1.0 2
+rarc 1 3 3 4.0 3
+rarc 2 1 1 1.0 3
+rarc 2 2 2 0.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+end
+case 40
+machine 9 0
+final 1 2
+final 8 3
+arc 6 2 3 8
+arc 5 1 3 7
+arc 2 2 2 8
+arc 1 1 1 6
+arc 6 1 1 7
+arc 6 3 0 7
+arc 5 1 1 7
+arc 6 3 0 7
+arc 4 2 3 5
+arc 5 1 2 8
+arc 1 1 2 6
+arc 4 2 0 6
+arc 6 2 1 7
+arc 7 2 0 8
+arc 2 1 0 7
+arc 1 1 2 3
+arc 7 1 1 8
+arc 7 2 0 8
+arc 5 1 2 8
+arc 0 2 0 7
+arc 1 2 2 7
+arc 7 1 2 8
+arc 0 1 1 3
+arc 6 1 1 7
+result 3 0
+rarc 0 2 2 3.0 1
+rarc 1 1 1 1.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 41
+machine 7 0
+final 3 0
+final 6 0
+arc 3 1 1 6
+arc 4 2 1 6
+arc 0 3 0 3
+result 3 0
+rarc 0 3 3 0.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rfinal 2 0.0
+end
+case 42
+machine 9 0
+final 0 3
+final 1 3
+final 4 2
+final 5 2
+final 6 2
+final 8 2
+arc 2 3 1 8
+arc 3 1 0 7
+arc 7 1 2 8
+arc 3 2 3 8
+arc 5 1 1 7
+arc 7 3 3 8
+arc 2 1 3 7
+arc 5 3 0 8
+arc 1 1 3 7
+arc 1 1 3 5
+arc 5 3 0 6
+arc 0 1 2 8
+arc 5 3 0 8
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 4.0 1
+rfinal 1 0.0
+end
+case 43
+machine 5 0
+final 0 1
+final 3 0
+final 4 1
+result 1 0
+rfinal 0 1.0
+end
+case 44
+machine 4 0
+final 0 3
+final 3 3
+arc 0 3 2 1
+arc 1 3 3 2
+arc 1 2 1 3
+arc 2 1 2 3
+arc 1 3 3 3
+arc 1 1 0 2
+arc 2 3 1 3
+result 5 0
+rfinal 0 3.0
+rarc 0 3 3 6.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 0.0 3
+rarc 1 3 3 2.0 4
+rarc 2 1 1 1.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+rfinal 4 0.0
+rarc 4 1 1 2.0 3
+rarc 4 3 3 1.0 3
+end
+case 45
+machine 7 0
+final 1 2
+final 4 2
+final 6 0
+arc 5 2 1 6
+arc 1 3 1 6
+arc 3 1 2 4
+arc 2 1 1 6
+arc 1 1 0 4
+arc 3 1 2 5
+arc 4 2 2 5
+arc 5 3 0 6
+arc 2 3 1 5
+arc 5 3 0 6
+result 0 -1
+end
+case 46
+machine 2 0
+final 1 2
+arc 0 2 1 1
+arc 0 2 2 1
+result 2 0
+rarc 0 2 2 3.0 1
+rfinal 1 0.0
+end
+case 47
+machine 4 0
+final 1 1
+final 2 3
+final 3 2
+arc 2 3 3 3
+arc 2 2 1 3
+arc 1 3 2 2
+arc 2 3 0 3
+arc 1 1 0 3
+arc 1 1 2 3
+arc 2 2 0 3
+arc 2 1 3 3
+arc 2 3 0 3
+result 0 -1
+end
+case 48
+machine 9 0
+final 3 1
+final 6 0
+final 8 3
+arc 1 2 1 6
+arc 0 2 3 8
+result 2 0
+rarc 0 2 2 6.0 1
+rfinal 1 0.0
+end
+case 49
+machine 7 0
+final 0 3
+final 6 3
+arc 4 2 1 6
+arc 0 2 2 1
+arc 4 1 3 6
+arc 2 3 1 3
+arc 0 3 2 4
+arc 0 1 3 3
+arc 1 1 3 4
+arc 2 2 3 4
+arc 4 3 3 5
+arc 1 1 1 5
+arc 3 3 0 5
+arc 2 3 3 4
+arc 2 1 3 3
+arc 2 3 0 5
+arc 0 2 1 1
+arc 4 1 2 5
+arc 5 3 0 6
+arc 5 2 0 6
+arc 3 3 3 4
+result 11 0
+rfinal 0 3.0
+rarc 0 1 1 6.0 1
+rarc 0 2 2 5.0 2
+rarc 0 3 3 6.0 3
+rarc 1 3 3 0.0 4
+rarc 2 1 1 0.0 5
+rarc 3 1 1 1.0 6
+rarc 3 2 2 0.0 7
+rarc 3 3 3 2.0 8
+rarc 4 3 3 0.0 9
+rarc 4 2 2 0.0 7
+rarc 4 1 1 5.0 6
+rarc 5 3 3 0.0 10
+rarc 5 2 2 0.0 7
+rarc 5 1 1 4.0 6
+rfinal 6 1.0
+rarc 6 3 3 0.0 7
+rarc 6 2 2 0.0 7
+rfinal 7 0.0
+rarc 8 3 3 0.0 7
+rarc 8 2 2 0.0 7
+rfinal 9 0.0
+rarc 9 3 3 6.0 7
+rarc 9 2 2 6.0 7
+rfinal 10 0.0
+rarc 10 2 2 5.0 7
+rarc 10 3 3 5.0 7
+end
+case 50
+machine 7 0
+final 1 2
+final 2 0
+final 5 0
+final 6 1
+result 0 -1
+end
+case 51
+machine 2 0
+final 0 3
+final 1 3
+arc 0 3 0 1
+result 2 0
+rfinal 0 3.0
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+end
+case 52
+machine 8 0
+final 2 2
+final 4 0
+final 6 1
+final 7 3
+arc 1 3 0 3
+arc 4 3 2 5
+arc 4 1 3 5
+arc 2 2 2 3
+arc 6 2 2 7
+arc 3 2 2 6
+arc 0 3 2 4
+arc 6 2 0 7
+result 2 0
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 53
+machine 7 0
+final 0 3
+final 2 1
+final 5 0
+final 6 3
+arc 4 2 1 5
+arc 3 2 3 5
+arc 2 1 0 3
+arc 4 2 3 6
+result 1 0
+rfinal 0 3.0
+end
+case 54
+machine 4 0
+final 2 1
+final 3 0
+result 0 -1
+end
+case 55
+machine 9 0
+final 1 0
+final 2 3
+final 8 0
+arc 2 3 3 5
+arc 4 3 3 5
+arc 1 1 3 8
+arc 3 2 1 6
+arc 7 3 3 8
+arc 6 2 0 7
+arc 0 1 2 2
+arc 5 3 1 6
+arc 3 2 1 5
+arc 1 2 2 6
+arc 7 2 0 8
+arc 0 2 0 2
+arc 2 2 1 5
+arc 7 1 2 8
+arc 5 1 2 8
+arc 4 1 3 6
+arc 4 1 0 5
+arc 5 2 3 8
+arc 1 1 0 5
+arc 7 3 3 8
+arc 5 3 3 7
+arc 7 2 1 8
+arc 0 1 1 8
+arc 0 1 2 7
+result 9 0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 2.0 2
+rfinal 1 0.0
+rarc 1 1 1 3.0 3
+rarc 1 2 2 1.0 4
+rarc 1 3 3 4.0 5
+rfinal 2 1.0
+rarc 2 2 2 0.0 6
+rarc 2 3 3 2.0 6
+rfinal 3 0.0
+rfinal 4 0.0
+rarc 4 1 1 3.0 3
+rarc 4 3 3 2.0 7
+rarc 4 2 2 4.0 3
+rfinal 5 0.0
+rarc 5 1 1 2.0 3
+rarc 5 2 2 3.0 3
+rarc 5 3 3 1.0 7
+rarc 6 1 1 1.0 3
+rarc 6 2 2 2.0 3
+rarc 6 3 3 0.0 7
+rarc 7 2 2 0.0 8
+rarc 7 1 1 4.0 3
+rarc 7 3 3 5.0 3
+rfinal 8 2.0
+rarc 8 2 2 0.0 3
+rarc 8 1 1 2.0 3
+rarc 8 3 3 3.0 3
+end
+case 56
+machine 7 0
+final 1 2
+final 5 3
+final 6 1
+arc 3 1 1 6
+arc 5 2 2 6
+arc 4 2 0 6
+arc 0 3 0 3
+arc 4 1 1 5
+result 3 0
+rarc 0 3 3 2.0 1
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 57
+machine 6 0
+final 0 1
+final 2 0
+final 4 1
+final 5 3
+arc 0 1 1 3
+arc 1 2 3 3
+arc 1 1 2 3
+arc 4 3 3 5
+arc 4 3 0 5
+arc 4 1 3 5
+arc 2 1 3 4
+arc 1 3 1 5
+arc 3 1 2 5
+arc 2 2 1 3
+arc 4 3 0 5
+arc 3 3 1 4
+arc 2 1 3 5
+arc 0 1 0 5
+arc 4 1 1 5
+arc 4 3 3 5
+arc 2 3 3 5
+result 4 0
+rfinal 0 1.0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 1 1 3.0 2
+rarc 3 3 3 2.0 2
+end
+case 58
+machine 5 0
+final 0 2
+final 2 1
+final 4 1
+arc 2 1 1 3
+arc 0 1 0 4
+arc 0 2 0 1
+arc 2 2 2 3
+arc 1 3 1 4
+arc 2 1 1 4
+arc 0 1 0 1
+arc 3 3 0 4
+result 4 0
+rfinal 0 2.0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 2.0 2
+rfinal 1 0.0
+rarc 1 3 3 1.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+end
+case 59
+machine 8 0
+final 1 0
+final 2 2
+final 4 0
+final 6 3
+final 7 0
+arc 2 2 2 3
+arc 5 3 2 6
+arc 6 2 1 7
+arc 4 1 3 6
+arc 6 2 3 7
+arc 2 2 3 7
+arc 5 2 0 7
+arc 6 1 2 7
+arc 6 2 1 7
+arc 4 1 2 5
+arc 1 1 2 6
+arc 0 3 0 2
+arc 2 3 3 3
+arc 2 2 0 5
+result 5 0
+rarc 0 3 3 0.0 1
+rfinal 1 2.0
+rarc 1 2 2 0.0 2
+rfinal 2 3.0
+rarc 2 2 2 0.0 3
+rarc 2 3 3 3.0 4
+rfinal 3 0.0
+rfinal 4 2.0
+rarc 4 2 2 0.0 3
+rarc 4 1 1 1.0 3
+end
+case 60
+machine 2 0
+final 0 2
+final 1 1
+arc 0 1 0 1
+arc 0 2 3 1
+arc 0 3 2 1
+arc 0 1 1 1
+arc 0 3 0 1
+result 2 0
+rfinal 0 2.0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 4.0 1
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+end
+case 61
+machine 8 0
+final 0 1
+final 2 2
+final 7 2
+arc 6 1 1 7
+arc 4 1 3 7
+arc 2 3 3 7
+arc 4 3 2 6
+arc 1 3 0 6
+arc 3 3 2 4
+arc 4 1 3 5
+arc 5 2 0 6
+arc 5 3 1 6
+arc 2 1 2 6
+arc 2 2 2 3
+arc 1 3 0 7
+arc 4 2 1 7
+arc 6 3 0 7
+arc 5 3 0 7
+arc 1 2 3 6
+arc 2 2 0 3
+arc 0 1 2 6
+arc 3 3 0 7
+arc 5 1 2 6
+result 3 0
+rfinal 0 1.0
+rarc 0 1 1 4.0 1
+rarc 1 1 1 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 62
+machine 7 0
+final 2 2
+final 6 0
+arc 0 3 3 4
+arc 0 1 1 3
+result 0 -1
+end
+case 63
+machine 8 0
+final 0 2
+final 2 0
+final 7 2
+arc 5 2 2 6
+arc 3 1 3 7
+result 1 0
+rfinal 0 2.0
+end
+case 64
+machine 4 0
+final 0 2
+final 3 2
+arc 1 2 2 2
+result 1 0
+rfinal 0 2.0
+end
+case 65
+machine 8 0
+final 2 2
+final 7 2
+arc 4 3 0 6
+arc 3 2 1 5
+arc 4 1 1 6
+arc 2 3 2 4
+result 0 -1
+end
+case 66
+machine 9 0
+final 0 0
+final 1 2
+final 4 2
+final 6 2
+final 8 0
+arc 6 1 1 7
+arc 2 1 1 4
+arc 1 1 0 7
+result 1 0
+rfinal 0 0.0
+end
+case 67
+machine 3 0
+final 2 3
+arc 1 2 2 2
+arc 0 2 1 2
+arc 0 1 3 2
+arc 0 3 3 1
+result 3 0
+rarc 0 1 1 6.0 1
+rarc 0 2 2 4.0 1
+rarc 0 3 3 8.0 2
+rfinal 1 0.0
+rarc 2 2 2 0.0 1
+end
+case 68
+machine 4 0
+final 0 1
+final 1 1
+final 3 1
+arc 0 2 0 3
+arc 2 1 0 3
+arc 0 2 2 1
+result 2 0
+rfinal 0 1.0
+rarc 0 2 2 1.0 1
+rfinal 1 0.0
+end
+case 69
+machine 9 0
+final 7 0
+final 8 2
+arc 3 2 0 6
+arc 3 3 0 7
+arc 4 2 1 8
+arc 2 1 2 6
+arc 7 3 0 8
+arc 4 3 1 7
+arc 2 3 3 3
+arc 5 2 3 7
+arc 1 3 0 4
+arc 2 1 2 3
+arc 1 1 0 6
+arc 1 1 1 3
+arc 0 1 2 1
+arc 6 2 3 7
+arc 5 1 3 8
+arc 7 3 3 8
+arc 4 2 3 6
+arc 3 3 0 5
+arc 4 1 0 6
+arc 4 1 2 5
+arc 2 3 1 4
+arc 6 3 2 7
+result 10 0
+rarc 0 1 1 3.0 1
+rarc 1 1 1 0.0 2
+rarc 1 3 3 0.0 3
+rarc 2 3 3 0.0 5
+rarc 2 2 2 2.0 4
+rarc 3 3 3 0.0 8
+rarc 3 2 2 2.0 7
+rarc 3 1 1 1.0 6
+rfinal 4 0.0
+rarc 4 3 3 0.0 8
+rarc 4 2 2 1.0 8
+rfinal 5 0.0
+rarc 5 1 1 5.0 9
+rarc 5 2 2 3.0 8
+rarc 5 3 3 2.0 9
+rarc 6 3 3 0.0 8
+rarc 6 2 2 1.0 8
+rarc 6 1 1 5.0 9
+rfinal 7 0.0
+rarc 7 2 2 3.0 8
+rarc 7 3 3 2.0 8
+rfinal 8 0.0
+rarc 8 3 3 2.0 9
+rfinal 9 0.0
+end
+case 70
+machine 5 0
+final 4 3
+arc 2 1 0 3
+arc 1 1 2 4
+arc 0 2 2 4
+arc 3 3 3 4
+arc 3 3 3 4
+arc 0 2 0 1
+arc 3 2 1 4
+arc 0 2 2 3
+arc 3 1 0 4
+arc 0 1 1 4
+arc 3 2 2 4
+arc 2 1 1 4
+arc 3 3 1 4
+arc 1 2 3 3
+result 4 0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 5.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 0.0 1
+rarc 2 2 2 1.0 3
+rarc 2 3 3 1.0 1
+rfinal 3 0.0
+rarc 3 1 1 0.0 1
+rarc 3 2 2 1.0 1
+rarc 3 3 3 1.0 1
+end
+case 71
+machine 4 0
+final 3 3
+arc 2 3 3 3
+arc 0 3 1 1
+result 0 -1
+end
+case 72
+machine 3 0
+final 1 0
+final 2 2
+arc 0 2 2 2
+arc 0 3 1 2
+arc 0 1 3 1
+arc 1 3 1 2
+arc 1 1 3 2
+arc 1 1 2 2
+result 3 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 4.0 2
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rarc 1 3 3 3.0 2
+rarc 1 1 1 4.0 2
+rfinal 2 0.0
+end
+case 73
+machine 5 0
+final 0 0
+final 1 1
+final 2 1
+final 4 2
+arc 3 1 2 4
+arc 0 3 1 3
+arc 1 2 2 2
+arc 0 2 2 1
+arc 2 2 0 3
+result 5 0
+rfinal 0 0.0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 5.0 2
+rfinal 1 0.0
+rarc 1 2 2 2.0 3
+rarc 2 1 1 0.0 4
+rfinal 3 0.0
+rarc 3 2 2 3.0 2
+rfinal 4 0.0
+end
+case 74
+machine 8 0
+final 1 3
+final 2 2
+final 7 0
+arc 4 1 3 6
+arc 1 1 2 5
+result 0 -1
+end
+case 75
+machine 6 0
+final 2 0
+final 4 2
+final 5 2
+arc 3 3 3 5
+result 0 -1
+end
+case 76
+machine 8 0
+final 4 0
+final 5 2
+final 7 3
+arc 0 3 3 4
+arc 0 3 2 6
+arc 2 3 3 3
+arc 3 2 1 7
+arc 6 3 0 7
+arc 5 1 3 7
+arc 3 3 2 4
+arc 4 2 2 7
+arc 1 1 0 5
+arc 5 3 1 6
+arc 1 2 2 5
+arc 6 1 2 7
+arc 2 2 2 6
+arc 5 3 3 6
+arc 6 1 1 7
+arc 5 2 3 6
+arc 3 1 0 6
+arc 6 1 3 7
+result 3 0
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 5.0 2
+rarc 1 3 3 2.0 2
+rfinal 2 0.0
+end
+case 77
+machine 4 0
+final 1 1
+final 3 1
+arc 2 1 2 3
+arc 0 3 0 3
+arc 2 1 3 3
+arc 0 3 1 2
+arc 1 3 0 3
+arc 2 2 1 3
+arc 0 3 1 2
+arc 2 2 0 3
+arc 1 3 3 2
+result 3 0
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 1.0 2
+rfinal 2 0.0
+end
+case 78
+machine 3 0
+final 1 0
+final 2 3
+arc 1 2 0 2
+arc 1 2 0 2
+arc 0 2 3 1
+arc 0 1 0 1
+arc 1 3 0 2
+arc 1 1 0 2
+arc 1 3 1 2
+result 3 0
+rarc 0 1 1 0.0 1
+rarc 0 2 2 3.0 1
+rfinal 1 0.0
+rarc 1 2 2 3.0 2
+rarc 1 1 1 3.0 2
+rarc 1 3 3 3.0 2
+rfinal 2 0.0
+end
+case 79
+machine 2 0
+final 0 2
+final 1 3
+result 1 0
+rfinal 0 2.0
+end
+case 80
+machine 4 0
+final 0 2
+final 1 1
+final 3 0
+arc 2 3 0 3
+arc 0 3 2 1
+arc 1 3 1 2
+arc 2 1 2 3
+arc 1 1 1 3
+arc 2 1 1 3
+arc 1 1 0 3
+arc 0 1 3 3
+result 4 0
+rfinal 0 2.0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 2.0 2
+rfinal 1 0.0
+rfinal 2 1.0
+rarc 2 1 1 0.0 1
+rarc 2 3 3 1.0 3
+rarc 3 1 1 1.0 1
+rarc 3 3 3 0.0 1
+end
+case 81
+machine 6 0
+final 5 1
+arc 3 2 1 4
+arc 0 2 2 4
+arc 4 3 2 5
+arc 0 2 3 3
+result 4 0
+rarc 0 2 2 5.0 1
+rarc 1 2 2 2.0 2
+rarc 1 3 3 0.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+end
+case 82
+machine 7 0
+final 3 1
+final 6 2
+arc 4 3 0 6
+arc 4 1 3 6
+arc 0 1 1 4
+arc 3 2 3 4
+arc 4 1 3 6
+arc 3 3 2 6
+arc 1 3 3 2
+arc 3 3 1 6
+arc 2 2 3 5
+arc 5 3 2 6
+arc 3 1 0 4
+arc 1 2 1 2
+arc 3 1 3 5
+arc 4 2 3 5
+arc 3 3 2 4
+result 4 0
+rarc 0 1 1 3.0 1
+rarc 1 1 1 3.0 2
+rarc 1 2 2 5.0 3
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+rarc 3 3 3 0.0 2
+end
+case 83
+machine 5 0
+final 2 3
+final 4 3
+arc 1 1 1 3
+arc 0 1 2 3
+arc 1 3 3 4
+arc 0 3 1 4
+arc 0 2 3 4
+arc 0 1 3 1
+arc 1 2 1 3
+arc 2 3 0 4
+arc 2 2 0 3
+arc 3 2 3 4
+arc 2 1 1 4
+arc 3 2 2 4
+arc 1 2 0 3
+result 5 0
+rarc 0 1 1 7.0 1
+rarc 0 2 2 6.0 2
+rarc 0 3 3 4.0 2
+rarc 1 1 1 2.0 3
+rarc 1 2 2 0.0 4
+rarc 1 3 3 2.0 2
+rfinal 2 0.0
+rarc 3 2 2 0.0 2
+rfinal 4 0.0
+rarc 4 2 2 1.0 2
+end
+case 84
+machine 2 0
+final 0 3
+final 1 3
+arc 0 1 3 1
+arc 0 1 0 1
+arc 0 2 2 1
+arc 0 1 3 1
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 5.0 1
+rfinal 1 0.0
+end
+case 85
+machine 3 0
+final 2 3
+arc 1 2 3 2
+arc 1 2 3 2
+result 0 -1
+end
+case 86
+machine 8 0
+final 2 3
+final 4 0
+final 6 2
+final 7 3
+arc 4 3 1 5
+arc 2 1 3 6
+arc 5 3 3 6
+arc 2 1 3 5
+arc 6 1 3 7
+arc 0 3 0 1
+arc 5 1 0 6
+arc 3 1 2 5
+arc 1 1 3 3
+arc 6 2 3 7
+arc 0 3 1 2
+arc 0 1 0 4
+arc 2 1 2 5
+result 8 0
+rarc 0 1 1 0.0 1
+rarc 0 3 3 4.0 2
+rfinal 1 0.0
+rarc 1 3 3 3.0 3
+rfinal 2 0.0
+rarc 2 1 1 1.0 4
+rarc 3 1 1 0.0 7
+rarc 3 3 3 3.0 7
+rfinal 4 1.0
+rarc 4 1 1 0.0 5
+rarc 4 3 3 3.0 7
+rarc 4 2 2 5.0 6
+rfinal 5 0.0
+rarc 5 2 2 4.0 6
+rarc 5 1 1 2.0 7
+rarc 5 3 3 5.0 7
+rfinal 6 0.0
+rfinal 7 0.0
+rarc 7 1 1 4.0 6
+rarc 7 2 2 4.0 6
+end
+case 87
+machine 6 0
+final 0 2
+final 1 1
+final 5 0
+arc 4 3 0 5
+arc 2 2 0 4
+arc 0 1 0 5
+arc 4 3 1 5
+arc 3 1 1 5
+result 2 0
+rfinal 0 2.0
+rarc 0 1 1 0.0 1
+rfinal 1 0.0
+end
+case 88
+machine 7 0
+final 1 2
+final 6 3
+arc 2 1 1 5
+arc 4 1 2 6
+arc 1 1 1 2
+result 0 -1
+end
+case 89
+machine 3 0
+final 2 0
+arc 0 2 3 2
+arc 0 3 2 2
+arc 1 1 3 2
+arc 1 3 0 2
+arc 1 2 1 2
+arc 0 1 2 1
+arc 1 2 2 2
+arc 1 2 2 2
+result 3 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 3.0 2
+rarc 0 3 3 2.0 2
+rarc 1 1 1 3.0 2
+rarc 1 2 2 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 90
+machine 2 0
+final 0 1
+final 1 2
+result 1 0
+rfinal 0 1.0
+end
+case 91
+machine 4 0
+final 3 0
+arc 0 1 2 3
+arc 0 2 2 1
+arc 1 1 0 3
+arc 2 3 1 3
+arc 2 2 0 3
+arc 0 3 1 3
+arc 2 3 1 3
+arc 1 2 0 2
+arc 0 2 1 2
+result 4 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 1.0 2
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+rarc 2 3 3 1.0 1
+rarc 2 1 1 1.0 1
+rarc 2 2 2 0.0 3
+rfinal 3 0.0
+rarc 3 2 2 1.0 1
+rarc 3 3 3 2.0 1
+end
+case 92
+machine 4 0
+final 3 1
+result 0 -1
+end
+case 93
+machine 5 0
+final 0 0
+final 2 0
+final 4 0
+arc 0 1 0 3
+arc 3 1 0 4
+arc 2 1 1 3
+arc 2 1 1 3
+arc 0 1 2 2
+arc 1 1 3 3
+arc 3 2 1 4
+result 4 0
+rfinal 0 0.0
+rarc 0 1 1 0.0 1
+rfinal 1 2.0
+rarc 1 1 1 0.0 2
+rarc 1 2 2 1.0 3
+rfinal 2 0.0
+rarc 2 1 1 3.0 3
+rarc 2 2 2 4.0 3
+rfinal 3 0.0
+end
+case 94
+machine 5 0
+final 2 0
+final 4 1
+arc 3 1 1 4
+arc 1 1 1 3
+arc 3 2 0 4
+arc 3 1 2 4
+arc 3 1 2 4
+arc 1 2 2 3
+arc 0 1 0 1
+arc 3 2 0 4
+arc 1 2 1 2
+arc 1 3 0 3
+arc 0 1 0 4
+arc 3 1 0 4
+arc 1 3 1 2
+result 6 0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rarc 1 2 2 0.0 3
+rarc 1 3 3 0.0 4
+rarc 2 2 2 0.0 5
+rarc 2 1 1 0.0 5
+rfinal 3 0.0
+rarc 3 1 1 2.0 5
+rarc 3 2 2 2.0 5
+rfinal 4 0.0
+rarc 4 2 2 0.0 5
+rarc 4 1 1 0.0 5
+rfinal 5 0.0
+end
+case 95
+machine 5 0
+final 0 3
+final 4 3
+arc 1 3 3 3
+arc 1 1 1 2
+arc 2 1 0 3
+arc 2 2 3 4
+arc 3 3 3 4
+arc 1 3 2 2
+arc 3 3 0 4
+result 1 0
+rfinal 0 3.0
+end
+case 96
+machine 2 0
+final 0 2
+final 1 2
+arc 0 3 2 1
+result 2 0
+rfinal 0 2.0
+rarc 0 3 3 4.0 1
+rfinal 1 0.0
+end
+case 97
+machine 3 0
+final 2 1
+arc 1 3 0 2
+arc 1 1 0 2
+result 0 -1
+end
+case 98
+machine 9 0
+final 0 3
+final 1 3
+final 2 3
+final 8 0
+arc 0 1 0 2
+arc 3 3 3 6
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 99
+machine 4 0
+final 2 1
+final 3 3
+arc 0 1 2 3
+arc 2 1 2 3
+arc 0 3 3 2
+arc 1 3 3 3
+arc 1 3 3 2
+result 3 0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 4.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 4.0 1
+end
+case 100
+machine 2 0
+final 1 3
+arc 0 3 3 1
+arc 0 2 3 1
+arc 0 2 3 1
+arc 0 3 0 1
+arc 0 1 2 1
+result 2 0
+rarc 0 1 1 5.0 1
+rarc 0 2 2 6.0 1
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+end
+case 101
+machine 2 0
+final 0 1
+final 1 2
+result 1 0
+rfinal 0 1.0
+end
+case 102
+machine 6 0
+final 5 1
+arc 4 3 2 5
+arc 4 3 3 5
+arc 1 2 1 3
+arc 4 1 0 5
+arc 0 1 0 5
+arc 4 3 0 5
+arc 0 1 1 1
+arc 3 2 3 4
+arc 0 3 1 2
+arc 0 3 2 4
+arc 3 1 1 4
+arc 2 2 2 3
+result 6 0
+rarc 0 1 1 1.0 1
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rarc 1 2 2 3.0 3
+rarc 2 1 1 0.0 4
+rarc 2 2 2 2.0 3
+rarc 2 3 3 0.0 4
+rarc 3 1 1 0.0 5
+rarc 3 2 2 2.0 5
+rfinal 4 0.0
+rarc 5 1 1 0.0 4
+rarc 5 3 3 0.0 4
+end
+case 103
+machine 6 0
+final 0 0
+final 1 1
+final 4 0
+final 5 1
+arc 2 2 0 5
+arc 4 3 2 5
+arc 1 2 1 3
+result 1 0
+rfinal 0 0.0
+end
+case 104
+machine 2 0
+final 1 1
+arc 0 3 0 1
+result 2 0
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+end
+case 105
+machine 2 0
+final 1 0
+result 0 -1
+end
+case 106
+machine 7 0
+final 2 3
+final 6 0
+arc 1 3 0 3
+arc 0 2 2 3
+arc 4 2 1 6
+arc 1 2 2 2
+arc 0 2 2 2
+arc 3 3 2 6
+result 3 0
+rarc 0 2 2 4.0 1
+rfinal 1 1.0
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 107
+machine 3 0
+final 2 0
+arc 1 3 1 2
+arc 0 2 3 1
+arc 0 3 3 2
+arc 1 3 1 2
+arc 0 1 2 2
+result 3 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 4.0 2
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+rarc 2 3 3 0.0 1
+end
+case 108
+machine 7 0
+final 0 3
+final 1 3
+final 2 2
+final 3 3
+final 4 0
+final 6 3
+arc 0 1 3 1
+arc 4 1 0 5
+arc 5 1 3 6
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 6.0 1
+rfinal 1 0.0
+end
+case 109
+machine 8 0
+final 0 2
+final 7 0
+arc 0 3 3 6
+arc 6 1 0 7
+arc 6 1 1 7
+arc 0 3 3 2
+arc 1 3 2 2
+arc 6 1 2 7
+arc 1 2 0 4
+arc 4 1 2 6
+arc 5 1 0 6
+arc 4 3 1 6
+arc 2 3 0 5
+arc 0 2 0 2
+arc 6 1 3 7
+arc 6 1 3 7
+arc 2 3 0 4
+arc 6 3 1 7
+arc 6 1 1 7
+arc 6 3 3 7
+arc 4 3 1 6
+result 7 0
+rfinal 0 2.0
+rarc 0 2 2 0.0 1
+rarc 0 3 3 3.0 2
+rarc 1 3 3 0.0 3
+rarc 2 3 3 0.0 5
+rarc 2 1 1 0.0 4
+rarc 3 1 1 0.0 6
+rarc 3 3 3 1.0 6
+rfinal 4 0.0
+rfinal 5 1.0
+rarc 5 1 1 0.0 6
+rarc 5 3 3 1.0 6
+rarc 6 1 1 0.0 4
+rarc 6 3 3 1.0 4
+end
+case 110
+machine 5 0
+final 1 1
+final 4 1
+arc 1 2 3 3
+arc 0 2 0 4
+arc 1 2 0 2
+result 2 0
+rarc 0 2 2 1.0 1
+rfinal 1 0.0
+end
+case 111
+machine 6 0
+final 4 3
+final 5 1
+arc 2 3 2 4
+arc 3 1 1 5
+arc 1 2 2 4
+arc 2 3 3 3
+arc 2 3 0 4
+arc 0 2 2 5
+arc 2 1 1 3
+arc 4 3 0 5
+arc 1 1 2 2
+arc 3 1 3 5
+arc 1 2 1 5
+arc 0 2 3 2
+arc 2 2 0 5
+arc 2 1 1 4
+arc 0 1 2 2
+arc 3 2 1 4
+arc 1 3 3 2
+result 7 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 3.0 2
+rarc 1 1 1 1.0 3
+rarc 1 2 2 0.0 4
+rarc 1 3 3 0.0 5
+rfinal 2 0.0
+rarc 2 1 1 2.0 3
+rarc 2 2 2 1.0 4
+rarc 2 3 3 1.0 5
+rfinal 3 2.0
+rarc 3 1 1 1.0 4
+rarc 3 3 3 0.0 4
+rarc 3 2 2 1.0 6
+rfinal 4 0.0
+rfinal 5 2.0
+rarc 5 3 3 0.0 4
+rarc 5 1 1 4.0 4
+rarc 5 2 2 4.0 6
+rfinal 6 2.0
+rarc 6 3 3 0.0 4
+end
+case 112
+machine 8 0
+final 3 1
+final 4 0
+final 6 2
+final 7 0
+arc 1 3 3 4
+arc 5 2 1 6
+arc 3 2 0 5
+arc 1 3 2 4
+arc 4 1 1 6
+arc 2 3 3 3
+arc 1 1 3 5
+arc 3 2 1 5
+arc 6 3 3 7
+arc 5 3 3 7
+arc 5 2 1 7
+arc 5 2 0 7
+arc 3 1 3 4
+arc 5 3 2 7
+arc 4 1 2 7
+result 0 -1
+end
+case 113
+machine 5 0
+final 4 3
+arc 0 1 1 2
+arc 1 3 1 3
+arc 2 1 2 4
+result 3 0
+rarc 0 1 1 6.0 1
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 114
+machine 5 0
+final 1 2
+final 4 1
+arc 3 2 2 4
+arc 3 1 2 4
+arc 1 1 0 4
+arc 0 1 1 3
+arc 2 3 2 4
+arc 0 3 2 2
+arc 0 2 1 2
+arc 1 2 2 2
+result 4 0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 4.0 2
+rarc 0 3 3 5.0 2
+rarc 1 1 1 0.0 3
+rarc 1 2 2 0.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+end
+case 115
+machine 8 0
+final 6 2
+final 7 3
+arc 2 2 0 4
+arc 6 3 0 7
+arc 0 2 1 3
+arc 6 2 0 7
+arc 0 2 3 2
+arc 3 3 0 4
+arc 0 2 2 5
+arc 1 2 3 2
+arc 6 2 1 7
+arc 1 2 2 6
+arc 4 3 2 5
+arc 6 1 1 7
+arc 0 3 2 3
+arc 2 3 3 7
+arc 6 3 1 7
+arc 2 1 3 6
+arc 2 3 0 3
+arc 6 3 0 7
+arc 1 3 3 5
+arc 4 3 2 7
+arc 5 2 2 6
+arc 3 3 0 6
+arc 1 3 2 2
+result 12 0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 4.0 2
+rarc 1 2 2 3.0 4
+rarc 1 1 1 5.0 3
+rarc 1 3 3 0.0 5
+rarc 2 3 3 0.0 6
+rfinal 3 0.0
+rarc 3 1 1 2.0 7
+rarc 3 2 2 1.0 7
+rarc 3 3 3 1.0 7
+rfinal 4 0.0
+rarc 4 1 1 2.0 7
+rarc 4 2 2 1.0 7
+rarc 4 3 3 1.0 8
+rfinal 5 0.0
+rarc 5 1 1 2.0 7
+rarc 5 2 2 1.0 7
+rarc 5 3 3 1.0 9
+rfinal 6 0.0
+rarc 6 1 1 2.0 7
+rarc 6 2 2 1.0 7
+rarc 6 3 3 1.0 10
+rfinal 7 0.0
+rfinal 8 0.0
+rarc 8 2 2 2.0 3
+rfinal 9 0.0
+rarc 9 2 2 2.0 11
+rarc 9 1 1 3.0 7
+rarc 9 3 3 2.0 10
+rfinal 10 0.0
+rarc 10 2 2 3.0 3
+rfinal 11 0.0
+rarc 11 2 2 2.0 7
+rarc 11 1 1 3.0 7
+rarc 11 3 3 2.0 7
+end
+case 116
+machine 9 0
+final 2 0
+final 8 2
+arc 7 3 0 8
+arc 5 2 2 8
+arc 3 3 2 7
+arc 3 1 3 4
+arc 5 1 3 8
+result 0 -1
+end
+case 117
+machine 4 0
+final 0 1
+final 2 1
+final 3 2
+arc 2 2 0 3
+arc 0 2 1 1
+arc 0 2 3 2
+arc 2 1 3 3
+arc 1 2 1 2
+arc 0 1 1 3
+arc 1 1 2 3
+result 4 0
+rfinal 0 1.0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 3.0 2
+rfinal 1 0.0
+rfinal 2 1.0
+rarc 2 1 1 2.0 1
+rarc 2 2 2 0.0 3
+rfinal 3 0.0
+rarc 3 1 1 4.0 1
+rarc 3 2 2 1.0 1
+end
+case 118
+machine 3 0
+final 1 1
+final 2 0
+arc 1 3 3 2
+arc 0 1 3 1
+arc 0 3 1 2
+arc 1 2 2 2
+arc 1 1 2 2
+arc 1 1 0 2
+arc 0 3 1 1
+result 4 0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 1.0
+rarc 1 1 1 0.0 3
+rarc 1 2 2 2.0 3
+rarc 1 3 3 3.0 3
+rfinal 2 0.0
+rarc 2 1 1 0.0 3
+rarc 2 2 2 2.0 3
+rarc 2 3 3 3.0 3
+rfinal 3 0.0
+end
+case 119
+machine 3 0
+final 0 2
+final 2 1
+arc 0 1 2 2
+arc 1 3 3 2
+arc 0 1 1 1
+arc 1 2 0 2
+result 3 0
+rfinal 0 2.0
+rarc 0 1 1 2.0 1
+rfinal 1 1.0
+rarc 1 2 2 0.0 2
+rarc 1 3 3 3.0 2
+rfinal 2 0.0
+end
+case 120
+machine 3 0
+final 0 1
+final 2 3
+arc 1 3 2 2
+arc 1 1 3 2
+arc 1 2 1 2
+arc 0 2 2 1
+arc 1 2 1 2
+result 3 0
+rfinal 0 1.0
+rarc 0 2 2 6.0 1
+rarc 1 1 1 2.0 2
+rarc 1 2 2 0.0 2
+rarc 1 3 3 1.0 2
+rfinal 2 0.0
+end
+case 121
+machine 4 0
+final 0 0
+final 2 1
+final 3 0
+arc 1 1 3 3
+arc 1 1 3 2
+arc 1 1 2 3
+arc 1 1 0 3
+arc 0 1 3 3
+arc 1 2 0 3
+arc 0 1 1 2
+arc 2 2 2 3
+arc 1 1 3 2
+result 3 0
+rfinal 0 0.0
+rarc 0 1 1 2.0 1
+rfinal 1 0.0
+rarc 1 2 2 1.0 2
+rfinal 2 0.0
+end
+case 122
+machine 6 0
+final 3 0
+final 4 0
+final 5 1
+arc 2 3 3 5
+arc 3 1 1 5
+arc 1 2 0 2
+arc 2 3 1 4
+arc 2 2 2 4
+arc 0 1 3 1
+arc 2 2 3 4
+arc 2 3 2 4
+arc 0 2 2 2
+arc 3 1 0 4
+arc 2 3 3 4
+arc 1 1 3 4
+arc 2 2 1 4
+arc 1 3 1 4
+arc 4 1 0 5
+result 5 0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 3.0 2
+rarc 1 1 1 2.0 3
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 3
+rarc 2 2 2 0.0 3
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+rarc 3 1 1 1.0 4
+rfinal 4 0.0
+end
+case 123
+machine 5 0
+final 1 2
+final 2 3
+final 4 0
+arc 0 1 3 3
+arc 3 3 0 4
+arc 2 2 2 3
+arc 2 3 2 3
+arc 1 3 1 2
+arc 1 3 0 2
+arc 2 1 0 4
+arc 3 1 1 4
+arc 0 3 0 1
+result 5 0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 0.0 2
+rarc 1 3 3 0.0 3
+rarc 1 1 1 1.0 3
+rfinal 2 2.0
+rarc 2 3 3 0.0 4
+rfinal 3 0.0
+rfinal 4 3.0
+rarc 4 1 1 0.0 3
+rarc 4 2 2 2.0 1
+rarc 4 3 3 2.0 1
+end
+case 124
+machine 6 0
+final 0 0
+final 1 2
+final 2 0
+final 3 2
+final 5 2
+arc 1 2 1 3
+arc 1 1 2 3
+arc 2 3 3 4
+arc 3 3 1 5
+arc 1 3 0 3
+arc 3 1 1 4
+arc 2 2 1 4
+result 1 0
+rfinal 0 0.0
+end
+case 125
+machine 7 0
+final 3 2
+final 4 1
+final 6 1
+arc 0 3 1 5
+arc 0 3 1 6
+arc 0 1 3 4
+arc 3 3 2 6
+arc 1 2 3 2
+result 2 0
+rarc 0 1 1 4.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 126
+machine 3 0
+final 0 3
+final 2 3
+arc 1 2 3 2
+arc 1 2 2 2
+arc 1 3 2 2
+arc 1 1 2 2
+arc 0 3 1 1
+arc 0 2 1 1
+result 3 0
+rfinal 0 3.0
+rarc 0 2 2 6.0 1
+rarc 0 3 3 6.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 127
+machine 3 0
+final 0 2
+final 1 3
+final 2 1
+arc 1 3 0 2
+arc 1 1 2 2
+arc 1 2 3 2
+arc 1 1 3 2
+arc 0 3 3 1
+arc 0 2 1 2
+arc 0 3 0 2
+result 3 0
+rfinal 0 2.0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 5.0 1
+rarc 2 2 2 6.0 1
+rarc 2 3 3 3.0 1
+end
+case 128
+machine 8 0
+final 7 1
+arc 3 1 3 5
+arc 2 3 0 4
+arc 3 3 0 5
+arc 2 2 0 4
+arc 0 3 1 5
+arc 0 3 1 2
+arc 0 1 3 2
+arc 4 3 2 7
+arc 4 3 3 6
+arc 3 3 1 6
+arc 5 2 0 6
+arc 4 1 2 5
+arc 3 1 0 7
+arc 5 3 0 6
+arc 2 1 1 3
+arc 6 1 3 7
+arc 1 3 1 7
+arc 3 1 2 4
+result 14 0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 3.0 2
+rarc 1 1 1 0.0 3
+rarc 1 2 2 1.0 4
+rarc 1 3 3 1.0 4
+rarc 2 1 1 0.0 3
+rarc 2 2 2 1.0 5
+rarc 2 3 3 1.0 5
+rarc 3 3 3 3.0 7
+rarc 3 1 1 0.0 6
+rarc 4 1 1 3.0 8
+rarc 4 3 3 0.0 9
+rarc 5 3 3 0.0 9
+rarc 5 1 1 1.0 10
+rfinal 6 0.0
+rarc 6 1 1 7.0 8
+rarc 6 2 2 6.0 11
+rarc 6 3 3 4.0 12
+rarc 7 3 3 0.0 11
+rarc 7 1 1 1.0 13
+rarc 7 2 2 0.0 11
+rarc 8 3 3 0.0 11
+rarc 8 2 2 0.0 11
+rfinal 9 0.0
+rarc 9 1 1 4.0 13
+rfinal 10 0.0
+rarc 10 2 2 2.0 11
+rarc 10 3 3 2.0 11
+rarc 11 1 1 0.0 13
+rfinal 12 0.0
+rarc 12 1 1 2.0 13
+rfinal 13 0.0
+end
+case 129
+machine 7 0
+final 2 0
+final 6 3
+arc 0 2 1 3
+arc 5 1 2 6
+arc 0 2 1 1
+arc 3 1 2 4
+arc 3 2 3 5
+arc 5 3 3 6
+arc 4 1 3 5
+arc 3 3 2 6
+arc 4 2 1 6
+arc 5 3 1 6
+arc 3 3 3 6
+arc 4 3 2 5
+arc 3 2 3 5
+arc 2 1 1 3
+result 5 0
+rarc 0 2 2 6.0 1
+rarc 1 1 1 1.0 2
+rarc 1 2 2 2.0 3
+rarc 1 3 3 0.0 4
+rarc 2 1 1 3.0 3
+rarc 2 2 2 0.0 4
+rarc 2 3 3 2.0 3
+rarc 3 1 1 1.0 4
+rarc 3 3 3 0.0 4
+rfinal 4 0.0
+end
+case 130
+machine 2 0
+final 1 1
+arc 0 1 3 1
+arc 0 1 1 1
+arc 0 2 2 1
+result 2 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 3.0 1
+rfinal 1 0.0
+end
+case 131
+machine 6 0
+final 0 1
+final 3 1
+final 5 2
+arc 3 2 1 5
+arc 1 3 3 3
+arc 2 2 3 4
+arc 4 2 1 5
+arc 4 1 1 5
+arc 4 2 0 5
+arc 0 1 0 2
+arc 0 3 3 4
+arc 3 2 2 4
+arc 4 1 0 5
+arc 2 2 3 5
+arc 4 1 2 5
+result 5 0
+rfinal 0 1.0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 5.0 2
+rarc 1 2 2 0.0 3
+rarc 2 2 2 0.0 4
+rarc 2 1 1 0.0 4
+rfinal 3 0.0
+rarc 3 2 2 0.0 4
+rarc 3 1 1 0.0 4
+rfinal 4 0.0
+end
+case 132
+machine 5 0
+final 0 0
+final 1 2
+final 3 1
+final 4 2
+arc 2 2 0 3
+arc 1 2 0 4
+arc 1 2 0 3
+arc 0 1 2 2
+arc 1 3 0 2
+arc 3 2 0 4
+arc 1 3 1 3
+arc 3 2 3 4
+arc 0 2 1 1
+arc 1 2 1 2
+arc 2 2 1 3
+arc 3 3 3 4
+result 7 0
+rfinal 0 0.0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 2.0 2
+rarc 1 2 2 0.0 6
+rfinal 2 1.0
+rarc 2 2 2 0.0 3
+rarc 2 3 3 0.0 4
+rfinal 3 0.0
+rarc 3 2 2 1.0 6
+rarc 3 3 3 4.0 5
+rfinal 4 1.0
+rarc 4 2 2 0.0 6
+rarc 4 3 3 5.0 5
+rfinal 5 0.0
+rfinal 6 0.0
+rarc 6 2 2 1.0 5
+rarc 6 3 3 4.0 5
+end
+case 133
+machine 7 0
+final 0 1
+final 2 0
+final 6 0
+arc 0 3 1 5
+arc 1 2 2 3
+arc 1 3 2 2
+arc 3 2 0 5
+arc 0 1 2 3
+arc 2 1 1 5
+arc 4 1 1 6
+arc 2 3 2 6
+result 1 0
+rfinal 0 1.0
+end
+case 134
+machine 9 0
+final 0 2
+final 3 1
+final 7 1
+final 8 1
+arc 1 1 2 3
+arc 3 2 1 5
+arc 1 2 0 3
+result 1 0
+rfinal 0 2.0
+end
+case 135
+machine 6 0
+final 1 0
+final 2 3
+final 5 3
+arc 0 2 1 5
+arc 3 2 0 4
+arc 4 1 0 5
+arc 0 1 2 4
+arc 4 3 0 5
+arc 3 2 1 4
+arc 4 1 0 5
+arc 1 2 3 2
+arc 0 1 2 3
+arc 4 3 1 5
+arc 4 1 2 5
+arc 1 2 0 4
+arc 4 3 0 5
+arc 2 2 1 4
+arc 3 3 3 4
+arc 2 2 1 5
+result 5 0
+rarc 0 1 1 5.0 1
+rarc 0 2 2 4.0 2
+rarc 1 1 1 0.0 2
+rarc 1 2 2 0.0 3
+rarc 1 3 3 0.0 4
+rfinal 2 0.0
+rarc 3 1 1 0.0 2
+rarc 3 3 3 0.0 2
+rfinal 4 0.0
+rarc 4 1 1 3.0 2
+rarc 4 3 3 3.0 2
+end
+case 136
+machine 4 0
+final 2 0
+final 3 1
+arc 1 3 1 3
+arc 1 2 0 2
+arc 0 1 1 2
+arc 1 2 1 3
+arc 1 3 1 2
+result 2 0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+end
+case 137
+machine 4 0
+final 2 0
+final 3 3
+arc 2 1 0 3
+arc 0 2 1 3
+arc 0 3 3 2
+arc 2 3 0 3
+arc 1 2 0 3
+arc 1 3 3 3
+arc 2 2 1 3
+arc 1 3 3 3
+arc 2 3 0 3
+arc 1 1 0 2
+result 3 0
+rarc 0 2 2 4.0 1
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 2 2 4.0 1
+rarc 2 3 3 3.0 1
+rarc 2 1 1 3.0 1
+end
+case 138
+machine 4 0
+final 3 2
+arc 2 3 3 3
+arc 2 3 1 3
+arc 0 3 2 1
+arc 2 1 2 3
+arc 2 2 3 3
+arc 2 3 1 3
+arc 1 1 2 3
+arc 1 1 0 3
+arc 1 2 0 3
+arc 0 2 0 1
+result 3 0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 4.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 139
+machine 9 0
+final 8 2
+arc 2 1 0 8
+arc 0 2 3 1
+arc 5 2 1 8
+arc 0 1 1 1
+arc 4 2 3 5
+arc 4 3 3 6
+arc 2 2 0 5
+arc 2 2 1 7
+arc 6 2 0 8
+arc 5 3 0 7
+result 0 -1
+end
+case 140
+machine 3 0
+final 1 3
+final 2 1
+arc 0 1 3 2
+arc 1 3 3 2
+arc 1 2 0 2
+arc 0 3 3 2
+arc 0 1 2 1
+arc 0 2 0 2
+arc 0 3 0 1
+result 4 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 1.0 2
+rarc 0 3 3 1.0 3
+rfinal 1 1.0
+rarc 1 2 2 0.0 2
+rarc 1 3 3 3.0 2
+rfinal 2 0.0
+rfinal 3 2.0
+rarc 3 2 2 0.0 2
+rarc 3 3 3 3.0 2
+end
+case 141
+machine 8 0
+final 0 2
+final 3 3
+final 5 3
+final 7 3
+arc 5 3 2 7
+arc 6 1 2 7
+arc 0 2 3 3
+result 2 0
+rfinal 0 2.0
+rarc 0 2 2 6.0 1
+rfinal 1 0.0
+end
+case 142
+machine 2 0
+final 0 0
+final 1 1
+arc 0 1 1 1
+arc 0 3 0 1
+arc 0 1 1 1
+result 2 0
+rfinal 0 0.0
+rarc 0 1 1 2.0 1
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+end
+case 143
+machine 3 0
+final 1 2
+final 2 3
+arc 1 2 0 2
+arc 1 2 3 2
+arc 0 1 2 2
+arc 0 1 2 2
+arc 1 1 2 2
+arc 1 3 3 2
+arc 1 3 3 2
+arc 0 2 2 2
+result 2 0
+rarc 0 1 1 5.0 1
+rarc 0 2 2 5.0 1
+rfinal 1 0.0
+end
+case 144
+machine 9 0
+final 3 1
+final 6 1
+final 8 1
+arc 3 1 2 4
+arc 2 1 0 7
+arc 7 3 1 8
+arc 6 1 1 7
+arc 7 1 2 8
+arc 1 3 3 5
+arc 6 2 1 8
+arc 2 2 1 8
+arc 7 3 3 8
+arc 0 3 2 3
+arc 2 3 0 3
+arc 4 1 0 8
+arc 7 1 1 8
+arc 3 1 1 4
+arc 3 1 0 5
+arc 7 2 1 8
+arc 7 3 0 8
+arc 6 2 3 7
+arc 0 2 0 5
+arc 7 3 1 8
+arc 1 3 3 8
+arc 4 2 2 6
+arc 3 2 1 4
+arc 2 1 2 8
+result 7 0
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rarc 1 2 2 1.0 2
+rarc 2 1 1 0.0 3
+rarc 2 2 2 2.0 4
+rfinal 3 0.0
+rfinal 4 0.0
+rarc 4 1 1 1.0 5
+rarc 4 2 2 1.0 6
+rarc 5 1 1 1.0 3
+rarc 5 2 2 1.0 3
+rarc 5 3 3 0.0 3
+rfinal 6 0.0
+rarc 6 2 2 3.0 3
+rarc 6 1 1 3.0 3
+rarc 6 3 3 2.0 3
+end
+case 145
+machine 7 0
+final 0 0
+final 5 3
+final 6 0
+arc 2 1 3 6
+arc 4 3 3 6
+arc 0 2 3 5
+arc 5 2 0 6
+arc 0 3 0 5
+arc 1 2 1 6
+arc 5 1 3 6
+arc 2 1 0 3
+arc 4 3 1 6
+arc 4 1 3 5
+arc 0 3 2 3
+arc 4 2 2 5
+arc 5 1 3 6
+arc 4 3 3 5
+result 3 0
+rfinal 0 0.0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 0.0 1
+rfinal 1 3.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 146
+machine 8 0
+final 0 3
+final 4 0
+final 7 0
+arc 5 2 3 6
+arc 2 1 1 6
+arc 2 3 2 3
+arc 4 3 1 7
+arc 0 1 0 1
+arc 2 3 2 5
+arc 3 1 3 7
+arc 0 2 1 7
+arc 1 3 0 3
+result 4 0
+rfinal 0 3.0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 1.0 2
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rarc 3 1 1 0.0 2
+end
+case 147
+machine 9 0
+final 0 3
+final 8 2
+arc 5 1 0 7
+arc 4 1 1 7
+arc 2 2 3 4
+arc 2 3 2 3
+arc 3 3 2 7
+arc 7 1 3 8
+arc 2 2 0 4
+arc 5 1 0 8
+arc 6 2 3 8
+arc 4 1 1 5
+arc 2 1 3 5
+result 1 0
+rfinal 0 3.0
+end
+case 148
+machine 2 0
+final 1 1
+arc 0 3 1 1
+result 2 0
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 149
+machine 2 0
+final 1 2
+result 0 -1
+end
+case 150
+machine 5 0
+final 2 0
+final 4 0
+arc 1 3 3 2
+arc 2 2 1 3
+result 0 -1
+end
+case 151
+machine 8 0
+final 1 1
+final 4 2
+final 5 0
+final 7 3
+arc 5 2 2 7
+arc 2 3 1 6
+arc 2 2 2 5
+arc 3 1 0 5
+arc 3 3 1 4
+arc 5 3 2 6
+arc 6 2 1 7
+arc 6 2 3 7
+arc 5 1 0 6
+arc 4 3 3 5
+arc 6 3 0 7
+result 0 -1
+end
+case 152
+machine 8 0
+final 1 0
+final 2 3
+final 7 1
+arc 6 3 2 7
+arc 1 1 1 4
+arc 1 3 3 2
+arc 6 3 3 7
+result 0 -1
+end
+case 153
+machine 6 0
+final 0 3
+final 5 1
+arc 4 3 3 5
+result 1 0
+rfinal 0 3.0
+end
+case 154
+machine 8 0
+final 0 0
+final 4 2
+final 5 1
+final 7 1
+arc 5 2 1 6
+arc 4 1 0 7
+arc 1 2 0 5
+arc 5 1 3 7
+arc 4 3 2 6
+arc 6 1 1 7
+arc 2 2 0 5
+arc 2 1 2 4
+arc 5 3 2 6
+arc 2 1 1 3
+arc 3 3 0 5
+arc 5 1 0 7
+arc 1 1 3 7
+arc 1 2 3 4
+arc 6 3 2 7
+arc 0 1 3 3
+arc 1 1 1 3
+arc 2 1 0 6
+arc 4 1 0 5
+arc 2 2 3 5
+arc 4 3 0 5
+result 5 0
+rfinal 0 0.0
+rarc 0 1 1 4.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+rarc 2 1 1 0.0 3
+rarc 2 2 2 2.0 4
+rarc 2 3 3 3.0 4
+rfinal 3 0.0
+rarc 4 1 1 0.0 3
+rarc 4 3 3 1.0 3
+end
+case 155
+machine 5 0
+final 0 0
+final 1 0
+final 3 0
+final 4 0
+result 1 0
+rfinal 0 0.0
+end
+case 156
+machine 2 0
+final 1 2
+arc 0 3 3 1
+result 2 0
+rarc 0 3 3 5.0 1
+rfinal 1 0.0
+end
+case 157
+machine 4 0
+final 3 1
+arc 0 1 2 2
+arc 2 1 2 3
+arc 2 2 0 3
+arc 2 3 0 3
+result 3 0
+rarc 0 1 1 3.0 1
+rarc 1 1 1 2.0 2
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 158
+machine 5 0
+final 3 1
+final 4 3
+arc 2 3 1 3
+arc 0 2 2 1
+result 0 -1
+end
+case 159
+machine 8 0
+final 5 2
+final 6 0
+final 7 2
+arc 3 1 0 6
+arc 4 3 2 5
+arc 1 2 1 3
+arc 1 3 1 2
+arc 1 3 2 5
+arc 3 3 2 5
+arc 0 1 3 1
+arc 0 3 2 3
+result 4 0
+rarc 0 1 1 4.0 1
+rarc 0 3 3 2.0 2
+rarc 1 2 2 0.0 2
+rarc 1 3 3 3.0 3
+rarc 2 1 1 0.0 3
+rarc 2 3 3 4.0 3
+rfinal 3 0.0
+end
+case 160
+machine 8 0
+final 1 3
+final 2 0
+final 3 0
+final 7 3
+arc 1 1 0 4
+arc 3 3 1 7
+arc 0 1 1 4
+arc 4 3 3 6
+arc 4 2 1 5
+arc 5 3 3 6
+arc 1 2 3 5
+arc 6 1 0 7
+arc 4 3 1 5
+arc 4 3 1 5
+arc 1 1 0 5
+arc 6 2 3 7
+arc 4 2 0 6
+arc 3 1 2 7
+arc 1 2 2 2
+arc 6 1 0 7
+arc 1 1 0 6
+result 6 0
+rarc 0 1 1 4.0 1
+rarc 1 2 2 0.0 2
+rarc 1 3 3 3.0 3
+rarc 2 1 1 0.0 4
+rarc 2 2 2 3.0 4
+rarc 2 3 3 4.0 5
+rarc 3 1 1 0.0 4
+rarc 3 2 2 3.0 4
+rarc 3 3 3 1.0 5
+rfinal 4 0.0
+rarc 5 1 1 0.0 4
+rarc 5 2 2 3.0 4
+end
+case 161
+machine 3 0
+final 1 1
+final 2 1
+result 0 -1
+end
+case 162
+machine 5 0
+final 2 2
+final 3 1
+final 4 3
+arc 1 2 0 4
+arc 3 1 3 4
+arc 2 3 1 3
+arc 0 1 2 4
+result 2 0
+rarc 0 1 1 5.0 1
+rfinal 1 0.0
+end
+case 163
+machine 7 0
+final 1 0
+final 5 3
+final 6 2
+arc 4 2 3 6
+arc 2 2 2 3
+arc 0 1 1 6
+arc 2 2 1 6
+arc 2 2 3 6
+result 2 0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 164
+machine 4 0
+final 1 2
+final 3 2
+arc 2 1 0 3
+arc 1 2 2 3
+arc 0 3 2 3
+arc 1 1 3 3
+result 2 0
+rarc 0 3 3 4.0 1
+rfinal 1 0.0
+end
+case 165
+machine 3 0
+final 1 2
+final 2 2
+arc 1 2 1 2
+arc 1 2 1 2
+result 0 -1
+end
+case 166
+machine 9 0
+final 0 0
+final 2 2
+final 5 2
+final 6 2
+final 7 1
+final 8 3
+arc 7 3 0 8
+arc 6 2 0 8
+arc 2 3 0 8
+arc 2 1 0 3
+arc 0 1 2 4
+arc 7 3 1 8
+arc 2 3 2 3
+arc 1 3 1 4
+arc 1 2 0 7
+arc 7 1 0 8
+arc 1 1 2 2
+arc 1 2 0 4
+arc 6 2 1 7
+arc 2 1 1 5
+arc 6 2 0 7
+result 1 0
+rfinal 0 0.0
+end
+case 167
+machine 6 0
+final 1 3
+final 5 2
+arc 2 2 1 4
+arc 2 3 3 5
+arc 2 1 1 4
+arc 3 3 1 4
+arc 4 2 0 5
+result 0 -1
+end
+case 168
+machine 6 0
+final 1 1
+final 3 3
+final 5 0
+arc 0 2 3 3
+arc 4 3 0 5
+arc 4 3 3 5
+arc 1 1 2 5
+arc 4 1 1 5
+arc 4 2 1 5
+arc 3 1 1 5
+arc 2 2 0 4
+arc 3 1 2 4
+arc 0 2 0 2
+arc 3 3 1 4
+arc 4 2 2 5
+arc 2 1 0 5
+result 5 0
+rarc 0 2 2 0.0 1
+rfinal 1 6.0
+rarc 1 2 2 0.0 3
+rarc 1 1 1 0.0 2
+rarc 1 3 3 4.0 3
+rfinal 2 0.0
+rarc 2 1 1 6.0 4
+rarc 2 2 2 6.0 4
+rarc 2 3 3 5.0 4
+rarc 3 1 1 1.0 4
+rarc 3 2 2 1.0 4
+rarc 3 3 3 0.0 4
+rfinal 4 0.0
+end
+case 169
+machine 9 0
+final 2 3
+final 4 1
+final 5 3
+final 7 3
+final 8 3
+arc 7 2 0 8
+arc 0 2 0 1
+arc 3 2 0 8
+result 0 -1
+end
+case 170
+machine 4 0
+final 3 3
+arc 0 1 1 2
+arc 2 3 3 3
+arc 1 3 0 3
+result 3 0
+rarc 0 1 1 7.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 171
+machine 3 0
+final 1 2
+final 2 1
+arc 0 3 0 2
+arc 0 1 3 1
+result 2 0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+end
+case 172
+machine 9 0
+final 0 0
+final 3 3
+final 4 2
+final 8 3
+arc 0 1 2 1
+arc 5 1 3 6
+arc 2 2 2 5
+arc 0 3 0 2
+arc 4 3 2 6
+arc 3 2 1 7
+arc 1 3 0 4
+arc 3 2 0 7
+result 3 0
+rfinal 0 0.0
+rarc 0 1 1 4.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 173
+machine 5 0
+final 0 2
+final 2 1
+final 4 0
+arc 1 1 0 4
+arc 2 1 1 4
+arc 0 1 1 2
+arc 1 3 0 4
+arc 0 3 0 4
+arc 1 1 2 3
+arc 2 1 3 3
+arc 2 1 1 3
+arc 0 2 3 2
+arc 0 1 3 4
+arc 2 2 0 4
+arc 1 1 0 3
+arc 0 1 2 2
+result 3 0
+rfinal 0 2.0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 3.0 1
+rarc 0 3 3 0.0 2
+rfinal 1 1.0
+rarc 1 1 1 1.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 174
+machine 5 0
+final 0 0
+final 2 2
+final 4 0
+result 1 0
+rfinal 0 0.0
+end
+case 175
+machine 9 0
+final 4 2
+final 5 3
+final 7 3
+final 8 1
+arc 4 1 3 5
+arc 3 1 0 7
+arc 2 3 1 3
+arc 0 1 1 4
+arc 0 1 2 8
+arc 5 1 0 8
+arc 4 3 2 5
+arc 2 3 2 8
+arc 7 3 2 8
+arc 3 2 0 6
+arc 2 3 1 5
+arc 7 2 0 8
+arc 5 3 0 7
+arc 3 2 2 8
+arc 7 1 3 8
+arc 1 1 0 2
+arc 0 2 2 8
+arc 0 1 2 5
+arc 5 2 1 8
+arc 3 1 2 6
+result 7 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 3.0 2
+rfinal 1 0.0
+rarc 1 1 1 0.0 3
+rarc 1 2 2 1.0 2
+rarc 1 3 3 0.0 4
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 2 2 3.0 2
+rarc 3 1 1 2.0 2
+rarc 3 3 3 2.0 5
+rfinal 4 2.0
+rarc 4 1 1 1.0 2
+rarc 4 2 2 0.0 2
+rarc 4 3 3 1.0 6
+rfinal 5 2.0
+rarc 5 1 1 3.0 2
+rarc 5 3 3 2.0 2
+rarc 5 2 2 0.0 2
+rfinal 6 1.0
+rarc 6 1 1 3.0 2
+rarc 6 3 3 2.0 2
+rarc 6 2 2 0.0 2
+end
+case 176
+machine 8 0
+final 5 0
+final 6 1
+final 7 1
+arc 6 2 2 7
+arc 5 1 1 6
+arc 4 3 3 6
+arc 6 2 3 7
+arc 5 2 3 6
+result 0 -1
+end
+case 177
+machine 4 0
+final 3 3
+arc 2 2 0 3
+arc 0 1 2 1
+arc 1 1 0 3
+arc 2 1 3 3
+arc 2 3 0 3
+arc 2 3 0 3
+result 3 0
+rarc 0 1 1 5.0 1
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 178
+machine 4 0
+final 2 3
+final 3 1
+arc 0 3 1 1
+arc 2 3 2 3
+arc 1 3 3 2
+arc 2 1 2 3
+arc 2 1 1 3
+arc 1 1 3 2
+arc 0 1 3 1
+arc 1 1 3 2
+arc 1 3 2 2
+arc 2 2 3 3
+result 4 0
+rarc 0 1 1 7.0 1
+rarc 0 3 3 5.0 1
+rarc 1 1 1 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 1.0
+rarc 2 1 1 0.0 3
+rarc 2 2 2 2.0 3
+rarc 2 3 3 1.0 3
+rfinal 3 0.0
+end
+case 179
+machine 3 0
+final 1 1
+final 2 1
+arc 0 1 2 2
+result 2 0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 180
+machine 4 0
+final 2 0
+final 3 2
+arc 2 2 1 3
+arc 0 2 0 3
+result 2 0
+rarc 0 2 2 2.0 1
+rfinal 1 0.0
+end
+case 181
+machine 3 0
+final 1 2
+final 2 2
+arc 1 3 3 2
+arc 1 1 2 2
+arc 1 3 3 2
+arc 0 3 1 1
+arc 1 3 2 2
+result 3 0
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 2.0 2
+rarc 1 3 3 2.0 2
+rfinal 2 0.0
+end
+case 182
+machine 6 0
+final 0 1
+final 4 0
+final 5 0
+result 1 0
+rfinal 0 1.0
+end
+case 183
+machine 4 0
+final 2 0
+final 3 1
+arc 1 3 1 2
+arc 0 2 1 1
+arc 0 3 2 1
+arc 0 1 0 2
+arc 1 3 0 3
+arc 0 1 2 2
+arc 1 3 0 2
+arc 0 3 3 3
+arc 2 1 0 3
+result 5 0
+rarc 0 1 1 0.0 4
+rarc 0 2 2 1.0 1
+rarc 0 3 3 2.0 2
+rarc 1 3 3 0.0 4
+rfinal 2 2.0
+rarc 2 3 3 0.0 4
+rfinal 3 0.0
+rfinal 4 0.0
+rarc 4 1 1 1.0 3
+end
+case 184
+machine 6 0
+final 3 0
+final 5 2
+result 0 -1
+end
+case 185
+machine 7 0
+final 0 1
+final 3 1
+final 6 1
+result 1 0
+rfinal 0 1.0
+end
+case 186
+machine 8 0
+final 6 1
+final 7 2
+arc 6 1 1 7
+arc 3 2 1 7
+arc 5 1 2 6
+arc 4 1 3 5
+arc 1 1 0 6
+arc 4 3 2 6
+arc 0 3 3 3
+arc 6 2 1 7
+arc 6 3 0 7
+arc 1 3 1 7
+arc 2 1 3 3
+result 3 0
+rarc 0 3 3 6.0 1
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 187
+machine 9 0
+final 8 1
+arc 7 1 1 8
+arc 2 3 1 5
+arc 4 1 2 7
+arc 4 3 0 7
+arc 0 3 1 2
+arc 4 2 3 6
+arc 4 1 2 8
+arc 3 3 2 4
+arc 0 3 0 4
+arc 4 1 1 6
+arc 3 2 2 7
+arc 1 2 3 8
+arc 1 1 0 5
+arc 6 2 1 8
+arc 6 1 0 7
+arc 0 3 3 6
+arc 0 3 2 4
+arc 4 2 0 7
+result 8 0
+rarc 0 3 3 2.0 1
+rarc 1 1 1 1.0 2
+rarc 1 2 2 0.0 3
+rarc 1 3 3 0.0 4
+rfinal 2 0.0
+rarc 2 2 2 0.0 6
+rarc 2 1 1 0.0 5
+rfinal 3 3.0
+rarc 3 1 1 0.0 7
+rarc 3 2 2 3.0 6
+rarc 4 1 1 0.0 6
+rfinal 5 1.0
+rarc 5 1 1 0.0 6
+rfinal 6 0.0
+rfinal 7 0.0
+rarc 7 1 1 3.0 6
+end
+case 188
+machine 5 0
+final 0 3
+final 1 1
+final 4 0
+arc 0 1 2 2
+arc 2 3 2 3
+result 1 0
+rfinal 0 3.0
+end
+case 189
+machine 8 0
+final 0 3
+final 1 1
+final 6 1
+final 7 1
+arc 5 2 1 7
+arc 5 3 2 7
+arc 3 1 1 7
+arc 1 1 0 6
+arc 0 2 2 5
+arc 6 1 2 7
+arc 5 2 1 7
+arc 6 1 3 7
+arc 2 3 1 7
+arc 1 2 1 5
+arc 1 1 0 7
+arc 0 3 0 6
+arc 6 3 3 7
+arc 2 3 1 7
+arc 5 3 3 7
+result 4 0
+rfinal 0 3.0
+rarc 0 2 2 4.0 1
+rarc 0 3 3 1.0 2
+rarc 1 3 3 1.0 3
+rarc 1 2 2 0.0 3
+rfinal 2 0.0
+rarc 2 1 1 2.0 3
+rarc 2 3 3 3.0 3
+rfinal 3 0.0
+end
+case 190
+machine 2 0
+final 0 3
+final 1 2
+arc 0 2 0 1
+result 2 0
+rfinal 0 3.0
+rarc 0 2 2 2.0 1
+rfinal 1 0.0
+end
+case 191
+machine 9 0
+final 2 1
+final 5 2
+final 8 2
+arc 4 2 3 8
+arc 1 1 1 8
+arc 3 1 0 4
+arc 6 1 3 7
+arc 3 1 0 7
+arc 3 2 3 7
+arc 3 1 1 8
+arc 6 2 3 8
+arc 3 3 0 7
+arc 2 3 1 7
+result 0 -1
+end
+case 192
+machine 2 0
+final 0 2
+final 1 2
+arc 0 1 2 1
+result 2 0
+rfinal 0 2.0
+rarc 0 1 1 4.0 1
+rfinal 1 0.0
+end
+case 193
+machine 5 0
+final 4 0
+arc 3 3 1 4
+result 0 -1
+end
+case 194
+machine 5 0
+final 2 0
+final 4 2
+result 0 -1
+end
+case 195
+machine 7 0
+final 0 2
+final 6 1
+arc 4 2 0 6
+arc 5 3 1 6
+arc 4 2 0 5
+arc 4 3 3 6
+arc 2 1 3 4
+arc 3 2 3 5
+arc 4 1 3 6
+result 1 0
+rfinal 0 2.0
+end
+case 196
+machine 6 0
+final 1 3
+final 2 2
+final 4 3
+final 5 3
+arc 4 3 3 5
+arc 4 3 3 5
+arc 3 3 1 5
+arc 2 3 1 3
+arc 2 1 0 4
+arc 2 1 3 4
+arc 0 2 3 3
+arc 4 3 3 5
+arc 4 3 2 5
+arc 3 2 1 5
+result 3 0
+rarc 0 2 2 7.0 1
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 197
+machine 6 0
+final 0 3
+final 5 1
+arc 1 1 2 3
+arc 2 2 0 3
+arc 1 1 2 4
+arc 1 2 2 3
+arc 1 3 2 3
+arc 4 3 3 5
+arc 0 2 3 1
+arc 1 2 2 4
+arc 2 1 0 5
+arc 0 2 3 2
+arc 3 2 2 5
+result 6 0
+rfinal 0 3.0
+rarc 0 2 2 4.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 2.0 3
+rarc 1 3 3 4.0 4
+rfinal 2 0.0
+rarc 2 2 2 4.0 5
+rarc 2 3 3 5.0 5
+rarc 3 2 2 0.0 5
+rarc 3 3 3 3.0 5
+rarc 4 2 2 0.0 5
+rfinal 5 0.0
+end
+case 198
+machine 2 0
+final 0 0
+final 1 1
+arc 0 3 1 1
+arc 0 3 2 1
+arc 0 2 2 1
+arc 0 2 1 1
+result 2 0
+rfinal 0 0.0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 199
+machine 8 0
+final 1 2
+final 4 0
+final 5 3
+final 7 3
+arc 3 1 3 5
+arc 5 3 0 6
+arc 2 1 2 3
+arc 4 3 0 5
+arc 5 3 3 7
+arc 5 2 2 6
+arc 6 3 1 7
+arc 4 1 2 5
+arc 4 2 2 6
+arc 5 3 1 7
+result 0 -1
+end
+case 200
+machine 5 0
+final 0 1
+final 3 3
+final 4 3
+arc 0 2 0 4
+arc 1 1 1 3
+arc 1 1 1 4
+arc 1 2 0 2
+arc 2 2 3 3
+result 2 0
+rfinal 0 1.0
+rarc 0 2 2 3.0 1
+rfinal 1 0.0
+end
+case 201
+machine 5 0
+final 3 0
+final 4 1
+arc 0 3 2 1
+arc 1 1 1 3
+arc 2 2 2 3
+result 3 0
+rarc 0 3 3 3.0 1
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 202
+machine 6 0
+final 4 0
+final 5 1
+arc 1 2 0 5
+arc 3 1 3 5
+arc 2 1 2 3
+arc 0 3 0 2
+arc 0 3 3 4
+arc 4 3 0 5
+arc 4 1 0 5
+arc 3 2 1 4
+arc 1 2 2 4
+arc 3 2 1 4
+arc 0 2 3 5
+arc 2 3 1 5
+arc 0 2 1 1
+arc 4 1 1 5
+arc 1 2 1 2
+arc 4 1 1 5
+arc 1 1 2 2
+result 10 0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 2.0 2
+rfinal 1 2.0
+rarc 1 1 1 3.0 3
+rarc 1 2 2 0.0 4
+rfinal 2 1.0
+rarc 2 1 1 1.0 5
+rarc 2 3 3 0.0 6
+rarc 3 1 1 1.0 7
+rarc 3 3 3 0.0 6
+rfinal 4 0.0
+rarc 4 3 3 2.0 6
+rarc 4 1 1 2.0 8
+rfinal 5 1.0
+rarc 5 1 1 3.0 6
+rarc 5 2 2 0.0 9
+rfinal 6 0.0
+rarc 7 1 1 3.0 6
+rarc 7 2 2 0.0 9
+rfinal 8 0.0
+rarc 8 1 1 4.0 6
+rarc 8 2 2 1.0 9
+rfinal 9 0.0
+rarc 9 1 1 1.0 6
+rarc 9 3 3 1.0 6
+end
+case 203
+machine 8 0
+final 5 0
+final 6 3
+final 7 2
+arc 5 2 1 7
+arc 2 3 2 3
+arc 3 3 2 7
+arc 6 1 3 7
+arc 6 1 0 7
+arc 1 3 3 7
+arc 5 2 2 7
+arc 3 2 1 6
+arc 0 3 1 6
+arc 1 3 3 3
+arc 5 3 2 6
+arc 2 3 3 6
+arc 4 2 2 5
+arc 3 3 1 7
+arc 5 3 0 7
+arc 2 3 3 4
+arc 3 1 1 7
+arc 4 1 0 6
+arc 1 1 3 5
+arc 6 1 1 7
+arc 5 1 0 7
+arc 5 3 0 6
+result 3 0
+rarc 0 3 3 3.0 1
+rfinal 1 1.0
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 204
+machine 6 0
+final 1 2
+final 4 2
+final 5 1
+arc 2 2 1 4
+arc 3 3 1 5
+arc 1 2 0 5
+arc 1 1 1 3
+arc 0 2 2 1
+arc 1 2 1 4
+arc 1 3 3 2
+arc 1 3 2 3
+arc 4 2 2 5
+arc 1 3 3 5
+arc 1 2 3 5
+arc 3 2 0 4
+arc 3 1 3 4
+arc 4 2 1 5
+arc 1 1 2 5
+arc 0 1 1 4
+arc 2 1 2 3
+result 7 0
+rarc 0 1 1 3.0 6
+rarc 0 2 2 3.0 1
+rfinal 1 1.0
+rarc 1 2 2 0.0 3
+rarc 1 1 1 2.0 5
+rarc 1 3 3 3.0 4
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 2 2 2.0 2
+rfinal 4 0.0
+rarc 4 1 1 3.0 5
+rarc 4 2 2 0.0 6
+rarc 4 3 3 0.0 2
+rfinal 5 0.0
+rarc 5 1 1 3.0 6
+rarc 5 2 2 0.0 6
+rarc 5 3 3 0.0 2
+rfinal 6 0.0
+rarc 6 2 2 0.0 2
+end
+case 205
+machine 7 0
+final 2 1
+final 6 2
+arc 3 2 1 6
+result 0 -1
+end
+case 206
+machine 4 0
+final 3 2
+arc 0 2 1 1
+arc 1 2 0 2
+arc 0 2 0 2
+arc 1 1 1 2
+arc 1 2 2 3
+arc 0 3 1 1
+arc 1 2 0 2
+arc 2 2 2 3
+arc 0 2 3 3
+result 7 0
+rarc 0 2 2 4.0 1
+rarc 0 3 3 5.0 2
+rfinal 1 1.0
+rarc 1 1 1 2.0 3
+rarc 1 2 2 0.0 4
+rarc 2 2 2 0.0 5
+rarc 2 1 1 1.0 3
+rarc 3 2 2 0.0 6
+rfinal 4 0.0
+rarc 4 2 2 1.0 6
+rfinal 5 0.0
+rarc 5 2 2 0.0 6
+rfinal 6 0.0
+end
+case 207
+machine 4 0
+final 3 0
+arc 2 2 1 3
+arc 0 3 3 1
+arc 1 3 0 3
+arc 1 1 0 3
+result 3 0
+rarc 0 3 3 3.0 1
+rarc 1 1 1 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 208
+machine 6 0
+final 0 2
+final 2 0
+final 3 1
+final 4 2
+final 5 2
+arc 1 1 1 2
+arc 3 2 2 4
+arc 3 3 0 4
+arc 0 3 1 4
+arc 3 3 0 4
+arc 2 1 3 3
+arc 4 2 0 5
+arc 0 1 3 5
+result 3 0
+rfinal 0 2.0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 2 2 0.0 1
+end
+case 209
+machine 3 0
+final 1 1
+final 2 0
+arc 0 1 3 2
+arc 0 3 3 1
+arc 0 1 2 2
+arc 1 1 3 2
+arc 0 1 0 1
+arc 1 1 0 2
+arc 1 3 2 2
+arc 0 1 3 1
+result 3 0
+rarc 0 1 1 0.0 1
+rarc 0 3 3 3.0 1
+rfinal 1 1.0
+rarc 1 1 1 0.0 2
+rarc 1 3 3 2.0 2
+rfinal 2 0.0
+end
+case 210
+machine 5 0
+final 0 0
+final 2 2
+final 3 1
+final 4 1
+arc 0 3 2 1
+arc 1 3 3 4
+arc 0 1 0 1
+arc 3 2 3 4
+arc 2 1 3 3
+arc 3 1 2 4
+result 3 0
+rfinal 0 0.0
+rarc 0 1 1 4.0 1
+rarc 0 3 3 6.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 211
+machine 5 0
+final 0 0
+final 4 3
+arc 3 1 2 4
+arc 0 3 0 4
+arc 0 1 2 1
+arc 0 1 3 4
+arc 0 1 2 2
+arc 3 3 1 4
+arc 1 3 0 2
+arc 0 3 0 1
+arc 3 1 3 4
+arc 1 3 0 3
+arc 1 3 0 2
+arc 3 2 1 4
+arc 0 2 3 3
+result 5 0
+rfinal 0 0.0
+rarc 0 1 1 6.0 1
+rarc 0 2 2 7.0 3
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rarc 2 3 3 1.0 3
+rarc 3 3 3 0.0 4
+rarc 3 1 1 1.0 4
+rarc 3 2 2 0.0 4
+rfinal 4 0.0
+end
+case 212
+machine 8 0
+final 0 3
+final 1 1
+final 3 0
+final 4 2
+final 5 0
+final 7 2
+arc 6 1 0 7
+arc 0 2 3 1
+arc 3 2 2 6
+arc 4 3 1 7
+arc 1 3 2 7
+arc 5 2 0 7
+arc 4 3 1 7
+arc 4 1 0 5
+arc 1 2 1 6
+arc 3 1 3 5
+arc 1 1 0 6
+arc 5 1 1 6
+arc 4 3 2 7
+arc 4 3 2 7
+arc 0 1 1 4
+arc 6 2 2 7
+arc 1 2 2 6
+arc 6 3 0 7
+arc 5 1 2 7
+arc 2 3 1 3
+arc 4 1 1 5
+result 7 0
+rfinal 0 3.0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 4.0 2
+rfinal 1 2.0
+rarc 1 1 1 0.0 3
+rarc 1 3 3 3.0 4
+rfinal 2 0.0
+rarc 2 1 1 1.0 5
+rarc 2 3 3 3.0 4
+rarc 2 2 2 2.0 5
+rfinal 3 0.0
+rarc 3 2 2 2.0 4
+rarc 3 1 1 3.0 6
+rfinal 4 0.0
+rarc 5 1 1 0.0 4
+rarc 5 2 2 2.0 4
+rarc 5 3 3 0.0 4
+rfinal 6 1.0
+rarc 6 1 1 0.0 4
+rarc 6 2 2 2.0 4
+rarc 6 3 3 0.0 4
+end
+case 213
+machine 7 0
+final 0 1
+final 1 2
+final 5 0
+final 6 2
+arc 2 1 2 5
+arc 2 3 1 5
+arc 0 3 1 6
+arc 3 1 2 6
+arc 5 3 1 6
+arc 4 2 0 6
+arc 5 1 3 6
+arc 3 3 2 6
+arc 5 2 2 6
+arc 2 2 1 6
+arc 0 3 0 5
+arc 2 2 1 4
+arc 1 2 0 3
+arc 0 3 3 5
+arc 0 3 3 6
+arc 1 1 1 6
+result 3 0
+rfinal 0 1.0
+rarc 0 3 3 0.0 1
+rfinal 1 0.0
+rarc 1 1 1 5.0 2
+rarc 1 2 2 4.0 2
+rarc 1 3 3 3.0 2
+rfinal 2 0.0
+end
+case 214
+machine 8 0
+final 2 0
+final 5 2
+final 6 0
+final 7 3
+arc 1 3 0 7
+arc 0 2 0 4
+arc 3 3 3 7
+arc 6 2 1 7
+arc 3 1 3 7
+arc 5 2 0 7
+arc 1 1 0 6
+arc 6 1 0 7
+result 0 -1
+end
+case 215
+machine 7 0
+final 4 2
+final 6 0
+arc 2 3 0 3
+arc 0 1 0 4
+arc 4 2 3 5
+arc 1 3 3 4
+arc 2 3 2 4
+arc 1 2 0 4
+arc 2 1 3 5
+arc 1 1 3 6
+arc 5 3 0 6
+arc 5 2 2 6
+arc 3 3 2 5
+arc 0 3 0 1
+arc 3 1 3 4
+arc 3 3 2 6
+arc 4 3 3 6
+arc 5 2 2 6
+arc 4 3 1 6
+result 5 0
+rarc 0 1 1 1.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 1.0
+rarc 1 2 2 2.0 3
+rarc 1 3 3 0.0 4
+rarc 2 1 1 2.0 4
+rarc 2 2 2 0.0 1
+rarc 2 3 3 3.0 1
+rarc 3 2 2 2.0 4
+rarc 3 3 3 0.0 4
+rfinal 4 0.0
+end
+case 216
+machine 3 0
+final 1 3
+final 2 2
+arc 1 3 2 2
+arc 0 2 2 2
+arc 1 2 2 2
+arc 1 2 0 2
+arc 1 3 0 2
+result 2 0
+rarc 0 2 2 4.0 1
+rfinal 1 0.0
+end
+case 217
+machine 4 0
+final 1 2
+final 2 3
+final 3 0
+arc 2 3 2 3
+result 0 -1
+end
+case 218
+machine 9 0
+final 1 3
+final 2 0
+final 4 0
+final 8 2
+arc 7 3 2 8
+arc 6 2 1 8
+arc 6 1 2 7
+arc 5 1 2 8
+arc 4 3 3 6
+arc 2 1 2 6
+arc 5 1 2 6
+arc 4 1 3 8
+arc 3 2 1 8
+arc 5 2 0 8
+arc 5 3 0 6
+arc 2 1 1 7
+result 0 -1
+end
+case 219
+machine 9 0
+final 3 1
+final 4 0
+final 8 0
+arc 1 1 3 6
+arc 5 3 1 6
+arc 4 3 2 7
+arc 3 1 2 8
+arc 2 1 2 3
+arc 4 3 2 5
+arc 4 3 2 6
+arc 2 3 1 8
+arc 5 3 2 6
+arc 2 2 1 7
+arc 6 3 1 8
+arc 5 1 1 7
+arc 7 3 0 8
+arc 3 1 3 7
+arc 4 2 0 8
+arc 6 3 0 7
+arc 0 3 0 4
+arc 3 1 0 5
+arc 0 3 0 2
+arc 3 3 2 5
+arc 6 2 2 7
+arc 5 1 2 8
+arc 1 2 2 6
+result 13 0
+rarc 0 3 3 0.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rarc 1 2 2 0.0 3
+rarc 1 3 3 1.0 4
+rfinal 2 0.0
+rarc 2 1 1 0.0 5
+rarc 2 3 3 2.0 6
+rfinal 3 0.0
+rarc 3 3 3 1.0 7
+rfinal 4 0.0
+rarc 4 3 3 1.0 10
+rarc 4 1 1 2.0 8
+rarc 4 2 2 3.0 9
+rfinal 5 1.0
+rarc 5 3 3 0.0 11
+rarc 5 1 1 0.0 8
+rarc 6 3 3 0.0 12
+rarc 6 1 1 0.0 8
+rfinal 7 0.0
+rfinal 8 1.0
+rarc 8 3 3 0.0 7
+rarc 9 3 3 0.0 7
+rfinal 10 0.0
+rarc 10 3 3 0.0 3
+rarc 10 2 2 3.0 9
+rfinal 11 2.0
+rarc 11 3 3 0.0 8
+rarc 11 2 2 2.0 9
+rarc 12 3 3 0.0 8
+rarc 12 2 2 2.0 9
+end
+case 220
+machine 7 0
+final 0 0
+final 3 2
+final 4 2
+final 6 1
+result 1 0
+rfinal 0 0.0
+end
+case 221
+machine 3 0
+final 0 1
+final 1 0
+final 2 3
+result 1 0
+rfinal 0 1.0
+end
+case 222
+machine 8 0
+final 0 2
+final 1 3
+final 6 0
+final 7 1
+arc 6 2 0 7
+arc 0 1 3 3
+arc 5 3 1 7
+arc 1 2 1 3
+arc 0 3 2 6
+arc 0 1 2 7
+arc 4 2 2 7
+arc 0 3 0 2
+arc 6 1 1 7
+arc 3 1 2 4
+arc 1 1 0 2
+arc 1 2 0 3
+arc 6 2 2 7
+arc 6 2 2 7
+arc 4 3 1 5
+arc 6 3 3 7
+arc 6 3 0 7
+arc 4 3 3 7
+arc 3 1 3 5
+arc 4 1 2 5
+arc 6 3 0 7
+arc 6 2 2 7
+arc 6 1 1 7
+result 7 0
+rfinal 0 2.0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 2.0 2
+rfinal 1 0.0
+rarc 1 1 1 5.0 3
+rfinal 2 0.0
+rarc 2 1 1 2.0 4
+rarc 2 2 2 1.0 4
+rarc 2 3 3 1.0 4
+rarc 3 1 1 1.0 5
+rarc 3 2 2 0.0 4
+rarc 3 3 3 0.0 6
+rfinal 4 0.0
+rarc 5 3 3 0.0 4
+rfinal 6 0.0
+rarc 6 3 3 0.0 4
+end
+case 223
+machine 3 0
+final 1 3
+final 2 2
+arc 0 1 3 1
+arc 0 1 0 2
+arc 1 1 2 2
+arc 0 1 2 1
+arc 1 1 1 2
+arc 0 1 3 1
+arc 0 1 0 2
+result 3 0
+rarc 0 1 1 2.0 1
+rfinal 1 0.0
+rarc 1 1 1 3.0 2
+rfinal 2 0.0
+end
+case 224
+machine 3 0
+final 2 0
+arc 1 1 2 2
+arc 1 3 2 2
+arc 0 1 0 2
+result 2 0
+rarc 0 1 1 0.0 1
+rfinal 1 0.0
+end
+case 225
+machine 5 0
+final 4 2
+arc 3 1 0 4
+arc 2 2 3 3
+arc 1 3 0 4
+arc 2 2 2 3
+arc 3 2 2 4
+arc 0 2 1 1
+arc 3 1 1 4
+arc 3 3 3 4
+arc 1 2 0 4
+arc 3 3 1 4
+arc 3 1 3 4
+arc 2 3 3 4
+result 3 0
+rarc 0 2 2 3.0 1
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 226
+machine 4 0
+final 1 0
+final 3 0
+arc 2 3 3 3
+arc 0 1 0 3
+arc 1 1 0 2
+arc 1 3 1 2
+arc 1 3 0 2
+arc 1 2 0 2
+arc 2 2 0 3
+arc 1 1 0 3
+arc 0 2 0 3
+result 2 0
+rarc 0 1 1 0.0 1
+rarc 0 2 2 0.0 1
+rfinal 1 0.0
+end
+case 227
+machine 4 0
+final 2 1
+final 3 1
+arc 1 2 3 3
+arc 2 2 1 3
+arc 2 2 1 3
+arc 0 1 0 3
+arc 2 1 0 3
+arc 2 1 2 3
+arc 2 2 0 3
+result 2 0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+end
+case 228
+machine 5 0
+final 1 0
+final 4 0
+arc 1 2 1 3
+arc 0 3 3 4
+arc 1 2 2 2
+arc 3 3 0 4
+arc 2 1 0 4
+arc 3 1 1 4
+arc 1 2 0 3
+arc 2 1 3 3
+arc 1 3 3 3
+arc 2 2 3 4
+result 2 0
+rarc 0 3 3 3.0 1
+rfinal 1 0.0
+end
+case 229
+machine 7 0
+final 3 3
+final 5 0
+final 6 1
+result 0 -1
+end
+case 230
+machine 7 0
+final 0 2
+final 3 2
+final 5 1
+final 6 3
+arc 1 2 1 2
+arc 1 3 3 2
+arc 5 3 2 6
+arc 5 1 3 6
+arc 2 3 1 3
+arc 3 2 2 6
+result 1 0
+rfinal 0 2.0
+end
+case 231
+machine 5 0
+final 0 1
+final 4 2
+arc 1 1 0 2
+arc 2 2 0 4
+arc 2 3 1 4
+arc 0 1 1 4
+arc 2 3 0 4
+arc 2 1 1 4
+arc 0 2 2 1
+arc 3 2 2 4
+arc 0 1 3 3
+arc 1 3 0 4
+arc 2 2 2 4
+arc 1 1 1 4
+arc 2 2 2 4
+result 5 0
+rfinal 0 1.0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 4.0 2
+rfinal 1 0.0
+rarc 1 2 2 4.0 3
+rarc 2 1 1 0.0 4
+rarc 2 3 3 0.0 3
+rfinal 3 0.0
+rfinal 4 1.0
+rarc 4 3 3 0.0 3
+rarc 4 1 1 1.0 3
+rarc 4 2 2 0.0 3
+end
+case 232
+machine 7 0
+final 1 0
+final 6 2
+arc 4 3 1 5
+arc 1 1 1 6
+arc 0 3 0 6
+arc 0 2 1 6
+arc 4 2 2 6
+arc 5 2 1 6
+arc 3 1 0 4
+arc 2 1 3 4
+result 2 0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 233
+machine 9 0
+final 1 2
+final 4 3
+final 5 0
+final 7 2
+final 8 2
+arc 6 1 0 7
+arc 6 1 0 8
+arc 4 2 1 8
+arc 5 2 1 6
+arc 1 2 0 7
+arc 2 3 0 8
+arc 2 1 3 3
+arc 3 2 2 6
+arc 2 2 2 7
+arc 2 3 3 8
+arc 4 3 2 5
+arc 2 1 1 5
+result 0 -1
+end
+case 234
+machine 7 0
+final 0 1
+final 1 1
+final 3 3
+final 5 3
+final 6 1
+arc 4 1 2 6
+arc 3 1 3 6
+arc 0 1 0 1
+arc 4 1 0 5
+arc 5 3 2 6
+arc 0 1 2 2
+arc 3 1 1 5
+arc 0 1 0 1
+arc 2 1 1 3
+arc 0 2 2 1
+arc 2 2 0 4
+arc 2 2 3 3
+arc 1 1 0 2
+result 10 0
+rfinal 0 1.0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 3.0 2
+rfinal 1 0.0
+rarc 1 1 1 2.0 3
+rarc 1 2 2 4.0 4
+rfinal 2 0.0
+rarc 2 1 1 2.0 5
+rfinal 3 3.0
+rarc 3 1 1 1.0 6
+rarc 3 2 2 0.0 4
+rfinal 4 3.0
+rarc 4 1 1 0.0 7
+rarc 5 1 1 1.0 8
+rarc 5 2 2 0.0 4
+rfinal 6 0.0
+rarc 6 1 1 1.0 7
+rarc 6 3 3 3.0 9
+rfinal 7 0.0
+rarc 7 3 3 0.0 9
+rfinal 8 0.0
+rarc 8 1 1 1.0 7
+rfinal 9 0.0
+end
+case 235
+machine 6 0
+final 2 3
+final 3 2
+final 5 2
+arc 2 1 2 5
+arc 0 1 0 5
+arc 3 3 0 4
+arc 2 2 0 3
+arc 0 2 2 3
+arc 3 1 1 5
+arc 2 3 3 3
+arc 1 1 2 5
+arc 1 2 0 5
+arc 0 3 3 3
+arc 0 1 3 4
+arc 0 3 3 4
+arc 3 3 2 4
+result 3 0
+rarc 0 1 1 2.0 2
+rarc 0 2 2 4.0 1
+rarc 0 3 3 5.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rfinal 2 0.0
+end
+case 236
+machine 7 0
+final 1 0
+final 6 2
+arc 0 1 1 1
+result 2 0
+rarc 0 1 1 1.0 1
+rfinal 1 0.0
+end
+case 237
+machine 7 0
+final 0 0
+final 1 2
+final 5 1
+final 6 2
+arc 1 3 3 6
+arc 1 2 3 6
+result 1 0
+rfinal 0 0.0
+end
+case 238
+machine 4 0
+final 3 3
+arc 1 3 1 2
+result 0 -1
+end
+case 239
+machine 6 0
+final 4 3
+final 5 3
+arc 3 3 2 4
+arc 1 3 0 2
+arc 1 2 1 4
+arc 2 3 3 4
+arc 2 1 3 5
+arc 4 1 2 5
+arc 3 3 3 5
+arc 2 3 3 4
+arc 0 3 3 1
+arc 3 3 1 5
+arc 2 1 0 5
+arc 3 3 2 4
+arc 1 3 2 5
+arc 4 2 1 5
+arc 1 2 1 2
+arc 1 1 0 4
+result 6 0
+rarc 0 3 3 6.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 1.0 3
+rarc 1 3 3 0.0 4
+rfinal 2 0.0
+rarc 2 2 2 1.0 5
+rarc 2 1 1 2.0 5
+rfinal 3 0.0
+rarc 3 1 1 0.0 5
+rarc 3 2 2 1.0 5
+rarc 3 3 3 3.0 2
+rfinal 4 2.0
+rarc 4 1 1 0.0 5
+rarc 4 3 3 3.0 2
+rfinal 5 0.0
+end
+case 240
+machine 9 0
+final 1 0
+final 2 2
+final 3 1
+final 5 0
+final 8 0
+arc 3 1 1 8
+arc 1 1 2 4
+arc 5 3 0 8
+arc 7 2 0 8
+arc 2 2 2 3
+arc 7 1 1 8
+arc 4 2 3 8
+result 0 -1
+end
+case 241
+machine 3 0
+final 2 0
+arc 1 2 1 2
+arc 0 2 0 2
+arc 0 2 2 2
+arc 1 2 2 2
+arc 0 2 2 1
+arc 0 1 3 2
+arc 0 2 3 2
+arc 1 1 0 2
+result 3 0
+rarc 0 1 1 3.0 1
+rarc 0 2 2 0.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 2.0 1
+rarc 2 2 2 3.0 1
+end
+case 242
+machine 6 0
+final 1 1
+final 5 2
+arc 0 1 1 4
+arc 2 1 0 3
+arc 2 3 2 4
+arc 2 3 2 3
+arc 3 1 3 4
+arc 0 1 2 4
+arc 3 1 3 4
+result 0 -1
+end
+case 243
+machine 8 0
+final 2 3
+final 7 2
+arc 4 2 2 5
+arc 5 1 2 7
+arc 5 2 0 6
+arc 3 3 1 6
+arc 3 1 2 5
+arc 2 3 0 5
+arc 2 1 3 3
+arc 3 3 3 7
+arc 4 1 3 7
+arc 1 1 0 7
+arc 4 3 3 6
+arc 4 2 1 6
+arc 5 1 0 7
+arc 0 1 0 4
+arc 2 2 0 5
+arc 4 1 0 6
+arc 4 3 0 5
+result 4 0
+rarc 0 1 1 2.0 1
+rarc 1 1 1 3.0 3
+rarc 1 2 2 2.0 2
+rarc 1 3 3 0.0 2
+rarc 2 1 1 0.0 3
+rfinal 3 0.0
+end
+case 244
+machine 2 0
+final 1 3
+arc 0 1 1 1
+arc 0 3 3 1
+arc 0 1 0 1
+arc 0 1 1 1
+arc 0 1 0 1
+result 2 0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 6.0 1
+rfinal 1 0.0
+end
+case 245
+machine 9 0
+final 1 2
+final 2 2
+final 6 3
+final 8 1
+arc 4 3 2 7
+arc 4 2 3 6
+arc 6 2 0 8
+arc 7 2 0 8
+arc 6 2 2 8
+result 0 -1
+end
+case 246
+machine 8 0
+final 1 2
+final 2 1
+final 3 3
+final 7 3
+arc 1 3 3 7
+arc 3 3 1 7
+arc 1 3 2 7
+arc 6 3 1 7
+arc 4 1 1 5
+arc 0 3 1 1
+arc 5 2 0 6
+arc 1 2 3 5
+arc 4 1 3 7
+arc 1 1 2 5
+arc 0 3 1 6
+arc 0 2 1 4
+arc 3 3 1 7
+arc 3 1 2 6
+arc 2 2 3 7
+arc 0 2 3 3
+result 7 0
+rarc 0 2 2 6.0 1
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rarc 1 1 1 0.0 3
+rarc 1 3 3 1.0 4
+rfinal 2 0.0
+rarc 2 1 1 4.0 5
+rarc 2 2 2 5.0 5
+rarc 2 3 3 2.0 4
+rfinal 3 1.0
+rarc 3 3 3 3.0 4
+rarc 3 2 2 0.0 6
+rfinal 4 0.0
+rarc 5 2 2 0.0 6
+rarc 6 3 3 0.0 4
+end
+case 247
+machine 6 0
+final 2 1
+final 5 0
+arc 1 2 0 4
+arc 2 2 1 3
+arc 3 2 2 4
+arc 4 3 3 5
+arc 1 2 3 3
+arc 2 2 1 3
+arc 2 2 0 5
+arc 1 1 1 5
+arc 1 1 2 3
+arc 3 1 0 4
+arc 1 2 3 4
+arc 4 1 2 5
+arc 0 2 1 2
+result 5 0
+rarc 0 2 2 1.0 1
+rfinal 1 1.0
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+rarc 2 1 1 3.0 3
+rarc 2 2 2 5.0 3
+rarc 3 1 1 0.0 4
+rarc 3 3 3 1.0 4
+rfinal 4 0.0
+end
+case 248
+machine 8 0
+final 3 3
+final 5 2
+final 6 0
+final 7 3
+arc 6 1 1 7
+arc 2 2 2 5
+arc 5 2 3 7
+arc 3 1 3 6
+arc 3 3 0 7
+arc 0 2 0 4
+arc 6 1 0 7
+arc 1 2 1 2
+arc 3 2 1 7
+arc 2 3 2 7
+arc 5 2 2 7
+arc 5 1 2 7
+arc 2 2 3 6
+arc 0 3 1 3
+arc 6 3 1 7
+result 4 0
+rarc 0 3 3 4.0 1
+rfinal 1 0.0
+rarc 1 1 1 0.0 2
+rarc 1 2 2 1.0 3
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rarc 2 3 3 4.0 3
+rarc 2 1 1 3.0 3
+rfinal 3 0.0
+end
+case 249
+machine 8 0
+final 0 0
+final 1 1
+final 3 3
+final 5 0
+final 6 1
+final 7 0
+arc 6 3 0 7
+arc 3 2 0 6
+arc 3 2 0 5
+arc 1 2 0 2
+result 1 0
+rfinal 0 0.0
+end
+case 250
+machine 6 0
+final 2 3
+final 5 3
+arc 1 2 3 2
+arc 2 2 1 4
+arc 4 3 2 5
+arc 1 2 0 3
+arc 3 3 0 5
+arc 2 3 3 4
+arc 0 1 3 4
+arc 0 3 3 5
+arc 0 2 2 5
+arc 3 2 0 5
+arc 2 1 1 5
+arc 1 3 3 3
+arc 3 1 3 5
+arc 1 1 1 2
+arc 0 3 3 3
+arc 3 3 0 5
+arc 2 2 3 4
+result 4 0
+rarc 0 1 1 8.0 1
+rarc 0 2 2 5.0 2
+rarc 0 3 3 6.0 3
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+rfinal 3 0.0
+rarc 3 3 3 0.0 2
+rarc 3 1 1 3.0 2
+rarc 3 2 2 0.0 2
+end
+case 251
+machine 6 0
+final 5 2
+arc 2 3 3 3
+arc 2 3 3 3
+arc 1 3 0 3
+arc 2 3 0 4
+result 0 -1
+end
+case 252
+machine 9 0
+final 4 0
+final 5 1
+final 6 3
+final 8 1
+arc 2 3 0 6
+arc 3 3 1 6
+arc 6 1 0 8
+arc 4 3 3 6
+arc 3 2 0 5
+result 0 -1
+end
+case 253
+machine 2 0
+final 0 1
+final 1 1
+arc 0 3 0 1
+arc 0 3 2 1
+result 2 0
+rfinal 0 1.0
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+end
+case 254
+machine 4 0
+final 1 2
+final 2 0
+final 3 0
+arc 1 2 2 2
+arc 1 2 3 3
+arc 0 1 3 1
+arc 0 1 3 2
+arc 2 1 1 3
+arc 1 3 3 3
+arc 2 2 3 3
+arc 1 1 2 2
+arc 1 3 3 3
+result 5 0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rarc 1 2 2 2.0 3
+rarc 1 3 3 3.0 4
+rfinal 2 0.0
+rarc 2 1 1 2.0 4
+rarc 2 2 2 4.0 4
+rfinal 3 0.0
+rarc 3 1 1 1.0 4
+rarc 3 2 2 3.0 4
+rfinal 4 0.0
+end
+case 255
+machine 4 0
+final 1 2
+final 3 1
+arc 1 1 2 2
+arc 2 2 1 3
+arc 1 2 2 3
+arc 0 2 1 1
+arc 1 2 2 3
+arc 0 3 3 2
+arc 2 3 0 3
+arc 2 1 2 3
+arc 0 3 2 3
+arc 0 2 1 1
+arc 2 3 2 3
+result 5 0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 3.0 2
+rfinal 1 0.0
+rarc 1 1 1 1.0 3
+rarc 1 2 2 1.0 4
+rfinal 2 0.0
+rarc 2 1 1 3.0 4
+rarc 2 2 2 2.0 4
+rarc 2 3 3 1.0 4
+rarc 3 2 2 1.0 4
+rarc 3 1 1 2.0 4
+rarc 3 3 3 0.0 4
+rfinal 4 0.0
+end
+case 256
+machine 5 0
+final 2 3
+final 4 2
+arc 2 1 3 3
+arc 1 2 1 3
+arc 1 2 0 4
+arc 2 1 2 4
+arc 2 1 2 4
+arc 0 2 0 2
+arc 0 3 1 3
+arc 2 2 0 4
+arc 0 2 1 2
+arc 3 1 1 4
+arc 1 3 3 4
+arc 1 1 0 3
+arc 2 1 2 3
+arc 3 1 3 4
+result 5 0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 4.0 2
+rfinal 1 1.0
+rarc 1 1 1 2.0 3
+rarc 1 2 2 0.0 4
+rarc 2 1 1 0.0 4
+rfinal 3 0.0
+rarc 3 1 1 1.0 4
+rfinal 4 0.0
+end
+case 257
+machine 9 0
+final 0 3
+final 1 1
+final 4 3
+final 6 1
+final 7 1
+final 8 3
+arc 1 1 2 8
+arc 4 3 2 7
+arc 2 1 0 5
+arc 2 1 2 4
+arc 3 1 2 8
+arc 5 3 2 6
+arc 3 1 0 4
+arc 3 1 0 8
+arc 3 3 0 4
+arc 5 1 1 7
+arc 5 3 1 8
+arc 1 2 0 8
+arc 2 1 0 6
+arc 5 1 0 7
+arc 4 1 0 6
+arc 5 1 0 6
+arc 5 1 0 8
+arc 5 2 3 8
+arc 3 1 3 7
+arc 5 3 1 8
+arc 1 2 3 4
+arc 7 1 0 8
+result 1 0
+rfinal 0 3.0
+end
+case 258
+machine 6 0
+final 0 3
+final 1 3
+final 2 0
+final 3 0
+final 4 2
+final 5 3
+arc 3 3 3 4
+arc 1 3 2 2
+arc 3 3 3 5
+arc 2 1 3 5
+arc 0 1 0 2
+arc 3 3 0 4
+arc 3 1 2 4
+arc 3 3 2 5
+arc 4 2 1 5
+arc 3 3 0 4
+arc 4 2 3 5
+arc 3 1 1 4
+arc 4 1 3 5
+arc 4 1 3 5
+arc 1 3 1 5
+arc 0 3 2 1
+arc 2 1 2 4
+result 5 0
+rfinal 0 3.0
+rarc 0 1 1 0.0 3
+rarc 0 3 3 4.0 1
+rfinal 1 1.0
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rarc 2 1 1 4.0 4
+rarc 2 2 2 2.0 4
+rfinal 3 0.0
+rarc 3 1 1 4.0 2
+rfinal 4 0.0
+end
+case 259
+machine 9 0
+final 1 3
+final 3 2
+final 7 3
+final 8 2
+arc 1 1 2 5
+arc 0 3 3 1
+arc 6 2 1 8
+arc 5 1 3 7
+arc 6 3 0 8
+arc 1 2 2 2
+arc 7 1 2 8
+arc 0 3 0 7
+arc 2 1 2 5
+arc 6 3 0 8
+arc 6 2 3 7
+arc 3 1 0 6
+arc 1 1 1 5
+arc 0 1 0 2
+arc 7 3 0 8
+arc 5 3 0 8
+arc 5 2 0 6
+arc 3 1 0 6
+arc 3 3 1 7
+arc 3 1 1 4
+arc 1 2 3 7
+arc 1 1 0 3
+arc 1 2 2 3
+arc 6 1 1 7
+result 14 0
+rarc 0 1 1 4.0 1
+rarc 0 3 3 2.0 2
+rarc 1 1 1 0.0 3
+rfinal 2 1.0
+rarc 2 1 1 2.0 4
+rarc 2 2 2 5.0 5
+rarc 2 3 3 0.0 6
+rarc 3 3 3 0.0 6
+rarc 3 1 1 3.0 13
+rarc 3 2 2 0.0 7
+rfinal 4 0.0
+rarc 4 3 3 2.0 9
+rarc 4 1 1 1.0 8
+rarc 4 2 2 2.0 7
+rfinal 5 0.0
+rarc 5 1 1 0.0 10
+rarc 5 3 3 1.0 9
+rfinal 6 0.0
+rarc 7 3 3 0.0 6
+rarc 7 1 1 1.0 13
+rarc 7 2 2 1.0 11
+rfinal 8 5.0
+rarc 8 3 3 0.0 6
+rarc 8 1 1 1.0 13
+rarc 8 2 2 1.0 11
+rfinal 9 0.0
+rarc 9 1 1 2.0 6
+rarc 9 3 3 0.0 6
+rfinal 10 3.0
+rarc 10 3 3 0.0 6
+rarc 10 1 1 1.0 13
+rarc 10 2 2 1.0 12
+rfinal 11 0.0
+rarc 11 1 1 4.0 6
+rarc 11 3 3 2.0 6
+rfinal 12 0.0
+rarc 12 1 1 2.0 13
+rarc 12 2 2 2.0 11
+rarc 12 3 3 1.0 6
+rfinal 13 1.0
+rarc 13 1 1 2.0 6
+rarc 13 3 3 0.0 6
+end
+case 260
+machine 3 0
+final 1 2
+final 2 1
+arc 1 3 2 2
+arc 0 2 2 1
+arc 0 1 1 1
+arc 0 3 0 2
+arc 1 3 1 2
+arc 0 1 3 1
+arc 1 1 0 2
+result 3 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 3.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 1.0
+rarc 1 3 3 1.0 2
+rarc 1 1 1 0.0 2
+rfinal 2 0.0
+end
+case 261
+machine 2 0
+final 1 2
+arc 0 2 2 1
+arc 0 3 0 1
+arc 0 2 3 1
+arc 0 2 2 1
+arc 0 1 2 1
+result 2 0
+rarc 0 1 1 4.0 1
+rarc 0 2 2 4.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 262
+machine 5 0
+final 1 0
+final 4 2
+arc 2 3 0 4
+arc 1 3 0 4
+arc 1 2 1 2
+arc 3 2 3 4
+arc 3 3 2 4
+arc 1 2 0 3
+arc 0 1 0 3
+result 3 0
+rarc 0 1 1 4.0 1
+rarc 1 2 2 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 263
+machine 6 0
+final 4 3
+final 5 3
+arc 2 3 0 4
+arc 0 2 2 4
+arc 1 2 2 5
+arc 1 3 0 3
+arc 4 2 0 5
+arc 1 2 3 4
+arc 3 1 3 4
+arc 3 2 3 5
+arc 4 2 1 5
+arc 2 2 0 3
+arc 2 3 0 3
+result 3 0
+rarc 0 2 2 5.0 1
+rfinal 1 0.0
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 264
+machine 7 0
+final 6 3
+result 0 -1
+end
+case 265
+machine 4 0
+final 0 3
+final 2 2
+final 3 0
+arc 1 1 3 3
+arc 1 3 0 3
+arc 0 1 2 3
+arc 0 2 2 2
+arc 0 2 1 1
+arc 0 3 1 3
+result 3 0
+rfinal 0 3.0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 1.0 2
+rarc 0 3 3 1.0 1
+rfinal 1 0.0
+rfinal 2 3.0
+rarc 2 1 1 3.0 1
+rarc 2 3 3 0.0 1
+end
+case 266
+machine 7 0
+final 0 0
+final 1 1
+final 6 2
+arc 5 1 2 6
+result 1 0
+rfinal 0 0.0
+end
+case 267
+machine 8 0
+final 0 2
+final 1 0
+final 6 1
+final 7 0
+arc 4 2 1 7
+arc 5 3 1 7
+arc 0 3 2 4
+arc 6 2 2 7
+arc 0 2 3 2
+arc 0 1 0 2
+arc 0 2 0 4
+arc 0 1 2 4
+arc 0 1 3 2
+arc 2 1 1 6
+arc 4 2 1 5
+arc 4 1 3 5
+arc 6 3 1 7
+arc 0 2 0 3
+arc 4 1 2 5
+arc 2 3 0 7
+arc 6 3 3 7
+arc 4 3 2 6
+arc 5 2 0 6
+arc 0 2 0 5
+arc 6 1 3 7
+result 13 0
+rfinal 0 2.0
+rarc 0 1 1 0.0 1
+rarc 0 2 2 1.0 2
+rarc 0 3 3 3.0 3
+rarc 1 1 1 2.0 4
+rarc 1 2 2 3.0 5
+rarc 1 3 3 0.0 6
+rarc 2 1 1 2.0 7
+rarc 2 3 3 0.0 9
+rarc 2 2 2 0.0 8
+rarc 3 1 1 2.0 10
+rarc 3 2 2 0.0 5
+rarc 3 3 3 2.0 12
+rfinal 4 0.0
+rarc 4 2 2 1.0 9
+rarc 4 1 1 2.0 11
+rarc 4 3 3 0.0 11
+rfinal 5 0.0
+rarc 5 2 2 1.0 12
+rarc 5 3 3 1.0 11
+rfinal 6 0.0
+rarc 6 1 1 7.0 11
+rarc 6 2 2 6.0 11
+rarc 6 3 3 5.0 11
+rfinal 7 2.0
+rarc 7 3 3 0.0 11
+rarc 7 2 2 0.0 12
+rarc 7 1 1 4.0 11
+rfinal 8 0.0
+rarc 8 2 2 1.0 12
+rarc 8 1 1 2.0 11
+rarc 8 3 3 0.0 11
+rfinal 9 0.0
+rarc 9 2 2 3.0 11
+rarc 9 3 3 2.0 11
+rarc 9 1 1 4.0 11
+rarc 10 3 3 0.0 11
+rarc 10 2 2 0.0 12
+rfinal 11 0.0
+rfinal 12 0.0
+rarc 12 2 2 1.0 11
+rarc 12 1 1 2.0 11
+rarc 12 3 3 0.0 11
+end
+case 268
+machine 9 0
+final 0 1
+final 2 0
+final 3 1
+final 4 0
+final 6 0
+final 8 2
+arc 2 1 0 3
+arc 7 1 3 8
+arc 2 1 2 5
+arc 2 3 3 5
+arc 4 2 2 8
+arc 0 1 2 4
+arc 0 2 2 3
+arc 2 2 1 4
+arc 4 3 3 8
+arc 2 1 1 5
+arc 7 1 0 8
+arc 4 3 3 5
+arc 2 3 1 5
+arc 1 3 3 4
+arc 5 3 3 6
+arc 4 2 3 6
+result 4 0
+rfinal 0 1.0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 3.0 3
+rfinal 1 0.0
+rarc 1 2 2 3.0 3
+rarc 1 3 3 5.0 2
+rfinal 2 0.0
+rarc 2 3 3 1.0 3
+rfinal 3 0.0
+end
+case 269
+machine 3 0
+final 1 0
+final 2 1
+arc 1 3 1 2
+arc 0 1 0 2
+arc 0 2 3 2
+arc 0 2 1 2
+arc 0 3 3 2
+result 2 0
+rarc 0 1 1 1.0 1
+rarc 0 2 2 2.0 1
+rarc 0 3 3 4.0 1
+rfinal 1 0.0
+end
+case 270
+machine 3 0
+final 2 3
+arc 1 1 2 2
+arc 0 3 2 1
+arc 1 3 3 2
+arc 0 2 3 2
+arc 0 3 2 2
+result 3 0
+rarc 0 2 2 6.0 1
+rarc 0 3 3 5.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 2.0 1
+rarc 2 3 3 3.0 1
+end
+case 271
+machine 3 0
+final 2 0
+arc 0 2 1 1
+arc 1 2 1 2
+arc 0 3 1 1
+arc 1 1 1 2
+result 3 0
+rarc 0 2 2 2.0 1
+rarc 0 3 3 2.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 272
+machine 4 0
+final 3 3
+arc 2 2 3 3
+arc 0 3 1 2
+arc 0 3 2 1
+arc 2 3 2 3
+arc 0 1 2 2
+arc 0 1 1 2
+result 3 0
+rarc 0 1 1 6.0 1
+rarc 0 3 3 6.0 1
+rarc 1 2 2 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 273
+machine 3 0
+final 2 0
+arc 0 3 0 1
+arc 1 1 2 2
+arc 0 2 0 2
+arc 1 3 1 2
+arc 1 3 1 2
+arc 1 3 1 2
+arc 1 2 2 2
+result 3 0
+rarc 0 2 2 0.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 0.0
+rarc 2 1 1 1.0 1
+rarc 2 2 2 1.0 1
+rarc 2 3 3 0.0 1
+end
+case 274
+machine 3 0
+final 2 1
+arc 1 2 2 2
+arc 1 2 1 2
+result 0 -1
+end
+case 275
+machine 4 0
+final 0 0
+final 3 2
+arc 0 1 3 2
+arc 1 2 0 2
+arc 0 3 1 3
+arc 1 3 2 3
+arc 1 1 1 3
+arc 0 3 2 3
+arc 2 3 0 3
+arc 2 2 1 3
+arc 2 3 0 3
+arc 0 3 3 3
+arc 2 3 2 3
+result 3 0
+rfinal 0 0.0
+rarc 0 1 1 5.0 1
+rarc 0 3 3 3.0 2
+rarc 1 2 2 1.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 276
+machine 3 0
+final 2 2
+arc 0 2 1 1
+arc 1 1 3 2
+arc 1 2 1 2
+arc 1 3 1 2
+result 3 0
+rarc 0 2 2 4.0 1
+rarc 1 1 1 2.0 2
+rarc 1 2 2 0.0 2
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 277
+machine 2 0
+final 1 1
+arc 0 1 2 1
+result 2 0
+rarc 0 1 1 3.0 1
+rfinal 1 0.0
+end
+case 278
+machine 5 0
+final 0 0
+final 4 3
+arc 2 3 3 4
+arc 3 2 1 4
+arc 3 2 0 4
+arc 2 3 0 4
+arc 3 1 1 4
+arc 2 3 0 3
+arc 0 2 2 3
+arc 2 2 0 4
+arc 2 2 3 4
+result 3 0
+rfinal 0 0.0
+rarc 0 2 2 5.0 1
+rarc 1 1 1 1.0 2
+rarc 1 2 2 0.0 2
+rfinal 2 0.0
+end
+case 279
+machine 2 0
+final 1 2
+result 0 -1
+end
+case 280
+machine 4 0
+final 2 1
+final 3 2
+arc 2 1 3 3
+arc 1 1 1 3
+arc 2 2 1 3
+arc 2 1 2 3
+result 0 -1
+end
+case 281
+machine 3 0
+final 2 0
+result 0 -1
+end
+case 282
+machine 6 0
+final 0 0
+final 1 2
+final 3 2
+final 4 0
+final 5 3
+arc 3 2 3 4
+arc 4 2 0 5
+arc 3 2 2 4
+arc 2 3 2 4
+arc 4 3 0 5
+arc 0 2 1 2
+arc 2 3 0 4
+arc 4 1 3 5
+arc 4 2 0 5
+arc 3 3 1 4
+arc 4 2 0 5
+arc 1 2 1 3
+result 4 0
+rfinal 0 0.0
+rarc 0 2 2 1.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+rarc 2 1 1 6.0 3
+rarc 2 2 2 3.0 3
+rarc 2 3 3 3.0 3
+rfinal 3 0.0
+end
+case 283
+machine 8 0
+final 0 3
+final 5 1
+final 6 2
+final 7 0
+arc 1 2 3 5
+arc 6 2 3 7
+arc 1 2 3 7
+arc 0 1 0 6
+arc 1 1 2 2
+arc 3 2 0 4
+arc 5 1 0 7
+arc 1 2 0 3
+result 3 0
+rfinal 0 3.0
+rarc 0 1 1 2.0 1
+rfinal 1 0.0
+rarc 1 2 2 1.0 2
+rfinal 2 0.0
+end
+case 284
+machine 6 0
+final 4 0
+final 5 2
+arc 0 1 0 2
+arc 0 1 3 2
+arc 3 1 0 5
+arc 2 3 0 5
+arc 3 1 1 4
+arc 1 1 3 4
+arc 0 1 2 2
+arc 0 2 2 4
+arc 4 2 0 5
+result 4 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 2.0 2
+rarc 1 3 3 0.0 3
+rfinal 2 0.0
+rarc 2 2 2 2.0 3
+rfinal 3 0.0
+end
+case 285
+machine 4 0
+final 1 0
+final 3 1
+arc 2 3 0 3
+arc 0 1 0 1
+arc 0 3 3 1
+arc 0 2 1 3
+arc 2 3 3 3
+arc 0 3 2 1
+arc 1 3 2 2
+arc 1 3 3 3
+arc 1 2 2 2
+arc 1 2 3 3
+result 4 0
+rarc 0 1 1 0.0 1
+rarc 0 2 2 2.0 2
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+rarc 1 2 2 3.0 3
+rarc 1 3 3 3.0 3
+rfinal 2 0.0
+rfinal 3 1.0
+rarc 3 3 3 0.0 2
+end
+case 286
+machine 8 0
+final 1 2
+final 2 0
+final 7 2
+arc 1 2 2 6
+arc 5 3 1 7
+arc 5 3 2 6
+arc 4 1 1 5
+arc 6 2 0 7
+arc 0 3 0 1
+arc 2 3 0 6
+arc 3 1 0 4
+arc 2 3 0 6
+arc 5 2 1 6
+arc 0 2 3 7
+arc 6 1 1 7
+arc 2 1 2 4
+arc 3 2 3 5
+arc 3 2 0 4
+arc 4 3 3 5
+arc 0 3 2 2
+result 7 0
+rarc 0 2 2 5.0 1
+rarc 0 3 3 2.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 3 3 2.0 4
+rarc 2 1 1 6.0 3
+rarc 2 2 2 2.0 4
+rarc 3 3 3 2.0 5
+rarc 3 1 1 0.0 5
+rarc 4 1 1 1.0 1
+rarc 4 2 2 0.0 1
+rarc 5 2 2 0.0 4
+rarc 5 3 3 0.0 6
+rfinal 6 0.0
+rarc 6 1 1 2.0 1
+rarc 6 2 2 1.0 1
+end
+case 287
+machine 5 0
+final 0 0
+final 2 3
+final 4 0
+arc 1 3 3 2
+arc 2 3 1 4
+arc 2 1 1 4
+result 1 0
+rfinal 0 0.0
+end
+case 288
+machine 3 0
+final 0 3
+final 2 1
+arc 1 3 0 2
+arc 0 1 2 1
+result 3 0
+rfinal 0 3.0
+rarc 0 1 1 3.0 1
+rarc 1 3 3 0.0 2
+rfinal 2 0.0
+end
+case 289
+machine 2 0
+final 0 3
+final 1 2
+arc 0 2 1 1
+result 2 0
+rfinal 0 3.0
+rarc 0 2 2 3.0 1
+rfinal 1 0.0
+end
+case 290
+machine 2 0
+final 1 2
+arc 0 3 0 1
+arc 0 2 1 1
+arc 0 3 2 1
+arc 0 2 1 1
+result 2 0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 291
+machine 2 0
+final 1 2
+result 0 -1
+end
+case 292
+machine 4 0
+final 0 2
+final 3 3
+arc 0 3 2 1
+result 1 0
+rfinal 0 2.0
+end
+case 293
+machine 6 0
+final 5 1
+arc 4 1 1 5
+arc 0 2 0 4
+arc 1 1 1 2
+arc 2 3 3 5
+arc 1 2 0 2
+arc 0 2 0 5
+result 3 0
+rarc 0 2 2 1.0 1
+rfinal 1 0.0
+rarc 1 1 1 1.0 2
+rfinal 2 0.0
+end
+case 294
+machine 9 0
+final 0 1
+final 3 0
+final 4 0
+final 5 3
+final 7 1
+final 8 0
+arc 1 2 3 5
+arc 3 2 2 6
+arc 5 1 1 6
+arc 1 1 1 6
+arc 0 3 1 2
+arc 6 3 0 8
+arc 6 1 3 7
+arc 3 2 0 8
+arc 7 2 1 8
+arc 0 2 3 1
+arc 3 3 0 5
+result 6 0
+rfinal 0 1.0
+rarc 0 2 2 4.0 1
+rarc 1 1 1 0.0 2
+rarc 1 2 2 3.0 3
+rarc 2 1 1 4.0 4
+rarc 2 3 3 0.0 5
+rfinal 3 2.0
+rarc 3 1 1 0.0 2
+rfinal 4 0.0
+rarc 4 2 2 0.0 5
+rfinal 5 0.0
+end
+case 295
+machine 6 0
+final 0 0
+final 1 0
+final 4 2
+final 5 1
+arc 1 1 0 5
+arc 1 3 2 4
+arc 4 2 2 5
+arc 0 2 3 1
+arc 1 3 2 5
+arc 0 3 2 3
+arc 3 3 2 5
+arc 2 2 0 4
+arc 3 1 1 4
+arc 3 2 1 5
+result 6 0
+rfinal 0 0.0
+rarc 0 2 2 3.0 1
+rarc 0 3 3 4.0 2
+rfinal 1 0.0
+rarc 1 1 1 1.0 3
+rarc 1 3 3 3.0 4
+rarc 2 1 1 1.0 5
+rarc 2 2 2 0.0 3
+rarc 2 3 3 1.0 3
+rfinal 3 0.0
+rfinal 4 0.0
+rarc 4 2 2 2.0 3
+rfinal 5 0.0
+rarc 5 2 2 1.0 3
+end
+case 296
+machine 3 0
+final 0 3
+final 2 0
+arc 0 1 3 2
+arc 0 1 3 2
+arc 0 1 3 1
+arc 0 3 2 2
+result 2 0
+rfinal 0 3.0
+rarc 0 1 1 3.0 1
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end
+case 297
+machine 9 0
+final 0 2
+final 2 1
+final 3 0
+final 4 0
+final 7 0
+final 8 0
+arc 2 3 3 3
+arc 1 1 0 6
+arc 3 2 1 4
+arc 4 1 1 6
+arc 4 2 2 6
+arc 0 2 1 3
+arc 3 2 2 8
+arc 2 2 0 8
+arc 4 3 1 5
+arc 7 2 1 8
+arc 0 1 0 4
+arc 4 3 1 6
+arc 5 3 0 7
+arc 6 2 3 7
+arc 5 3 0 7
+arc 7 3 0 8
+arc 6 1 0 7
+arc 1 3 3 8
+arc 6 2 0 8
+arc 0 3 1 5
+result 9 0
+rfinal 0 2.0
+rarc 0 1 1 0.0 5
+rarc 0 2 2 1.0 1
+rarc 0 3 3 1.0 2
+rfinal 1 0.0
+rarc 1 2 2 1.0 5
+rarc 2 3 3 0.0 6
+rarc 3 1 1 0.0 6
+rarc 3 2 2 0.0 7
+rarc 4 1 1 0.0 6
+rarc 4 3 3 0.0 6
+rarc 4 2 2 0.0 7
+rfinal 5 0.0
+rarc 5 3 3 1.0 4
+rarc 5 1 1 1.0 3
+rarc 5 2 2 2.0 3
+rfinal 6 0.0
+rarc 6 2 2 1.0 8
+rarc 6 3 3 0.0 8
+rfinal 7 0.0
+rarc 7 2 2 4.0 8
+rarc 7 3 3 3.0 8
+rfinal 8 0.0
+end
+case 298
+machine 3 0
+final 2 2
+arc 1 3 1 2
+arc 1 2 2 2
+arc 0 2 2 2
+arc 1 2 0 2
+arc 1 1 3 2
+arc 0 2 0 2
+arc 0 1 0 2
+arc 0 2 1 1
+result 3 0
+rarc 0 1 1 2.0 1
+rarc 0 2 2 2.0 2
+rfinal 1 0.0
+rfinal 2 0.0
+rarc 2 1 1 4.0 1
+rarc 2 2 2 1.0 1
+rarc 2 3 3 2.0 1
+end
+case 299
+machine 4 0
+final 1 2
+final 3 3
+arc 0 3 0 1
+result 2 0
+rarc 0 3 3 2.0 1
+rfinal 1 0.0
+end

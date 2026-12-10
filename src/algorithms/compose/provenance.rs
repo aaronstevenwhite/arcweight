@@ -43,8 +43,19 @@ pub enum WeightSource {
 /// state-major order: the arcs of state 0 in order, then those of state 1,
 /// and so on. A composition arc lists no arc for a leaf that did not
 /// advance, and one arc for a leaf that did, except that an arc matched
-/// through a failure chain also lists the failure arcs before it. The kernel test suite checks these laws for every operation
-/// that returns a provenance.
+/// through a failure chain also lists the failure arcs before it.
+///
+/// The products are exact equalities, with the factors multiplied in one
+/// canonical order: from left to right in the order just stated, each
+/// factor times the product of those before it, starting from the first
+/// (`((w1 ⊗ w2) ⊗ w3) ⊗ ...`). Composition forms its weights in this
+/// order, through nested compositions and failure chains too. The order
+/// matters where products are not associative in floating point (the log,
+/// probability, and real semirings): another grouping of the same factors
+/// can differ in the last bit, so a reader that recomputes a weight from its
+/// sources multiplies them in this order to get the weight exactly. The
+/// kernel test suite checks these laws for every operation that returns a
+/// provenance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {
     num_leaves: usize,

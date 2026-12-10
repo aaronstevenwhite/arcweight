@@ -298,16 +298,25 @@ fn tarjan<W: Semiring, F: Fst<W>>(
     keep: impl Fn(&Arc<W>) -> bool,
 ) -> (Components, Vec<bool>) {
     let n = fst.num_states();
-    let succ: Vec<Vec<StateId>> = fst
-        .states()
-        .map(|q| {
-            fst.arcs(q)
-                .filter(|a| keep(a))
-                .map(|a| a.nextstate)
-                .collect()
-        })
+    let mut start = Vec::with_capacity(n + 1);
+    let mut succ: Vec<StateId> = Vec::with_capacity(fst.num_arcs_total());
+    start.push(0);
+    for q in fst.states() {
+        succ.extend(fst.arcs(q).filter(|a| keep(a)).map(|a| a.nextstate));
+        start.push(succ.len());
+    }
+    let self_loops: Vec<bool> = (0..n)
+        .map(|q| succ[start[q]..start[q + 1]].contains(&(q as StateId)))
         .collect();
-    let self_loops: Vec<bool> = (0..n).map(|q| succ[q].contains(&(q as StateId))).collect();
+    (components_of_graph(&start, &succ), self_loops)
+}
+
+/// Tarjan's algorithm, iterative, on a graph in flat arrays: the successors
+/// of state `q` are `succ[start[q]..start[q + 1]]`, visited in that order,
+/// and roots are taken in increasing order. Components are numbered in a
+/// topological order of the condensation.
+pub(crate) fn components_of_graph(start: &[usize], succ: &[StateId]) -> Components {
+    let n = start.len() - 1;
     const UNSEEN: u32 = u32::MAX;
     let mut index = vec![UNSEEN; n];
     let mut low = vec![0u32; n];
@@ -316,19 +325,21 @@ fn tarjan<W: Semiring, F: Fst<W>>(
     let mut comp = vec![0u32; n];
     let mut found = 0u32; // components found, in reverse topological order
     let mut next = 0u32;
+    // the depth-first path: each state with the position of its next successor
+    let mut call: Vec<(usize, usize)> = Vec::new();
     for root in 0..n {
         if index[root] != UNSEEN {
             continue;
         }
-        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+        call.push((root, start[root]));
         index[root] = next;
         low[root] = next;
         next += 1;
         stack.push(root as u32);
         on_stack[root] = true;
         while let Some(&mut (v, ref mut i)) = call.last_mut() {
-            if *i < succ[v].len() {
-                let w = succ[v][*i] as usize;
+            if *i < start[v + 1] {
+                let w = succ[*i] as usize;
                 *i += 1;
                 if index[w] == UNSEEN {
                     index[w] = next;
@@ -336,7 +347,7 @@ fn tarjan<W: Semiring, F: Fst<W>>(
                     next += 1;
                     stack.push(w as u32);
                     on_stack[w] = true;
-                    call.push((w, 0));
+                    call.push((w, start[w]));
                 } else if on_stack[w] {
                     low[v] = low[v].min(index[w]);
                 }
@@ -363,13 +374,10 @@ fn tarjan<W: Semiring, F: Fst<W>>(
     for c in &mut comp {
         *c = found - 1 - *c;
     }
-    (
-        Components {
-            component: comp,
-            num_components: found as usize,
-        },
-        self_loops,
-    )
+    Components {
+        component: comp,
+        num_components: found as usize,
+    }
 }
 
 /// Returns the strongly connected components of a machine's arc graph,

@@ -74,9 +74,15 @@ where
         &rel::<W, _>(&p).map_err(TestCaseError::fail)?,
     )?;
     prop_assert!(is_deterministic_on_pairs(&p), "not deterministic: {p:?}");
-    // the subsets reached do not depend on the order of expansion
+    // the subsets reached do not depend on the order of expansion, and the
+    // states are numbered as the sequential construction numbers them
     prop_assert_eq!(p.num_states(), s.num_states());
     prop_assert_eq!(p.num_arcs_total(), s.num_arcs_total());
+    if let Some(d) = first_difference(&s, &p) {
+        return Err(TestCaseError::fail(format!(
+            "determinize_parallel differs: {d}"
+        )));
+    }
     // the result is the same machine for every run (state numbering is
     // fixed, not decided by thread timing)
     let q: VectorFst<W> = determinize_parallel(&f).unwrap();
@@ -154,4 +160,233 @@ mod relax {
             prop_assert_eq!(got, want);
         }
     }
+}
+
+/// Returns where two machines first differ: start, final weights, or arcs
+/// (labels, weights, targets), compared exactly and in order.
+fn first_difference<W: Semiring>(a: &VectorFst<W>, b: &VectorFst<W>) -> Option<String> {
+    if a.num_states() != b.num_states() || a.start() != b.start() {
+        return Some(format!(
+            "{} states from {:?} vs {} from {:?}",
+            a.num_states(),
+            a.start(),
+            b.num_states(),
+            b.start()
+        ));
+    }
+    for q in a.states() {
+        if a.final_weight(q) != b.final_weight(q) {
+            return Some(format!("state {q}: final weights differ"));
+        }
+        let (x, y): (Vec<_>, Vec<_>) = (a.arcs(q).collect(), b.arcs(q).collect());
+        if x != y {
+            return Some(format!("state {q}: arcs {x:?} vs {y:?}"));
+        }
+    }
+    None
+}
+
+fn check_minimize_with<W>(spec: &machines::Spec) -> std::result::Result<(), TestCaseError>
+where
+    W: Bridge
+        + DivisibleSemiring
+        + std::hash::Hash
+        + Eq
+        + Ord
+        + arcweight::semiring::Reversible<Reverse = W>
+        + Send
+        + Sync,
+{
+    use arcweight::algorithms::{MinimizeOptions, minimize_with};
+    let f = machines::build::<W>(spec);
+    let sequential: VectorFst<W> = minimize(&f).map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let parallel: VectorFst<W> = minimize_with(&f, &MinimizeOptions { parallel: true })
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
+    if let Some(d) = first_difference(&sequential, &parallel) {
+        return Err(TestCaseError::fail(format!(
+            "parallel minimize differs: {d}"
+        )));
+    }
+    let off: VectorFst<W> = minimize_with(&f, &MinimizeOptions::default())
+        .map_err(|e| TestCaseError::fail(e.to_string()))?;
+    if let Some(d) = first_difference(&sequential, &off) {
+        return Err(TestCaseError::fail(format!(
+            "minimize_with without parallel differs: {d}"
+        )));
+    }
+    same(
+        "minimize",
+        &rel::<W, _>(&f).map_err(TestCaseError::fail)?,
+        &rel::<W, _>(&parallel).map_err(TestCaseError::fail)?,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// The parallel minimization is the sequential one, state for state and
+    /// weight for weight, on random weighted acyclic machines (epsilons and
+    /// transducers included) in the tropical and log semirings, and keeps
+    /// the relation.
+    #[test]
+    fn parallel_minimize_equals_minimize(spec in acyclic_spec(GenParams { max_states: 7, max_arcs: 14, ..GenParams::default() })) {
+        check_minimize_with::<TropicalWeight>(&spec)?;
+        check_minimize_with::<LogWeight>(&spec)?;
+    }
+}
+
+/// A machine large enough that each breadth-first level of the
+/// determinizations holds many subsets, without the exponential growth a
+/// random machine's reversal can cause: a weighted lexicon of 300 random
+/// words of 3 to 8 letters over 6 letters, built as a trie with integer
+/// tropical weights on its arcs and final states (so suffixes merge only
+/// where their weights agree).
+fn wide_machine(seed: u64) -> VectorFst<TropicalWeight> {
+    let mut x = seed;
+    let mut next = move |n: u64| {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 33) % n
+    };
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let root = f.add_state();
+    f.set_start(root);
+    let mut children: std::collections::HashMap<(StateId, u32), StateId> =
+        std::collections::HashMap::new();
+    for _ in 0..300 {
+        let len = 3 + next(6);
+        let mut q = root;
+        for _ in 0..len {
+            let l = 1 + next(6) as u32;
+            q = match children.get(&(q, l)) {
+                Some(&t) => t,
+                None => {
+                    let t = f.add_state();
+                    let w = TropicalWeight::new(next(2) as f32);
+                    f.add_arc(q, Arc::new(l, l, w, t));
+                    children.insert((q, l), t);
+                    t
+                }
+            };
+        }
+        f.set_final(q, TropicalWeight::new(next(3) as f32));
+    }
+    f
+}
+
+/// The parallel minimization gives the same machine for 1, 2, 4 and 8
+/// threads, and the machine the sequential minimization gives.
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_minimize_is_the_same_for_every_thread_count() {
+    use arcweight::algorithms::{MinimizeOptions, minimize_with};
+    for seed in [1u64, 2, 3] {
+        let f = wide_machine(seed);
+        let sequential: VectorFst<TropicalWeight> = minimize(&f).unwrap();
+        assert!(
+            sequential.num_states() > 20,
+            "seed {seed}: too small to test"
+        );
+        for threads in [1, 2, 4, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let m: VectorFst<TropicalWeight> = pool
+                .install(|| minimize_with(&f, &MinimizeOptions { parallel: true }))
+                .unwrap();
+            if let Some(d) = first_difference(&sequential, &m) {
+                panic!("seed {seed}, {threads} threads: {d}");
+            }
+        }
+    }
+}
+
+const MINIMIZE_GOLDEN: &str = include_str!("../golden/openfst_minimize.txt");
+
+/// The parallel minimization against OpenFst: on the 300 tropical acceptors
+/// of `tests/golden/openfst_minimize.txt` (integer weights, so every sum is
+/// exact), the same number of states and arcs as OpenFst's `determinize`,
+/// `minimize`, `connect`, and the same weighted relation. Both are minimal
+/// deterministic machines, unique up to where the weights sit along paths.
+#[test]
+fn parallel_minimize_matches_openfst() {
+    use arcweight::algorithms::{MinimizeOptions, minimize_with};
+    let mut cases = 0;
+    let mut nonempty = 0;
+    let mut f = VectorFst::<TropicalWeight>::new();
+    let mut theirs = oracle::OMachine::<oracle::MinPlus> {
+        num_states: 0,
+        start: None,
+        finals: Vec::new(),
+        arcs: Vec::new(),
+    };
+    let mut id = 0;
+    for line in MINIMIZE_GOLDEN.lines() {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        let n = |i: usize| t[i].parse::<usize>().unwrap();
+        let w = |i: usize| t[i].parse::<f64>().unwrap();
+        match t[0] {
+            "case" => id = n(1),
+            "machine" => {
+                f = VectorFst::new();
+                for _ in 0..n(1) {
+                    f.add_state();
+                }
+                f.set_start(n(2) as StateId);
+            }
+            "final" => f.set_final(n(1) as StateId, TropicalWeight::new(w(2) as f32)),
+            "arc" => f.add_arc(
+                n(1) as StateId,
+                Arc::new(
+                    n(2) as u32,
+                    n(2) as u32,
+                    TropicalWeight::new(w(3) as f32),
+                    n(4) as StateId,
+                ),
+            ),
+            "result" => {
+                let start: i64 = t[2].parse().unwrap();
+                theirs = oracle::OMachine {
+                    num_states: n(1),
+                    start: (start >= 0).then_some(start as usize),
+                    finals: vec![None; n(1)],
+                    arcs: Vec::new(),
+                };
+            }
+            "rfinal" => theirs.finals[n(1)] = Some(oracle::MinPlus(w(2))),
+            "rarc" => theirs.arcs.push(oracle::OArc {
+                src: n(1),
+                ilabel: n(2) as u32,
+                olabel: n(3) as u32,
+                weight: oracle::MinPlus(w(4)),
+                dst: n(5),
+            }),
+            "end" => {
+                let ours: VectorFst<TropicalWeight> =
+                    minimize_with(&f, &MinimizeOptions { parallel: true }).unwrap();
+                assert_eq!(
+                    (ours.num_states(), ours.num_arcs_total()),
+                    (theirs.num_states, theirs.arcs.len()),
+                    "case {id}: sizes differ from OpenFst"
+                );
+                let mine = rel::<TropicalWeight, _>(&ours).unwrap();
+                let other = oracle::relation(&theirs, theirs.num_states.max(1));
+                if let Some(d) = diff_relations(&other, &mine) {
+                    panic!("case {id}: {d}");
+                }
+                cases += 1;
+                if !mine.is_empty() {
+                    nonempty += 1;
+                }
+            }
+            other => panic!("unknown golden record {other}"),
+        }
+    }
+    assert_eq!(cases, 300);
+    assert!(
+        nonempty >= 200,
+        "only {nonempty} cases have a nonempty relation"
+    );
 }

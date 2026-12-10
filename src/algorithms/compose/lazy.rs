@@ -393,4 +393,34 @@ where
             }
         })
     }
+
+    /// An acceptor when both operands are known acceptors (their
+    /// composition reads and writes the same labels); otherwise unknown
+    /// without expansion.
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        let engine = self.lock();
+        let both = engine.left.known_acceptor()? == Some(true)
+            && engine.right.known_acceptor()? == Some(true);
+        Ok(both.then_some(true))
+    }
+
+    fn leaf_arc_weight(&self, leaf: usize, r: ArcRef) -> Result<W> {
+        let engine = self.lock();
+        if leaf < self.left_leaves {
+            engine.left.leaf_arc_weight(leaf, r)
+        } else {
+            engine.right.leaf_arc_weight(leaf - self.left_leaves, r)
+        }
+    }
+
+    fn leaf_final_weight(&self, leaf: usize, state: StateId) -> Result<W> {
+        let engine = self.lock();
+        if leaf < self.left_leaves {
+            engine.left.leaf_final_weight(leaf, state)
+        } else {
+            engine
+                .right
+                .leaf_final_weight(leaf - self.left_leaves, state)
+        }
+    }
 }

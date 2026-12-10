@@ -121,3 +121,75 @@ fn chain_reports_leaf_states() {
         .unwrap();
     assert_eq!(finals, vec![(0, 1), (1, 1), (2, 1)]);
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// A composition whose right operand is a composition: the composed
+    /// weights are the products of the three leaves' factors from left to
+    /// right, as the provenance law multiplies them. Floating-point
+    /// products are not associative, so with weights spread over many
+    /// values (each a different multiple of 0.1 plus an offset) the law
+    /// holds exactly only if the engine multiplies the right operand's leaf
+    /// factors one by one rather than its product.
+    #[test]
+    fn right_nested_composition_keeps_the_provenance_law(
+        a in acyclic_spec(GenParams::default()),
+        b in acyclic_spec(GenParams::default()),
+        c in acyclic_spec(GenParams::default()),
+    ) {
+        right_nested(&[a, b, c]).map_err(TestCaseError::fail)?;
+    }
+}
+
+/// Builds the machine of `spec` in the log semiring with the weight of its
+/// `k`-th arc or final weight (arcs first, in state order) `0.1 k + 0.0123`.
+fn spread_weights(spec: &Spec) -> VectorFst<LogWeight> {
+    let mut f = machines::build::<LogWeight>(spec);
+    let mut k = 0u32;
+    let mut next = || {
+        k += 1;
+        LogWeight::new(0.1 * f64::from(k) + 0.0123)
+    };
+    for q in 0..f.num_states() as StateId {
+        let arcs: Vec<_> = f
+            .arcs(q)
+            .map(|a| Arc::new(a.ilabel, a.olabel, next(), a.nextstate))
+            .collect();
+        f.delete_arcs(q);
+        for a in arcs {
+            f.add_arc(q, a);
+        }
+    }
+    for q in 0..f.num_states() as StateId {
+        if f.final_weight(q).is_some() {
+            f.set_final(q, next());
+        }
+    }
+    f
+}
+
+fn right_nested(specs: &[Spec]) -> TestResult {
+    use arcweight::algorithms::compose::{LazyCompose, Leaf, SequenceFilter};
+    let fsts: Vec<VectorFst<LogWeight>> = specs.iter().map(spread_weights).collect();
+    let o = ComposeOptions::default();
+    let inner = LazyCompose::new(
+        Leaf(&fsts[1]),
+        Leaf(&fsts[2]),
+        SequenceFilter::default(),
+        &o,
+    )
+    .map_err(|e| e.to_string())?;
+    let outer = LazyCompose::new(Leaf(&fsts[0]), &inner, SequenceFilter::default(), &o)
+        .map_err(|e| e.to_string())?;
+    let (c, prov): (VectorFst<LogWeight>, _) = outer.materialize().map_err(|e| e.to_string())?;
+    let refs: Vec<&VectorFst<LogWeight>> = fsts.iter().collect();
+    check_laws::<LogWeight, _, _>(&refs, &c, &prov)?;
+    // the same machine as composing with the materialized inner composition
+    let bc: VectorFst<LogWeight> = compose(&fsts[1], &fsts[2]).map_err(|e| e.to_string())?;
+    let abc: VectorFst<LogWeight> = compose(&fsts[0], &bc).map_err(|e| e.to_string())?;
+    if (abc.num_states(), abc.num_arcs_total()) != (c.num_states(), c.num_arcs_total()) {
+        return Err("right-nested and pairwise composition differ in size".into());
+    }
+    Ok(())
+}

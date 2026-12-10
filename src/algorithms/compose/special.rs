@@ -32,7 +32,14 @@
 //! as arcs that lead to a label, not as epsilon moves, so the other
 //! operand's epsilon moves are kept at a state whose only arcs are failure
 //! arcs; OpenFst's sequence filter counts them as epsilon moves of the left
-//! operand and can lose those paths.
+//! operand and can lose those paths. For instance, with phi label 0 on the
+//! left operand, the left machine `0 -0:0/0.5-> 1 -1:1/1-> 2` (state 2
+//! final) composed with the right machine `0 -0:5/2-> 1 -1:1/4-> 2` (state
+//! 2 final), in the tropical semiring, relates `1` to `5 1` with weight
+//! 7.5 here, while OpenFst's `PhiMatcher` under the sequence filter returns
+//! the empty machine (the case of the kernel test
+//! `special::failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter`,
+//! run through OpenFst with `tests/golden/openfst_special.cc`).
 //!
 //! # References
 //!
@@ -71,11 +78,21 @@ pub enum SpecialKind {
 /// matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RewriteMode {
-    /// Both labels when the operand with the special arcs is an acceptor,
-    /// otherwise the shared-tape label only. The operand counts as an
-    /// acceptor when every arc reachable from its start state has equal
-    /// labels (OpenFst looks at every arc, which differs only for a machine
-    /// with unreachable arcs).
+    /// Both labels when the operand with the special arcs is an acceptor
+    /// (every arc has equal labels), otherwise the shared-tape label only,
+    /// as OpenFst decides it. Whether the operand is an acceptor is read
+    /// from what it knows without expanding on-demand states
+    /// ([`ArcSource::known_acceptor`]):
+    /// a stored machine's properties, and for an on-demand composition or
+    /// grammar what its parts declare.
+    ///
+    /// When that is unknown, the choice is undetermined. It matters only
+    /// for a matched special arc whose other label is also the special
+    /// label, which an acceptor reads as "read x, write x" and a transducer
+    /// as "read x, write the special label". Composition then refuses at
+    /// the first such match with [`Error::Precondition`], and proceeds
+    /// everywhere else; [`Always`](Self::Always) or [`Never`](Self::Never)
+    /// states the choice.
     #[default]
     Auto,
     /// Both labels (each one that is the special label).
@@ -180,13 +197,25 @@ impl SpecialMatcher {
     }
 }
 
+/// Which labels of a matched special arc a checked matcher rewrites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rewrite {
+    /// Both labels (each one that is the special label).
+    Both,
+    /// The shared-tape label only.
+    Shared,
+    /// Undetermined: [`RewriteMode::Auto`] on an operand whose acceptance
+    /// is not known without expansion.
+    Undetermined,
+}
+
 /// A checked special matcher, with the rewrite mode decided.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Special {
     pub kind: SpecialKind,
     pub label: Label,
     pub side: MatchSide,
-    pub rewrite_both: bool,
+    pub rewrite: Rewrite,
 }
 
 impl Special {
@@ -202,32 +231,20 @@ impl Special {
                 message: "a sigma or rho label cannot be epsilon (0)".into(),
             });
         }
-        let rewrite_both = match m.rewrite {
-            RewriteMode::Always => true,
-            RewriteMode::Never => false,
-            RewriteMode::Auto => {
-                let mut acceptor = true;
-                if let Some(start) = matched.start()? {
-                    let mut seen = rustc_hash::FxHashSet::default();
-                    let mut stack = vec![start];
-                    seen.insert(start);
-                    while let Some(s) = stack.pop() {
-                        for a in matched.arcs(s)?.iter() {
-                            acceptor &= a.ilabel == a.olabel;
-                            if seen.insert(a.nextstate) {
-                                stack.push(a.nextstate);
-                            }
-                        }
-                    }
-                }
-                acceptor
-            }
+        let rewrite = match m.rewrite {
+            RewriteMode::Always => Rewrite::Both,
+            RewriteMode::Never => Rewrite::Shared,
+            RewriteMode::Auto => match matched.known_acceptor()? {
+                Some(true) => Rewrite::Both,
+                Some(false) => Rewrite::Shared,
+                None => Rewrite::Undetermined,
+            },
         };
         Ok(Special {
             kind: m.kind,
             label: m.label,
             side: m.side,
-            rewrite_both,
+            rewrite,
         })
     }
 
@@ -240,23 +257,51 @@ impl Special {
     }
 
     /// Returns `a` with its special labels rewritten to `label`.
-    fn rewrite<W: Semiring>(&self, a: &Arc<W>, label: Label) -> Arc<W> {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Precondition`] when the rewrite is undetermined and the
+    /// other label of `a` is the special label, the one case where the
+    /// choice changes the result.
+    fn rewrite<W: Semiring>(
+        &self,
+        a: &Arc<W>,
+        label: Label,
+        algorithm: &'static str,
+    ) -> Result<Arc<W>> {
         let mut r = a.clone();
-        match self.side {
+        let other = match self.side {
             MatchSide::Right => {
                 r.ilabel = label;
-                if self.rewrite_both && r.olabel == self.label {
-                    r.olabel = label;
-                }
+                &mut r.olabel
             }
             MatchSide::Left => {
                 r.olabel = label;
-                if self.rewrite_both && r.ilabel == self.label {
-                    r.ilabel = label;
+                &mut r.ilabel
+            }
+        };
+        if *other == self.label {
+            match self.rewrite {
+                Rewrite::Both => *other = label,
+                Rewrite::Shared => {}
+                Rewrite::Undetermined => {
+                    let s = self.label;
+                    return Err(Error::Precondition {
+                        algorithm,
+                        message: format!(
+                            "the automatic rewrite mode matched an arc with the special label \
+                             {s} on both tapes to label {label}, but whether the operand with \
+                             the special arcs is an acceptor is not known without expanding \
+                             it: as an acceptor's arc it reads {label} and writes {label}, as \
+                             a transducer's it reads {label} and writes {s}. Choose \
+                             RewriteMode::Always (write {label}) or RewriteMode::Never \
+                             (write {s})"
+                        ),
+                    });
                 }
             }
         }
-        r
+        Ok(r)
     }
 
     /// Returns whether epsilon arcs of the matched operand are failure
@@ -361,7 +406,7 @@ pub(crate) fn special_hits<W: Semiring, S: ArcSource<W> + ?Sized>(
             }
             for p in here.find(sp, sp.label) {
                 hits.push(Hit {
-                    arc: sp.rewrite(&here.arcs[p], label),
+                    arc: sp.rewrite(&here.arcs[p], label, algorithm)?,
                     at: Some(p as u32),
                     chain: Vec::new(),
                 });
@@ -388,7 +433,7 @@ pub(crate) fn special_hits<W: Semiring, S: ArcSource<W> + ?Sized>(
                     position: p as u32,
                 };
                 if self_loops && phi.nextstate == t {
-                    let mut arc = sp.rewrite(phi, label);
+                    let mut arc = sp.rewrite(phi, label, algorithm)?;
                     arc.weight = weight.times(&phi.weight);
                     if chain.is_empty() {
                         hits.push(Hit {

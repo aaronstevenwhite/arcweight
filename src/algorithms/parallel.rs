@@ -718,15 +718,15 @@ where
 /// Determinizes a weighted machine by the weighted subset construction,
 /// expanding each breadth-first frontier of subsets in parallel.
 ///
-/// The result has the relation of
-/// [`determinize`](crate::algorithms::determinize()) and the same states and
-/// arcs: both run the one subset step that groups arcs by their
-/// `(ilabel, olabel)` pair (so transducers keep their output labels and
-/// epsilon is an ordinary label pair) and normalizes each destination subset
-/// by its least weight. Here the subsets of one breadth-first level are
-/// expanded on the rayon pool, and their destinations are numbered in
-/// order of the level and then of the label pair, so the machine is the same
-/// for every number of threads and every run.
+/// The result is the machine [`determinize`](crate::algorithms::determinize())
+/// returns, state for state and weight for weight: both run the one subset
+/// step that groups arcs by their `(ilabel, olabel)` pair (so transducers
+/// keep their output labels and epsilon is an ordinary label pair) and
+/// normalizes each destination subset by its least weight. Here the subsets
+/// of one breadth-first level are expanded on the rayon pool; the states are
+/// then renumbered in the order the sequential construction discovers them
+/// (a linear pass on the calling thread), so the machine is the same for
+/// every number of threads and every run.
 ///
 /// # Semiring requirements
 ///
@@ -823,9 +823,56 @@ where
             }
             frontier = next;
         }
-        Ok(result)
+        Ok(numbered_as_determinize(&result))
     })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// Returns `m`, a machine built by the subset construction in breadth-first
+/// level order, with its states numbered as the sequential
+/// [`determinize`](crate::algorithms::determinize()) numbers them: in the
+/// order a depth-first expansion discovers them, popping the most recently
+/// discovered state and discovering a state's targets in arc order. Both
+/// constructions give every state its arcs in the same order (the order of
+/// the subset step's label pairs), so this is the sequential machine, state
+/// for state.
+#[cfg(feature = "parallel")]
+fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m: &M) -> M {
+    let mut out = M::default();
+    let Some(start) = m.start() else {
+        return out;
+    };
+    let mut id = vec![StateId::MAX; m.num_states()];
+    let mut order = vec![start];
+    id[start as usize] = 0;
+    let mut stack = vec![start];
+    while let Some(p) = stack.pop() {
+        for a in m.arcs(p) {
+            let t = a.nextstate as usize;
+            if id[t] == StateId::MAX {
+                id[t] = order.len() as StateId;
+                order.push(a.nextstate);
+                stack.push(a.nextstate);
+            }
+        }
+    }
+    for _ in 0..order.len() {
+        out.add_state();
+    }
+    out.set_start(0);
+    for (i, &p) in order.iter().enumerate() {
+        let q = i as StateId;
+        if let Some(w) = m.final_weight(p) {
+            out.set_final(q, w.clone());
+        }
+        for a in m.arcs(p) {
+            out.add_arc(
+                q,
+                Arc::new(a.ilabel, a.olabel, a.weight, id[a.nextstate as usize]),
+            );
+        }
+    }
+    out
 }
 
 /// Non-parallel fallback for determinize_parallel

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,21 +41,31 @@ MADE_UP = [
 ]
 
 
+def target_dir() -> Path:
+    """Returns cargo's target directory.
+
+    Returns
+    -------
+    Path
+        ``CARGO_TARGET_DIR`` when it is set, else ``target`` in the repository.
+    """
+    return Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+
+
 def docs_dir() -> Path:
     """Returns the built crate documentation's directory.
 
     Returns
     -------
     Path
-        ``doc`` under ``CARGO_TARGET_DIR`` when it is set, else ``target/doc``.
+        ``doc`` under :func:`target_dir`.
 
     Raises
     ------
     SystemExit
         When the documentation has not been built there.
     """
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    doc = target / "doc"
+    doc = target_dir() / "doc"
     if not (doc / "arcweight" / "index.html").is_file():
         raise SystemExit(f"no crate documentation in {doc}: run `cargo doc -p arcweight --all-features --no-deps` first")
     return doc
@@ -79,6 +90,26 @@ def remaps(doc: Path) -> list[str]:
         rf"^https://github\.com/aaronstevenwhite/arcweight/(?:tree|blob)/main/(.*)$ {ROOT.as_uri()}/$1",
     ]
     return [arg for rule in rules for arg in ("--remap", rule)]
+
+
+def excluded() -> list[str]:
+    """Returns lychee's ``--exclude-path`` arguments for cargo's target directory.
+
+    Build output (rustdoc's bundled font licences, dependency sources) is not this
+    repository's text, and the input globs would reach it when the target directory lies
+    inside the repository.
+
+    Returns
+    -------
+    list[str]
+        ``--exclude-path`` with the target directory's path, relative and absolute, as
+        regular expressions; nothing when it lies outside the repository.
+    """
+    target = target_dir()
+    if not target.is_relative_to(ROOT):
+        return []
+    relative = target.relative_to(ROOT).as_posix()
+    return ["--exclude-path", f"^(\\./)?{re.escape(relative)}/", "--exclude-path", f"^{re.escape(target.as_posix())}/"]
 
 
 def lychee(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -123,7 +154,7 @@ def main() -> int:
     print(f"each of the {len(MADE_UP)} made-up links is reported broken", flush=True)
 
     cache = ["--cache", "--max-cache-age", "1d"] if args.cache else []
-    run = lychee([*cache, *rewrite, "--format", "markdown", *INPUTS])
+    run = lychee([*cache, *excluded(), *rewrite, "--format", "markdown", *INPUTS])
     print(run.stdout)
     if args.summary is not None:
         with args.summary.open("a", encoding="utf-8") as summary:

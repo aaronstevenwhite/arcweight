@@ -528,12 +528,15 @@ fn ladders() -> Vec<Ladder> {
         },
         Ladder {
             function: "minimize_parallel",
-            against: "minimize; the determinized lexicon trie of n words",
+            // the parallel form is Moore's refinement without weight pushing, so its
+            // sequential form is the partition refinement minimize_hopcroft, which reaches
+            // the same coarsest partition; minimize pushes weights first
+            against: "minimize_hopcroft; the determinized lexicon trie of n words",
             sizes: doubling(16, 1 << 17),
             rung: Box::new(|n| {
                 let f: AwFst = refused(aa::determinize(&lexicon(n)))?;
                 let f = Rc::new(f);
-                let seq = |f: &AwFst| -> arcweight::Result<AwFst> { aa::minimize(f) };
+                let seq = |f: &AwFst| -> arcweight::Result<AwFst> { aa::minimize_hopcroft(f) };
                 let parl = |f: &AwFst| -> arcweight::Result<AwFst> { par::minimize_parallel(f) };
                 let agree = size(&refused(seq(&f))?) == size(&refused(parl(&f))?);
                 let f2 = f.clone();

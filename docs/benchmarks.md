@@ -193,7 +193,8 @@ python bench-compare/compare.py build --arcweight-src <checkout of a commit> \
 
 `compare.py crossover` (and the `crossover` job of `bench.yml`, on the same three runners)
 times each `*_parallel` function against its sequential form (`compose_with`,
-`weight_convert`, a loop collecting arcs, `shortest_distance`, `determinize`, `minimize`) on
+`weight_convert`, a loop collecting arcs, `shortest_distance`, `determinize`,
+`minimize_hopcroft`, the partition refinement `minimize_parallel` parallelizes) on
 inputs of doubling size, the two forms alternating over at least 7 rounds, and reports
 both medians, their ratio, whether the results are the same, and the crossover: the
 smallest size from which the parallel form is faster at every larger size measured on that

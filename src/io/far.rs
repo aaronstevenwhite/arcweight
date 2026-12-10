@@ -102,7 +102,7 @@
 //!
 //! # References
 //!
-//! - OpenFST FAR format: <https://www.openfst.org/twiki/bin/view/FST/FstExtensions>
+//! - [OpenFst FAR documentation](https://github.com/google-research/openfst/blob/main/docs/extensions.md#fst-archives-fars)
 
 use crate::Result;
 use crate::fst::VectorFst;

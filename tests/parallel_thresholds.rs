@@ -114,7 +114,8 @@ fn chains<W: Semiring>(n: usize, seed: u64, weight: impl Fn(f64) -> W) -> Vector
 }
 
 /// A deterministic acceptor of exactly `n` states, every one on an
-/// accepting path: a trie of random words over 3 letters with weights.
+/// accepting path: a trie of random words of up to 8 letters over 8
+/// letters (room for 19 million states), with weights.
 fn trie<W: Semiring>(n: usize, seed: u64, weight: impl Fn(f64) -> W) -> VectorFst<W> {
     let mut rng = Lcg(seed);
     let mut f = VectorFst::<W>::new();
@@ -122,10 +123,10 @@ fn trie<W: Semiring>(n: usize, seed: u64, weight: impl Fn(f64) -> W) -> VectorFs
     f.set_start(start);
     let mut children = std::collections::HashMap::new();
     while f.num_states() < n {
-        let len = 1 + rng.below(7);
+        let len = 1 + rng.below(8);
         let mut q = start;
         for _ in 0..len {
-            let l = 1 + rng.below(3) as u32;
+            let l = 1 + rng.below(8) as u32;
             q = match children.get(&(q, l)) {
                 Some(&t) => t,
                 None if f.num_states() < n => {
@@ -176,11 +177,17 @@ fn same_both_ways<R: PartialEq + std::fmt::Debug>(
     assert_eq!(serial, parallel, "{}: {what}", function.name());
 }
 
-/// The size of input that sits just below and at the default threshold of
-/// `function`, when the default is neither 0 nor too large to build.
+/// The sizes just below and at the default threshold of `function`, for
+/// every default but `usize::MAX` (never parallel by default, so there is
+/// no boundary to cross).
 fn either_side(function: ParallelFunction) -> Option<[usize; 2]> {
     let t = function.default_threshold();
-    (t > 2 && t <= 1 << 16).then(|| [t - 1, t])
+    assert!(
+        t > 4,
+        "{}: a default of {t} leaves no input below it",
+        function.name()
+    );
+    (t != usize::MAX).then(|| [t - 1, t])
 }
 
 /// Requires that `run` at a size just below the default threshold and at
@@ -231,7 +238,20 @@ fn every_parallel_entry_point_is_the_same_on_both_sides_of_its_threshold() {
     for n in [6, 40, 400] {
         same_both_ways(P::Compose, &format!("{n} states"), || compose_of(n));
     }
-    same_at_the_default(P::Compose, compose_of);
+    // at the default: a large left operand and a right one of 4 states, so
+    // that the composition stays small
+    same_at_the_default(P::Compose, |n: usize| {
+        let a = random(n - 4, 3, true, 1, tw);
+        let b = random(4, 2, true, 2, tw);
+        let m: VectorFst<TropicalWeight> = compose_parallel(
+            &a,
+            &b,
+            SequenceFilter::default(),
+            &ComposeOptions::default(),
+        )
+        .unwrap();
+        listing(&m)
+    });
     let (a, b) = (random(60, 3, true, 3, lw), random(60, 3, true, 4, lw));
     same_both_ways(P::Compose, "log", || {
         let m: VectorFst<LogWeight> = compose_parallel(

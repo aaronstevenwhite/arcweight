@@ -139,8 +139,15 @@ lists every renamed or replaced Rust and Python item.
 - A benchmark suite with seeded inputs (`benches/suite`), CodSpeed instruction-count
   benchmarks on pull requests, and a comparison with rustfst and OpenFst on Linux, Windows
   and macOS runners (the libraries interleaved, results checked for weights as well as
-  structure), a before/after mode for two commits, and the crossover of each `*_parallel`
-  function against its sequential form (`bench-compare/`, `bench.yml`).
+  structure), a before/after mode for two commits, and the crossover of each parallel
+  entry point run in parallel against the same entry point run on one thread, with the
+  library's sequential form for reference (`bench-compare/`, `bench.yml`).
+- `parallel::ParallelFunction`: a size threshold for each parallel entry point
+  (`compose_parallel` and the functions of `algorithms::parallel`), below which the entry
+  point runs its algorithm on the calling thread, with the same result. The defaults are
+  the crossovers measured on the Linux, Windows and macOS runners (the largest of the three,
+  or never in parallel where a runner measured none; `docs/benchmarks.md`), and
+  `set_threshold` sets them for the process.
 - `PushLabelsFilter`: a composition filter that reads the right machine's arc for a label
   the left machine must output next as early as the left epsilon move before it
   (OpenFst's label pushing), with the composed relation unchanged under every inner filter.
@@ -229,6 +236,12 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Behaviour**: the parallel entry points run on the calling thread on inputs below their
+  size threshold (`ParallelFunction`), and `parallel_relax_arcs`,
+  `shortest_distance_parallel` and `merge_equivalent_states_parallel` at every size unless
+  their threshold is set, since a reference runner measured no size at which their
+  parallel run was faster. Results are unchanged. To run an entry point in parallel at every
+  size, as before, call `ParallelFunction::set_threshold(0)` on it.
 - **Breaking**: the minimum supported Rust version is 1.87 (0.3.0: 1.85), the oldest Rust
   that builds wgpu 31, which the `gpu` feature uses.
 - **Behaviour**, library (`gpu` feature): wgpu 31.0.1 and pollster 1.0.3;

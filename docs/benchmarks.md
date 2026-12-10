@@ -271,15 +271,53 @@ python bench-compare/compare.py build --arcweight-src <checkout of a commit> \
 
 ### Parallel crossover
 
-`compare.py crossover` (and the `crossover` job of `bench.yml`, on the same three runners)
-times each `*_parallel` function against its sequential form (`compose_with`,
-`weight_convert`, a loop collecting arcs, `shortest_distance`, `determinize`,
-`minimize_hopcroft`, the partition refinement `minimize_parallel` parallelizes) on
-inputs of doubling size, the two forms alternating over at least 7 rounds, and reports
-both medians, their ratio, whether the results are the same, and the crossover: the
-smallest size from which the parallel form is faster at every larger size measured on that
-runner. A ladder stops once the sequential form takes 250 ms per call, or at the first size
-the library refuses (reported in the table, and the run fails).
+Each parallel entry point (`compose_parallel` and the functions of
+`arcweight::algorithms::parallel`) runs its algorithm on the rayon pool from a size
+threshold on, and the same algorithm on the calling thread below it; the result is the
+same either way. `ParallelFunction` names the entry points, gives each one's size measure
+(the input's number of states; the sum of the operands' for composition; the entries of
+`arcs_by_state` for `parallel_relax_arcs`) and sets a threshold for the whole process
+(`set_threshold`: `0` always runs in parallel, `usize::MAX` never).
+
+The binary `arcweight-bench-crossover` (`bench-compare/src/bin/arcweight-bench-crossover.rs`),
+run by `compare.py crossover` and by the `crossover` job of `bench.yml` on the three runners,
+times on inputs of doubling size, over at least 7 rounds with the order rotating: each
+entry point with its threshold at 0 (parallel), the same entry point with its threshold at
+`usize::MAX` (one thread), and the library's sequential form of the operation, for
+reference. It reports the three medians, the ratios, whether the parallel and one-thread
+results are identical and whether the sequential form's agrees, and the crossover: the
+smallest size from which the parallel run is faster than the one-thread run at every
+larger size measured on that runner. A ladder stops once the one-thread run takes 250 ms
+per call, or at the first size the library refuses (reported in the table, and the run
+fails). Different results fail the run as well.
+
+The default thresholds come from run 48538871038 (commit `3e87081`, 9 rounds). Each default
+is the largest of the three runners' crossovers, so that from it on the parallel run was
+faster on every runner; where a runner measured no crossover the default is `usize::MAX`
+and the entry point runs on one thread unless its threshold is set:
+
+| Entry point | `ubuntu-24.04` | `windows-2025` | `macos-15` | Default |
+|---|---:|---:|---:|---:|
+| `compose_parallel` | 512 | 1,024 | 2,048 | 2,048 |
+| `map_weights_parallel` | 4,096 | 8,192 | 262,144 | 262,144 |
+| `parallel_state_map` | 4,096 | 16,384 | 262,144 | 262,144 |
+| `collect_arcs_parallel` | 1,048,576 | 8,192 | 65,536 | 1,048,576 |
+| `parallel_relax_arcs` | 262,144 | 262,144 | none up to 1,048,576 | `usize::MAX` |
+| `shortest_distance_parallel` | 131,072 | none up to 262,144 | none up to 262,144 | `usize::MAX` |
+| `delta_stepping_shortest_distance` | 65,536 | 131,072 | 262,144 | 262,144 |
+| `determinize_parallel` | 7,019 | 14,174 | 28,651 | 28,651 |
+| `minimize_parallel` | 4,315 | 8,069 | 97,537 | 97,537 |
+| `merge_equivalent_states_parallel` | none up to 177,093 | 8,069 | 177,093 | `usize::MAX` |
+
+The Linux and Windows runners are AMD EPYC machines (9V74 and 7763) with 4 logical cores on
+2 physical ones; the macOS runner is a virtual Apple M1 with 3 cores. On the Linux runner,
+for instance, the parallel run of `parallel_state_map` took 0.44 of the one-thread time at
+262,144 states and `determinize_parallel` 0.63 at 459,061, while `shortest_distance_parallel`
+stayed within 1% of its one-thread run from 16,384 states on, and
+`parallel_relax_arcs` (one lock per target state) took 12 to 44 times its one-thread time
+at every size on the macOS runner. A machine
+with more cores, or an input with more work per state, may cross over sooner; the
+crossover binary measures it, and `set_threshold` applies it.
 
 ### Earlier measurements
 

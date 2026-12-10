@@ -43,13 +43,17 @@
 //! | `determinize_parallel` | $`O(2^V / P)`$ typical | $`O(2^V)`$ |
 //! | `minimize_parallel` | $`O(n \log n / P)`$ | $`O(n)`$ |
 //!
-//! # Performance Guidelines
+//! # When the entry points run in parallel
 //!
-//! - **Small FSTs (<1000 states):** Sequential algorithms may be faster due to
-//!   parallelization overhead. Use the non-parallel variants.
-//! - **Medium FSTs (1000-100000 states):** Parallel algorithms provide good speedups.
-//! - **Large FSTs (>100000 states):** Parallel algorithms essential for practical runtimes.
-//! - **Core count:** Best performance with 4+ physical cores.
+//! Each entry point runs on the rayon pool from a size threshold on, and the
+//! same algorithm on the calling thread below it, with the same result
+//! either way: [`ParallelFunction`] gives each entry point's size measure,
+//! its default threshold with the crossover measured on the three GitHub
+//! runners of the benchmarks workflow
+//! ([`ParallelFunction::default_threshold`]), and
+//! [`ParallelFunction::set_threshold`] to change it for the process. Where
+//! a reference runner measured no crossover, the default runs on the
+//! calling thread at every size.
 //!
 //! # Thread Safety
 //!
@@ -157,6 +161,10 @@ fn map_states<R: Send>(n: usize, parallel: bool, f: impl Fn(StateId) -> R + Sync
 /// // Scale all weights
 /// let scaled: VectorFst<TropicalWeight> = map_weights_parallel(&fst, |w| w.times(&TropicalWeight::new(2.0))).unwrap();
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::MapWeights`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn map_weights_parallel<W, F, M, MapFn>(fst: &F, map_fn: MapFn) -> Result<M>
 where
@@ -265,6 +273,10 @@ where
 /// - `F`: Input FST type
 /// - `R`: Result type from processing each state
 /// - `ProcessFn`: Function to process each state
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::StateMap`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn parallel_state_map<W, F, R, ProcessFn>(fst: &F, process: ProcessFn) -> Vec<R>
 where
@@ -296,6 +308,10 @@ where
 /// Parallel arc collection for batch processing
 ///
 /// Collects all arcs from an FST in parallel, suitable for bulk operations.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::CollectArcs`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn collect_arcs_parallel<W, F>(fst: &F) -> Vec<(StateId, Vec<Arc<W>>)>
 where
@@ -342,6 +358,10 @@ where
 /// # Panics
 ///
 /// Panics when a source or target state is not an index of `distances`.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::RelaxArcs`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn parallel_relax_arcs<W>(distances: &[W], arcs_by_state: &[(StateId, Vec<Arc<W>>)]) -> Vec<W>
 where
@@ -448,6 +468,10 @@ where
 /// assert_eq!(*d[1].value(), 0.0);
 /// # Ok::<(), arcweight::Error>(())
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::ShortestDistance`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn shortest_distance_parallel<W, F>(fst: &F) -> Result<Vec<W>>
 where
@@ -626,6 +650,10 @@ where
 /// - Ulrich Meyer and Peter Sanders. 2003. Δ-stepping: a parallelizable
 ///   shortest path algorithm. *Journal of Algorithms* 49, 1 (2003), 114–152.
 ///   <https://doi.org/10.1016/S0196-6774(03)00076-2>
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::DeltaStepping`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn delta_stepping_shortest_distance<W, F>(fst: &F, delta: f64) -> Result<Vec<W>>
 where
@@ -802,6 +830,10 @@ where
 /// assert_eq!(arcs[0].weight, TropicalWeight::new(1.0));
 /// # Ok::<(), arcweight::Error>(())
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::Determinize`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn determinize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
@@ -943,6 +975,10 @@ where
 /// # Errors
 ///
 /// As for [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft).
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::Minimize`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
@@ -993,6 +1029,10 @@ where
 ///
 /// None at present; the `Result` is kept for the shared signature with the
 /// minimizations.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::MergeEquivalentStates`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn merge_equivalent_states_parallel<W, F, M>(fst: &F) -> Result<M>
 where

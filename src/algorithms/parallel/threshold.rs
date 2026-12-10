@@ -69,8 +69,21 @@ pub enum ParallelFunction {
 
 const COUNT: usize = 10;
 
-/// The defaults, in the order of the variants.
-const DEFAULTS: [usize; COUNT] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// The defaults, in the order of the variants: the largest crossover of the
+/// three reference runners, or `usize::MAX` where a runner measured none (see
+/// [`ParallelFunction::default_threshold`]).
+const DEFAULTS: [usize; COUNT] = [
+    2048,       // compose_parallel
+    262_144,    // map_weights_parallel
+    262_144,    // parallel_state_map
+    1_048_576,  // collect_arcs_parallel
+    usize::MAX, // parallel_relax_arcs
+    usize::MAX, // shortest_distance_parallel
+    262_144,    // delta_stepping_shortest_distance
+    28_651,     // determinize_parallel
+    97_537,     // minimize_parallel
+    usize::MAX, // merge_equivalent_states_parallel
+];
 
 static THRESHOLDS: [AtomicUsize; COUNT] = [
     AtomicUsize::new(DEFAULTS[0]),
@@ -132,8 +145,41 @@ impl ParallelFunction {
         }
     }
 
-    /// The threshold this crate sets: every entry point runs in parallel
-    /// from size 0.
+    /// The threshold this crate sets, from the crossover measured on the
+    /// three GitHub runners of the benchmarks workflow (`bench.yml`, job
+    /// `crossover`, run 48538871038, 9 rounds; `bench-compare/src/bin/arcweight-bench-crossover.rs`).
+    ///
+    /// The crossover of a runner is the smallest size from which the median
+    /// time of the entry point run in parallel (threshold 0) was below that
+    /// of the same entry point run on the calling thread (threshold
+    /// `usize::MAX`) at every larger size measured, sizes doubling. The
+    /// default is the largest crossover of the three runners, so that from
+    /// it on the parallel run was the faster on each of them; where a runner
+    /// measured no crossover the default is `usize::MAX`, and the entry
+    /// point runs on the calling thread unless its threshold is set.
+    ///
+    /// | Entry point | `ubuntu-24.04` | `windows-2025` | `macos-15` | Default |
+    /// |---|---:|---:|---:|---:|
+    /// | `compose_parallel` | 512 | 1,024 | 2,048 | 2,048 |
+    /// | `map_weights_parallel` | 4,096 | 8,192 | 262,144 | 262,144 |
+    /// | `parallel_state_map` | 4,096 | 16,384 | 262,144 | 262,144 |
+    /// | `collect_arcs_parallel` | 1,048,576 | 8,192 | 65,536 | 1,048,576 |
+    /// | `parallel_relax_arcs` | 262,144 | 262,144 | none up to 1,048,576 | `usize::MAX` |
+    /// | `shortest_distance_parallel` | 131,072 | none up to 262,144 | none up to 262,144 | `usize::MAX` |
+    /// | `delta_stepping_shortest_distance` | 65,536 | 131,072 | 262,144 | 262,144 |
+    /// | `determinize_parallel` | 7,019 | 14,174 | 28,651 | 28,651 |
+    /// | `minimize_parallel` | 4,315 | 8,069 | 97,537 | 97,537 |
+    /// | `merge_equivalent_states_parallel` | none up to 177,093 | 8,069 | 177,093 | `usize::MAX` |
+    ///
+    /// The runners: `ubuntu-24.04` and `windows-2025`, AMD EPYC (9V74 and
+    /// 7763) with 4 logical cores on 2 physical ones; `macos-15`, a virtual
+    /// Apple M1 with 3 cores. Sizes are in
+    /// [`size_measure`](Self::size_measure), on the inputs the crossover
+    /// binary documents (random transducers with 4 arcs per state, a
+    /// lexicon trie and its determinization). A machine with more cores, or
+    /// an input with more work per state, may cross over sooner: measure it
+    /// with `compare.py crossover` and set the threshold with
+    /// [`set_threshold`](Self::set_threshold).
     pub const fn default_threshold(self) -> usize {
         DEFAULTS[self.index()]
     }

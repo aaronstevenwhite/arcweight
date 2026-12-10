@@ -488,6 +488,7 @@ impl Semiring for StringWeight {
             commutative: false,
             idempotent: true,
             path: false,
+            zero_sum_free: true,
         }
     }
 }

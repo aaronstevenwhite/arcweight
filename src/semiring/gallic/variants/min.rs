@@ -106,6 +106,7 @@ impl GallicVariant for MinGallic {
             commutative: false,
             idempotent: true,
             path: true,
+            zero_sum_free: true,
         }
     }
 }

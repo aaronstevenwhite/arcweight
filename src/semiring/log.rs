@@ -202,7 +202,7 @@ use ordered_float::OrderedFloat;
 ///
 /// // Normalize each probability
 /// let normalized: Vec<_> = log_probs.iter()
-///     .map(|&p| p.divide(&log_z).unwrap())
+///     .map(|&p| p.divide(&log_z, DivideType::Any).unwrap().unwrap())
 ///     .collect();
 ///
 /// // Verify normalization (sum should be 1.0)
@@ -382,6 +382,7 @@ impl Semiring for LogWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: true,
         }
     }
 
@@ -406,14 +407,15 @@ impl RankedSemiring for LogWeight {
 }
 
 impl DivisibleSemiring for LogWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if <Self as num_traits::Zero>::is_zero(other) {
+    /// Commutative: every side divides alike (subtraction in log space).
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if <Self as num_traits::Zero>::is_zero(other) {
             None
         } else if <Self as num_traits::Zero>::is_zero(self) {
             Some(Self::zero())
         } else {
             Some(Self(self.0 - other.0))
-        }
+        })
     }
 }
 
@@ -495,12 +497,12 @@ mod tests {
         let w1 = LogWeight::new(5.0);
         let w2 = LogWeight::new(3.0);
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.value(), 2.0);
 
         // Division by zero should return None
         let zero = LogWeight::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

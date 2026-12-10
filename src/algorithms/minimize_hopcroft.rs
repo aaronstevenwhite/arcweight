@@ -86,7 +86,7 @@ use crate::algorithms::distance::{Direction, ShortestDistanceOptions, shortest_d
 use crate::algorithms::push::place_start_weight;
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId, VectorFst};
-use crate::semiring::{DivisibleSemiring, Semiring};
+use crate::semiring::{DivideType, DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -338,11 +338,14 @@ where
             ),
         });
     }
+    // pushing toward the start: the path sum of the source divides on the
+    // left
     let divide = |a: &W, p: usize| {
-        a.divide(&d[p]).ok_or_else(|| Error::Precondition {
-            algorithm,
-            message: format!("the path sum of state {p} does not divide its weights"),
-        })
+        a.divide(&d[p], DivideType::Left)?
+            .ok_or_else(|| Error::Precondition {
+                algorithm,
+                message: format!("the path sum of state {p} does not divide its weights"),
+            })
     };
     let mut pushed = VectorFst::<W>::new();
     for _ in 0..trimmed.num_states() {
@@ -855,10 +858,12 @@ mod tests {
     #[test]
     fn boolean_division() {
         let (t, f) = (BooleanWeight::new(true), BooleanWeight::new(false));
-        assert_eq!(t.divide(&t), Some(t));
-        assert_eq!(f.divide(&t), Some(f));
-        assert_eq!(t.divide(&f), None);
-        assert_eq!(f.divide(&f), None);
+        for side in [DivideType::Left, DivideType::Right, DivideType::Any] {
+            assert_eq!(t.divide(&t, side).unwrap(), Some(t));
+            assert_eq!(f.divide(&t, side).unwrap(), Some(f));
+            assert_eq!(t.divide(&f, side).unwrap(), None);
+            assert_eq!(f.divide(&f, side).unwrap(), None);
+        }
     }
 
     /// A semiring that is not commutative is refused: weight pushing needs

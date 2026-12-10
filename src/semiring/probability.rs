@@ -147,7 +147,7 @@ use ordered_float::OrderedFloat;
 /// let marginal_positive = disease_and_positive.plus(&healthy_and_positive);
 ///
 /// // Posterior: P(disease | test_positive) = P(disease, positive) / P(positive)
-/// let posterior_disease = disease_and_positive.divide(&marginal_positive).unwrap();
+/// let posterior_disease = disease_and_positive.divide(&marginal_positive, DivideType::Any).unwrap().unwrap();
 /// println!("Posterior probability of disease: {:.3}", posterior_disease.value());
 /// ```
 ///
@@ -183,7 +183,7 @@ use ordered_float::OrderedFloat;
 /// let marginal_prob = ProbabilityWeight::new(0.6);
 ///
 /// // Conditional probability: P(A | B) = P(A and B) / P(B)
-/// let conditional = joint_prob.divide(&marginal_prob).unwrap();
+/// let conditional = joint_prob.divide(&marginal_prob, DivideType::Any).unwrap().unwrap();
 /// assert!((conditional.value() - 0.5).abs() < 1e-15);  // P(A | B) = 0.5
 /// ```
 ///
@@ -218,7 +218,7 @@ use ordered_float::OrderedFloat;
 ///
 /// // Normalize to valid probability distribution
 /// let normalized: Vec<_> = weights.iter()
-///     .map(|&w| w.divide(&total).unwrap())
+///     .map(|&w| w.divide(&total, DivideType::Any).unwrap().unwrap())
 ///     .collect();
 ///
 /// // Verify normalization
@@ -368,6 +368,7 @@ impl Semiring for ProbabilityWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: true,
         }
     }
 
@@ -388,12 +389,13 @@ impl RankedSemiring for ProbabilityWeight {
 }
 
 impl DivisibleSemiring for ProbabilityWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if <Self as num_traits::Zero>::is_zero(other) {
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if <Self as num_traits::Zero>::is_zero(other) {
             None
         } else {
             Some(Self(self.0 / other.0))
-        }
+        })
     }
 }
 
@@ -490,12 +492,12 @@ mod tests {
         let w1 = ProbabilityWeight::new(0.6);
         let w2 = ProbabilityWeight::new(0.3);
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.value(), 2.0);
 
         // Division by zero should return None
         let zero = ProbabilityWeight::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

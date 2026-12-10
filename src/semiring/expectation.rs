@@ -139,6 +139,7 @@ impl Semiring for ExpectationWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: false,
         }
     }
 }
@@ -252,6 +253,7 @@ impl Semiring for SecondOrderExpectationWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: false,
         }
     }
 }

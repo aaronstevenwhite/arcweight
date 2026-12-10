@@ -240,6 +240,7 @@ where
             commutative: p1.commutative && p2.commutative,
             idempotent: true,
             path: true,
+            zero_sum_free: true,
         }
     }
 

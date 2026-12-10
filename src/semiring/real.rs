@@ -528,6 +528,7 @@ impl Semiring for RealWeight {
             commutative: true,
             idempotent: false, // a + a ≠ a for most real numbers
             path: false,       // a + b ∉ {a, b} in general
+            zero_sum_free: false,
         }
     }
 
@@ -541,12 +542,13 @@ impl Semiring for RealWeight {
 }
 
 impl DivisibleSemiring for RealWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if Zero::is_zero(other) {
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if Zero::is_zero(other) {
             None
         } else {
             Some(Self::new(*self.0 / *other.0))
-        }
+        })
     }
 }
 
@@ -694,7 +696,7 @@ mod tests {
         let zero = RealWeight::zero();
 
         // Normal division
-        let quotient = a.divide(&b).unwrap();
+        let quotient = a.divide(&b, DivideType::Any).unwrap().unwrap();
         assert_eq!(quotient, RealWeight::new(5.0));
 
         // Verify division identity: a = (a/b) * b
@@ -702,7 +704,7 @@ mod tests {
         assert!(verification.approx_eq(&a, 1e-10));
 
         // Division by zero
-        assert_eq!(a.divide(&zero), None);
+        assert_eq!(a.divide(&zero, DivideType::Any).unwrap(), None);
     }
 
     #[test]
@@ -940,7 +942,7 @@ mod tests {
         assert!(inf_times_finite.is_infinite());
 
         // Edge case: division involving infinity
-        if let Some(divided) = inf.divide(&finite) {
+        if let Some(divided) = inf.divide(&finite, DivideType::Any).unwrap() {
             assert!(divided.is_infinite());
         }
 

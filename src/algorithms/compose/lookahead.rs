@@ -38,7 +38,7 @@ use super::source::{ArcSource, reachable_states};
 use crate::Result;
 use crate::arc::Arc;
 use crate::fst::{Label, StateId};
-use crate::semiring::{DivisibleSemiring, Semiring};
+use crate::semiring::{DivideType, DivisibleSemiring, Semiring};
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
 
@@ -331,10 +331,14 @@ where
     }
 
     fn divide_by_lookahead(&self, w: &W) -> W {
-        // The lookahead weight is never zero, and a `DivisibleSemiring`
-        // divides by every non-zero weight.
-        w.divide(&self.lookahead)
-            .expect("DivisibleSemiring law: division by a non-zero weight is defined")
+        // weights are pushed toward the start, so the lookahead weight of the
+        // source divides on the left. It is never zero, and it is a sum the
+        // weight was formed from, which divides it in the semirings this
+        // filter is used with.
+        w.divide(&self.lookahead, DivideType::Left)
+            .ok()
+            .flatten()
+            .expect("the lookahead weight left-divides the weight pushed past it")
     }
 }
 

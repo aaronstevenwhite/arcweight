@@ -227,6 +227,7 @@ where
             commutative: false,
             idempotent: w.idempotent,
             path: false,
+            zero_sum_free: w.zero_sum_free,
         }
     }
 

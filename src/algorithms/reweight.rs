@@ -61,7 +61,7 @@
 
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId, VectorFst};
-use crate::semiring::{DivisibleSemiring, Semiring};
+use crate::semiring::{DivideType, DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 
 /// Specifies the direction of reweighting.
@@ -175,8 +175,11 @@ where
                 requirement: "commutative",
             });
         }
-        let divide = |a: &W, b: &W, at: StateId| {
-            a.divide(b).ok_or_else(|| {
+        // toward the initial state the potential of the source is divided
+        // out on the left, toward the final states that of the target on the
+        // right (the semiring is commutative, so the sides agree)
+        let divide = |a: &W, b: &W, at: StateId, side: DivideType| {
+            a.divide(b, side)?.ok_or_else(|| {
                 Error::InvalidOperation(format!("Cannot divide by the potential of state {at}"))
             })
         };
@@ -193,7 +196,7 @@ where
                 let fw = if zero_p {
                     f.clone()
                 } else if to_initial {
-                    divide(f, vp, p)?
+                    divide(f, vp, p, DivideType::Left)?
                 } else {
                     vp.times(f)
                 };
@@ -204,9 +207,9 @@ where
                 let w = if zero_p || Semiring::is_zero(vq) {
                     arc.weight.clone()
                 } else if to_initial {
-                    divide(&arc.weight.times(vq), vp, p)?
+                    divide(&arc.weight.times(vq), vp, p, DivideType::Left)?
                 } else {
-                    divide(&vp.times(&arc.weight), vq, arc.nextstate)?
+                    divide(&vp.times(&arc.weight), vq, arc.nextstate, DivideType::Right)?
                 };
                 result.add_arc(p, Arc::new(arc.ilabel, arc.olabel, w, arc.nextstate));
             }
@@ -218,7 +221,8 @@ where
             } else if to_initial {
                 vs.clone()
             } else {
-                divide(&W::one(), vs, start)?
+                // the start weight λ with λ ⊗ V(s) = 1
+                divide(&W::one(), vs, start, DivideType::Right)?
             };
             crate::algorithms::push::place_start_weight(&mut result, start, w);
         }

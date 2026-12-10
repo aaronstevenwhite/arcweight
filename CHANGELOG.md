@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SemiringProperties::zero_sum_free`, declared by every semiring and checked against a
+  search over sample weights, and `DivideType`.
 - `PushLabelsFilter`: a composition filter that reads the right machine's arc for a label
   the left machine must output next as early as the left epsilon move before it
   (OpenFst's label pushing), with the composed relation unchanged under every inner filter.
@@ -76,6 +78,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking** `DivisibleSemiring::divide` takes the side of the product it undoes,
+  `DivideType::Left`, `Right` or `Any`, as OpenFst's `DivideType`, and returns
+  `Result<Option<W>>`: `Ok(None)` when no quotient exists, and
+  `Error::SemiringRequirement` naming the side when the semiring does not divide on it.
+  `GallicWeight` divides on the left (its divisor's string removed from the front) and on
+  the right (from the end), and refuses `Any`. To migrate, `a.divide(&b)` becomes
+  `a.divide(&b, DivideType::Right)?` where a caller relied on the previous meaning, which
+  was right division for Gallic weights and either side for commutative semirings.
+- Weighted determinization normalizes each subset by the sum of its weights in a
+  zero-sum-free semiring, as Mohri's construction does, and by its least non-zero weight
+  otherwise, dividing on the left. Determinized log and probability weights now carry the
+  subset's sum where they carried its least weight; the relation is unchanged. Tropical
+  and Boolean results are unchanged.
 - **Breaking** `minimize_hopcroft` and `parallel::minimize_parallel` require a
   `DivisibleSemiring` (with `Eq + Hash`). They trim the machine and push its weights toward
   the start state before the refinement, then compare weights quantized to a grid of step `1e-6`
@@ -109,6 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The provenance law now holds exactly in floating point. Composed weights change in their
   last bits where an operand on the right is a composition, or a phi chain is followed on
   the right.
+- Weighted determinization (`determinize`, `minimize`, `n_best_strings`) no longer drops
+  a transition when a subset's residual does not divide one of its weights; it refuses
+  with `Error::Precondition` naming `determinize`. Subsets of Gallic weights, divided on
+  the right before, are divided on the left, so a min-Gallic machine whose arcs were dropped
+  keeps them and its relation.
+  `RestrictGallic` weights are not zero-sum-free (summands with different strings sum to
+  zero) and are normalized by their least weight.
 - `compile_plan` and the other plan compilers form every arc and final weight of a join,
   composition or intersection from the leaf weights its provenance lists,
   in the canonical order of `Provenance` (`((w1 ⊗ w2) ⊗ w3) ⊗ ...`). A composition whose

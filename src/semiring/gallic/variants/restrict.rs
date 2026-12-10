@@ -149,7 +149,8 @@ impl GallicVariant for RestrictGallic {
 
     /// On its domain (summands with equal strings): distributive on each
     /// side as `W` is, idempotent and a path semiring as `W` is; never
-    /// commutative (strings concatenate).
+    /// commutative (strings concatenate). Never zero-sum-free: summands
+    /// with different strings sum to zero.
     fn properties<W: Semiring>() -> SemiringProperties {
         let w = W::properties();
         SemiringProperties {
@@ -158,6 +159,8 @@ impl GallicVariant for RestrictGallic {
             commutative: false,
             idempotent: w.idempotent,
             path: w.path,
+            // two summands with different strings sum to zero
+            zero_sum_free: false,
         }
     }
 

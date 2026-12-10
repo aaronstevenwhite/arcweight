@@ -282,29 +282,107 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
+    brzozowski(fst, |m: &M| determinize(m))
+}
+
+/// Options of [`minimize_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MinimizeOptions {
+    /// Whether the two determinizations run as
+    /// [`determinize_parallel`](crate::algorithms::parallel::determinize_parallel),
+    /// which expands each breadth-first level of subsets on the rayon pool.
+    /// The result is the machine [`minimize`] returns, state for state and
+    /// weight for weight, for any number of threads. Default `false`.
+    pub parallel: bool,
+}
+
+/// Minimizes `fst` as [`minimize`] does, under `options`.
+///
+/// Brzozowski's construction has six steps: reverse, remove epsilons,
+/// determinize, reverse, remove epsilons, determinize, and then a trim
+/// ([`connect`]). With [`MinimizeOptions::parallel`], the two
+/// determinizations, which dominate the cost, expand each breadth-first
+/// level of subsets in parallel; the reversals, the epsilon removals, and
+/// the trim are linear in the size of their input and run on the calling
+/// thread. Without the `parallel` feature the determinizations run
+/// sequentially, with the same result.
+///
+/// # Semiring requirements
+///
+/// As for [`minimize`], and `Send + Sync` weights.
+///
+/// # Complexity
+///
+/// As for [`minimize`]; with `parallel`, the span of each determinization
+/// is the number of its breadth-first levels times the largest expansion of
+/// one subset.
+///
+/// # Errors
+///
+/// As for [`minimize`].
+///
+/// # Examples
+///
+/// ```
+/// use arcweight::prelude::*;
+/// use arcweight::algorithms::{minimize_with, MinimizeOptions};
+///
+/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let (s0, s1, s2) = (fst.add_state(), fst.add_state(), fst.add_state());
+/// fst.set_start(s0);
+/// fst.set_final(s1, TropicalWeight::one());
+/// fst.set_final(s2, TropicalWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+/// fst.add_arc(s0, Arc::new(2, 2, TropicalWeight::new(1.0), s2));
+///
+/// let options = MinimizeOptions { parallel: true };
+/// let parallel: VectorFst<TropicalWeight> = minimize_with(&fst, &options)?;
+/// let sequential: VectorFst<TropicalWeight> = minimize(&fst)?;
+/// // States 1 and 2 merge, in both forms.
+/// assert_eq!(parallel.num_states(), 2);
+/// for q in sequential.states() {
+///     assert_eq!(parallel.final_weight(q), sequential.final_weight(q));
+///     assert!(parallel.arcs(q).eq(sequential.arcs(q)));
+/// }
+/// # Ok::<(), arcweight::Error>(())
+/// ```
+pub fn minimize_with<W, F, M>(fst: &F, options: &MinimizeOptions) -> Result<M>
+where
+    W: DivisibleSemiring + Hash + Eq + Ord + crate::semiring::Reversible<Reverse = W> + Send + Sync,
+    F: Fst<W>,
+    M: MutableFst<W> + Default + Send + Sync,
+{
+    if options.parallel {
+        brzozowski(fst, |m: &M| {
+            crate::algorithms::parallel::determinize_parallel(m)
+        })
+    } else {
+        minimize(fst)
+    }
+}
+
+/// Brzozowski's construction with `det` as the determinization.
+fn brzozowski<W, F, M>(fst: &F, det: impl Fn(&M) -> Result<M>) -> Result<M>
+where
+    W: DivisibleSemiring + Hash + Eq + Ord + crate::semiring::Reversible<Reverse = W>,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
     #[allow(
         clippy::redundant_closure_call,
         reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
     )]
     let result = (|| -> Result<M> {
-        // brzozowski's algorithm:
-        // 1. reverse
-        // 2. determinize
-        // 3. reverse
-        // 4. determinize
-
         // reversal adds a start state with epsilon arcs to the old final
         // states; determinization treats epsilon as a symbol, so those arcs are
         // removed before each determinization (Brzozowski's construction is on
         // epsilon-free reversed machines)
         let rev1: M = reverse(fst)?;
         let rev1: M = remove_epsilons(&rev1)?;
-        let det1: M = determinize(&rev1)?;
+        let det1: M = det(&rev1)?;
         let rev2: M = reverse(&det1)?;
         let rev2: M = remove_epsilons(&rev2)?;
-        let det2: M = determinize(&rev2)?;
-
-        // ensure connected
+        let det2: M = det(&rev2)?;
         connect(&det2)
     })();
     crate::utils::with_symbols(fst, result)

@@ -49,7 +49,8 @@
 //! ## Optimization
 //!
 //! - [`determinize()`] - Convert NFST to DFST via weighted subset construction
-//! - [`minimize()`] - State minimization using Brzozowski's algorithm
+//! - [`minimize()`] - State minimization using Brzozowski's algorithm; [`minimize_with`]
+//!   runs its determinizations in parallel
 //! - [`minimize_hopcroft()`] - $`O(n \log n)`$ minimization via partition refinement
 //! - [`remove_epsilons()`] - Eliminate epsilon transitions
 //! - [`connect()`] - Remove non-accessible and non-coaccessible states
@@ -226,7 +227,7 @@ pub use determinize::determinize;
 pub use difference::difference;
 pub use encode::{EncodeTable, decode, encode};
 pub use isomorphic::isomorphic;
-pub use minimize::minimize;
+pub use minimize::{MinimizeOptions, minimize, minimize_with};
 pub use minimize_hopcroft::minimize_hopcroft;
 pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
 pub use structure::{condense, connect, topological_order, topsort};

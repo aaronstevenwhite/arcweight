@@ -10,7 +10,7 @@ resolver = "3"
 # The single source of version truth. Every member inherits it; the Python
 # package reads it through maturin (`dynamic = ["version"]` in python/pyproject.toml).
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.87"
 authors = ["Aaron Steven White <aaron.white@rochester.edu>"]

@@ -7,11 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Entries for the Python package, the build, and the release process. Entries for the
-library's algorithms are added by the kernel workstream. **Breaking** marks a change that
-requires code using 0.3.0 to change; `docs/capability-map/` maps every 0.3.0
-Rust item, example, Python entry point, feature and benchmark to its 0.4.0 form, and `docs/migration-0.4.md`
-lists every renamed or replaced Rust and Python item.
+## [0.4.0] - 2026-12-10
+
+**Breaking** marks a change that requires an update to code using 0.3.0.
+`docs/capability-map/` maps the 0.3.0 Rust and Python APIs, examples, features
+and benchmarks to their 0.4.0 forms. `docs/migration-0.4.md` lists the changed
+Rust and Python items.
 
 ### Added
 

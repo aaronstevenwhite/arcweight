@@ -345,8 +345,6 @@ fn worker(library: &str) {
     }
 }
 
-/// The number of calls that makes one sample last at least 2 ms.
-
 fn main() {
     inputs::check_generator();
     let args: Vec<String> = std::env::args().collect();

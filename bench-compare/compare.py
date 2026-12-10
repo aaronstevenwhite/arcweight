@@ -515,13 +515,13 @@ def crossover(args: argparse.Namespace) -> int:
         machine_markdown(started),
         f"- Rayon threads: {os.environ.get('RAYON_NUM_THREADS') or 'the default (one per logical core)'}",
         "",
-        f"Median time per call over {args.rounds} rounds (the order of the three calls rotating) of"
+        (f"Median time per call over {args.rounds} rounds (the order of the three calls rotating) of"
         " each entry point run in parallel (threshold 0), the same entry point run on one thread"
         " (threshold `usize::MAX`, what it runs below its threshold), and the library's"
         " sequential form of the operation. The crossover is the smallest size, in the entry"
         " point's size measure, from which the parallel run's median is below the one-thread"
         " run's at every larger size measured on this runner; it is the threshold this runner's"
-        " measurement supports.",
+        " measurement supports."),
         "",
     ]
     failed = False
@@ -543,8 +543,10 @@ def crossover(args: argparse.Namespace) -> int:
             f" {ladder['default_threshold']}. Crossover: "
             + (f"size {point}." if point is not None else f"none up to size {largest}."),
             "",
-            "| n | size | sequential form | one thread | parallel | parallel / one thread |"
-            " parallel / sequential form | same result | sequential form agrees |",
+            (
+                "| n | size | sequential form | one thread | parallel | parallel / one thread |"
+                " parallel / sequential form | same result | sequential form agrees |"
+            ),
             "|---:|---:|---:|---:|---:|---:|---:|---|---|",
         ]
         for n in ns:

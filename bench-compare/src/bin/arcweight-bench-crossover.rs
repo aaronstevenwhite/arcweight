@@ -36,7 +36,7 @@ use arcweight::algorithms as aa;
 use arcweight::algorithms::parallel::{self as par, ParallelFunction};
 use arcweight::prelude as aw;
 use arcweight::prelude::Fst as _;
-use arcweight::prelude::{One as _, Zero as _};
+use arcweight::prelude::Zero as _;
 
 #[path = "../../../benches/suite/inputs.rs"]
 mod inputs;
@@ -106,6 +106,9 @@ fn refused<T>(result: arcweight::Result<T>) -> Result<T, String> {
 }
 
 type Call = Box<dyn FnMut() -> Duration>;
+
+/// Distances and the arcs of each state, the input of a relaxation.
+type Relaxation = (Vec<W>, Vec<(u32, Vec<aw::Arc<W>>)>);
 
 /// One rung of a ladder: the size the threshold is compared with, the three timed calls on
 /// one input, and how their results compare.
@@ -281,18 +284,15 @@ fn ladders() -> Vec<Ladder> {
         },
         Ladder {
             function: P::RelaxArcs,
-            against: "the same relaxation in a loop over the states; the arcs of a random acceptor, n states, 4 arcs each, from the distances of one shortest-distance round",
+            against: "the same relaxation in a loop over the states; the arcs of a random cyclic acceptor, n states, 4 arcs each, from its shortest distances",
             sizes: doubling(64, 1 << 20),
             rung: Box::new(|n| {
                 let f = inputs::random(n, 4, 20, 0, true, 8, trop);
                 let arcs = par::collect_arcs_parallel(&f);
-                // the distances after relaxing the start state's arcs once
-                let mut d = vec![W::zero(); n];
-                d[0] = W::one();
-                let d = with_threshold(P::RelaxArcs, usize::MAX, || {
-                    par::parallel_relax_arcs(&d, &arcs[..1])
-                });
-                let relax = |(d, arcs): &(Vec<W>, Vec<(u32, Vec<aw::Arc<W>>)>)| {
+                // the shortest distances: a state the start reaches has a distance, so
+                // that its arcs are relaxed
+                let d = refused(aa::shortest_distance(&f))?;
+                let relax = |(d, arcs): &Relaxation| {
                     let mut out = d.clone();
                     for (q, list) in arcs {
                         let dq = &d[*q as usize];
@@ -325,8 +325,8 @@ fn ladders() -> Vec<Ladder> {
                     P::ShortestDistance,
                     n,
                     inputs::random(n, 4, 20, 0, true, 8, trop),
-                    |f| par::shortest_distance_parallel(f),
-                    |f| aa::shortest_distance(f),
+                    par::shortest_distance_parallel,
+                    aa::shortest_distance,
                     |a, b| a == b,
                     |a, b| close(a, b),
                 )
@@ -342,7 +342,7 @@ fn ladders() -> Vec<Ladder> {
                     n,
                     inputs::random(n, 4, 20, 0, true, 8, trop),
                     |f| par::delta_stepping_shortest_distance(f, 1.0),
-                    |f| aa::shortest_distance(f),
+                    aa::shortest_distance,
                     |a, b| a == b,
                     |a, b| close(a, b),
                 )

@@ -694,24 +694,72 @@ pub fn shortest_distance_f64<'py>(
     Ok(PyArray1::from_vec(py, d).into_any())
 }
 
-/// Returns the machine with arcs and states whose best path weight exceeds the best
-/// overall path weight by more than ``threshold`` removed.
+/// Returns the machine pruned as OpenFst's ``Prune``.
+///
+/// Calls ``arcweight::algorithms::prune``. With ``d`` the best path weight, an arc or
+/// final weight whose best path is worse than ``d`` times ``threshold`` is removed (in
+/// the tropical semiring: whose best path costs more than ``threshold`` above the best);
+/// states are explored best first, and with ``nstate`` only the first ``nstate``
+/// states reached are kept. The surviving states keep their order, and their arcs
+/// theirs.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+///     The machine, over the tropical, min or max semiring.
+/// threshold : float, optional
+///     The weight threshold. ``None`` removes nothing by weight.
+/// nstate : int, optional
+///     The largest number of states kept. ``None`` is no limit; ``0`` gives the empty
+///     machine.
+/// delta : float, default 1/1024
+///     The convergence tolerance of the reverse shortest distance, as OpenFst's
+///     ``kDelta``.
+///
+/// Returns
+/// -------
+/// Fst
+///     The pruned machine.
 ///
 /// Raises
 /// ------
 /// SemiringError
 ///     If the semiring is not supported (tropical, min and max are; real has no natural
 ///     order in the library, so no best path to prune against).
+/// InvalidMachineError
+///     If the reverse shortest distance diverges (a negative tropical cycle).
 #[pyfunction]
-pub fn prune(py: Python<'_>, fst: &PyFst, threshold: f64) -> PyResult<PyFst> {
-    let config = PruneConfig {
-        weight_threshold: threshold,
-        ..PruneConfig::default()
-    };
+#[pyo3(signature = (fst, threshold = None, *, nstate = None, delta = arcweight::algorithms::PRUNE_DELTA))]
+pub fn prune(
+    py: Python<'_>,
+    fst: &PyFst,
+    threshold: Option<f32>,
+    nstate: Option<usize>,
+    delta: f64,
+) -> PyResult<PyFst> {
     unary(py, fst, |m| {
-        map_machine!(m, f => arcweight::algorithms::prune(f, config.clone()),
+        map_machine!(m, f => prune_typed(f, threshold, nstate, delta),
             [Tropical, Min, Max], "prune", "a naturally ordered semiring with real-valued weights")
     })
+}
+
+/// ``prune`` over a semiring whose weights are ``f32`` values.
+fn prune_typed<W>(
+    fst: &VectorFst<W>,
+    threshold: Option<f32>,
+    nstate: Option<usize>,
+    delta: f64,
+) -> Result<VectorFst<W>>
+where
+    W: arcweight::semiring::NaturallyOrderedSemiring<Value = f32>,
+{
+    let config = PruneConfig {
+        weight_threshold: threshold.map(W::new),
+        state_threshold: nstate,
+        npath: None,
+        delta,
+    };
+    arcweight::algorithms::prune(fst, config)
 }
 
 /// Returns a machine of ``n`` paths sampled from the input.

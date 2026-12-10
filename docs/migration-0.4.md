@@ -66,10 +66,10 @@ also marked in `CHANGELOG.md`.
 
 - `struct CsrFst`: same name; stores symbol tables; new `with_symbols`.
 - `struct CsrArcIterator`: same name, now re-exported at `fst::CsrArcIterator`.
-- `mod simd`: crate private; now `pub(crate)`/`pub(super)`, which states it.
-- `fn find_arcs_by_ilabel_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
-- `fn min_weight_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
-- `fn sum_weights_avx2`: crate private; now `pub(crate)`/`pub(super)`, which states it.
+- `mod simd`: crate private, as in 0.3.0 (never reachable from outside the crate); its functions now serve the public arc search below (Aaron's decision 2, ``), beside a `scalar` module with the same results on every platform.
+- `fn find_arcs_by_ilabel_avx2`: same name, crate private; behind `CsrFst::find_arcs` on x86_64 with AVX2.
+- `fn min_weight_avx2`: renamed `first_min_avx2`, crate private; returns the position of the first least cost that is not NaN (the minimum is the cost there), so the semiring sum is exact bit for bit (0.3.0's form could return a NaN cost, since `MINPS` keeps its second operand when either is NaN, and left open which of `-0` and `+0` wins a tie); behind `CsrFst::best_arc` and `arc_weight_sum`.
+- `fn sum_weights_avx2`: renamed `tropical_product_avx2`, crate private; the sum of costs with the tropical zero annihilating at every step (0.3.0's form gave NaN for `+inf` beside `-inf`), in a fixed association that the scalar form shares; behind `CsrFst::arc_weight_product`.
 
 ### src/fst/failure_fst.rs
 
@@ -201,6 +201,11 @@ also marked in `CHANGELOG.md`.
 
 - `fn project_input`: redundant with `project(fst, ProjectTape::Input)`.
 - `fn project_output`: redundant with `project(fst, ProjectTape::Output)`.
+
+### src/algorithms/prune.rs
+
+- `struct PruneConfig`: generic over the weight, `PruneConfig<W>`, as OpenFst's `PruneOptions`: `weight_threshold: Option<W>` is the threshold weight times the best path weight (was an absolute `f64` on prefix costs), `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath`; `use_forward_backward` is gone because weight pruning is forward-backward pruning.
+- `fn prune`: same name; OpenFst's `Prune` step for step (reverse shortest distance, best-first exploration in OpenFst's heap order, state threshold counted when a state is reached, natural order of the semiring).
 
 ### src/algorithms/push.rs
 
@@ -339,7 +344,7 @@ also marked in `CHANGELOG.md`.
 - `function synchronize`: `synchronize(fst)`.
 - `function push_weights`: `push_weights(fst)`.
 - `function push_labels`: `push_labels(fst)`.
-- `function prune`: `prune(fst, threshold)`.
+- `function prune`: `prune(fst, threshold, nstate=, delta=)`, OpenFst's `Prune` (threshold above the best path weight, state threshold).
 - `function state_sort`: `state_sort(fst, order)`.
 - `function topsort`: `topsort(fst)`; `topsort_with_provenance`.
 - `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold.

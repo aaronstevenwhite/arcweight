@@ -349,6 +349,13 @@ lists every renamed or replaced Rust and Python item.
   bit. The strongly connected components and the propagation graph are built in flat
   arrays, with no allocation per state.
 
+- **Breaking** `PruneConfig` is generic over the weight (`PruneConfig<W>`), as OpenFst's
+  `PruneOptions`: `weight_threshold: Option<W>` is a weight multiplied by the best path
+  weight (`None` prunes nothing by weight), `delta` defaults to `PRUNE_DELTA` (OpenFst's
+  `kDelta`), and `use_forward_backward` is gone, since weight pruning now keeps exactly
+  what lies on a path within the threshold of the best one. Python: `prune(fst,
+  threshold=None, *, nstate=None, delta=1/1024)`.
+
 ### Removed
 
 - `Cargo-workspace.toml`, the root `pyproject.toml`, the `py/` directory and
@@ -384,6 +391,12 @@ lists every renamed or replaced Rust and Python item.
   The provenance law now holds exactly in floating point. Composed weights change in their
   last bits where an operand on the right is a composition, or a phi chain is followed on
   the right.
+- `prune` follows OpenFst's `Prune`: the threshold applies to the best path through
+  each arc and final weight, relative to the best path of the machine (it applied to
+  the cost of reaching an arc's source, as an absolute bound); states are explored best
+  first in OpenFst's heap order, a state threshold counts states when they are first
+  reached, and weights compare in the semiring's natural order (they compared as
+  numbers, which reverses the order of the max semiring).
 
 ## [0.3.0] - 2026-01-31
 

@@ -189,10 +189,10 @@ src/fst/csr_fst.rs	`fn total_arcs`	unchanged	total_arcs	same name
 src/fst/csr_fst.rs	`fn prefetch_state`	unchanged	prefetch_state	same name
 src/fst/csr_fst.rs	`fn memory_usage`	unchanged	memory_usage	same name
 src/fst/csr_fst.rs	`struct CsrArcIterator`	changed	CsrArcIterator	same name, now re-exported at `fst::CsrArcIterator`
-src/fst/csr_fst.rs	`mod simd`	changed	simd	crate private; now `pub(crate)`/`pub(super)`, which states it
-src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`	changed	find_arcs_by_ilabel_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
-src/fst/csr_fst.rs	`fn min_weight_avx2`	changed	min_weight_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
-src/fst/csr_fst.rs	`fn sum_weights_avx2`	changed	sum_weights_avx2	crate private; now `pub(crate)`/`pub(super)`, which states it
+src/fst/csr_fst.rs	`mod simd`	changed	simd	crate private, as in 0.3.0 (never reachable from outside the crate); its functions now serve the public arc search below (Aaron's decision 2, ``), beside a `scalar` module with the same results on every platform
+src/fst/csr_fst.rs	`fn find_arcs_by_ilabel_avx2`	changed	find_arcs_by_ilabel_avx2	same name, crate private; behind `CsrFst::find_arcs` on x86_64 with AVX2
+src/fst/csr_fst.rs	`fn min_weight_avx2`	changed	first_min_avx2	renamed `first_min_avx2`, crate private; returns the position of the first least cost that is not NaN (the minimum is the cost there), so the semiring sum is exact bit for bit (0.3.0's form could return a NaN cost, since `MINPS` keeps its second operand when either is NaN, and left open which of `-0` and `+0` wins a tie); behind `CsrFst::best_arc` and `arc_weight_sum`
+src/fst/csr_fst.rs	`fn sum_weights_avx2`	changed	tropical_product_avx2	renamed `tropical_product_avx2`, crate private; the sum of costs with the tropical zero annihilating at every step (0.3.0's form gave NaN for `+inf` beside `-inf`), in a fixed association that the scalar form shares; behind `CsrFst::arc_weight_product`
 src/fst/failure_fst.rs	`struct FailureFst`	unchanged	FailureFst	same name
 src/fst/failure_fst.rs	`struct FailureArcIterator`	changed	FailureArcIterator	same name, now re-exported at `fst::FailureArcIterator`
 src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`	changed	FailureMatchingArcIterator	same name, now re-exported at `fst::FailureMatchingArcIterator`
@@ -432,8 +432,8 @@ src/algorithms/parallel.rs	`fn minimize_parallel` (without `parallel`)	changed	m
 src/algorithms/partition.rs	`fn partition`	unchanged	partition	same name
 src/algorithms/project.rs	`fn project_input`	replaced	project	redundant with `project(fst, ProjectTape::Input)`
 src/algorithms/project.rs	`fn project_output`	replaced	project	redundant with `project(fst, ProjectTape::Output)`
-src/algorithms/prune.rs	`struct PruneConfig`	unchanged	PruneConfig	same name
-src/algorithms/prune.rs	`fn prune`	unchanged	prune	same name
+src/algorithms/prune.rs	`struct PruneConfig`	changed	PruneConfig	generic over the weight, `PruneConfig<W>`, as OpenFst's `PruneOptions`: `weight_threshold: Option<W>` is the threshold weight times the best path weight (was an absolute `f64` on prefix costs), `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath`; `use_forward_backward` is gone because weight pruning is forward-backward pruning
+src/algorithms/prune.rs	`fn prune`	changed	prune	same name; OpenFst's `Prune` step for step (reverse shortest distance, best-first exploration in OpenFst's heap order, state threshold counted when a state is reached, natural order of the semiring)
 src/algorithms/push.rs	`struct PushConfig`	changed	PushConfig	same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation
 src/algorithms/push.rs	`fn push`	changed	push	same name; rewritten over `shortest_distance_with` with OpenFst start handling; refuses non-commutative semirings and cancelling potentials
 src/algorithms/push.rs	`fn push_weights`	changed	push_weights	same name; as `push`

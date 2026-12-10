@@ -288,20 +288,19 @@ fn test_connect_prune_operations() {
     weighted_fst.add_arc(w0, Arc::new(1, 1, TropicalWeight::new(1.0), w1));
     weighted_fst.add_arc(w0, Arc::new(2, 2, TropicalWeight::new(10.0), w2));
 
-    // Prune paths with weight > 5
+    // prune the paths more than 5 above the best (cost 1): the cost-10 path goes
     let config = PruneConfig {
-        weight_threshold: 5.0,
+        weight_threshold: Some(TropicalWeight::new(5.0)),
         state_threshold: None,
         npath: None,
         delta: 0.0,
-        use_forward_backward: false,
     };
 
     let pruned: VectorFst<TropicalWeight> = prune(&weighted_fst, config).unwrap();
 
-    // The prune implementation now properly removes paths exceeding the weight threshold
-    // Verify that pruning has occurred (exact behavior depends on implementation details)
-    assert!(pruned.num_states() <= weighted_fst.num_states());
+    assert_eq!(pruned.num_states(), 2);
+    assert_eq!(pruned.num_arcs(0), 1);
+    assert!(pruned.is_final(1));
 }
 
 #[test]

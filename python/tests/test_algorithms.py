@@ -10,6 +10,7 @@ worker" in the tooling progress log (KW-n), and is never weakened.
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 import pytest
 from hypothesis import given, settings
@@ -17,7 +18,7 @@ from hypothesis import strategies as st
 
 import arcweight as aw
 from oracle import SEMIRINGS as OPS
-from oracle import assert_same_relation, close, compose_relations, relation, total_weight
+from oracle import Relation, assert_same_relation, close, compose_relations, relation, total_weight
 from strategies import SEMIRINGS, machines
 
 ALL = st.sampled_from(SEMIRINGS)
@@ -99,7 +100,7 @@ def epsilon_composition_case():
 def test_compose_with_epsilons_on_both_sides_counts_each_path_once():
     a, b = epsilon_composition_case()
     # one path of weight 0.5^4
-    expected = {((1,), (3, 4)): 0.0625}
+    expected: Relation = {((1,), (3, 4)): 0.0625}
     assert_same_relation("probability", relation(aw.compose(a, b), 24), expected)
 
 
@@ -131,7 +132,8 @@ def test_intersect_is_the_product_on_shared_strings(pair):
 def test_project_keeps_one_tape(fst):
     s = fst.semiring
     ops = OPS[s]
-    for tape, pick in (("input", 0), ("output", 1)):
+    tapes: tuple[tuple[Literal["input", "output"], int], ...] = (("input", 0), ("output", 1))
+    for tape, pick in tapes:
         expected = {}
         for k, w in relation(fst).items():
             key = (k[pick], k[pick])
@@ -160,7 +162,8 @@ def test_connect_preserves_the_relation_and_trims(fst):
 @settings(max_examples=100)
 @given(ALL.flatmap(machines))
 def test_arc_sort_sorts_and_preserves_the_relation(fst):
-    for key, field in (("ilabel", 0), ("olabel", 1)):
+    keys: tuple[tuple[Literal["ilabel", "olabel"], int], ...] = (("ilabel", 0), ("olabel", 1))
+    for key, field in keys:
         result = aw.arc_sort(fst, key)
         assert_same_relation(fst.semiring, relation(result), relation(fst))
         for q in result.states():
@@ -388,7 +391,10 @@ def _cancels_from(fst, q):
         return False
     from_q = fst.copy()
     from_q.start = q
-    return abs(sum(relation(from_q, 24).values())) < 1e-9
+    weights = list(relation(from_q, 24).values())
+    # real weights are floats
+    assert all(isinstance(w, float) for w in weights)
+    return abs(sum(w for w in weights if isinstance(w, float))) < 1e-9
 
 
 def test_push_weights_refuses_a_cancelling_potential():
@@ -403,10 +409,18 @@ def test_push_weights_refuses_a_cancelling_potential():
         aw.push_weights(fst)
 
 
+# the threshold is a weight of the semiring, multiplied by the best path weight: its zero
+# (+inf in the tropical and min semirings, -inf in the max semiring) or no threshold
+# prunes nothing; +inf in the max semiring is its one, which keeps only the best paths
+NO_PRUNING = {"tropical": math.inf, "min": math.inf, "max": -math.inf}
+
+
 @settings(max_examples=100)
 @given(st.sampled_from(["tropical", "min", "max"]).flatmap(machines))
 def test_prune_with_infinite_threshold_preserves_the_relation(fst):
-    assert_same_relation(fst.semiring, relation(aw.prune(fst, math.inf), 24), relation(fst))
+    expected = relation(fst)
+    assert_same_relation(fst.semiring, relation(aw.prune(fst, NO_PRUNING[fst.semiring]), 24), expected)
+    assert_same_relation(fst.semiring, relation(aw.prune(fst), 24), expected)
 
 
 def test_prune_removes_paths_worse_than_the_threshold():
@@ -418,6 +432,28 @@ def test_prune_removes_paths_worse_than_the_threshold():
     fst.add_arc(0, 2, 2, 5.0, 1)
     fst.set_final(1)
     assert relation(aw.prune(fst, 2.0)) == {((1,), (1,)): 1.0}
+
+
+def test_prune_counts_states_when_reached():
+    # OpenFst's state threshold: s0 reaches s1 (best path 2) and s2 (best path 10),
+    # which makes three, so the final state s3 is never reached; a weight threshold
+    # removes the arc to s2 first, and the three states are those of the best path
+    fst = aw.Fst()
+    fst.add_states(4)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(1, 2, 2, 1.0, 3)
+    fst.add_arc(0, 3, 3, 5.0, 2)
+    fst.add_arc(2, 4, 4, 5.0, 3)
+    fst.set_final(3)
+    by_states = aw.prune(fst, nstate=3)
+    assert by_states.num_states == 3
+    assert [a.nextstate for a in by_states.arcs(0)] == [1, 2]
+    assert relation(by_states) == {}
+    both = aw.prune(fst, 1.0, nstate=3)
+    assert relation(both) == {((1, 2), (1, 2)): 2.0}
+    assert aw.prune(fst, nstate=0).num_states == 0
+    assert aw.prune(fst).num_states == 4
 
 
 def test_closure_plus_keeps_the_empty_string():

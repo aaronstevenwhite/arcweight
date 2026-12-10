@@ -246,7 +246,7 @@ pub fn optimization(c: &mut Criterion) {
     });
     let lat = inputs::lattice(30, 10, 10, 39, trop);
     let config = PruneConfig {
-        weight_threshold: 4.0,
+        weight_threshold: Some(TropicalWeight::new(4.0)),
         ..PruneConfig::default()
     };
     g.bench_function("prune/lattice-30x10", |b| {

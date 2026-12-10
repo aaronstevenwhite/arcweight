@@ -238,7 +238,7 @@ pub use distance::{
     shortest_distance_with, shortest_distance_with_queue,
 };
 pub use partition::partition;
-pub use prune::{PruneConfig, prune};
+pub use prune::{PRUNE_DELTA, PruneConfig, prune};
 pub use push::{PushConfig, push, push_labels, push_weights};
 pub use randgen::{RandGenConfig, randgen};
 pub use replace::{

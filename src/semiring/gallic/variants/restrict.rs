@@ -114,8 +114,9 @@ use crate::semiring::{Semiring, SemiringProperties};
 /// property at the semiring level, algorithms can safely assume determinism
 /// without explicit checking at each step.
 ///
-/// See: Allauzen, Mohri (2004) - "Efficient Algorithms for Testing the Twins
-/// Property"
+/// See Allauzen, C. and Mohri, M. 2003. Efficient algorithms for testing the
+/// twins property. *Journal of Automata, Languages and Combinatorics* 8, 2,
+/// 117-144.
 ///
 /// # See Also
 ///

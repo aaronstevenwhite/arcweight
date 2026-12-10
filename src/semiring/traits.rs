@@ -648,6 +648,47 @@ pub trait NaturallyOrderedSemiring: Semiring + Ord {
     }
 }
 
+/// A semiring with a total order in which a sum is at least as good as each
+/// of its summands, used to rank strings by their weights.
+///
+/// [`n_best_strings`](crate::algorithms::n_best_strings) emits strings in
+/// this order. The weight of a string is the ⊕ of the weights of its paths,
+/// so in the tropical semiring a string ranks by its best path and in the log
+/// and probability semirings by its total mass. A best-first search may stop
+/// at a string when it is better than the ⊕ of every string still unexplored,
+/// because by the second law that ⊕ is at least as good as each of them.
+///
+/// # Laws
+///
+/// For all `a`, `b`:
+///
+/// - `rank_cmp` is a total order, and `Less` means better;
+/// - `a ⊕ b` is at least as good as `a` (and so as `b`);
+/// - the semiring zero is the worst element.
+///
+/// The tropical weights rank by value (smaller is better), the log weight by
+/// value (a negated logarithm: smaller is more mass), and the probability
+/// weight by value (larger is better). The real and integer semirings have no
+/// such order, because adding a negative weight makes a sum worse than its
+/// summand; the min, max, and Boolean semirings have one (their natural
+/// order) but are not divisible, so strings cannot be ranked by
+/// determinization over them.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use std::cmp::Ordering;
+///
+/// // 0.5 + 0.25 has more mass than 0.5
+/// let (a, b) = (LogWeight::new(0.5f64.ln().abs()), LogWeight::new(0.25f64.ln().abs()));
+/// assert_eq!(a.plus(&b).rank_cmp(&a), Ordering::Less);
+/// ```
+pub trait RankedSemiring: Semiring {
+    /// Compares two weights: `Less` means `self` is better.
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering;
+}
+
 /// Trait for semirings that support multiplicative inverse operations.
 ///
 /// An **invertible semiring** provides multiplicative inverses for non-zero elements,

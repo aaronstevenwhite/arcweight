@@ -15,6 +15,7 @@
 //! | Composition | [`compose()`], [`intersect()`], [`difference()`] | Combining transducers |
 //! | Optimization | [`determinize()`], [`minimize()`], [`remove_epsilons`] | Reducing FST size |
 //! | Path Finding | [`shortest_path()`], [`shortest_distance()`] | Decoding, scoring |
+//! | Best strings | [`n_best_strings`] | N-best lists of words by best path or total mass |
 //! | Transformation | [`reverse()`], [`project()`], [`invert()`] | FST manipulation |
 //! | Construction | [`union()`], [`concat()`], [`closure()`] | Building FSTs |
 //!
@@ -200,6 +201,7 @@ pub mod expectation;
 mod isomorphic;
 mod minimize;
 mod minimize_hopcroft;
+mod nbest;
 mod partition;
 mod prune;
 mod push;
@@ -229,6 +231,7 @@ pub use encode::{EncodeTable, decode, encode};
 pub use isomorphic::isomorphic;
 pub use minimize::{MinimizeOptions, minimize, minimize_with};
 pub use minimize_hopcroft::minimize_hopcroft;
+pub use nbest::{NBestOptions, n_best_strings};
 pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
 pub use structure::{condense, connect, topological_order, topsort};
 pub mod parallel;

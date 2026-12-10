@@ -160,6 +160,7 @@
 //! - [`DivisibleSemiring`]: Supports division operation for weight pushing
 //! - [`StarSemiring`]: Supports Kleene closure $`w^* = \bigoplus_{i=0}^{\infty} w^i`$
 //! - [`NaturallyOrderedSemiring`]: Has a compatible partial order
+//! - [`RankedSemiring`]: Has a total order in which a sum is at least as good as its summands
 //! - [`InvertibleSemiring`]: All non-zero elements have multiplicative inverses
 //!
 //! # References

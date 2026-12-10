@@ -156,6 +156,12 @@ macro_rules! float_tropical {
             }
         }
 
+        impl RankedSemiring for $name {
+            fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering {
+                self.cmp(other)
+            }
+        }
+
         impl DivisibleSemiring for $name {
             fn divide(&self, other: &Self) -> Option<Self> {
                 if <Self as num_traits::Zero>::is_zero(other) {

@@ -394,6 +394,13 @@ impl Semiring for LogWeight {
     }
 }
 
+/// By value: a smaller negated logarithm is more mass.
+impl RankedSemiring for LogWeight {
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+
 impl DivisibleSemiring for LogWeight {
     fn divide(&self, other: &Self) -> Option<Self> {
         if <Self as num_traits::Zero>::is_zero(other) {

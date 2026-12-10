@@ -72,7 +72,10 @@ pub enum SpecialKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RewriteMode {
     /// Both labels when the operand with the special arcs is an acceptor,
-    /// otherwise the shared-tape label only.
+    /// otherwise the shared-tape label only. The operand counts as an
+    /// acceptor when every arc reachable from its start state has equal
+    /// labels (OpenFst looks at every arc, which differs only for a machine
+    /// with unreachable arcs).
     #[default]
     Auto,
     /// Both labels (each one that is the special label).

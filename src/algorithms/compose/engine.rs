@@ -419,11 +419,50 @@ where
 
     let mut pending = Vec::new();
     let mut examined = 0usize;
+    // The label this state owes to a label-pushing filter, if any.
+    let owed = filter.pending_label();
     for (p1, a1) in arcs1.iter().enumerate() {
         if a1.olabel == 0 {
             examined += 1;
             let mut w = a1.weight.clone();
             if let Some(nfs) = filter.filter_move(&Move::Left(a1), &mut w) {
+                pending.push(Pending {
+                    ilabel: a1.ilabel,
+                    olabel: 0,
+                    weight: w,
+                    target: (a1.nextstate, s2, nfs),
+                    sources: (Some(p1 as u32), None),
+                });
+            }
+            // Pushes: the right arcs whose input label the filter pushes for
+            // this move.
+            if let Some(label) = filter.push_label(a1) {
+                let mut k = partition_point(n2, |k| label_at(k) < label);
+                while k < n2 && label_at(k) == label {
+                    let p2 = position_at(k);
+                    let a2 = &arcs2[p2];
+                    examined += 1;
+                    let mut w = a1.weight.times(&a2.weight);
+                    let mv = Move::Push {
+                        left: a1,
+                        right: a2,
+                    };
+                    if let Some(nfs) = filter.filter_move(&mv, &mut w) {
+                        pending.push(Pending {
+                            ilabel: a1.ilabel,
+                            olabel: a2.olabel,
+                            weight: w,
+                            target: (a1.nextstate, a2.nextstate, nfs),
+                            sources: (Some(p1 as u32), Some(p2 as u32)),
+                        });
+                    }
+                    k += 1;
+                }
+            }
+        } else if owed == Some(a1.olabel) {
+            examined += 1;
+            let mut w = a1.weight.clone();
+            if let Some(nfs) = filter.filter_move(&Move::Release(a1), &mut w) {
                 pending.push(Pending {
                     ilabel: a1.ilabel,
                     olabel: 0,

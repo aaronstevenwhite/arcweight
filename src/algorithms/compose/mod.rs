@@ -21,7 +21,7 @@
 //! | Record where every state and arc came from | [`compose_with_provenance`], [`Provenance`] |
 //! | Expand states only when read | [`LazyCompose`] |
 //! | Intersect two acceptors | [`intersect`] |
-//! | Filters | [`SequenceFilter`], [`AltSequenceFilter`], [`MatchFilter`], [`TrivialFilter`], [`NullFilter`], [`LookaheadFilter`], [`PushWeightsFilter`] |
+//! | Filters | [`SequenceFilter`], [`AltSequenceFilter`], [`MatchFilter`], [`TrivialFilter`], [`NullFilter`], [`LookaheadFilter`], [`PushWeightsFilter`], [`PushLabelsFilter`] |
 //!
 //! # Examples
 //!
@@ -90,7 +90,7 @@ pub use filter::{
     SequenceFilter, StateView, TrivialFilter,
 };
 pub use lazy::LazyCompose;
-pub use lookahead::{LookaheadFilter, PushWeightsFilter};
+pub use lookahead::{LookaheadFilter, PushLabelsFilter, PushWeightsFilter};
 pub use parallel::compose_parallel;
 pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};

@@ -9,8 +9,8 @@
 use crate::machines::{self, Spec};
 use crate::oracle::{self, MinPlus, Relation, diff_relations};
 use arcweight::algorithms::compose::{
-    ComposeFilter, ComposeOptions, Leaf, LookaheadFilter, Move, PredicateFilter, SequenceFilter,
-    StateView, compose_with,
+    ComposeFilter, ComposeOptions, Leaf, LookaheadFilter, Move, PredicateFilter, PushLabelsFilter,
+    SequenceFilter, StateView, compose_with,
 };
 use arcweight::prelude::*;
 
@@ -345,4 +345,160 @@ fn arc_and_final_weights_are_products_of_the_operands() {
         Some(&T::new(0.5).times(&T::new(0.3)))
     );
     assert_relation(&a, &b, &c, &rel(&[(&[1], &[2], 2.0 + 1.5 + 0.5 + 0.3)]));
+}
+
+/// Composition under label pushing around the sequencing filter.
+fn push_labels(a: &VectorFst<T>, b: &VectorFst<T>) -> VectorFst<T> {
+    compose_filtered(
+        a,
+        b,
+        PushLabelsFilter::<T, _>::new(SequenceFilter::default()),
+    )
+}
+
+/// The labels and weights along the single path of an acyclic machine whose
+/// states have at most one arc each.
+fn only_path(c: &VectorFst<T>) -> Vec<(u32, u32, T)> {
+    let mut out = Vec::new();
+    let mut q = c.start().unwrap();
+    loop {
+        let arcs: Vec<_> = c.arcs(q).collect();
+        match arcs.as_slice() {
+            [] => return out,
+            [a] => {
+                out.push((a.ilabel, a.olabel, a.weight));
+                q = a.nextstate;
+            }
+            _ => panic!("state {q} has {} arcs", arcs.len()),
+        }
+    }
+}
+
+/// Left: `1:eps` then `2:5`; the left machine must output 5 after its first
+/// arc.
+fn late_output() -> VectorFst<T> {
+    machine(3, &[(2, 0.0)], &[(0, 1, 0, 1.0, 1), (1, 2, 5, 2.0, 2)])
+}
+
+#[test]
+fn push_labels_reads_the_right_arc_early() {
+    let a = late_output();
+    let b = machine(2, &[(1, 0.0)], &[(0, 5, 9, 4.0, 1)]);
+    let c = push_labels(&a, &b);
+    // Unpushed, the output 9 appears on the second arc; pushed, on the
+    // first, with the right arc's weight, and the second arc outputs
+    // epsilon.
+    let plain: VectorFst<T> = compose(&a, &b).unwrap();
+    assert_eq!(
+        only_path(&plain),
+        vec![(1, 0, T::new(1.0)), (2, 9, T::new(2.0).times(&T::new(4.0)))]
+    );
+    assert_eq!(
+        only_path(&c),
+        vec![(1, 9, T::new(1.0).times(&T::new(4.0))), (2, 0, T::new(2.0))]
+    );
+    assert_relation(&a, &b, &c, &rel(&[(&[1, 2], &[9], 7.0)]));
+}
+
+#[test]
+fn push_labels_does_not_push_past_a_right_epsilon() {
+    // The right machine may move on epsilon before reading 5, so nothing
+    // is read early.
+    let a = late_output();
+    let b = machine(
+        3,
+        &[(2, 0.0)],
+        &[(0, 0, 7, 0.0, 1), (1, 5, 9, 0.0, 2), (0, 5, 8, 0.0, 2)],
+    );
+    let c = push_labels(&a, &b);
+    let plain: VectorFst<T> = compose(&a, &b).unwrap();
+    assert_eq!(c.num_states(), plain.num_states());
+    let start = c.start().unwrap();
+    assert!(
+        c.arcs(start)
+            .all(|x| x.olabel != 9 && x.olabel != 8 || x.ilabel == 0)
+    );
+    assert_relation(
+        &a,
+        &b,
+        &c,
+        &rel(&[(&[1, 2], &[8], 3.0), (&[1, 2], &[7, 9], 3.0)]),
+    );
+}
+
+#[test]
+fn push_labels_does_not_push_when_two_right_arcs_read_the_label() {
+    let a = late_output();
+    let b = machine(2, &[(1, 0.0)], &[(0, 5, 9, 0.0, 1), (0, 5, 8, 1.0, 1)]);
+    let c = push_labels(&a, &b);
+    let start = c.start().unwrap();
+    let first: Vec<_> = c.arcs(start).collect();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].ilabel, first[0].olabel), (1, 0));
+    assert_relation(
+        &a,
+        &b,
+        &c,
+        &rel(&[(&[1, 2], &[9], 3.0), (&[1, 2], &[8], 4.0)]),
+    );
+}
+
+#[test]
+fn push_labels_does_not_push_when_the_left_machine_may_stop() {
+    // State 1 is final, so the left machine need not output 5 at all.
+    let a = machine(
+        3,
+        &[(1, 0.5), (2, 0.0)],
+        &[(0, 1, 0, 1.0, 1), (1, 2, 5, 2.0, 2)],
+    );
+    let b = machine(2, &[(0, 0.25), (1, 0.0)], &[(0, 5, 9, 4.0, 1)]);
+    let c = push_labels(&a, &b);
+    let start = c.start().unwrap();
+    let first: Vec<_> = c.arcs(start).collect();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].ilabel, first[0].olabel), (1, 0));
+    assert_relation(&a, &b, &c, &rel(&[(&[1], &[], 1.75), (&[1, 2], &[9], 7.0)]));
+}
+
+#[test]
+fn a_state_that_owes_a_pushed_label_is_not_final() {
+    // After the push the left machine sits in a final-looking position on
+    // the right (right state 1 is final) but still owes 5; only the state
+    // after the release is final.
+    let a = late_output();
+    let b = machine(2, &[(1, 0.0)], &[(0, 5, 9, 0.0, 1)]);
+    let c = push_labels(&a, &b);
+    let start = c.start().unwrap();
+    let after_push = c.arcs(start).next().unwrap().nextstate;
+    assert_eq!(c.final_weight(after_push), None);
+    let after_release = c.arcs(after_push).next().unwrap().nextstate;
+    assert_eq!(c.final_weight(after_release), Some(&T::one()));
+}
+
+#[test]
+fn right_moves_wait_until_the_pushed_label_is_released() {
+    // Left: 1:eps then 2:5. Right: 5:9 then eps:7. One pair of paths, so the
+    // counting semiring must give weight 1; a right move while 5 is owed
+    // would add a second interleaving.
+    let left = Spec::new(3, &[(2, 1)], &[(0, 1, 0, 1, 1), (1, 2, 5, 1, 2)]);
+    let right = Spec::new(3, &[(2, 1)], &[(0, 5, 9, 1, 1), (1, 0, 7, 1, 2)]);
+    let a = machines::build::<IntegerWeight>(&left);
+    let b = machines::build::<IntegerWeight>(&right);
+    let c: VectorFst<IntegerWeight> = compose_with(
+        &a,
+        &b,
+        PushLabelsFilter::<IntegerWeight, _>::new(SequenceFilter::default()),
+        &ComposeOptions::default(),
+    )
+    .unwrap();
+    let m = machines::to_oracle::<IntegerWeight, _>(&c);
+    assert_eq!(oracle::path_count(&m, m.num_states), 1);
+    let expected = oracle::compose_relations(
+        &machines::spec_relation::<IntegerWeight>(&left),
+        &machines::spec_relation::<IntegerWeight>(&right),
+    );
+    assert!(diff_relations(&expected, &machines::fst_relation::<IntegerWeight, _>(&c)).is_none());
+    // The push happened: the first arc already outputs 9.
+    let start = c.start().unwrap();
+    assert_eq!(c.arcs(start).next().unwrap().olabel, 9);
 }

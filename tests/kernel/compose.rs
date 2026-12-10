@@ -13,8 +13,9 @@ use crate::machines::{
 use crate::oracle::{self, Relation, diff_relations};
 use arcweight::algorithms::compose::{
     AltSequenceFilter, ArcSource, ComposeFilter, ComposeOptions, LazyCompose, Leaf,
-    LookaheadFilter, MatchFilter, MatcherKind, Move, NullFilter, PushWeightsFilter, SequenceFilter,
-    StateView, TrivialFilter, compose_with, compose_with_provenance,
+    LookaheadFilter, MatchFilter, MatcherKind, Move, NullFilter, PredicateFilter, PushLabelsFilter,
+    PushWeightsFilter, SequenceFilter, StateView, TrivialFilter, compose_with,
+    compose_with_provenance,
 };
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -106,7 +107,57 @@ fn check_all_filters<W: Bridge>(t1: &Spec, t2: &Spec, cyclic: bool) -> TestResul
     .map_err(|e| format!("lookahead(sequence): {e}"))?;
     check::<W, _>(t1, t2, LookaheadFilter::new(MatchFilter::default()), cyclic)
         .map_err(|e| format!("lookahead(match): {e}"))?;
-    Ok(())
+    check_push_labels::<W>(t1, t2, cyclic)
+}
+
+/// Label pushing around every exact filter, and wrapped by the lookahead
+/// filter and by a predicate filter that admits everything.
+fn check_push_labels<W: Bridge>(t1: &Spec, t2: &Spec, cyclic: bool) -> TestResult {
+    check::<W, _>(
+        t1,
+        t2,
+        PushLabelsFilter::<W, _>::new(SequenceFilter::default()),
+        cyclic,
+    )
+    .map_err(|e| format!("push-labels(sequence): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PushLabelsFilter::<W, _>::new(AltSequenceFilter::default()),
+        cyclic,
+    )
+    .map_err(|e| format!("push-labels(alt-sequence): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PushLabelsFilter::<W, _>::new(MatchFilter::default()),
+        cyclic,
+    )
+    .map_err(|e| format!("push-labels(match): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PushLabelsFilter::<W, _>::new(LookaheadFilter::new(SequenceFilter::default())),
+        cyclic,
+    )
+    .map_err(|e| format!("push-labels(lookahead(sequence)): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        LookaheadFilter::new(PushLabelsFilter::<W, _>::new(MatchFilter::default())),
+        cyclic,
+    )
+    .map_err(|e| format!("lookahead(push-labels(match)): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PredicateFilter::new(
+            PushLabelsFilter::<W, _>::new(SequenceFilter::default()),
+            |_: &Move<'_, W>| true,
+        ),
+        cyclic,
+    )
+    .map_err(|e| format!("predicate(push-labels(sequence)): {e}"))
 }
 
 fn check_push<W: Bridge + DivisibleSemiring + Eq + Hash>(
@@ -120,7 +171,21 @@ fn check_push<W: Bridge + DivisibleSemiring + Eq + Hash>(
         PushWeightsFilter::<W, _>::new(SequenceFilter::default()),
         cyclic,
     )
-    .map_err(|e| format!("push-weights(sequence): {e}"))
+    .map_err(|e| format!("push-weights(sequence): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PushLabelsFilter::<W, _>::new(PushWeightsFilter::<W, _>::new(SequenceFilter::default())),
+        cyclic,
+    )
+    .map_err(|e| format!("push-labels(push-weights(sequence)): {e}"))?;
+    check::<W, _>(
+        t1,
+        t2,
+        PushWeightsFilter::<W, _>::new(PushLabelsFilter::<W, _>::new(SequenceFilter::default())),
+        cyclic,
+    )
+    .map_err(|e| format!("push-weights(push-labels(sequence)): {e}"))
 }
 
 #[test]
@@ -369,6 +434,12 @@ macro_rules! oracle_props {
                         .map_err(TestCaseError::fail)?;
                     check_provenance::<$w, _>(&c1, &c2, MatchFilter::default())
                         .map_err(TestCaseError::fail)?;
+                    check_provenance::<$w, _>(
+                        &a1,
+                        &a2,
+                        PushLabelsFilter::<$w, _>::new(SequenceFilter::default()),
+                    )
+                    .map_err(TestCaseError::fail)?;
                 }
             )*
         }
@@ -868,4 +939,124 @@ proptest! {
         every_type::<TropicalWeight>(&c1, &c2, true).map_err(TestCaseError::fail)?;
         every_type::<Tropical64Weight>(&a1, &a2, false).map_err(TestCaseError::fail)?;
     }
+}
+
+/// Machines on which labels are pushed: a union of one to three paths from
+/// the start state, each of one to four arcs ending in a final state, with
+/// labels from two letters and epsilon on the output tape (or the input
+/// tape) `epsilon_percent` percent of the time. Inside a left path the next
+/// non-epsilon output is unique, and a right start state often has one arc
+/// per label and no input epsilon, which is what pushing needs.
+fn path_union_spec(epsilon_percent: u32, epsilon_on_output: bool) -> impl Strategy<Value = Spec> {
+    let label =
+        (0u32..100, 1u32..=2).prop_map(move |(r, l)| if r < epsilon_percent { 0 } else { l });
+    let arc = (1u32..=2, label, 1u8..=3);
+    let path = prop::collection::vec(arc, 1..=4);
+    (prop::collection::vec(path, 1..=3), 1u8..=3).prop_map(move |(paths, fin)| {
+        let mut arcs = Vec::new();
+        let mut finals = vec![None];
+        let mut next = 1usize;
+        for p in paths {
+            let mut src = 0usize;
+            for (l, maybe_eps, c) in p {
+                finals.push(None);
+                let (i, o) = if epsilon_on_output {
+                    (l, maybe_eps)
+                } else {
+                    (maybe_eps, l)
+                };
+                arcs.push((src, i, o, c, next));
+                src = next;
+                next += 1;
+            }
+            finals[src] = Some(fin);
+        }
+        Spec {
+            num_states: next,
+            start: 0,
+            finals,
+            arcs,
+        }
+    })
+}
+
+/// Returns how many arcs of the label-pushing composition of `t1` and `t2`
+/// are pushes: arcs that follow a left arc with output epsilon together
+/// with a right arc.
+fn count_pushes(t1: &Spec, t2: &Spec) -> usize {
+    let f1 = machines::build::<IntegerWeight>(t1);
+    let f2 = machines::build::<IntegerWeight>(t2);
+    let (c, prov): (VectorFst<IntegerWeight>, _) = compose_with_provenance(
+        &f1,
+        &f2,
+        PushLabelsFilter::<IntegerWeight, _>::new(SequenceFilter::default()),
+        &ComposeOptions::default(),
+    )
+    .unwrap();
+    (0..c.num_arcs_total())
+        .filter(|&a| {
+            let left: Vec<_> = prov.arc_arcs(a, 0).collect();
+            let right = prov.arc_arcs(a, 1).count();
+            right == 1
+                && left.len() == 1
+                && f1
+                    .arcs(left[0].state)
+                    .nth(left[0].position as usize)
+                    .is_some_and(|x| x.olabel == 0)
+        })
+        .count()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+    /// Label pushing on machines where it happens often, in the counting
+    /// semiring (every extra or missing interleaving shows) and the log
+    /// semiring, against right machines of both shapes.
+    #[test]
+    fn push_labels_matches_oracle_where_labels_are_pushed(
+        l in path_union_spec(50, true),
+        r in path_union_spec(20, false),
+        a in acyclic_spec(params()),
+    ) {
+        check_push_labels::<IntegerWeight>(&l, &r, false).map_err(TestCaseError::fail)?;
+        check_push_labels::<LogWeight>(&l, &r, false).map_err(TestCaseError::fail)?;
+        check_push_labels::<IntegerWeight>(&l, &a, false).map_err(TestCaseError::fail)?;
+        check_provenance::<IntegerWeight, _>(
+            &l,
+            &r,
+            PushLabelsFilter::<IntegerWeight, _>::new(MatchFilter::default()),
+        )
+        .map_err(TestCaseError::fail)?;
+    }
+}
+
+/// The path-union machines exercise pushing: over 300 fixed-seed pairs (45
+/// of which push when this test was written), at least 30 compositions
+/// contain a pushed arc. The counter itself is checked on a pair with
+/// exactly one push.
+#[test]
+fn path_union_machines_push_labels() {
+    let left = Spec::new(3, &[(2, 1)], &[(0, 1, 0, 1, 1), (1, 2, 5, 1, 2)]);
+    let right = Spec::new(3, &[(2, 1)], &[(0, 5, 9, 1, 1), (1, 0, 7, 1, 2)]);
+    assert_eq!(count_pushes(&left, &right), 1);
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let mut pushing = 0;
+    for _ in 0..300 {
+        let a1 = path_union_spec(50, true)
+            .new_tree(&mut runner)
+            .unwrap()
+            .current();
+        let a2 = path_union_spec(20, false)
+            .new_tree(&mut runner)
+            .unwrap()
+            .current();
+        if count_pushes(&a1, &a2) > 0 {
+            pushing += 1;
+        }
+    }
+    assert!(
+        pushing >= 30,
+        "only {pushing} of 300 compositions push a label"
+    );
 }

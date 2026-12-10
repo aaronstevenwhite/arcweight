@@ -22,14 +22,14 @@
 //!
 //! # Algorithms
 //!
-//! - [`compose_parallel`] - Parallel FST composition using frontier-based parallelism
 //! - [`map_weights_parallel`] - Parallel weight transformation across all arcs
 //! - [`parallel_state_map`] - Generic parallel state processing
 //! - [`collect_arcs_parallel`] - Parallel arc collection for batch operations
 //! - [`shortest_distance_parallel`] - Parallel shortest distance with Bellman-Ford
 //! - [`delta_stepping_shortest_distance`] - Delta-stepping parallel shortest paths
 //! - [`determinize_parallel`] - Parallel subset construction with work-stealing
-//! - [`minimize_parallel`] - Parallel partition refinement for minimization
+//! - [`minimize_parallel`] - Parallel partition refinement for minimization, after weight pushing
+//! - [`merge_equivalent_states_parallel`] - Parallel partition refinement with the weights as they stand
 //!
 //! # Complexity
 //!
@@ -37,28 +37,40 @@
 //!
 //! | Algorithm | Time | Space |
 //! |-----------|------|-------|
-//! | `compose_parallel` | $`O((V_1 V_2 + E_1 E_2) / P)`$ | $`O(V_1 V_2)`$ |
 //! | `map_weights_parallel` | $`O(E / P)`$ | $`O(V)`$ |
 //! | `shortest_distance_parallel` | $`O(V \cdot E / P)`$ | $`O(V)`$ |
 //! | `delta_stepping_shortest_distance` | $`O((V + E/\delta + L \cdot D) / P)`$ | $`O(V + E/\delta)`$ |
 //! | `determinize_parallel` | $`O(2^V / P)`$ typical | $`O(2^V)`$ |
 //! | `minimize_parallel` | $`O(n \log n / P)`$ | $`O(n)`$ |
 //!
-//! # Performance Guidelines
+//! # When the entry points run in parallel
 //!
-//! - **Small FSTs (<1000 states):** Sequential algorithms may be faster due to
-//!   parallelization overhead. Use the non-parallel variants.
-//! - **Medium FSTs (1000-100000 states):** Parallel algorithms provide good speedups.
-//! - **Large FSTs (>100000 states):** Parallel algorithms essential for practical runtimes.
-//! - **Core count:** Best performance with 4+ physical cores.
+//! Each entry point runs on the rayon pool from a size threshold on, and the
+//! same algorithm on the calling thread below it, with the same result
+//! either way: [`ParallelFunction`] gives each entry point's size measure,
+//! its default threshold with the crossover measured on the three GitHub
+//! runners of the benchmarks workflow
+//! ([`ParallelFunction::default_threshold`]), and
+//! [`ParallelFunction::set_threshold`] to change it for the process. Where
+//! a reference runner measured no crossover, the default runs on the
+//! calling thread at every size.
 //!
 //! # Thread Safety
 //!
-//! All parallel algorithms use thread-safe synchronization:
-//! - `RwLock` for read-heavy shared state
-//! - `Mutex` for write-heavy shared state
-//! - Atomic operations for counters and flags
-//! - Lock-free algorithms where possible
+//! The constructions ([`determinize_parallel`], [`minimize_parallel`],
+#![cfg_attr(
+    feature = "parallel",
+    doc = " [`compose_parallel`], [`map_weights_parallel`]) compute pure per-state or"
+)]
+#![cfg_attr(
+    not(feature = "parallel"),
+    doc = " [`compose_parallel`](crate::algorithms::compose::compose_parallel), [`map_weights_parallel`]) compute pure per-state or"
+)]
+//! per-level work on the rayon pool and number states on one thread, so
+//! their results do not depend on the number of threads or on timing, and
+//! each equals its sequential counterpart. [`parallel_relax_arcs`] guards
+//! each target with a `Mutex`; its result is exact in exact semirings and
+//! equal up to the order of floating-point sums otherwise.
 //!
 //! # References
 //!
@@ -75,19 +87,53 @@
 //!   <https://doi.org/10.1145/1810479.1810534>
 
 #[cfg(feature = "parallel")]
+pub use crate::algorithms::compose::compose_parallel;
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst, StateId};
-use crate::semiring::Semiring;
+mod threshold;
+pub use threshold::ParallelFunction;
+
 #[cfg(feature = "parallel")]
 use crate::Error;
 use crate::Result;
+use crate::arc::Arc;
+use crate::fst::{Fst, MutableFst, StateId};
+use crate::semiring::Semiring;
 
 #[cfg(feature = "parallel")]
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[cfg(feature = "parallel")]
-use std::sync::{Arc as StdArc, Mutex, RwLock};
+use std::sync::Mutex;
+
+/// `f` of each item in order, on the rayon pool when `parallel` and on the
+/// calling thread otherwise; the result is the same either way.
+#[cfg(feature = "parallel")]
+pub(crate) fn map_in_order<T, R>(
+    items: &[T],
+    parallel: bool,
+    f: impl Fn(&T) -> R + Sync + Send,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    if parallel {
+        items.par_iter().map(f).collect()
+    } else {
+        items.iter().map(f).collect()
+    }
+}
+
+/// `f` of each state `0..n` in order, as [`map_in_order`] does.
+#[cfg(feature = "parallel")]
+fn map_states<R: Send>(n: usize, parallel: bool, f: impl Fn(StateId) -> R + Sync + Send) -> Vec<R> {
+    if parallel {
+        (0..n as StateId).into_par_iter().map(f).collect()
+    } else {
+        (0..n as StateId).map(f).collect()
+    }
+}
 
 /// Parallel weight mapping across all arcs
 ///
@@ -115,6 +161,10 @@ use std::sync::{Arc as StdArc, Mutex, RwLock};
 /// // Scale all weights
 /// let scaled: VectorFst<TropicalWeight> = map_weights_parallel(&fst, |w| w.times(&TropicalWeight::new(2.0))).unwrap();
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::MapWeights`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn map_weights_parallel<W, F, M, MapFn>(fst: &F, map_fn: MapFn) -> Result<M>
 where
@@ -123,45 +173,50 @@ where
     M: MutableFst<W> + Default + Send,
     MapFn: Fn(&W) -> W + Send + Sync,
 {
-    let num_states = fst.num_states();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let num_states = fst.num_states();
+        let parallel = ParallelFunction::MapWeights.runs_in_parallel(num_states);
 
-    // Collect all state data in parallel
-    let state_data: Vec<_> = (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| {
+        // the mapped final weight and arcs of each state
+        let state_data: Vec<_> = map_states(num_states, parallel, |state| {
             let final_weight = fst.final_weight(state).map(&map_fn);
             let arcs: Vec<_> = fst
                 .arcs(state)
                 .map(|arc| Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate))
                 .collect();
             (final_weight, arcs)
-        })
-        .collect();
+        });
 
-    // Build result FST
-    let mut result = M::default();
+        // Build result FST
+        let mut result = M::default();
 
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    for (state, (final_weight, arcs)) in state_data.into_iter().enumerate() {
-        let state_id = state as StateId;
-
-        if let Some(w) = final_weight {
-            result.set_final(state_id, w);
+        for _ in 0..num_states {
+            result.add_state();
         }
 
-        for arc in arcs {
-            result.add_arc(state_id, arc);
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
 
-    Ok(result)
+        for (state, (final_weight, arcs)) in state_data.into_iter().enumerate() {
+            let state_id = state as StateId;
+
+            if let Some(w) = final_weight {
+                result.set_final(state_id, w);
+            }
+
+            for arc in arcs {
+                result.add_arc(state_id, arc);
+            }
+        }
+
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Non-parallel fallback for map_weights_parallel
@@ -173,31 +228,38 @@ where
     M: MutableFst<W> + Default,
     MapFn: Fn(&W) -> W,
 {
-    let num_states = fst.num_states();
-    let mut result = M::default();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let num_states = fst.num_states();
+        let mut result = M::default();
 
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
-    if let Some(start) = fst.start() {
-        result.set_start(start);
-    }
-
-    for state in 0..num_states as StateId {
-        if let Some(w) = fst.final_weight(state) {
-            result.set_final(state, map_fn(w));
+        for _ in 0..num_states {
+            result.add_state();
         }
 
-        for arc in fst.arcs(state) {
-            result.add_arc(
-                state,
-                Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate),
-            );
+        if let Some(start) = fst.start() {
+            result.set_start(start);
         }
-    }
 
-    Ok(result)
+        for state in 0..num_states as StateId {
+            if let Some(w) = fst.final_weight(state) {
+                result.set_final(state, map_fn(w));
+            }
+
+            for arc in fst.arcs(state) {
+                result.add_arc(
+                    state,
+                    Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate),
+                );
+            }
+        }
+
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Parallel state processing for FST algorithms
@@ -211,6 +273,10 @@ where
 /// - `F`: Input FST type
 /// - `R`: Result type from processing each state
 /// - `ProcessFn`: Function to process each state
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::StateMap`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn parallel_state_map<W, F, R, ProcessFn>(fst: &F, process: ProcessFn) -> Vec<R>
 where
@@ -220,11 +286,8 @@ where
     ProcessFn: Fn(StateId, &F) -> R + Send + Sync,
 {
     let num_states = fst.num_states();
-
-    (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| process(state, fst))
-        .collect()
+    let parallel = ParallelFunction::StateMap.runs_in_parallel(num_states);
+    map_states(num_states, parallel, |state| process(state, fst))
 }
 
 /// Non-parallel fallback
@@ -245,6 +308,10 @@ where
 /// Parallel arc collection for batch processing
 ///
 /// Collects all arcs from an FST in parallel, suitable for bulk operations.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::CollectArcs`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn collect_arcs_parallel<W, F>(fst: &F) -> Vec<(StateId, Vec<Arc<W>>)>
 where
@@ -252,14 +319,11 @@ where
     F: Fst<W> + Sync,
 {
     let num_states = fst.num_states();
-
-    (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| {
-            let arcs: Vec<_> = fst.arcs(state).collect();
-            (state, arcs)
-        })
-        .collect()
+    let parallel = ParallelFunction::CollectArcs.runs_in_parallel(num_states);
+    map_states(num_states, parallel, |state| {
+        let arcs: Vec<_> = fst.arcs(state).collect();
+        (state, arcs)
+    })
 }
 
 /// Non-parallel fallback
@@ -279,15 +343,44 @@ where
         .collect()
 }
 
-/// Compute shortest distances in parallel for independent states
+/// Returns one relaxation step over the given arcs: for every state `t`,
+/// `d'[t] = d[t] ⊕ ⊕_{(s, a) : a.nextstate = t} d[s] ⊗ w(a)`.
 ///
-/// For FSTs where states can be processed independently (e.g., after
-/// topological sorting), this computes distances in parallel.
+/// `arcs_by_state` lists the arcs of each source state (as
+/// [`collect_arcs_parallel`] returns them); `distances` is indexed by state
+/// and must cover every source and target. Sources are processed on the
+/// rayon pool and each target's sum is guarded by a `Mutex`, so the sum is
+/// exact in exact semirings and equal up to the order of floating-point
+/// sums otherwise. Iterating the step to a fixed point gives the
+/// Bellman–Ford distances; [`shortest_distance_parallel`] is the complete
+/// algorithm.
+///
+/// # Panics
+///
+/// Panics when a source or target state is not an index of `distances`.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::RelaxArcs`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn parallel_relax_arcs<W>(distances: &[W], arcs_by_state: &[(StateId, Vec<Arc<W>>)]) -> Vec<W>
 where
     W: Semiring + Send + Sync,
 {
+    if !ParallelFunction::RelaxArcs.runs_in_parallel(arcs_by_state.len()) {
+        let mut result = distances.to_vec();
+        for (state, arcs) in arcs_by_state {
+            let state_dist = &distances[*state as usize];
+            if !<W as num_traits::Zero>::is_zero(state_dist) {
+                for arc in arcs {
+                    let next_weight = state_dist.times(&arc.weight);
+                    let target = &mut result[arc.nextstate as usize];
+                    *target = target.plus(&next_weight);
+                }
+            }
+        }
+        return result;
+    }
     let result: Vec<Mutex<W>> = distances.iter().map(|w| Mutex::new(w.clone())).collect();
 
     arcs_by_state.par_iter().for_each(|(state, arcs)| {
@@ -308,326 +401,54 @@ where
         .collect()
 }
 
-/// Parallel FST composition using frontier-based parallelism
-///
-/// This algorithm processes state pairs at the same BFS depth in parallel,
-/// providing significant speedups for large FSTs on multi-core systems.
-///
-/// # Complexity
-///
-/// - **Time:** O((V₁V₂ + E₁E₂) / P) where P = number of processors
-/// - **Space:** O(V₁V₂) for state pair storage with lock-free access
-///
-/// # Algorithm
-///
-/// Uses frontier-based parallelism:
-/// 1. Initialize frontier with start state pair
-/// 2. While frontier is not empty:
-///    - Process all state pairs in frontier in parallel
-///    - Collect newly discovered state pairs
-///    - Add new pairs to next frontier
-/// 3. Build result FST from discovered structure
-///
-/// # Examples
-///
-/// ```rust
-/// use arcweight::prelude::*;
-/// use arcweight::algorithms::parallel::compose_parallel;
-///
-/// let mut fst1 = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst1.add_state();
-/// let s1 = fst1.add_state();
-/// fst1.set_start(s0);
-/// fst1.set_final(s1, TropicalWeight::one());
-/// fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
-///
-/// let mut fst2 = VectorFst::<TropicalWeight>::new();
-/// let t0 = fst2.add_state();
-/// let t1 = fst2.add_state();
-/// fst2.set_start(t0);
-/// fst2.set_final(t1, TropicalWeight::one());
-/// fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
-///
-/// let composed: VectorFst<TropicalWeight> = compose_parallel(&fst1, &fst2).unwrap();
-/// assert!(composed.num_states() > 0);
-/// ```
-///
-/// # Performance Notes
-///
-/// - For small FSTs (<1000 states), use sequential `compose_default` instead
-/// - Best performance with 4+ cores and large FSTs
-/// - Memory overhead is similar to sequential composition
-///
-/// See the main documentation above for details.
-#[cfg(feature = "parallel")]
-pub fn compose_parallel<W, F1, F2, M>(fst1: &F1, fst2: &F2) -> Result<M>
-where
-    W: Semiring + Send + Sync,
-    F1: Fst<W> + Sync,
-    F2: Fst<W> + Sync,
-    M: MutableFst<W> + Default + Send,
-{
-    let start1 = fst1
-        .start()
-        .ok_or_else(|| Error::Algorithm("First FST has no start state".into()))?;
-    let start2 = fst2
-        .start()
-        .ok_or_else(|| Error::Algorithm("Second FST has no start state".into()))?;
-
-    // Thread-safe state map: (s1, s2) -> composed state id
-    let state_map: StdArc<RwLock<FxHashMap<(StateId, StateId), StateId>>> =
-        StdArc::new(RwLock::new(FxHashMap::default()));
-
-    // Counter for assigning new state IDs
-    let next_state_id: StdArc<Mutex<StateId>> = StdArc::new(Mutex::new(0));
-
-    // Collected arc data: (source_state, arc)
-    let arc_data: StdArc<Mutex<Vec<(StateId, Arc<W>)>>> = StdArc::new(Mutex::new(Vec::new()));
-
-    // Final state data: (state, weight)
-    let final_data: StdArc<Mutex<Vec<(StateId, W)>>> = StdArc::new(Mutex::new(Vec::new()));
-
-    // Register start state
-    {
-        let mut map = state_map.write().unwrap();
-        let mut counter = next_state_id.lock().unwrap();
-        map.insert((start1, start2), *counter);
-        *counter += 1;
-    }
-
-    // Initialize frontier with start state pair
-    let mut frontier: Vec<(StateId, StateId, StateId)> = vec![(start1, start2, 0)];
-    let mut visited: FxHashSet<(StateId, StateId)> = FxHashSet::default();
-    visited.insert((start1, start2));
-
-    // Result type for parallel processing: (new_states, arcs, final_weight, current_state_id)
-    type ProcessResult<W> = (
-        Vec<(StateId, StateId, StateId)>, // new state pairs with their IDs
-        Vec<(StateId, Arc<W>)>,           // arcs to add
-        Option<W>,                        // final weight if applicable
-        StateId,                          // current composed state ID
-    );
-
-    // BFS with parallel frontier processing
-    while !frontier.is_empty() {
-        // Process all state pairs in current frontier in parallel
-        let frontier_results: Vec<ProcessResult<W>> = frontier
-            .par_iter()
-            .map(|(s1, s2, current_state)| {
-                let mut local_new_states: Vec<(StateId, StateId, StateId)> = Vec::new();
-                let mut local_arcs: Vec<(StateId, Arc<W>)> = Vec::new();
-                let mut local_final: Option<W> = None;
-
-                // Handle final states
-                if let (Some(w1), Some(w2)) = (fst1.final_weight(*s1), fst2.final_weight(*s2)) {
-                    local_final = Some(w1.times(w2));
-                }
-
-                // Process arc pairs
-                for arc1 in fst1.arcs(*s1) {
-                    for arc2 in fst2.arcs(*s2) {
-                        // Match when output of FST1 equals input of FST2
-                        if arc1.olabel == arc2.ilabel {
-                            let next_pair = (arc1.nextstate, arc2.nextstate);
-
-                            // Check if state pair exists (read lock)
-                            let existing = {
-                                let map = state_map.read().unwrap();
-                                map.get(&next_pair).copied()
-                            };
-
-                            let next_state = match existing {
-                                Some(state) => state,
-                                None => {
-                                    // Need to create new state (write lock)
-                                    let mut map = state_map.write().unwrap();
-                                    // Double-check after acquiring write lock
-                                    if let Some(&state) = map.get(&next_pair) {
-                                        state
-                                    } else {
-                                        let mut counter = next_state_id.lock().unwrap();
-                                        let new_state = *counter;
-                                        *counter += 1;
-                                        map.insert(next_pair, new_state);
-                                        local_new_states.push((
-                                            next_pair.0,
-                                            next_pair.1,
-                                            new_state,
-                                        ));
-                                        new_state
-                                    }
-                                }
-                            };
-
-                            // Create composed arc
-                            let composed_weight = arc1.weight.times(&arc2.weight);
-                            local_arcs.push((
-                                *current_state,
-                                Arc::new(arc1.ilabel, arc2.olabel, composed_weight, next_state),
-                            ));
-                        }
-                    }
-
-                    // Handle epsilon output from FST1 (olabel = 0)
-                    if arc1.olabel == 0 {
-                        let next_pair = (arc1.nextstate, *s2);
-
-                        let existing = {
-                            let map = state_map.read().unwrap();
-                            map.get(&next_pair).copied()
-                        };
-
-                        let next_state = match existing {
-                            Some(state) => state,
-                            None => {
-                                let mut map = state_map.write().unwrap();
-                                if let Some(&state) = map.get(&next_pair) {
-                                    state
-                                } else {
-                                    let mut counter = next_state_id.lock().unwrap();
-                                    let new_state = *counter;
-                                    *counter += 1;
-                                    map.insert(next_pair, new_state);
-                                    local_new_states.push((next_pair.0, next_pair.1, new_state));
-                                    new_state
-                                }
-                            }
-                        };
-
-                        local_arcs.push((
-                            *current_state,
-                            Arc::new(arc1.ilabel, 0, arc1.weight.clone(), next_state),
-                        ));
-                    }
-                }
-
-                // Handle epsilon input in FST2 (ilabel = 0)
-                for arc2 in fst2.arcs(*s2) {
-                    if arc2.ilabel == 0 {
-                        let next_pair = (*s1, arc2.nextstate);
-
-                        let existing = {
-                            let map = state_map.read().unwrap();
-                            map.get(&next_pair).copied()
-                        };
-
-                        let next_state = match existing {
-                            Some(state) => state,
-                            None => {
-                                let mut map = state_map.write().unwrap();
-                                if let Some(&state) = map.get(&next_pair) {
-                                    state
-                                } else {
-                                    let mut counter = next_state_id.lock().unwrap();
-                                    let new_state = *counter;
-                                    *counter += 1;
-                                    map.insert(next_pair, new_state);
-                                    local_new_states.push((next_pair.0, next_pair.1, new_state));
-                                    new_state
-                                }
-                            }
-                        };
-
-                        local_arcs.push((
-                            *current_state,
-                            Arc::new(0, arc2.olabel, arc2.weight.clone(), next_state),
-                        ));
-                    }
-                }
-
-                (local_new_states, local_arcs, local_final, *current_state)
-            })
-            .collect();
-
-        // Collect results and prepare next frontier
-        let mut next_frontier = Vec::new();
-
-        for (new_states, arcs, final_w, current_state_id) in frontier_results {
-            // Add arcs
-            if !arcs.is_empty() {
-                arc_data.lock().unwrap().extend(arcs);
-            }
-
-            // Add final weight
-            if let Some(w) = final_w {
-                final_data.lock().unwrap().push((current_state_id, w));
-            }
-
-            // Add newly discovered states to next frontier
-            for (s1, s2, state_id) in new_states {
-                if !visited.contains(&(s1, s2)) {
-                    visited.insert((s1, s2));
-                    next_frontier.push((s1, s2, state_id));
-                }
-            }
-        }
-
-        // Also check state_map for any states created by other threads that we haven't visited
-        let map = state_map.read().unwrap();
-        for (pair, &state_id) in map.iter() {
-            if !visited.contains(pair) {
-                visited.insert(*pair);
-                next_frontier.push((pair.0, pair.1, state_id));
-            }
-        }
-        drop(map);
-
-        frontier = next_frontier;
-    }
-
-    // Build the result FST
-    let num_states = *next_state_id.lock().unwrap() as usize;
-    let mut result = M::default();
-
-    // Add all states
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
-    // Set start state
-    result.set_start(0);
-
-    // Add final weights
-    for (state, weight) in final_data.lock().unwrap().drain(..) {
-        if let Some(existing) = result.final_weight(state) {
-            result.set_final(state, existing.plus(&weight));
-        } else {
-            result.set_final(state, weight);
-        }
-    }
-
-    // Add all arcs
-    for (source, arc) in arc_data.lock().unwrap().drain(..) {
-        result.add_arc(source, arc);
-    }
-
-    Ok(result)
-}
-
-/// Non-parallel fallback for compose_parallel
-///
-/// Uses sequential composition when the parallel feature is disabled.
+/// Non-parallel fallback for parallel_relax_arcs
 #[cfg(not(feature = "parallel"))]
-pub fn compose_parallel<W, F1, F2, M>(fst1: &F1, fst2: &F2) -> Result<M>
+pub fn parallel_relax_arcs<W>(distances: &[W], arcs_by_state: &[(StateId, Vec<Arc<W>>)]) -> Vec<W>
 where
     W: Semiring,
-    F1: Fst<W>,
-    F2: Fst<W>,
-    M: MutableFst<W> + Default,
 {
-    // Fall back to sequential compose
-    crate::algorithms::compose_default(fst1, fst2)
+    let mut result = distances.to_vec();
+    for (state, arcs) in arcs_by_state {
+        let state_dist = &distances[*state as usize];
+        if !<W as num_traits::Zero>::is_zero(state_dist) {
+            for arc in arcs {
+                let next_weight = state_dist.times(&arc.weight);
+                result[arc.nextstate as usize].plus_assign(&next_weight);
+            }
+        }
+    }
+    result
 }
 
-/// Parallel shortest distance computation
+/// Returns the forward shortest distances, computing independent strongly
+/// connected components in parallel.
 ///
-/// Computes shortest distances from the start state to all reachable states
-/// using parallel relaxation with Bellman-Ford style convergence checking.
+/// The result equals [`shortest_distance`](crate::algorithms::shortest_distance())
+/// in every semiring (up to the order of floating-point sums). The
+/// components of the machine are grouped into layers of the condensation:
+/// a component's layer is one more than the largest layer of a component
+/// with an arc into it. Layers are processed in order; within a layer the
+/// components run in parallel. Each state's incoming sum is pulled from its
+/// predecessors in earlier layers, whose distances are final, so no locks are
+/// needed and no path is counted twice. A cyclic component is closed by
+/// [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with)
+/// on the component alone, entered from a new start state through arcs
+/// weighted by the incoming sums, so it is exact or refused exactly as the
+/// sequential function would be.
+///
+/// # Semiring requirements
+///
+/// As for [`shortest_distance`](crate::algorithms::shortest_distance()).
 ///
 /// # Complexity
 ///
-/// - **Time:** O(V * E / P) worst case where P = number of processors
-/// - **Space:** O(V) for distance storage
+/// Work $`O(V + E)`$ plus the closures of the cyclic components; span
+/// proportional to the number of layers.
+///
+/// # Errors
+///
+/// As for [`shortest_distance_with`](crate::algorithms::distance::shortest_distance_with):
+/// a divergent or non-converging cyclic component is refused.
 ///
 /// # Examples
 ///
@@ -635,83 +456,122 @@ where
 /// use arcweight::prelude::*;
 /// use arcweight::algorithms::parallel::shortest_distance_parallel;
 ///
-/// let mut fst = VectorFst::<TropicalWeight>::new();
+/// let mut fst = VectorFst::<LogWeight>::new();
 /// let s0 = fst.add_state();
 /// let s1 = fst.add_state();
-/// let s2 = fst.add_state();
 /// fst.set_start(s0);
-/// fst.set_final(s2, TropicalWeight::one());
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
-/// fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(2.0), s2));
+/// fst.set_final(s1, LogWeight::one());
+/// fst.add_arc(s0, Arc::new(1, 1, LogWeight::new(0.0), s1));
 ///
-/// let distances = shortest_distance_parallel(&fst).unwrap();
+/// // one path of weight one: the distance of state 1 is one (0 in -ln form).
+/// let d = shortest_distance_parallel(&fst)?;
+/// assert_eq!(*d[1].value(), 0.0);
+/// # Ok::<(), arcweight::Error>(())
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::ShortestDistance`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn shortest_distance_parallel<W, F>(fst: &F) -> Result<Vec<W>>
 where
     W: Semiring + Send + Sync,
     F: Fst<W> + Sync,
 {
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(Vec::new());
+    use crate::algorithms::distance::{ShortestDistanceOptions, shortest_distance_with};
+    use crate::algorithms::structure::components;
+    use crate::fst::VectorFst;
+
+    let n = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Ok(vec![W::zero(); n]);
+    };
+    let comps = components(fst);
+    let k = comps.num_components;
+    // incoming arcs, and the layer of each component
+    let mut incoming: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            incoming[a.nextstate as usize].push((q, a.weight.clone()));
+        }
+    }
+    let mut members: Vec<Vec<StateId>> = vec![Vec::new(); k];
+    for q in 0..n {
+        members[comps.component[q] as usize].push(q as StateId);
+    }
+    let mut layer = vec![0usize; k];
+    for c in 0..k {
+        for &q in &members[c] {
+            for (src, _) in &incoming[q as usize] {
+                let d = comps.component[*src as usize] as usize;
+                if d != c {
+                    layer[c] = layer[c].max(layer[d] + 1);
+                }
+            }
+        }
+    }
+    let num_layers = layer.iter().max().map_or(0, |m| m + 1);
+    let mut by_layer: Vec<Vec<usize>> = vec![Vec::new(); num_layers];
+    for (c, &l) in layer.iter().enumerate() {
+        by_layer[l].push(c);
     }
 
-    let start = match fst.start() {
-        Some(s) => s,
-        None => return Ok(vec![W::zero(); num_states]),
-    };
-
-    // Initialize distances
-    let distances: Vec<Mutex<W>> = (0..num_states)
-        .map(|i| {
-            if i as StateId == start {
-                Mutex::new(W::one())
-            } else {
-                Mutex::new(W::zero())
-            }
-        })
-        .collect();
-
-    // Use Bellman-Ford style relaxation with convergence check
-    // For idempotent semirings (like tropical), this converges quickly
-    let max_iterations = num_states;
-    let changed = StdArc::new(std::sync::atomic::AtomicBool::new(true));
-
-    for _ in 0..max_iterations {
-        // Use Acquire to synchronize with Release stores from previous iteration
-        if !changed.load(std::sync::atomic::Ordering::Acquire) {
-            break;
-        }
-        // Use Release to ensure all distance updates are visible before next iteration checks
-        changed.store(false, std::sync::atomic::Ordering::Release);
-
-        // Parallel relaxation of all edges
-        (0..num_states as StateId)
-            .into_par_iter()
-            .for_each(|state| {
-                let state_dist = distances[state as usize].lock().unwrap().clone();
-
-                if !<W as num_traits::Zero>::is_zero(&state_dist) {
-                    for arc in fst.arcs(state) {
-                        let new_dist = state_dist.times(&arc.weight);
-                        let mut target = distances[arc.nextstate as usize].lock().unwrap();
-                        let combined = target.plus(&new_dist);
-                        if combined != *target {
-                            *target = combined;
-                            // Use Release to ensure distance update is visible before setting flag
-                            changed.store(true, std::sync::atomic::Ordering::Release);
-                        }
+    let parallel = ParallelFunction::ShortestDistance.runs_in_parallel(n);
+    let mut dist = vec![W::zero(); n];
+    for comps_here in &by_layer {
+        let results: Vec<Result<Vec<(StateId, W)>>> = map_in_order(comps_here, parallel, |&c| {
+            let states = &members[c];
+            let inside = |q: StateId| comps.component[q as usize] as usize == c;
+            let mut acc: Vec<W> = Vec::with_capacity(states.len());
+            let mut cyclic = false;
+            for &q in states {
+                let mut sum = if q == start { W::one() } else { W::zero() };
+                for (src, w) in &incoming[q as usize] {
+                    if inside(*src) {
+                        cyclic = true;
+                    } else if !Semiring::is_zero(&dist[*src as usize]) {
+                        sum = sum.plus(&dist[*src as usize].times(w));
                     }
                 }
-            });
+                acc.push(sum);
+            }
+            if !cyclic {
+                return Ok(states.iter().copied().zip(acc).collect());
+            }
+            // the component alone, entered from a new start state
+            let mut local = vec![StateId::MAX; n];
+            let mut sub = VectorFst::<W>::new();
+            for (i, &q) in states.iter().enumerate() {
+                local[q as usize] = i as StateId;
+                sub.add_state();
+            }
+            let s = sub.add_state();
+            sub.set_start(s);
+            for (i, w) in acc.iter().enumerate() {
+                if !Semiring::is_zero(w) {
+                    sub.add_arc(s, Arc::new(0, 0, w.clone(), i as StateId));
+                }
+            }
+            for &q in states {
+                for a in fst.arcs(q) {
+                    if inside(a.nextstate) {
+                        sub.add_arc(
+                            local[q as usize],
+                            Arc::new(0, 0, a.weight.clone(), local[a.nextstate as usize]),
+                        );
+                    }
+                }
+            }
+            let d = shortest_distance_with(&sub, &ShortestDistanceOptions::default())?;
+            Ok(states.iter().copied().zip(d).collect())
+        });
+        for r in results {
+            for (q, w) in r? {
+                dist[q as usize] = w;
+            }
+        }
     }
-
-    // Extract final distances
-    Ok(distances
-        .into_iter()
-        .map(|m| m.into_inner().unwrap())
-        .collect())
+    Ok(dist)
 }
 
 /// Non-parallel fallback for shortest_distance_parallel
@@ -773,10 +633,27 @@ where
 /// assert_eq!(*distances[2].value(), 3.0); // Via both arcs
 /// ```
 ///
+/// # Errors
+///
+/// - [`Error::SemiringRequirement`] unless the semiring is idempotent with
+///   the path property (tropical-like: the bucket of a state is its distance
+///   value divided by `delta`).
+/// - [`Error::Precondition`] for a negative arc weight (delta stepping needs
+///   non-negative weights) or a `delta` that is not positive and finite.
+///
+/// The result equals
+/// [`shortest_distance`](crate::algorithms::shortest_distance()); the
+/// kernel tests check it on random cyclic machines.
+///
 /// # References
 ///
-/// Meyer, U., & Sanders, P. (2003). "Δ-stepping: A parallelizable shortest path algorithm."
-/// Journal of Algorithms, 49(1), 114-152.
+/// - Ulrich Meyer and Peter Sanders. 2003. Δ-stepping: a parallelizable
+///   shortest path algorithm. *Journal of Algorithms* 49, 1 (2003), 114–152.
+///   <https://doi.org/10.1016/S0196-6774(03)00076-2>
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::DeltaStepping`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn delta_stepping_shortest_distance<W, F>(fst: &F, delta: f64) -> Result<Vec<W>>
 where
@@ -784,234 +661,107 @@ where
     W::Value: Into<f64> + Copy,
     F: Fst<W> + Sync,
 {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::collections::{BTreeMap, BTreeSet};
 
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(Vec::new());
-    }
-
-    let start = match fst.start() {
-        Some(s) => s,
-        None => return Ok(vec![W::zero(); num_states]),
+    let n = fst.num_states();
+    let Some(start) = fst.start() else {
+        return Ok(vec![W::zero(); n]);
     };
-
-    // Initialize distances (using Mutex for thread-safe updates)
-    let distances: Vec<Mutex<W>> = (0..num_states)
-        .map(|i| {
-            if i as StateId == start {
-                Mutex::new(W::one())
-            } else {
-                Mutex::new(W::zero())
+    let props = W::properties();
+    if !(props.idempotent && props.path) {
+        return Err(Error::SemiringRequirement {
+            algorithm: "delta stepping",
+            requirement: "idempotent with the path property (a tropical-like semiring)",
+        });
+    }
+    if !(delta > 0.0 && delta.is_finite()) {
+        return Err(Error::Precondition {
+            algorithm: "delta stepping",
+            message: format!("bucket width {delta} must be positive and finite"),
+        });
+    }
+    let value = |w: &W| -> f64 { (*w.value()).into() };
+    let mut light: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    let mut heavy: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    for q in fst.states() {
+        for a in fst.arcs(q) {
+            let v = value(&a.weight);
+            if v < 0.0 {
+                return Err(Error::Precondition {
+                    algorithm: "delta stepping",
+                    message: format!("arc from state {q} has negative weight {v}"),
+                });
             }
-        })
-        .collect();
-
-    // Pre-compute light and heavy edges for each state
-    // Light edges: weight < delta (in appropriate semiring metric)
-    // Heavy edges: weight >= delta
-    let light_edges: Vec<Vec<(StateId, W)>> = (0..num_states)
-        .map(|state| {
-            fst.arcs(state as StateId)
-                .filter(|arc| is_light_edge(&arc.weight, delta))
-                .map(|arc| (arc.nextstate, arc.weight.clone()))
-                .collect()
-        })
-        .collect();
-
-    let heavy_edges: Vec<Vec<(StateId, W)>> = (0..num_states)
-        .map(|state| {
-            fst.arcs(state as StateId)
-                .filter(|arc| !is_light_edge(&arc.weight, delta))
-                .map(|arc| (arc.nextstate, arc.weight.clone()))
-                .collect()
-        })
-        .collect();
-
-    // Buckets: array of sets of nodes
-    // Using a simpler approach with atomic flags for bucket membership
-    let max_buckets = ((num_states as f64) * 2.0 / delta).ceil() as usize + 1;
-    let buckets: Vec<Mutex<FxHashSet<StateId>>> = (0..max_buckets)
-        .map(|_| Mutex::new(FxHashSet::default()))
-        .collect();
-
-    // Add start node to bucket 0
-    buckets[0].lock().unwrap().insert(start);
-
-    // Current bucket index
-    let current_bucket = AtomicUsize::new(0);
-    let any_updates = AtomicBool::new(true);
-
-    // Process buckets
-    while any_updates.load(Ordering::Relaxed) {
-        any_updates.store(false, Ordering::Relaxed);
-
-        let bucket_idx = current_bucket.load(Ordering::Relaxed);
-
-        // Get nodes in current bucket
-        let mut current_nodes: Vec<StateId> = Vec::new();
-        {
-            let mut bucket = buckets[bucket_idx].lock().unwrap();
-            current_nodes.extend(bucket.drain());
-        }
-
-        if current_nodes.is_empty() {
-            // Move to next non-empty bucket
-            let next_bucket = buckets
-                .iter()
-                .enumerate()
-                .skip(bucket_idx + 1)
-                .take(max_buckets - bucket_idx - 1)
-                .find(|(_, b)| !b.lock().unwrap().is_empty())
-                .map(|(i, _)| i);
-
-            if let Some(next_idx) = next_bucket {
-                current_bucket.store(next_idx, Ordering::Relaxed);
-                any_updates.store(true, Ordering::Relaxed);
+            if Semiring::is_zero(&a.weight) {
                 continue;
-            } else {
-                break;
             }
+            let list = if v < delta { &mut light } else { &mut heavy };
+            list[q as usize].push((a.nextstate, a.weight.clone()));
         }
+    }
+    let bucket_of = |w: &W| -> u64 { (value(w) / delta).floor() as u64 };
 
-        any_updates.store(true, Ordering::Relaxed);
+    let parallel = ParallelFunction::DeltaStepping.runs_in_parallel(n);
+    // the relaxation requests along `edges` from each state of `from`, in order
+    let requests =
+        |from: &[StateId], edges: &[Vec<(StateId, W)>], dist: &[W]| -> Vec<(StateId, W)> {
+            map_in_order(from, parallel, |&u| {
+                let du = dist[u as usize].clone();
+                edges[u as usize]
+                    .iter()
+                    .map(|(v, w)| (*v, du.times(w)))
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+    let mut dist = vec![W::zero(); n];
+    let mut buckets: BTreeMap<u64, BTreeSet<StateId>> = BTreeMap::new();
+    dist[start as usize] = W::one();
+    buckets
+        .entry(bucket_of(&dist[start as usize]))
+        .or_default()
+        .insert(start);
 
-        // Phase 1: Relax light edges (may add nodes back to current bucket)
-        let mut light_iterations = 0;
-        let max_light_iterations = num_states; // Prevent infinite loops
-
-        loop {
-            if current_nodes.is_empty() || light_iterations >= max_light_iterations {
-                break;
-            }
-            light_iterations += 1;
-
-            // Parallel relaxation of light edges
-            let updates: Vec<Vec<(StateId, W)>> = current_nodes
-                .par_iter()
-                .map(|&node| {
-                    let node_dist = distances[node as usize].lock().unwrap().clone();
-                    let mut local_updates = Vec::new();
-
-                    if !<W as num_traits::Zero>::is_zero(&node_dist) {
-                        for (next_state, weight) in &light_edges[node as usize] {
-                            let new_dist = node_dist.times(weight);
-                            local_updates.push((*next_state, new_dist));
+    // relaxes a request; moves the state to the bucket of its new distance
+    let relax =
+        |dist: &mut Vec<W>, buckets: &mut BTreeMap<u64, BTreeSet<StateId>>, v: StateId, d: W| {
+            let old = &dist[v as usize];
+            let better = old.plus(&d);
+            if better != *old {
+                if !Semiring::is_zero(old) {
+                    let ob = bucket_of(old);
+                    if let Some(set) = buckets.get_mut(&ob) {
+                        set.remove(&v);
+                        if set.is_empty() {
+                            buckets.remove(&ob);
                         }
                     }
-
-                    local_updates
-                })
-                .collect();
-
-            // Apply updates and collect nodes that improved
-            current_nodes.clear();
-            for node_updates in updates {
-                for (next_state, new_dist) in node_updates {
-                    let mut target = distances[next_state as usize].lock().unwrap();
-                    let combined = target.plus(&new_dist);
-                    if combined != *target {
-                        *target = combined;
-                        // Re-add to current bucket for further processing
-                        current_nodes.push(next_state);
-                    }
                 }
+                buckets.entry(bucket_of(&better)).or_default().insert(v);
+                dist[v as usize] = better;
             }
-
-            // Deduplicate
-            current_nodes.sort();
-            current_nodes.dedup();
-        }
-
-        // Phase 2: Relax heavy edges (add nodes to future buckets)
-        // Get all nodes that were processed (including those added during light phase)
-        let processed_nodes: Vec<StateId> = {
-            let mut nodes: Vec<StateId> = (0..num_states as StateId)
-                .filter(|&s| {
-                    let dist = distances[s as usize].lock().unwrap();
-                    !<W as num_traits::Zero>::is_zero(&dist)
-                })
-                .collect();
-            nodes.sort();
-            nodes.dedup();
-            nodes
         };
 
-        // Parallel relaxation of heavy edges
-        let heavy_updates: Vec<Vec<(StateId, W)>> = processed_nodes
-            .par_iter()
-            .map(|&node| {
-                let node_dist = distances[node as usize].lock().unwrap().clone();
-                let mut local_updates = Vec::new();
-
-                if !<W as num_traits::Zero>::is_zero(&node_dist) {
-                    for (next_state, weight) in &heavy_edges[node as usize] {
-                        let new_dist = node_dist.times(weight);
-                        local_updates.push((*next_state, new_dist));
-                    }
-                }
-
-                local_updates
-            })
-            .collect();
-
-        // Apply heavy edge updates
-        for node_updates in heavy_updates {
-            for (next_state, new_dist) in node_updates {
-                let mut target = distances[next_state as usize].lock().unwrap();
-                let combined = target.plus(&new_dist);
-                if combined != *target {
-                    // Compute bucket for the combined distance
-                    let actual_bucket = compute_bucket_index(&combined, delta, max_buckets);
-                    *target = combined;
-                    // Add to appropriate future bucket if it's ahead of current
-                    if actual_bucket > bucket_idx && actual_bucket < max_buckets {
-                        buckets[actual_bucket].lock().unwrap().insert(next_state);
-                    }
-                }
+    while let Some((&i, _)) = buckets.iter().next() {
+        let mut settled: Vec<StateId> = Vec::new();
+        // light phases: states may re-enter bucket i
+        while let Some(current) = buckets.remove(&i) {
+            let current: Vec<StateId> = current.into_iter().collect();
+            settled.extend(&current);
+            for (v, d) in requests(&current, &light, &dist) {
+                relax(&mut dist, &mut buckets, v, d);
             }
         }
-
-        // Move to next bucket
-        current_bucket.fetch_add(1, Ordering::Relaxed);
+        // heavy phase from every state settled in this bucket
+        settled.sort_unstable();
+        settled.dedup();
+        for (v, d) in requests(&settled, &heavy, &dist) {
+            relax(&mut dist, &mut buckets, v, d);
+        }
     }
-
-    // Extract final distances
-    Ok(distances
-        .into_iter()
-        .map(|m| m.into_inner().unwrap())
-        .collect())
-}
-
-/// Helper: Check if an edge is "light" (weight < delta in appropriate metric)
-///
-/// For numeric semirings like TropicalWeight, extracts the value and compares with delta.
-/// Light edges (weight < delta) are processed more frequently in the delta-stepping algorithm.
-#[cfg(feature = "parallel")]
-fn is_light_edge<W: Semiring>(weight: &W, delta: f64) -> bool
-where
-    W::Value: Into<f64> + Copy,
-{
-    let weight_val: f64 = (*weight.value()).into();
-    weight_val < delta
-}
-
-/// Helper: Compute bucket index for a given distance
-///
-/// For numeric semirings, bucket = floor(dist / delta), which distributes
-/// nodes across buckets based on their tentative distance.
-#[cfg(feature = "parallel")]
-fn compute_bucket_index<W: Semiring>(dist: &W, delta: f64, max_buckets: usize) -> usize
-where
-    W::Value: Into<f64> + Copy,
-{
-    if <W as num_traits::Zero>::is_zero(dist) {
-        max_buckets // Unreachable nodes go to last bucket
-    } else {
-        let dist_val: f64 = (*dist.value()).into();
-        let bucket = (dist_val / delta).floor() as usize;
-        bucket.min(max_buckets - 1)
-    }
+    Ok(dist)
 }
 
 /// Non-parallel fallback for delta_stepping_shortest_distance
@@ -1025,27 +775,35 @@ where
     crate::algorithms::shortest_distance(fst)
 }
 
-/// Parallel determinization with work-stealing
+/// Determinizes a weighted machine by the weighted subset construction,
+/// expanding each breadth-first frontier of subsets in parallel.
 ///
-/// This algorithm uses a work-stealing approach for parallelizing the subset
-/// construction algorithm. Each worker thread processes subsets from a shared
-/// work queue, enabling dynamic load balancing.
+/// The result is the machine [`determinize`](crate::algorithms::determinize())
+/// returns, state for state and weight for weight: both run the one subset
+/// step that groups arcs by their `(ilabel, olabel)` pair (so transducers
+/// keep their output labels and epsilon is an ordinary label pair) and
+/// normalizes each destination subset by its least weight. Here the subsets
+/// of one breadth-first level are expanded on the rayon pool; the states are
+/// then renumbered in the order the sequential construction discovers them
+/// (a linear pass on the calling thread), so the machine is the same for
+/// every number of threads and every run.
 ///
-/// # Algorithm
+/// # Semiring requirements
 ///
-/// 1. Initialize work queue with start subset
-/// 2. Workers steal subsets from the queue
-/// 3. Each worker:
-///    - Processes a subset to find outgoing transitions
-///    - Creates new subsets for unvisited destinations
-///    - Adds new subsets to the work queue
-/// 4. Workers use atomic operations to avoid conflicts
-/// 5. Result FST is assembled from all discovered states
+/// As for [`determinize`](crate::algorithms::determinize()): a
+/// [`DivisibleSemiring`](crate::semiring::DivisibleSemiring) whose `Ord`
+/// selects the residual of each subset.
 ///
 /// # Complexity
 ///
-/// - **Time:** O(2^V / P) worst case, O((V + E) / P) typical case
-/// - **Space:** O(2^V) for subset storage (same as sequential)
+/// The work of the sequential subset construction (exponential in the
+/// number of states in the worst case); the span is the number of
+/// breadth-first levels times the largest expansion of one subset.
+///
+/// # Errors
+///
+/// Returns [`Error::Algorithm`] when the machine has no start state, as
+/// [`determinize`](crate::algorithms::determinize()) does.
 ///
 /// # Examples
 ///
@@ -1059,14 +817,23 @@ where
 /// let s2 = fst.add_state();
 /// fst.set_start(s0);
 /// fst.set_final(s2, TropicalWeight::one());
-/// // Non-deterministic: two arcs with same input label
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
-/// fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(2.0), s2));
-/// fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(1.0), s2));
+/// // two arcs with the same labels: nondeterministic
+/// fst.add_arc(s0, Arc::new(1, 7, TropicalWeight::new(1.0), s1));
+/// fst.add_arc(s0, Arc::new(1, 7, TropicalWeight::new(2.0), s2));
+/// fst.add_arc(s1, Arc::new(2, 8, TropicalWeight::new(1.0), s2));
 ///
-/// let det: VectorFst<TropicalWeight> = determinize_parallel(&fst).unwrap();
-/// // Result is deterministic
+/// let det: VectorFst<TropicalWeight> = determinize_parallel(&fst)?;
+/// // one arc 1:7 of weight 1 leaves the start; output labels are kept
+/// let arcs: Vec<_> = det.arcs(det.start().unwrap()).collect();
+/// assert_eq!(arcs.len(), 1);
+/// assert_eq!((arcs[0].ilabel, arcs[0].olabel), (1, 7));
+/// assert_eq!(arcs[0].weight, TropicalWeight::new(1.0));
+/// # Ok::<(), arcweight::Error>(())
 /// ```
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::Determinize`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn determinize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
@@ -1074,585 +841,362 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let start = fst
+            .start()
+            .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
+        let (result, _) = determinize_parallel_from(fst, [(start, W::one())], None)?
+            .expect("the initial weight one is not zero");
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
+}
 
-    let start = fst
-        .start()
-        .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
+/// The parallel form of
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from):
+/// determinizes `fst` from the weighted initial subset `initial`, expanding
+/// each breadth-first level of subsets in parallel, with subsets identified
+/// after quantizing by `delta` when given. Returns the machine numbered as
+/// the sequential form numbers it, and the initial weight, or `None` when
+/// every initial weight is zero; fails as the sequential form does.
+#[cfg(feature = "parallel")]
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Result<Option<(M, W)>>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    use crate::algorithms::determinize::{WeightedSubset, expand_subset};
 
-    // Weighted subset type
-    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-    struct WeightedSubset<W: Semiring> {
-        states: BTreeMap<StateId, W>,
-    }
-
-    impl<W: Semiring> WeightedSubset<W> {
-        fn new() -> Self {
-            Self {
-                states: BTreeMap::new(),
-            }
-        }
-
-        fn insert(&mut self, state: StateId, weight: W) {
-            self.states
-                .entry(state)
-                .and_modify(|w| w.plus_assign(&weight))
-                .or_insert(weight);
-        }
-
-        fn normalize(&mut self) -> Option<W>
-        where
-            W: crate::semiring::DivisibleSemiring + Ord,
-        {
-            if self.states.is_empty() {
-                return None;
-            }
-
-            let min_weight = self.states.values().min()?.clone();
-
-            if <W as num_traits::Zero>::is_zero(&min_weight) {
-                return None;
-            }
-
-            for weight in self.states.values_mut() {
-                match weight.divide(&min_weight) {
-                    Some(normalized) => *weight = normalized,
-                    None => return None,
-                }
-            }
-
-            Some(min_weight)
-        }
-    }
-
-    // Thread-safe data structures
-    let subset_map: StdArc<RwLock<FxHashMap<WeightedSubset<W>, StateId>>> =
-        StdArc::new(RwLock::new(FxHashMap::default()));
-    let next_state_id = AtomicU32::new(0);
-
-    // Work queue: subsets to process
-    let work_queue: StdArc<Mutex<Vec<(WeightedSubset<W>, StateId)>>> =
-        StdArc::new(Mutex::new(Vec::new()));
-
-    // Collected results
-    let arc_data: StdArc<Mutex<Vec<(StateId, crate::fst::Label, W, StateId)>>> =
-        StdArc::new(Mutex::new(Vec::new()));
-    let final_data: StdArc<Mutex<Vec<(StateId, W)>>> = StdArc::new(Mutex::new(Vec::new()));
-
-    // Create initial subset
-    let mut start_subset = WeightedSubset::new();
-    start_subset.insert(start, W::one());
-
-    // Register start state
-    let start_new = next_state_id.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut map = subset_map.write().unwrap();
-        map.insert(start_subset.clone(), start_new);
-    }
-
-    // Add to work queue
-    work_queue.lock().unwrap().push((start_subset, start_new));
-
-    // Parallel processing with work stealing
-    let num_threads = rayon::current_num_threads();
-    let processed_count = AtomicU32::new(0);
-    let total_work_estimate = AtomicU32::new(1); // At least start subset
-
-    rayon::scope(|s| {
-        for _ in 0..num_threads {
-            let subset_map = StdArc::clone(&subset_map);
-            let work_queue = StdArc::clone(&work_queue);
-            let arc_data = StdArc::clone(&arc_data);
-            let final_data = StdArc::clone(&final_data);
-            let next_state_id = &next_state_id;
-            let processed_count = &processed_count;
-            let total_work_estimate = &total_work_estimate;
-
-            s.spawn(move |_| {
-                loop {
-                    // Try to steal work
-                    let work_item = {
-                        let mut queue = work_queue.lock().unwrap();
-                        queue.pop()
-                    };
-
-                    match work_item {
-                        Some((subset, current_state)) => {
-                            // Process this subset
-                            let mut transitions: FxHashMap<crate::fst::Label, WeightedSubset<W>> =
-                                FxHashMap::default();
-                            let mut final_weight = W::zero();
-
-                            for (&state, weight) in &subset.states {
-                                // Accumulate final weights
-                                if let Some(fw) = fst.final_weight(state) {
-                                    final_weight.plus_assign(&weight.times(fw));
-                                }
-
-                                // Process arcs
-                                for arc in fst.arcs(state) {
-                                    let next_weight = weight.times(&arc.weight);
-                                    transitions
-                                        .entry(arc.ilabel)
-                                        .or_insert_with(WeightedSubset::new)
-                                        .insert(arc.nextstate, next_weight);
-                                }
-                            }
-
-                            // Record final weight
-                            if !<W as num_traits::Zero>::is_zero(&final_weight) {
-                                final_data
-                                    .lock()
-                                    .unwrap()
-                                    .push((current_state, final_weight));
-                            }
-
-                            // Process transitions
-                            for (label, mut next_subset) in transitions {
-                                if let Some(norm_weight) = next_subset.normalize() {
-                                    // Check if subset exists
-                                    let existing = {
-                                        let map = subset_map.read().unwrap();
-                                        map.get(&next_subset).copied()
-                                    };
-
-                                    let next_state = match existing {
-                                        Some(state) => state,
-                                        None => {
-                                            // Create new state
-                                            let mut map = subset_map.write().unwrap();
-                                            // Double-check after acquiring write lock
-                                            if let Some(&state) = map.get(&next_subset) {
-                                                state
-                                            } else {
-                                                let new_state =
-                                                    next_state_id.fetch_add(1, Ordering::Relaxed);
-                                                map.insert(next_subset.clone(), new_state);
-                                                // Add to work queue
-                                                work_queue
-                                                    .lock()
-                                                    .unwrap()
-                                                    .push((next_subset, new_state));
-                                                // Use Release to ensure work item is visible before count update
-                                                total_work_estimate.fetch_add(1, Ordering::Release);
-                                                new_state
-                                            }
-                                        }
-                                    };
-
-                                    // Record arc
-                                    arc_data.lock().unwrap().push((
-                                        current_state,
-                                        label,
-                                        norm_weight,
-                                        next_state,
-                                    ));
-                                }
-                            }
-
-                            // Use Release ordering to ensure all state updates are visible
-                            processed_count.fetch_add(1, Ordering::Release);
-                        }
-                        None => {
-                            // No work available, check if we're done
-                            // Use Acquire ordering to see all updates from other threads
-                            let processed = processed_count.load(Ordering::Acquire);
-                            let total = total_work_estimate.load(Ordering::Acquire);
-
-                            if processed >= total {
-                                // Double-check queue is empty while holding the lock
-                                // This ensures we don't miss work items added concurrently
-                                let queue_empty = work_queue.lock().unwrap().is_empty();
-                                if queue_empty {
-                                    // Final check: re-read counters with lock held
-                                    let final_processed = processed_count.load(Ordering::Acquire);
-                                    let final_total = total_work_estimate.load(Ordering::Acquire);
-                                    if final_processed >= final_total {
-                                        break;
-                                    }
-                                }
-                            }
-
-                            // Brief yield to avoid busy-waiting
-                            std::thread::yield_now();
-                        }
-                    }
-                }
-            });
-        }
-    });
-
-    // Build result FST
-    let num_states = next_state_id.load(Ordering::Relaxed) as usize;
+    let Some((start_subset, residual)) = WeightedSubset::initial(initial)? else {
+        return Ok(None);
+    };
+    let key = |s: &WeightedSubset<W>| match delta {
+        Some(d) => s.quantized(d),
+        None => s.clone(),
+    };
     let mut result = M::default();
-
-    for _ in 0..num_states {
-        result.add_state();
-    }
-
+    let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
+    let start_new = result.add_state();
     result.set_start(start_new);
+    ids.insert(key(&start_subset), start_new);
+    let mut frontier = vec![(start_subset, start_new)];
 
-    // Add final weights
-    for (state, weight) in final_data.lock().unwrap().drain(..) {
-        result.set_final(state, weight);
+    let parallel = ParallelFunction::Determinize.runs_in_parallel(fst.num_states());
+    while !frontier.is_empty() {
+        // the expansions are pure: compute the level (in parallel from the
+        // threshold on), then number the new subsets in level order on this
+        // thread.
+        let expansions: Vec<_> = map_in_order(&frontier, parallel, |(subset, _)| {
+            expand_subset(fst, subset)
+        })
+        .into_iter()
+        .collect::<Result<_>>()?;
+        let mut next = Vec::new();
+        for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
+            if let Some(w) = final_weight {
+                result.set_final(*state, w);
+            }
+            for ((ilabel, olabel), subset, weight) in transitions {
+                let k = key(&subset);
+                let target = match ids.get(&k) {
+                    Some(&t) => t,
+                    None => {
+                        let t = result.add_state();
+                        ids.insert(k, t);
+                        next.push((subset, t));
+                        t
+                    }
+                };
+                result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
+            }
+        }
+        frontier = next;
     }
-
-    // Add arcs
-    for (source, label, weight, target) in arc_data.lock().unwrap().drain(..) {
-        result.add_arc(source, Arc::new(label, label, weight, target));
-    }
-
-    Ok(result)
+    Ok(Some((
+        crate::algorithms::determinize::numbered_as_determinize(&result),
+        residual,
+    )))
 }
 
 /// Non-parallel fallback for determinize_parallel
 #[cfg(not(feature = "parallel"))]
 pub fn determinize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
 {
-    crate::algorithms::determinize(fst)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { crate::algorithms::determinize(fst) })();
+    crate::utils::with_symbols(fst, result)
 }
 
-/// Parallel minimization using partition refinement
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from),
+/// without the `parallel` feature.
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Result<Option<(M, W)>>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    crate::algorithms::determinize::determinize_from(fst, initial, delta)
+}
+
+/// Minimizes a deterministic weighted machine as
+/// [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft) does, computing
+/// each round of the partition refinement in parallel.
 ///
-/// This algorithm parallelizes Hopcroft's partition refinement algorithm
-/// by processing refinement blocks in parallel.
-///
-/// # Algorithm
-///
-/// 1. Initial partition: {final states} ∪ {non-final states}
-/// 2. Worklist contains blocks to be processed
-/// 3. Workers process blocks in parallel:
-///    - For each block B, split other blocks based on transitions into B
-///    - Add resulting smaller blocks to worklist
-/// 4. Build minimal FST from final partition
+/// The machine is trimmed and its weights pushed toward the start state, and
+/// weights are compared after rounding to a grid of step $`10^{-6}`$, as in
+/// `minimize_hopcroft`; the refinement is that of
+/// [`merge_equivalent_states_parallel`]. The partition reached is the one
+/// `minimize_hopcroft` reaches, so the two results have the same number of
+/// states, and for a deterministic acceptor that number is minimal.
 ///
 /// # Complexity
 ///
-/// - **Time:** O(n log n / P) where n = number of states, P = processors
-/// - **Space:** O(n) for partition storage
+/// The pushing as for `minimize_hopcroft`, then $`O(r (n + m))`$ work for
+/// `r` rounds (at most `n`), `n` states and `m` arcs, spread over the rayon
+/// pool within each round.
+///
+/// # Errors
+///
+/// As for [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft).
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::Minimize`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
 #[cfg(feature = "parallel")]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let Some((pushed, total)) =
+            crate::algorithms::minimize_hopcroft::push_for_minimization(fst, "minimize_parallel")?
+        else {
+            return Ok(M::default());
+        };
+        let delta = crate::algorithms::minimize_hopcroft::MINIMIZE_DELTA;
+        let parallel = ParallelFunction::Minimize.runs_in_parallel(pushed.num_states());
+        let mut result: M = refine_parallel(&pushed, |w: &W| w.quantize(delta), parallel);
+        crate::algorithms::minimize_hopcroft::put_initial_weight(&mut result, total);
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
+}
+
+/// Merges the equivalent states of a machine with its weights as they
+/// stand, as
+/// [`merge_equivalent_states`](crate::algorithms::merge_equivalent_states)
+/// does, computing each round of the partition refinement in parallel.
+///
+/// Two states are equivalent when they have the same final weight and, for
+/// each arc, an arc with the same labels and weight into an equivalent
+/// state; weights are compared exactly. The rounds of Moore's refinement
+/// compute every state's signature (its block, final weight, and arcs with
+/// target blocks) in parallel and number the signatures in state order, so
+/// the result is the same for any number of threads. The partition reached
+/// is the coarsest, the one `merge_equivalent_states` computes. The result
+/// is minimal only for a deterministic machine with pushed weights; for
+/// minimization use [`minimize_parallel`].
+///
+/// # Complexity
+///
+/// $`O(r (n + m))`$ work for `r` rounds (at most `n`), `n` states and `m`
+/// arcs, spread over the rayon pool within each round.
+///
+/// # Errors
+///
+/// None at present; the `Result` is kept for the shared signature with the
+/// minimizations.
+///
+/// Runs in parallel from the threshold of
+/// [`ParallelFunction::MergeEquivalentStates`] on, and the same algorithm on the calling
+/// thread below it, with the same result.
+#[cfg(feature = "parallel")]
+pub fn merge_equivalent_states_parallel<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring + std::hash::Hash + Eq + Send + Sync,
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let num_states = fst.num_states();
-    if num_states == 0 {
-        return Ok(M::default());
-    }
-
-    // Initial partition: separate final and non-final states
-    let mut final_states: FxHashSet<StateId> = FxHashSet::default();
-    let mut non_final_states: FxHashSet<StateId> = FxHashSet::default();
-
-    // Collect final state weights for grouping
-    let mut final_weight_groups: FxHashMap<u64, Vec<StateId>> = FxHashMap::default();
-
-    for state in fst.states() {
-        if let Some(weight) = fst.final_weight(state) {
-            final_states.insert(state);
-            // Hash the weight for grouping (states with same final weight)
-            let weight_hash = {
-                use std::hash::Hasher;
-                let mut hasher = rustc_hash::FxHasher::default();
-                std::hash::Hash::hash(weight, &mut hasher);
-                hasher.finish()
-            };
-            final_weight_groups
-                .entry(weight_hash)
-                .or_default()
-                .push(state);
-        } else {
-            non_final_states.insert(state);
-        }
-    }
-
-    // Build initial partition
-    let mut partition: Vec<FxHashSet<StateId>> = Vec::new();
-
-    // Add final state groups
-    for (_hash, states) in final_weight_groups {
-        if !states.is_empty() {
-            partition.push(states.into_iter().collect());
-        }
-    }
-
-    // Add non-final states
-    if !non_final_states.is_empty() {
-        partition.push(non_final_states);
-    }
-
-    // Build reverse adjacency: for each state, list of (source_state, label) pairs
-    let reverse_adj: Vec<Vec<(StateId, crate::fst::Label)>> = {
-        let mut rev = vec![Vec::new(); num_states];
-        for state in fst.states() {
-            for arc in fst.arcs(state) {
-                rev[arc.nextstate as usize].push((state, arc.ilabel));
-            }
-        }
-        rev
-    };
-
-    // State to partition index mapping
-    let state_to_partition: StdArc<RwLock<Vec<usize>>> =
-        StdArc::new(RwLock::new(vec![0; num_states]));
-
-    // Update initial mapping
-    {
-        let mut map = state_to_partition.write().unwrap();
-        for (idx, block) in partition.iter().enumerate() {
-            for &state in block {
-                map[state as usize] = idx;
-            }
-        }
-    }
-
-    // Worklist of block indices to process
-    let worklist: StdArc<Mutex<Vec<usize>>> =
-        StdArc::new(Mutex::new((0..partition.len()).collect()));
-
-    // Partition storage with synchronization
-    let partition_storage: StdArc<RwLock<Vec<FxHashSet<StateId>>>> =
-        StdArc::new(RwLock::new(partition));
-
-    let refinement_done = std::sync::atomic::AtomicBool::new(false);
-    let active_workers = AtomicUsize::new(0);
-
-    // Parallel partition refinement
-    rayon::scope(|s| {
-        let num_threads = rayon::current_num_threads();
-
-        for _ in 0..num_threads {
-            let state_to_partition = StdArc::clone(&state_to_partition);
-            let worklist = StdArc::clone(&worklist);
-            let partition_storage = StdArc::clone(&partition_storage);
-            let reverse_adj = &reverse_adj;
-            let refinement_done = &refinement_done;
-            let active_workers = &active_workers;
-
-            s.spawn(move |_| {
-                loop {
-                    // Try to get work
-                    let block_idx = {
-                        let mut wl = worklist.lock().unwrap();
-                        wl.pop()
-                    };
-
-                    match block_idx {
-                        Some(idx) => {
-                            active_workers.fetch_add(1, Ordering::Relaxed);
-
-                            // Get the block to process
-                            let block: Vec<StateId> = {
-                                let parts = partition_storage.read().unwrap();
-                                if idx < parts.len() {
-                                    parts[idx].iter().copied().collect()
-                                } else {
-                                    Vec::new()
-                                }
-                            };
-
-                            if block.is_empty() {
-                                active_workers.fetch_sub(1, Ordering::Relaxed);
-                                continue;
-                            }
-
-                            // Find all states that can reach this block, grouped by label
-                            let mut predecessors_by_label: FxHashMap<
-                                crate::fst::Label,
-                                FxHashSet<StateId>,
-                            > = FxHashMap::default();
-
-                            for &target_state in &block {
-                                for &(source_state, label) in &reverse_adj[target_state as usize] {
-                                    predecessors_by_label
-                                        .entry(label)
-                                        .or_default()
-                                        .insert(source_state);
-                                }
-                            }
-
-                            // For each label, refine other blocks
-                            for (_label, predecessors) in predecessors_by_label {
-                                // Find blocks to split
-                                let blocks_to_check: Vec<usize> = {
-                                    let map = state_to_partition.read().unwrap();
-                                    let mut block_indices: FxHashSet<usize> = FxHashSet::default();
-                                    for &pred in &predecessors {
-                                        block_indices.insert(map[pred as usize]);
-                                    }
-                                    block_indices.into_iter().collect()
-                                };
-
-                                for check_idx in blocks_to_check {
-                                    // Get states in this block
-                                    let block_states: Vec<StateId> = {
-                                        let parts = partition_storage.read().unwrap();
-                                        if check_idx < parts.len() {
-                                            parts[check_idx].iter().copied().collect()
-                                        } else {
-                                            continue;
-                                        }
-                                    };
-
-                                    // Split: states that can reach target block vs those that can't
-                                    let can_reach: FxHashSet<StateId> = block_states
-                                        .iter()
-                                        .filter(|s| predecessors.contains(s))
-                                        .copied()
-                                        .collect();
-
-                                    let cannot_reach: FxHashSet<StateId> = block_states
-                                        .iter()
-                                        .filter(|s| !predecessors.contains(s))
-                                        .copied()
-                                        .collect();
-
-                                    // If both sets are non-empty, we have a split
-                                    if !can_reach.is_empty() && !cannot_reach.is_empty() {
-                                        // Lock ordering: always acquire partition_storage before state_to_partition
-                                        // to prevent deadlocks when multiple threads need both locks.
-                                        let mut parts = partition_storage.write().unwrap();
-                                        let mut map = state_to_partition.write().unwrap();
-
-                                        // Keep smaller set in original block, create new block for larger
-                                        let (keep, split) = if can_reach.len() <= cannot_reach.len()
-                                        {
-                                            (can_reach, cannot_reach)
-                                        } else {
-                                            (cannot_reach, can_reach)
-                                        };
-
-                                        // Update original block
-                                        if check_idx < parts.len() {
-                                            parts[check_idx] = keep;
-                                        }
-
-                                        // Create new block
-                                        let new_idx = parts.len();
-                                        parts.push(split.clone());
-
-                                        // Update state mapping
-                                        for &state in &split {
-                                            map[state as usize] = new_idx;
-                                        }
-
-                                        // Add new block to worklist
-                                        worklist.lock().unwrap().push(new_idx);
-                                    }
-                                }
-                            }
-
-                            active_workers.fetch_sub(1, Ordering::Relaxed);
-                        }
-                        None => {
-                            // No work available
-                            if active_workers.load(Ordering::Relaxed) == 0 {
-                                let wl = worklist.lock().unwrap();
-                                if wl.is_empty() {
-                                    refinement_done.store(true, Ordering::Relaxed);
-                                    break;
-                                }
-                            }
-
-                            if refinement_done.load(Ordering::Relaxed) {
-                                break;
-                            }
-
-                            std::thread::yield_now();
-                        }
-                    }
-                }
-            });
-        }
-    });
-
-    // Build minimal FST from final partition
-    let final_partition = partition_storage.read().unwrap();
-    let state_map = state_to_partition.read().unwrap();
-
-    let mut result = M::default();
-
-    // Create one state per non-empty partition block
-    let mut block_to_new_state: Vec<Option<StateId>> = vec![None; final_partition.len()];
-    let mut new_state_count = 0;
-
-    for (idx, block) in final_partition.iter().enumerate() {
-        if !block.is_empty() {
-            block_to_new_state[idx] = Some(result.add_state());
-            new_state_count += 1;
-        }
-    }
-
-    if new_state_count == 0 {
-        return Ok(result);
-    }
-
-    // Set start state
-    if let Some(start) = fst.start() {
-        let start_block = state_map[start as usize];
-        if let Some(new_start) = block_to_new_state[start_block] {
-            result.set_start(new_start);
-        }
-    }
-
-    // Add arcs and final weights (use representative state from each block)
-    for (idx, block) in final_partition.iter().enumerate() {
-        if block.is_empty() {
-            continue;
-        }
-
-        let new_state = match block_to_new_state[idx] {
-            Some(s) => s,
-            None => continue,
-        };
-
-        // Use first state as representative
-        let representative = *block.iter().next().unwrap();
-
-        // Set final weight if final
-        if let Some(weight) = fst.final_weight(representative) {
-            result.set_final(new_state, weight.clone());
-        }
-
-        // Add arcs (deduplicated)
-        let mut seen_arcs: FxHashSet<(crate::fst::Label, crate::fst::Label, StateId)> =
-            FxHashSet::default();
-
-        for arc in fst.arcs(representative) {
-            let target_block = state_map[arc.nextstate as usize];
-            if let Some(new_target) = block_to_new_state[target_block] {
-                let arc_key = (arc.ilabel, arc.olabel, new_target);
-                if seen_arcs.insert(arc_key) {
-                    result.add_arc(
-                        new_state,
-                        Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_target),
-                    );
-                }
-            }
-        }
-    }
-
-    Ok(result)
+    let parallel = ParallelFunction::MergeEquivalentStates.runs_in_parallel(fst.num_states());
+    crate::utils::with_symbols(fst, Ok(refine_parallel(fst, W::clone, parallel)))
 }
 
-/// Non-parallel fallback for minimize_parallel
+/// Moore's partition refinement in parallel rounds: two states stay in one
+/// block while they agree on `key` of their final weight and on the
+/// multiset of (input label, output label, `key` of the weight, target
+/// block) of their arcs. Each round computes every state's signature in
+/// parallel and numbers the signatures in state order, so the result does
+/// not depend on the thread count. The partition reached is the coarsest
+/// one, as Hopcroft's algorithm finds. The result has one state per block,
+/// with a representative's final weight and arcs.
+#[cfg(feature = "parallel")]
+fn refine_parallel<W, F, M>(fst: &F, key: impl Fn(&W) -> W + Sync, parallel: bool) -> M
+where
+    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    use std::hash::Hasher;
+
+    let n = fst.num_states();
+    let mut result = M::default();
+    if n == 0 {
+        return result;
+    }
+    let hash_of = |w: &W| {
+        let mut h = rustc_hash::FxHasher::default();
+        w.hash(&mut h);
+        h.finish()
+    };
+    let arcs: Vec<Vec<Arc<W>>> = map_states(n, parallel, |q| fst.arcs(q).collect());
+
+    // the weights as compared: `key` of each arc's and final weight
+    let keys: Vec<Vec<W>> = map_in_order(&arcs, parallel, |a| {
+        a.iter().map(|a| key(&a.weight)).collect()
+    });
+    let finals: Vec<Option<W>> = (0..n as StateId)
+        .map(|q| fst.final_weight(q).map(&key))
+        .collect();
+    let mut block: Vec<usize> = {
+        let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
+        finals
+            .iter()
+            .map(|f| {
+                let l = ids.len();
+                *ids.entry(f.as_ref()).or_insert(l)
+            })
+            .collect()
+    };
+    let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
+    loop {
+        type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
+        let sigs: Vec<Sig<'_, W>> = map_states(n, parallel, |q| {
+            let q = q as usize;
+            let mut v: Vec<_> = arcs[q]
+                .iter()
+                .zip(&keys[q])
+                .map(|(a, k)| {
+                    (
+                        a.ilabel,
+                        a.olabel,
+                        hash_of(k),
+                        block[a.nextstate as usize],
+                        k,
+                    )
+                })
+                .collect();
+            v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
+            (block[q], v)
+        });
+        let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
+        let next: Vec<usize> = sigs
+            .iter()
+            .map(|sg| {
+                let l = ids.len();
+                *ids.entry(sg).or_insert(l)
+            })
+            .collect();
+        let count = ids.len();
+        drop(ids);
+        block = next;
+        if count == num_blocks {
+            break;
+        }
+        num_blocks = count;
+    }
+
+    // one state per block, with a representative's final weight and arcs.
+    let mut rep = vec![None; num_blocks];
+    for (q, &b) in block.iter().enumerate() {
+        if rep[b].is_none() {
+            rep[b] = Some(q as StateId);
+        }
+    }
+    for _ in 0..num_blocks {
+        result.add_state();
+    }
+    if let Some(start) = fst.start() {
+        result.set_start(block[start as usize] as StateId);
+    }
+    for (b, r) in rep.iter().enumerate() {
+        let r = r.expect("every block has a state");
+        if let Some(w) = fst.final_weight(r) {
+            result.set_final(b as StateId, w.clone());
+        }
+        for a in &arcs[r as usize] {
+            result.add_arc(
+                b as StateId,
+                Arc::new(
+                    a.ilabel,
+                    a.olabel,
+                    a.weight.clone(),
+                    block[a.nextstate as usize] as StateId,
+                ),
+            );
+        }
+    }
+    result
+}
+
+/// Minimizes a deterministic weighted machine, without the `parallel`
+/// feature: [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft), with
+/// the same bounds as the parallel form so that code compiles with and
+/// without the feature.
 #[cfg(not(feature = "parallel"))]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
 {
-    crate::algorithms::minimize(fst)
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> { crate::algorithms::minimize_hopcroft(fst) })();
+    crate::utils::with_symbols(fst, result)
+}
+
+/// Merges the equivalent states of a machine with its weights as they
+/// stand, without the `parallel` feature:
+/// [`merge_equivalent_states`](crate::algorithms::merge_equivalent_states),
+/// with the same bounds as the parallel form so that code compiles with and
+/// without the feature.
+#[cfg(not(feature = "parallel"))]
+pub fn merge_equivalent_states_parallel<W, F, M>(fst: &F) -> Result<M>
+where
+    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    crate::algorithms::merge_equivalent_states(fst)
 }
 
 #[cfg(test)]
@@ -1708,127 +1252,6 @@ mod tests {
         assert_eq!(arcs.len(), 2);
         assert_eq!(arcs[0].1.len(), 2);
         assert_eq!(arcs[1].1.len(), 0);
-    }
-
-    #[test]
-    fn test_compose_parallel_basic() {
-        // First FST: input -> intermediate
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s1, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
-
-        // Second FST: intermediate -> output
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let t0 = fst2.add_state();
-        let t1 = fst2.add_state();
-        fst2.set_start(t0);
-        fst2.set_final(t1, TropicalWeight::one());
-        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
-
-        let composed: VectorFst<TropicalWeight> = compose_parallel(&fst1, &fst2).unwrap();
-
-        assert!(composed.start().is_some());
-        assert!(composed.num_states() > 0);
-
-        // Should have path from input 1 to output 3
-        let mut found_path = false;
-        for state in composed.states() {
-            for arc in composed.arcs(state) {
-                if arc.ilabel == 1 && arc.olabel == 3 {
-                    found_path = true;
-                    // Weight should be combined: 1.0 + 2.0 = 3.0
-                    assert_eq!(*arc.weight.value(), 3.0);
-                }
-            }
-        }
-        assert!(found_path, "Should find composed path");
-    }
-
-    #[test]
-    fn test_compose_parallel_multiple_paths() {
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s1, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
-        fst1.add_arc(s0, Arc::new(1, 3, TropicalWeight::new(1.5), s1));
-
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let t0 = fst2.add_state();
-        let t1 = fst2.add_state();
-        fst2.set_start(t0);
-        fst2.set_final(t1, TropicalWeight::one());
-        fst2.add_arc(t0, Arc::new(2, 4, TropicalWeight::new(0.5), t1));
-        fst2.add_arc(t0, Arc::new(3, 5, TropicalWeight::new(0.3), t1));
-
-        let composed: VectorFst<TropicalWeight> = compose_parallel(&fst1, &fst2).unwrap();
-
-        // Should have both paths
-        let mut found_path1 = false;
-        let mut found_path2 = false;
-        for state in composed.states() {
-            for arc in composed.arcs(state) {
-                if arc.ilabel == 1 && arc.olabel == 4 {
-                    found_path1 = true;
-                }
-                if arc.ilabel == 1 && arc.olabel == 5 {
-                    found_path2 = true;
-                }
-            }
-        }
-        assert!(found_path1, "Should find first path");
-        assert!(found_path2, "Should find second path");
-    }
-
-    #[test]
-    fn test_compose_parallel_with_epsilon() {
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        let s2 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s2, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::epsilon(TropicalWeight::new(0.5), s1));
-        fst1.add_arc(s1, Arc::new(1, 2, TropicalWeight::new(1.0), s2));
-
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let t0 = fst2.add_state();
-        let t1 = fst2.add_state();
-        fst2.set_start(t0);
-        fst2.set_final(t1, TropicalWeight::one());
-        fst2.add_arc(t0, Arc::new(2, 3, TropicalWeight::new(2.0), t1));
-
-        let composed: VectorFst<TropicalWeight> = compose_parallel(&fst1, &fst2).unwrap();
-
-        assert!(composed.start().is_some());
-        assert!(composed.num_states() > 0);
-    }
-
-    #[test]
-    fn test_compose_parallel_no_match() {
-        let mut fst1 = VectorFst::<TropicalWeight>::new();
-        let s0 = fst1.add_state();
-        let s1 = fst1.add_state();
-        fst1.set_start(s0);
-        fst1.set_final(s1, TropicalWeight::one());
-        fst1.add_arc(s0, Arc::new(1, 2, TropicalWeight::new(1.0), s1));
-
-        let mut fst2 = VectorFst::<TropicalWeight>::new();
-        let t0 = fst2.add_state();
-        let t1 = fst2.add_state();
-        fst2.set_start(t0);
-        fst2.set_final(t1, TropicalWeight::one());
-        fst2.add_arc(t0, Arc::new(5, 6, TropicalWeight::new(2.0), t1)); // No match
-
-        let composed: VectorFst<TropicalWeight> = compose_parallel(&fst1, &fst2).unwrap();
-
-        // Should have no arcs (no matching labels)
-        let total_arcs: usize = composed.states().map(|s| composed.num_arcs(s)).sum();
-        assert_eq!(total_arcs, 0);
     }
 
     #[test]

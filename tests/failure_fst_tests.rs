@@ -249,6 +249,31 @@ fn test_multiple_arcs_same_ilabel() {
     assert!(outputs.contains(&20));
 }
 
+/// A fallback can give two readings for one label, shadowing a deeper reading.
+#[test]
+fn matching_keeps_every_arc_at_the_first_matching_fallback() {
+    let mut fst = VectorFst::<TropicalWeight>::new();
+    for _ in 0..4 {
+        fst.add_state();
+    }
+
+    let first = Arc::new(1, 10, TropicalWeight::new(2.0), 3);
+    let second = Arc::new(1, 20, TropicalWeight::new(5.0), 3);
+    let shadowed = Arc::new(1, 30, TropicalWeight::new(1.0), 3);
+    fst.add_arc(1, first.clone());
+    fst.add_arc(1, second.clone());
+    fst.add_arc(2, shadowed.clone());
+
+    let mut fst = FailureFst::new(fst);
+    fst.set_failure(0, 1);
+    fst.set_failure(1, 2);
+    assert_eq!(
+        fst.arcs_matching(0, 1).collect::<Vec<_>>(),
+        [first.clone(), second.clone()]
+    );
+    assert_eq!(fst.arcs(0).collect::<Vec<_>>(), [first, second, shadowed]);
+}
+
 /// Test epsilon transitions with failure
 #[test]
 fn test_epsilon_with_failure() {
@@ -299,8 +324,10 @@ fn test_failure_chain_cycle_detection() {
 
     // Should not infinite loop - cycle should be detected
     let matching: Vec<_> = failure_fst.arcs_matching(s0, 1).collect();
-    // Should find the direct arc from s0
+    // the cycle visits each state once, so the direct arc appears once
     assert_eq!(matching.len(), 1);
+    assert_eq!(failure_fst.num_arcs(s0), 1);
+    assert_eq!(failure_fst.arcs(s0).collect::<Vec<_>>(), matching);
 }
 
 /// Test empty state with failure

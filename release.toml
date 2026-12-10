@@ -1,0 +1,24 @@
+# cargo-release configuration (https://github.com/crate-ci/cargo-release).
+#
+# `cargo release <version> --execute` bumps the workspace version, commits, and tags
+# `v<version>` locally. It does not publish and does not push: the tag push triggers
+# .github/workflows/release.yml, which publishes to crates.io and PyPI by trusted
+# publishing. The procedure is in PUBLISHING.md.
+allow-branch = ["main"]
+shared-version = true
+consolidate-commits = true
+publish = false
+push = false
+tag = true
+tag-name = "v{{version}}"
+tag-message = "ArcWeight {{version}}"
+pre-release-commit-message = "Releases {{version}}."
+sign-commit = false
+sign-tag = false
+# The changelog section for the version is written by hand (from a git-cliff draft)
+# before running cargo-release; this check refuses a release without one.
+pre-release-hook = [
+    "bash",
+    "-c",
+    "grep -q \"^## \\[$NEW_VERSION\\] - \" \"$WORKSPACE_ROOT/CHANGELOG.md\" || { echo \"CHANGELOG.md has no section for $NEW_VERSION\"; exit 1; }",
+]

@@ -1,203 +1,30 @@
-//! Union Gallic semiring variant.
-//!
-//! This module provides the Union Gallic variant which implements general union
-//! semantics using longest common prefix for the addition operation.
-//!
-//! # Mathematical Definition
-//!
-//! $`(s_1, w_1) \oplus (s_2, w_2) = (\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$
-//!
-//! # References
-//!
-//! - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
-//!   *Journal of Automata, Languages and Combinatorics*, 7(3), 321-350.
+//! The 0.3.0 name of the longest-common-prefix Gallic variant.
 
-use crate::fst::Label;
-use crate::semiring::gallic::variant::GallicVariant;
-use crate::semiring::{Semiring, SemiringProperties};
-
-/// Union Gallic semiring variant.
+/// The 0.3.0 name of [`LeftGallic`](super::LeftGallic).
 ///
-/// The Union Gallic variant is the most general form, implementing union semantics
-/// for the addition operation. When label sequences differ, it uses longest common
-/// prefix logic similar to LeftGallic. This provides maximum flexibility for
-/// general-purpose FST operations.
-///
-/// # Mathematical Definition
-///
-/// For label sequences $`s_1, s_2`$ and weights $`w_1, w_2`$:
-///
-/// | Operation | Definition |
-/// |-----------|------------|
-/// | $`(s_1, w_1) \oplus (s_2, w_2)`$ | $`(\mathrm{lcp}(s_1, s_2), w_1 \oplus w_2)`$ |
-/// | $`(s_1, w_1) \otimes (s_2, w_2)`$ | $`(s_1 \cdot s_2, w_1 \otimes w_2)`$ |
-///
-/// Where:
-/// - $`\mathrm{lcp}(s_1, s_2)`$ is the longest common prefix
-/// - $`\cdot`$ denotes label sequence concatenation
-/// - Weight operations use the underlying semiring
-///
-/// # Algebraic Properties
-///
-/// - **General:** Most flexible variant, no special restrictions
-/// - **Union Semantics:** Combines alternatives naturally
-/// - **Compatible:** Works with any underlying weight semiring
-/// - **Default Choice:** Suitable when variant behavior is not critical
-///
-/// # Use Cases
-///
-/// ## General FST Composition
-/// ```rust
-/// use arcweight::prelude::*;
-/// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-///
-/// // UnionGallic is the default variant
-/// type GeneralWeight = GallicWeight<TropicalWeight>; // UnionGallic implicit
-///
-/// let path1 = GeneralWeight::from_labels(&[1, 2, 3], TropicalWeight::new(1.0));
-/// let path2 = GeneralWeight::from_labels(&[1, 2, 4], TropicalWeight::new(2.0));
-///
-/// let combined = path1.plus(&path2);
-/// assert_eq!(combined.labels(), &[1, 2]); // Common prefix
-/// assert_eq!(*combined.weight().value(), 1.0); // min(1.0, 2.0)
-/// ```
-///
-/// ## Non-Deterministic FST Operations
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// type NonDetWeight = GallicWeight<TropicalWeight, UnionGallic>;
-///
-/// // Multiple paths with different outputs - all valid
-/// let path1 = NonDetWeight::from_labels(&[5, 6], TropicalWeight::new(2.0));
-/// let path2 = NonDetWeight::from_labels(&[7, 8], TropicalWeight::new(3.0));
-///
-/// // Union naturally combines alternatives
-/// let alternatives = path1.plus(&path2);
-/// // Result extracts common structure
-/// ```
-///
-/// ## Flexible Label Tracking
-/// ```rust
-/// use arcweight::semiring::gallic::{GallicWeight, UnionGallic};
-/// use arcweight::semiring::{ProbabilityWeight, Semiring};
-///
-/// type FlexWeight = GallicWeight<ProbabilityWeight, UnionGallic>;
-///
-/// // Flexible combination without strict constraints
-/// let seq1 = FlexWeight::from_labels(&[1, 2, 3, 4], ProbabilityWeight::new(0.6));
-/// let seq2 = FlexWeight::from_labels(&[1, 2, 5, 6], ProbabilityWeight::new(0.3));
-///
-/// let combined = seq1.plus(&seq2);
-/// assert_eq!(combined.labels(), &[1, 2]); // Extracts common prefix
-/// assert!((*combined.weight().value() - 0.9).abs() < 1e-10); // 0.6 + 0.3
-/// ```
-///
-/// ## Default Variant for Type Aliases
-/// ```rust
-/// use arcweight::semiring::gallic::GallicWeight;
-/// use arcweight::semiring::{Semiring, TropicalWeight};
-///
-/// // UnionGallic is the default when variant not specified
-/// type SimpleGallic = GallicWeight<TropicalWeight>;
-/// // Equivalent to: GallicWeight<TropicalWeight, UnionGallic>
-///
-/// let weight = SimpleGallic::from_labels(&[10, 20], TropicalWeight::new(5.0));
-/// ```
-///
-/// # Algorithm Complexity
-///
-/// - **Plus operation**: O(min(|s₁|, |s₂|)) for LCP computation
-/// - **Times operation**: O(|s₁| + |s₂|) for concatenation
-/// - **Memory**: O(total label count)
-///
-/// # Comparison with Other Variants
-///
-/// | Variant        | Plus Operation       | Restriction      |
-/// |----------------|----------------------|------------------|
-/// | **Union**      | LCP, combine weights | None (general)   |
-/// | **Left**       | LCP, combine weights | None             |
-/// | **Right**      | LCS, combine weights | None             |
-/// | **Restrict**   | Requires match       | Functional only  |
-/// | **Min**        | Select minimum       | Path selection   |
-///
-/// UnionGallic is functionally equivalent to LeftGallic in this implementation,
-/// but semantically represents the most general union operation.
-///
-/// # When to Use UnionGallic
-///
-/// Choose UnionGallic when:
-/// - You need maximum flexibility
-/// - No special constraints are required
-/// - You're prototyping and unsure which variant to use
-/// - Your FSTs are non-deterministic or multi-path
-///
-/// Consider alternatives when:
-/// - **RestrictGallic**: Need functional/deterministic property
-/// - **MinGallic**: Need path selection semantics
-/// - **Left/RightGallic**: Explicit directionality required
-///
-/// # Theoretical Background
-///
-/// The Union Gallic semiring provides general semiring semantics for weighted
-/// transducers without imposing additional constraints. It's the natural choice
-/// for composition algorithms that handle arbitrary FST structures.
-///
-/// # See Also
-///
-/// - [`LeftGallic`](super::LeftGallic) for explicit left-oriented processing
-/// - [`MinGallic`](super::MinGallic) for optimization-based selection
-/// - [`RestrictGallic`](super::RestrictGallic) for functional constraints
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UnionGallic;
-
-impl GallicVariant for UnionGallic {
-    fn plus<W: Semiring>(
-        labels1: &[Label],
-        weight1: &W,
-        labels2: &[Label],
-        weight2: &W,
-    ) -> (Vec<Label>, W) {
-        // Union semantics: compute longest common prefix
-        // (This is equivalent to LeftGallic in our implementation)
-        let common_labels = labels1
-            .iter()
-            .zip(labels2.iter())
-            .take_while(|(a, b)| a == b)
-            .map(|(a, _)| *a)
-            .collect();
-
-        // Combine weights using underlying semiring addition
-        let combined_weight = weight1.plus(weight2);
-
-        (common_labels, combined_weight)
-    }
-
-    fn variant_name() -> &'static str {
-        "Union"
-    }
-
-    fn properties<W: Semiring>() -> SemiringProperties {
-        let _weight_props = W::properties();
-
-        SemiringProperties {
-            left_semiring: true,
-            right_semiring: true,
-            // Union/LCP operation is generally not commutative
-            commutative: false,
-            // Generally not idempotent
-            idempotent: false,
-            // Not a path semiring (combines rather than selects)
-            path: false,
-        }
-    }
-}
+/// In 0.3.0 `UnionGallic` was the default variant of
+/// [`GallicWeight`](crate::semiring::gallic::GallicWeight); its sum kept the
+/// longest common prefix of the two strings and added the weights, exactly
+/// as [`LeftGallic`](super::LeftGallic) does, so the two were one variant
+/// under two names. [`LeftGallic`](super::LeftGallic) is the default
+/// variant, and the variant whose sum is the union of sets of pairs
+/// (OpenFst's `GALLIC`) is [`SetGallic`](crate::semiring::gallic::SetGallic).
+/// `GallicWeight<W, UnionGallic>` keeps the 0.3.0 values and the 0.3.0
+/// serialized layout; write `GallicWeight<W>` or `GallicWeight<W, LeftGallic>`.
+#[deprecated(
+    since = "0.4.0",
+    note = "UnionGallic summed by longest common prefix; that variant is LeftGallic, \
+            the default of GallicWeight<W>. The union of sets of pairs is SetGallic."
+)]
+pub type UnionGallic = super::LeftGallic;
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
-    use crate::semiring::{ProbabilityWeight, TropicalWeight};
+    use crate::fst::Label;
+    use crate::semiring::gallic::variant::GallicVariant;
+    use crate::semiring::{ProbabilityWeight, Semiring, TropicalWeight};
 
     #[test]
     fn test_union_gallic_plus_identical_labels() {
@@ -285,17 +112,20 @@ mod tests {
 
     #[test]
     fn test_union_gallic_variant_name() {
-        assert_eq!(UnionGallic::variant_name(), "Union");
+        // one variant under two names: the alias reports the variant's name
+        assert_eq!(UnionGallic::variant_name(), "Left");
     }
 
     #[test]
     fn test_union_gallic_properties() {
         let props = UnionGallic::properties::<TropicalWeight>();
 
+        // the properties of LeftGallic (see its tests for the witnesses):
+        // left distributive only, idempotent over tropical weights
         assert!(props.left_semiring);
-        assert!(props.right_semiring);
-        assert!(!props.commutative); // LCP is not commutative
-        assert!(!props.idempotent);
+        assert!(!props.right_semiring);
+        assert!(!props.commutative);
+        assert!(props.idempotent);
         assert!(!props.path);
     }
 

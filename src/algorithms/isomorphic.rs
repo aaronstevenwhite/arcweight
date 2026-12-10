@@ -4,26 +4,25 @@
 //!
 //! ## Overview
 //!
-//! Two FSTs are isomorphic if there exists a bijection f: V₁ → V₂ that preserves:
+//! Two FSTs are isomorphic if there exists a bijection f between the states
+//! reached from their start states that preserves:
 //! - Start states: f(start₁) = start₂
-//! - Final weights: ∀s ∈ V₁, finalWeight(s) = finalWeight(f(s))
-//! - Arc structure: ∀arc (s, i, o, w, t) ∈ E₁, ∃arc (f(s), i, o, w, f(t)) ∈ E₂
+//! - Final weights: ∀s, finalWeight(s) = finalWeight(f(s))
+//! - Arc structure: ∀arc (s, i, o, w, t) ∈ E₁, ∃arc (f(s), i, o, w, f(t)) ∈ E₂,
+//!   with arcs in one-to-one correspondence
+//!
+//! States that no path from the start reaches are ignored, as in OpenFst.
 //!
 //! This is essential for testing FST transformations that preserve structure
 //! but may renumber states (e.g., minimization, state sorting).
 //!
 //! ## Algorithm
 //!
-//! Simultaneous BFS traversal with state mapping verification:
-//! 1. Quick rejection: check state counts, arc counts, start state existence
-//! 2. Initialize bijection with start state pair: f(start₁) = start₂
-//! 3. BFS from start states, building and verifying mapping
-//! 4. At each state pair: verify finality, arc counts, arc correspondence
-//!
-//! ## Complexity
-//!
-//! - **Time:** O(|V| + |E|) - single BFS pass through both FSTs
-//! - **Space:** O(|V|) - state mapping hash table and BFS queue
+//! A search from the start pair extends the bijection, kept in both
+//! directions, pairing the arcs of each pair of states by labels and weight.
+//! Where several arcs share labels and weight, it branches over the targets'
+//! images that agree in final weight, arcs, and multiplicity, under a work
+//! budget. See [`isomorphic_with`].
 //!
 //! ## Use Cases
 //!
@@ -94,52 +93,48 @@
 
 use crate::fst::{Fst, StateId};
 use crate::semiring::Semiring;
-use crate::Result;
-use std::collections::{HashMap, VecDeque};
+use crate::{Error, Result};
+use std::collections::HashMap;
 
-/// Checks if two FSTs are isomorphic.
+/// Options of [`isomorphic_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IsomorphicOptions {
+    /// The largest number of state pairs to examine, counting each pair
+    /// again on every branch of the search, or `None` for no limit.
+    /// Default `Some(1 << 24)`.
+    pub max_work: Option<usize>,
+}
+
+impl Default for IsomorphicOptions {
+    fn default() -> Self {
+        IsomorphicOptions {
+            max_work: Some(1 << 24),
+        }
+    }
+}
+
+/// Returns whether `fst1` and `fst2` are isomorphic: whether some
+/// bijection between the states reached from their start states maps the
+/// start state to the start state and keeps final weights and arcs
+/// (labels, weights, and targets).
 ///
-/// Two FSTs are isomorphic if there exists a bijection f: V₁ → V₂ between their
-/// states that preserves start states, final weights, and all arc structure. This
-/// is the fundamental operation for verifying FST transformations like minimization
-/// and state sorting that preserve language but may renumber states.
+/// As in OpenFst, only the parts reached from the start states are
+/// compared, and states no path from the start reaches are ignored: they
+/// carry no part of the weighted relation, and matching them would make the
+/// question general graph isomorphism, with nothing to anchor the search.
+/// Two machines without start states are isomorphic.
 ///
-/// # Complexity
+/// Equivalent to [`isomorphic_with`] with the default options.
 ///
-/// - **Time:** O(|V| + |E|) where V = states in each FST, E = arcs in each FST
-///   - Quick rejection tests: O(1)
-///   - BFS traversal: O(|V| + |E|)
-///   - Arc sorting per state: O(k log k) where k = arcs per state
-/// - **Space:** O(|V|) for state mapping hash table and BFS queue
+/// # Errors
 ///
-/// # Algorithm
-///
-/// Simultaneous BFS with bijection construction and verification:
-/// 1. **Reject quickly:** Check |V₁| = |V₂|, |E₁| = |E₂|, both have start states
-/// 2. **Initialize:** Map start₁ → start₂, enqueue (start₁, start₂)
-/// 3. **BFS Loop:** For each state pair (s₁, s₂):
-///    - Verify final weights match: finalWeight(s₁) = finalWeight(s₂)
-///    - Verify arc counts match: |arcs(s₁)| = |arcs(s₂)|
-///    - Sort arcs from both states by (ilabel, olabel, weight, nextstate)
-///    - For each arc pair: verify labels and weights match, extend bijection
-/// 4. **Success:** All states visited with consistent bijection
-///
-/// Based on graph isomorphism testing with linear-time verification for labeled graphs.
-///
-/// # Performance Notes
-///
-/// - **Early rejection:** Most non-isomorphic FSTs rejected in O(1) by count checks
-/// - **Arc sorting:** Dominates runtime for states with many arcs (O(k log k) per state)
-/// - **Hash lookups:** O(1) average case for bijection verification
-/// - **Best case:** O(|V|) for linear chains with pre-sorted arcs
-/// - **Worst case:** O(|V| + |E| log degree) for dense FSTs with unsorted arcs
+/// As for [`isomorphic_with`].
 ///
 /// # Examples
 ///
 /// ```
 /// use arcweight::prelude::*;
 ///
-/// // Create two structurally identical FSTs
 /// let mut fst1 = VectorFst::<TropicalWeight>::new();
 /// let s0 = fst1.add_state();
 /// let s1 = fst1.add_state();
@@ -147,159 +142,255 @@ use std::collections::{HashMap, VecDeque};
 /// fst1.set_final(s1, TropicalWeight::new(1.0));
 /// fst1.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
 ///
+/// // the same machine numbered the other way, with a state no path reaches
 /// let mut fst2 = VectorFst::<TropicalWeight>::new();
-/// let t0 = fst2.add_state();
 /// let t1 = fst2.add_state();
+/// let t0 = fst2.add_state();
+/// fst2.add_state();
 /// fst2.set_start(t0);
 /// fst2.set_final(t1, TropicalWeight::new(1.0));
 /// fst2.add_arc(t0, Arc::new(1, 1, TropicalWeight::new(0.5), t1));
+/// assert!(isomorphic(&fst1, &fst2)?);
 ///
-/// assert!(isomorphic(&fst1, &fst2).unwrap());
+/// fst2.set_final(t1, TropicalWeight::new(2.0));
+/// assert!(!isomorphic(&fst1, &fst2)?);
+/// # Ok::<(), arcweight::Error>(())
 /// ```
-///
-/// ## Non-isomorphic Example
-///
-/// ```
-/// use arcweight::prelude::*;
-///
-/// let mut fst1 = VectorFst::<TropicalWeight>::new();
-/// let s0 = fst1.add_state();
-/// let s1 = fst1.add_state();
-/// fst1.set_start(s0);
-/// fst1.set_final(s1, TropicalWeight::new(1.0));
-/// fst1.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(0.5), s1));
-///
-/// let mut fst2 = VectorFst::<TropicalWeight>::new();
-/// let t0 = fst2.add_state();
-/// let t1 = fst2.add_state();
-/// fst2.set_start(t0);
-/// fst2.set_final(t1, TropicalWeight::new(2.0)); // Different weight!
-/// fst2.add_arc(t0, Arc::new(1, 1, TropicalWeight::new(0.5), t1));
-///
-/// assert!(!isomorphic(&fst1, &fst2).unwrap());
-/// ```
-///
-/// # See Also
-///
-/// - [`minimize`] - Produces minimal FST (verify with isomorphic test)
-/// - [`state_sort`] - Renumbers states (preserves isomorphism)
-///
-/// [`minimize`]: crate::algorithms::minimize::minimize
-/// [`state_sort`]: crate::algorithms::state_sort::state_sort
 pub fn isomorphic<W, F1, F2>(fst1: &F1, fst2: &F2) -> Result<bool>
 where
     W: Semiring + PartialEq,
     F1: Fst<W>,
     F2: Fst<W>,
 {
-    // Quick rejection: check if both FSTs have same number of states
-    if fst1.num_states() != fst2.num_states() {
-        return Ok(false);
-    }
+    isomorphic_with(fst1, fst2, &IsomorphicOptions::default())
+}
 
-    // Quick rejection: check if both have same number of total arcs
-    if fst1.num_arcs_total() != fst2.num_arcs_total() {
-        return Ok(false);
-    }
-
-    // Check start states
+/// Returns whether `fst1` and `fst2` are isomorphic, as [`isomorphic`]
+/// defines it, with options.
+///
+/// # Algorithm
+///
+/// A search from the start pair extends a bijection between the states of
+/// the two machines, kept in both directions. At each pair of states it
+/// checks the final weights and pairs the arcs: arcs are grouped by their
+/// labels and weight, and the groups must agree. Within a group, a target
+/// already in the bijection must meet its image among the other machine's
+/// targets; the targets not yet in it are paired next. A group with one
+/// unpaired target on each side is paired at once, so a machine whose arcs
+/// leaving each state differ in labels or weight (deterministic as a
+/// weighted automaton over label pairs) is decided without backtracking.
+/// Otherwise the search branches over the candidates for one target, after
+/// pruning those whose final weight, number of arcs, labels and weights
+/// differ, or whose multiplicity among the targets differs.
+///
+/// # Complexity
+///
+/// Without branching, $`O(|E| d)`$ for $`|E|`$ arcs reached and the
+/// largest out-degree $`d`$. Machines with many arcs of equal labels and
+/// weight leaving a state can need a search exponential in their size;
+/// [`IsomorphicOptions::max_work`] bounds it.
+///
+/// # Errors
+///
+/// [`Error::WorkBudgetExceeded`] when the search examines more state pairs
+/// than [`IsomorphicOptions::max_work`]; the answer is then unknown, not
+/// "not isomorphic".
+pub fn isomorphic_with<W, F1, F2>(fst1: &F1, fst2: &F2, options: &IsomorphicOptions) -> Result<bool>
+where
+    W: Semiring + PartialEq,
+    F1: Fst<W>,
+    F2: Fst<W>,
+{
     let (start1, start2) = match (fst1.start(), fst2.start()) {
         (Some(s1), Some(s2)) => (s1, s2),
-        (None, None) => {
-            // Both empty FSTs - check they both have no states or are truly empty
-            return Ok(fst1.num_states() == 0 && fst2.num_states() == 0);
-        }
-        _ => {
-            // One has start state, other doesn't
-            return Ok(false);
-        }
+        (None, None) => return Ok(true),
+        _ => return Ok(false),
     };
+    let mut search = Search {
+        fst1,
+        fst2,
+        work: 0,
+        max_work: options.max_work,
+        _weight: std::marker::PhantomData,
+    };
+    let mut map = Bijection::default();
+    map.pair(start1, start2);
+    search.run(map, vec![(start1, start2)])
+}
 
-    // Special case: empty FSTs with start states
-    if fst1.num_states() == 0 && fst2.num_states() == 0 {
-        return Ok(true);
+/// A partial bijection between the states of two machines, both ways.
+#[derive(Debug, Clone, Default)]
+struct Bijection {
+    forward: HashMap<StateId, StateId>,
+    backward: HashMap<StateId, StateId>,
+}
+
+impl Bijection {
+    fn pair(&mut self, s1: StateId, s2: StateId) {
+        self.forward.insert(s1, s2);
+        self.backward.insert(s2, s1);
     }
+}
 
-    // Initialize state mapping: f: StateId → StateId
-    let mut state_mapping: HashMap<StateId, StateId> = HashMap::new();
-    let mut queue: VecDeque<(StateId, StateId)> = VecDeque::new();
+/// The arcs of a state grouped by labels and weight: each group's labels,
+/// weight, and targets (one per arc). Groups of equal labels are adjacent.
+type Groups<W> = Vec<((u32, u32), W, Vec<StateId>)>;
 
-    // Start with initial state mapping
-    state_mapping.insert(start1, start2);
-    queue.push_back((start1, start2));
-
-    // BFS traversal
-    while let Some((s1, s2)) = queue.pop_front() {
-        // Check finality
-        let final1 = fst1.final_weight(s1);
-        let final2 = fst2.final_weight(s2);
-
-        match (final1, final2) {
-            (Some(w1), Some(w2)) => {
-                // Both final - weights must match
-                if w1 != w2 {
-                    return Ok(false);
-                }
-            }
-            (None, None) => {
-                // Both non-final - OK
-            }
-            _ => {
-                // One final, one not - not isomorphic
-                return Ok(false);
-            }
+fn groups<W: Semiring, F: Fst<W>>(fst: &F, s: StateId) -> Groups<W> {
+    let mut arcs: Vec<_> = fst.arcs(s).collect();
+    arcs.sort_by_key(|a| (a.ilabel, a.olabel));
+    let mut out: Groups<W> = Vec::new();
+    let mut block = 0;
+    for a in arcs {
+        let labels = (a.ilabel, a.olabel);
+        if out.last().is_none_or(|g| g.0 != labels) {
+            block = out.len();
         }
-
-        // Check arc counts match
-        if fst1.num_arcs(s1) != fst2.num_arcs(s2) {
-            return Ok(false);
-        }
-
-        // Get and sort arcs from both states
-        let mut arcs1: Vec<_> = fst1.arcs(s1).collect();
-        let mut arcs2: Vec<_> = fst2.arcs(s2).collect();
-
-        // Sort by (ilabel, olabel, weight, nextstate)
-        arcs1.sort_by(|a, b| {
-            (a.ilabel, a.olabel, &a.weight, a.nextstate)
-                .partial_cmp(&(b.ilabel, b.olabel, &b.weight, b.nextstate))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        arcs2.sort_by(|a, b| {
-            (a.ilabel, a.olabel, &a.weight, a.nextstate)
-                .partial_cmp(&(b.ilabel, b.olabel, &b.weight, b.nextstate))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        // Check each corresponding arc pair
-        for (arc1, arc2) in arcs1.iter().zip(arcs2.iter()) {
-            // Check labels match
-            if arc1.ilabel != arc2.ilabel || arc1.olabel != arc2.olabel {
-                return Ok(false);
-            }
-
-            // Check weights match
-            if arc1.weight != arc2.weight {
-                return Ok(false);
-            }
-
-            // Check destination mapping
-            if let Some(&mapped_dest) = state_mapping.get(&arc1.nextstate) {
-                // arc1.nextstate already mapped - verify it maps to arc2.nextstate
-                if mapped_dest != arc2.nextstate {
-                    return Ok(false);
-                }
-            } else {
-                // arc1.nextstate not yet mapped - add mapping
-                state_mapping.insert(arc1.nextstate, arc2.nextstate);
-                queue.push_back((arc1.nextstate, arc2.nextstate));
-            }
+        match out[block..].iter_mut().find(|g| g.1 == a.weight) {
+            Some(g) => g.2.push(a.nextstate),
+            None => out.push((labels, a.weight.clone(), vec![a.nextstate])),
         }
     }
+    out
+}
 
-    // Verify all states were visited (mapping is complete)
-    Ok(state_mapping.len() == fst1.num_states())
+/// Pairs the groups of two states: for each group of the first, the index
+/// of the group of the second with the same labels, weight, and number of
+/// arcs, or `None` when the states' arcs differ in labels or weights.
+fn pair_groups<W: Semiring>(g1: &Groups<W>, g2: &Groups<W>) -> Option<Vec<usize>> {
+    if g1.len() != g2.len() {
+        return None;
+    }
+    let mut used = vec![false; g2.len()];
+    g1.iter()
+        .map(|(l, w, t)| {
+            let k = g2
+                .iter()
+                .enumerate()
+                .position(|(k, g)| !used[k] && g.0 == *l && g.1 == *w && g.2.len() == t.len())?;
+            used[k] = true;
+            Some(k)
+        })
+        .collect()
+}
+
+/// Each distinct state of `t`, sorted, with its number of occurrences.
+fn counts(t: &[StateId]) -> Vec<(StateId, usize)> {
+    let mut t = t.to_vec();
+    t.sort_unstable();
+    let mut c: Vec<(StateId, usize)> = Vec::new();
+    for x in t {
+        match c.last_mut() {
+            Some((y, n)) if *y == x => *n += 1,
+            _ => c.push((x, 1)),
+        }
+    }
+    c
+}
+
+struct Search<'f, W, F1, F2> {
+    fst1: &'f F1,
+    fst2: &'f F2,
+    work: usize,
+    max_work: Option<usize>,
+    _weight: std::marker::PhantomData<W>,
+}
+
+impl<W, F1, F2> Search<'_, W, F1, F2>
+where
+    W: Semiring + PartialEq,
+    F1: Fst<W>,
+    F2: Fst<W>,
+{
+    /// Whether two states agree on what pairing them requires of them
+    /// alone: final weight, number of arcs, and the labels and weights of
+    /// their arcs.
+    fn compatible(&self, s1: StateId, s2: StateId) -> bool {
+        self.fst1.final_weight(s1) == self.fst2.final_weight(s2)
+            && self.fst1.num_arcs(s1) == self.fst2.num_arcs(s2)
+            && pair_groups(&groups(self.fst1, s1), &groups(self.fst2, s2)).is_some()
+    }
+
+    /// Completes the bijection `map` from the pairs in `queue` still to
+    /// check, branching where a group of arcs leaves targets undetermined.
+    fn run(&mut self, mut map: Bijection, mut queue: Vec<(StateId, StateId)>) -> Result<bool> {
+        while let Some((s1, s2)) = queue.pop() {
+            self.work += 1;
+            if let Some(limit) = self.max_work {
+                if self.work > limit {
+                    return Err(Error::WorkBudgetExceeded {
+                        algorithm: "isomorphic",
+                        limit,
+                    });
+                }
+            }
+            if self.fst1.final_weight(s1) != self.fst2.final_weight(s2)
+                || self.fst1.num_arcs(s1) != self.fst2.num_arcs(s2)
+            {
+                return Ok(false);
+            }
+            let (g1, g2) = (groups(self.fst1, s1), groups(self.fst2, s2));
+            let Some(paired) = pair_groups(&g1, &g2) else {
+                return Ok(false);
+            };
+            for (g, k) in g1.iter().zip(paired) {
+                let (mut t1, mut t2) = (g.2.clone(), g2[k].2.clone());
+                // targets already in the bijection meet their images
+                let mut i = 0;
+                while i < t1.len() {
+                    if let Some(&image) = map.forward.get(&t1[i]) {
+                        let Some(j) = t2.iter().position(|&t| t == image) else {
+                            return Ok(false);
+                        };
+                        t1.swap_remove(i);
+                        t2.swap_remove(j);
+                    } else {
+                        i += 1;
+                    }
+                }
+                // what remains of the second must be unpaired as well
+                if t2.iter().any(|t| map.backward.contains_key(t)) {
+                    return Ok(false);
+                }
+                let (c1, c2) = (counts(&t1), counts(&t2));
+                if c1.len() != c2.len() {
+                    return Ok(false);
+                }
+                match c1.as_slice() {
+                    [] => {}
+                    [(u, _)] => {
+                        // the groups have as many arcs, and as many were
+                        // removed from each, so the one target of each
+                        // remains as often
+                        map.pair(*u, c2[0].0);
+                        queue.push((*u, c2[0].0));
+                    }
+                    [(u, m), ..] => {
+                        // branch on the image of one target among the
+                        // candidates that agree with it; the pair (s1, s2)
+                        // is checked again to pair the rest
+                        let candidates: Vec<StateId> = c2
+                            .iter()
+                            .filter(|&&(c, n)| n == *m && self.compatible(*u, c))
+                            .map(|&(c, _)| c)
+                            .collect();
+                        for c in candidates {
+                            let mut branch = map.clone();
+                            branch.pair(*u, c);
+                            let mut next = queue.clone();
+                            next.push((s1, s2));
+                            next.push((*u, c));
+                            if self.run(branch, next)? {
+                                return Ok(true);
+                            }
+                        }
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -661,5 +752,277 @@ mod tests {
         fst2.add_arc(t0, Arc::new(1, 1, TropicalWeight::one(), t1));
 
         assert!(!isomorphic(&fst1, &fst2).unwrap());
+    }
+
+    /// A machine from its start, final weights, and arcs (source, label,
+    /// weight, target), with `n` states numbered through `perm`.
+    fn machine(
+        n: usize,
+        perm: &[StateId],
+        start: StateId,
+        finals: &[(StateId, f32)],
+        arcs: &[(StateId, u32, f32, StateId)],
+    ) -> VectorFst<TropicalWeight> {
+        let mut f = VectorFst::new();
+        for _ in 0..n {
+            f.add_state();
+        }
+        f.set_start(perm[start as usize]);
+        for &(q, w) in finals {
+            f.set_final(perm[q as usize], TropicalWeight::new(w));
+        }
+        for &(q, l, w, r) in arcs {
+            f.add_arc(
+                perm[q as usize],
+                Arc::new(l, l, TropicalWeight::new(w), perm[r as usize]),
+            );
+        }
+        f
+    }
+
+    /// Two branches leaving the start on the same label and weight, which
+    /// only their continuations tell apart: the arcs' targets cannot be
+    /// paired by sorting, and every renumbering is still recognized without
+    /// undoing a choice.
+    #[test]
+    fn ambiguous_machines_are_isomorphic_under_every_numbering() {
+        let arcs = [
+            (0, 1, 0.0, 1),
+            (0, 1, 0.0, 2),
+            (0, 1, 0.0, 3),
+            (1, 2, 0.0, 4),
+            (2, 3, 0.0, 4),
+            (3, 2, 1.0, 4),
+            (4, 5, 0.0, 4),
+        ];
+        let finals = [(4, 0.0)];
+        let id: Vec<StateId> = (0..5).collect();
+        let a = machine(5, &id, 0, &finals, &arcs);
+        let mut perm = id.clone();
+        let mut seen = 0;
+        // every permutation of the five states, by Heap's algorithm
+        let mut c = [0usize; 5];
+        let mut i = 1;
+        loop {
+            let b = machine(5, &perm, 0, &finals, &arcs);
+            assert!(isomorphic(&a, &b).unwrap(), "{perm:?}");
+            assert!(isomorphic(&b, &a).unwrap(), "{perm:?}");
+            seen += 1;
+            // the branches differ in their first step, so pruning leaves one
+            // candidate each time and no choice is undone: five pairs, and
+            // the start pair checked again after each of its two choices
+            let exact = IsomorphicOptions { max_work: Some(7) };
+            assert!(isomorphic_with(&a, &b, &exact).unwrap(), "{perm:?}");
+            while i < 5 && c[i] >= i {
+                c[i] = 0;
+                i += 1;
+            }
+            if i == 5 {
+                break;
+            }
+            perm.swap(if i % 2 == 0 { 0 } else { c[i] }, i);
+            c[i] += 1;
+            i = 1;
+        }
+        assert_eq!(seen, 120);
+    }
+
+    /// Two branches on the same label and weight that agree in their first
+    /// step and differ only in the final weight after it: no candidate is
+    /// ruled out before branching, and under some numbering the first one
+    /// tried is wrong, so the search must undo it.
+    #[test]
+    fn a_wrong_first_choice_is_undone() {
+        let arcs = [
+            (0, 1, 0.0, 1),
+            (0, 1, 0.0, 2),
+            (1, 2, 0.0, 3),
+            (2, 2, 0.0, 4),
+        ];
+        let finals = [(3, 0.0), (4, 1.0)];
+        let id: Vec<StateId> = (0..5).collect();
+        let a = machine(5, &id, 0, &finals, &arcs);
+        let mut perm = id.clone();
+        let mut c = [0usize; 5];
+        let mut i = 1;
+        loop {
+            let b = machine(5, &perm, 0, &finals, &arcs);
+            assert!(isomorphic(&a, &b).unwrap(), "{perm:?}");
+            // the final weights swapped between the branches' ends: the
+            // same machine
+            let swapped = machine(5, &perm, 0, &[(3, 1.0), (4, 0.0)], &arcs);
+            assert!(isomorphic(&a, &swapped).unwrap(), "{perm:?}");
+            // one end's final weight changed: not isomorphic
+            let changed = machine(5, &perm, 0, &[(3, 1.0), (4, 1.0)], &arcs);
+            assert!(!isomorphic(&a, &changed).unwrap(), "{perm:?}");
+            while i < 5 && c[i] >= i {
+                c[i] = 0;
+                i += 1;
+            }
+            if i == 5 {
+                break;
+            }
+            perm.swap(if i % 2 == 0 { 0 } else { c[i] }, i);
+            c[i] += 1;
+            i = 1;
+        }
+    }
+
+    /// Two targets that agree in final weight and arcs but are reached by
+    /// different numbers of arcs of one group: the count rules out the wrong
+    /// image before branching, under every numbering.
+    #[test]
+    fn multiplicity_prunes_before_branching() {
+        let arcs = [(0, 1, 0.0, 1), (0, 1, 0.0, 1), (0, 1, 0.0, 2)];
+        let finals = [(1, 0.0), (2, 0.0)];
+        let id: Vec<StateId> = (0..3).collect();
+        let a = machine(3, &id, 0, &finals, &arcs);
+        // three pairs, and the start pair checked again after its choice
+        let exact = IsomorphicOptions { max_work: Some(4) };
+        for perm in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let b = machine(3, &perm, 0, &finals, &arcs);
+            assert!(isomorphic_with(&a, &b, &exact).unwrap(), "{perm:?}");
+            assert!(isomorphic_with(&b, &a, &exact).unwrap(), "{perm:?}");
+        }
+    }
+
+    /// Near misses that a map from the first machine's states to the
+    /// second's satisfies, but no bijection: two states of the first map to
+    /// one of the second, or the second machine's arcs repeat a target the
+    /// first machine's arcs do not.
+    #[test]
+    fn non_injective_near_misses_are_not_isomorphic() {
+        let id: Vec<StateId> = (0..4).collect();
+        // two branches to equal states, against one branch reached twice
+        let two = machine(
+            3,
+            &id,
+            0,
+            &[(1, 0.0), (2, 0.0)],
+            &[(0, 1, 0.0, 1), (0, 1, 0.0, 2)],
+        );
+        let one = machine(3, &id, 0, &[(1, 0.0)], &[(0, 1, 0.0, 1), (0, 1, 0.0, 1)]);
+        assert!(!isomorphic(&two, &one).unwrap());
+        assert!(!isomorphic(&one, &two).unwrap());
+        // the same with the merged state reached later, through the
+        // bijection already built: 0 -> 1 -> 3 and 0 -> 2 -> 3 against
+        // 0 -> 1 -> 3 and 0 -> 2 -> 1
+        let a = machine(
+            4,
+            &id,
+            0,
+            &[(3, 0.0)],
+            &[
+                (0, 1, 0.0, 1),
+                (0, 2, 0.0, 2),
+                (1, 3, 0.0, 3),
+                (2, 3, 0.0, 3),
+            ],
+        );
+        let b = machine(
+            4,
+            &id,
+            0,
+            &[(3, 0.0)],
+            &[
+                (0, 1, 0.0, 1),
+                (0, 2, 0.0, 2),
+                (1, 3, 0.0, 3),
+                (2, 3, 0.0, 1),
+            ],
+        );
+        assert!(!isomorphic(&a, &b).unwrap());
+        assert!(!isomorphic(&b, &a).unwrap());
+        // a cycle of two states against a self-loop seen twice
+        let cycle = machine(
+            2,
+            &id,
+            0,
+            &[(0, 0.0), (1, 0.0)],
+            &[(0, 1, 0.0, 1), (1, 1, 0.0, 0)],
+        );
+        let lp = machine(2, &id, 0, &[(0, 0.0)], &[(0, 1, 0.0, 0)]);
+        assert!(!isomorphic(&cycle, &lp).unwrap());
+        assert!(!isomorphic(&lp, &cycle).unwrap());
+    }
+
+    /// States no path from the start reaches are ignored, so a machine is
+    /// isomorphic to itself and to its trimmed form whatever it carries
+    /// there.
+    #[test]
+    fn unreached_states_are_ignored() {
+        let id: Vec<StateId> = (0..4).collect();
+        let g = machine(3, &id, 0, &[(0, 0.0)], &[(0, 1, 0.0, 1)]);
+        assert!(isomorphic(&g, &g).unwrap());
+        let more = machine(
+            4,
+            &id,
+            0,
+            &[(0, 0.0), (3, 2.0)],
+            &[(0, 1, 0.0, 1), (2, 5, 1.0, 3), (3, 6, 0.0, 1)],
+        );
+        let trimmed = machine(2, &id, 0, &[(0, 0.0)], &[(0, 1, 0.0, 1)]);
+        assert!(isomorphic(&more, &trimmed).unwrap());
+        assert!(isomorphic(&trimmed, &more).unwrap());
+        // what is reached still counts
+        let reached = machine(2, &id, 0, &[(0, 0.0), (1, 0.0)], &[(0, 1, 0.0, 1)]);
+        assert!(!isomorphic(&reached, &trimmed).unwrap());
+    }
+
+    /// A binary tree whose leaves differ only in one final weight: the
+    /// search branches at every internal state, so a small budget is
+    /// exceeded with an error naming it, never answered "not isomorphic".
+    #[test]
+    fn the_work_budget_is_an_error() {
+        let mut arcs = Vec::new();
+        let leaves = 1 << 3;
+        let internal = leaves - 1;
+        for q in 0..internal {
+            arcs.push((q as StateId, 1, 0.0, (2 * q + 1) as StateId));
+            arcs.push((q as StateId, 1, 0.0, (2 * q + 2) as StateId));
+        }
+        let mut finals: Vec<(StateId, f32)> = (internal..internal + leaves)
+            .map(|q| (q as StateId, 0.0))
+            .collect();
+        let id: Vec<StateId> = (0..(internal + leaves) as StateId).collect();
+        let a = machine(internal + leaves, &id, 0, &finals, &arcs);
+        finals.last_mut().unwrap().1 = 1.0;
+        let b = machine(internal + leaves, &id, 0, &finals, &arcs);
+        let tight = IsomorphicOptions { max_work: Some(10) };
+        assert!(matches!(
+            isomorphic_with(&a, &b, &tight),
+            Err(Error::WorkBudgetExceeded {
+                algorithm: "isomorphic",
+                limit: 10
+            })
+        ));
+        assert!(isomorphic_with(&a, &a, &tight).is_err());
+        // with no limit the answers are exact
+        let free = IsomorphicOptions { max_work: None };
+        assert!(isomorphic_with(&a, &a, &free).unwrap());
+        assert!(!isomorphic_with(&a, &b, &free).unwrap());
+    }
+
+    /// A deterministic machine is decided without branching: one visit per
+    /// reached state pair.
+    #[test]
+    fn deterministic_machines_do_not_backtrack() {
+        let n = 200;
+        let id: Vec<StateId> = (0..n as StateId).collect();
+        let rev: Vec<StateId> = (0..n as StateId).rev().collect();
+        let arcs: Vec<_> = (0..n as StateId - 1)
+            .flat_map(|q| [(q, 1, 0.0, q + 1), (q, 2, 1.0, (q * 7) % n as StateId)])
+            .collect();
+        let a = machine(n, &id, 0, &[(n as StateId - 1, 0.0)], &arcs);
+        let b = machine(n, &rev, 0, &[(n as StateId - 1, 0.0)], &arcs);
+        let exact = IsomorphicOptions { max_work: Some(n) };
+        assert!(isomorphic_with(&a, &b, &exact).unwrap());
     }
 }

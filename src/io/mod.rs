@@ -38,9 +38,18 @@
 //!
 //! ## Native Binary Format
 //!
-//! A Rust-native binary format using serde/bincode for type-safe serialization.
+//! A Rust-native binary format using serde for type-safe serialization (weights in
+//! the fixed-width little-endian layout of `bincode`'s legacy configuration,
+//! implemented in the crate).
 //!
-//! - **Functions:** [`read_binary()`], [`write_binary()`] (requires `serde` feature)
+#![cfg_attr(
+    feature = "serde",
+    doc = " - **Functions:** [`read_binary()`], [`write_binary()`] (requires `serde` feature)"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = " - **Functions:** `read_binary()`, `write_binary()` (requires `serde` feature)"
+)]
 //! - **Features:** Type-safe, versioned, supports all semiring types
 //! - **Use cases:** Caching, persistence, Rust-to-Rust communication
 //! - **Extension:** `.fstb` (recommended)
@@ -49,7 +58,14 @@
 //!
 //! Ultra-fast serialization using rkyv for zero-copy deserialization.
 //!
-//! - **Module:** [`rkyv_format`] (requires `zero-copy` feature)
+#![cfg_attr(
+    feature = "zero-copy",
+    doc = " - **Module:** [`rkyv_format`] (requires `zero-copy` feature)"
+)]
+#![cfg_attr(
+    not(feature = "zero-copy"),
+    doc = " - **Module:** `rkyv_format` (requires `zero-copy` feature)"
+)]
 //! - **Features:** Zero deserialization overhead, memory-mapped file support
 //! - **Use cases:** Large models, latency-critical applications
 //! - **Extension:** `.fst.rkyv` (recommended)
@@ -203,6 +219,8 @@
 
 mod binary_format;
 mod far;
+#[cfg(feature = "serde")]
+pub(crate) mod legacy_bincode;
 mod openfst_compat;
 mod text_format;
 
@@ -211,17 +229,21 @@ pub mod rkyv_format;
 
 #[cfg(feature = "serde")]
 pub use binary_format::{read_binary, write_binary};
-pub use far::{create_far, open_far, FarReader, FarWriter};
-pub use openfst_compat::{read_openfst, write_openfst};
+pub use far::{FarReader, FarWriter, create_far, open_far};
+pub use openfst_compat::{
+    OpenFstFarType, OpenFstWeight, read_openfst, read_openfst_far, read_openfst_with_symbols,
+    write_openfst, write_openfst_far, write_openfst_with_symbols,
+};
 pub use text_format::{read_text, write_text};
 
 #[cfg(feature = "zero-copy")]
 pub use rkyv_format::{
-    access_archived_log_fst, access_archived_tropical_fst, deserialize_log_fst,
-    deserialize_tropical_fst, read_log_rkyv, read_tropical_rkyv, serialize_log_fst,
-    serialize_tropical_fst, write_log_rkyv, write_tropical_rkyv, RkyvArcF32, RkyvArcF64,
-    RkyvFstF32, RkyvFstF64, RkyvStateF32, RkyvStateF64,
+    RkyvArcF32, RkyvArcF64, RkyvFstF32, RkyvFstF64, RkyvStateF32, RkyvStateF64,
+    access_archived_log_fst, access_archived_tropical_fst, access_archived_tropical64_fst,
+    deserialize_log_fst, deserialize_tropical_fst, deserialize_tropical64_fst, read_log_rkyv,
+    read_tropical_rkyv, read_tropical64_rkyv, serialize_log_fst, serialize_tropical_fst,
+    serialize_tropical64_fst, write_log_rkyv, write_tropical_rkyv, write_tropical64_rkyv,
 };
 
-#[cfg(all(feature = "zero-copy", feature = "memmap2"))]
+#[cfg(feature = "zero-copy")]
 pub use rkyv_format::{MmapLogFst, MmapTropicalFst};

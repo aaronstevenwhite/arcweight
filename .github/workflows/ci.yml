@@ -1,263 +1,569 @@
+# Continuous integration: every push to main and every pull request.
+#
+# Jobs are ordered from fast to slow. `fmt`, `lint` and `check` give feedback in a few
+# minutes; the test, documentation, MSRV, Miri, coverage and Python jobs follow.
+# Every action is pinned by commit SHA (Dependabot updates the SHA and the comment).
 name: CI
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+  # Pinned tool versions (see the "Tool versions" table in CONTRIBUTING.md).
+  NEXTEST_VERSION: 0.9.152
+  CARGO_HACK_VERSION: 0.6.47
 
 jobs:
+  fmt:
+    name: Format, spelling, TOML
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: typos-cli@1.53.0,taplo-cli@0.10.0
+      - run: typos
+      - run: taplo fmt --check --diff
+
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint 1.7.12
+        run: |
+          curl -sSfL -o actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum --check
+          tar xzf actionlint.tgz actionlint
+      - run: ./actionlint -color
+
+  lint:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --workspace --all-targets --all-features --locked
+      - run: cargo clippy -p arcweight --all-targets --no-default-features --locked
+
+  check:
+    name: Feature powerset
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-hack@${{ env.CARGO_HACK_VERSION }}
+      # Every combination of parallel, serde and zero-copy, with and without default
+      # features; `gpu` pulls the wgpu tree and is checked alone and with all features.
+      - run: cargo hack check -p arcweight --feature-powerset --exclude-features gpu --locked
+      - run: cargo check -p arcweight --no-default-features --features gpu --locked
+      - run: cargo check -p arcweight --all-features --all-targets --locked
+      # The AVX-512 SIMD code is compiled only when the target enables `avx512f`; no
+      # hosted runner is guaranteed to execute it, so it is compiled here.
+      - name: AVX-512 code compiles
+        run: cargo check -p arcweight --all-features --lib --tests --locked --target x86_64-unknown-linux-gnu
+        env:
+          RUSTFLAGS: -C target-feature=+avx512f,+avx512vl,+avx2,+fma
+      # The Python extension with mimalloc as its allocator.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: cargo check -p arcweight-python --features fast-alloc --locked
+
   test:
-    name: Test Suite
+    name: Test (${{ matrix.os }}, ${{ matrix.features }})
+    needs: [fmt, lint]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        rust: [stable, beta]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        features: [default, all]
         include:
-          # Add nightly on Ubuntu only for additional coverage
-          - os: ubuntu-latest
-            rust: nightly
-
+          - os: ubuntu-24.04
+            features: none
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.features }}
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # for ci/examples.py in the Examples step, on every operating system
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.features == 'default'
+        with:
+          python-version: "3.14"
+      # OpenFst reads the files and archives the crate writes (tests/kernel/formats.rs);
+      # the tests skip elsewhere and fail here if OpenFst is missing. conda-forge's OpenFst
+      # ships its headers, which the `tropical64` check compiles its arc type against
+      # (tests/golden/openfst_tropical64.py); pynini's PyPI wheel does not.
+      - name: Install OpenFst and pynini for the differential tests
+        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: openfst
+          create-args: >-
+            -c conda-forge python=3.14 pynini=2.1.7 openfst=1.8.4 cxx-compiler
+          cache-environment: true
+      - name: Point the differential tests at OpenFst
+        if: matrix.os == 'ubuntu-24.04' && matrix.features == 'default'
+        shell: bash
+        run: |
+          prefix="$MAMBA_ROOT_PREFIX/envs/openfst"
+          "$prefix/bin/python" -c "import pywrapfst"
+          test -f "$prefix/include/fst/fst.h"
+          {
+            echo "ARCWEIGHT_PYNINI_PYTHON=$prefix/bin/python"
+            echo "CXX=$prefix/bin/x86_64-conda-linux-gnu-c++"
+            echo "ARCWEIGHT_REQUIRE_OPENFST=1"
+          } >> "$GITHUB_ENV"
+      - name: Select features
+        shell: bash
+        run: |
+          case "${{ matrix.features }}" in
+            default) echo "FEATURE_ARGS=" >> "$GITHUB_ENV" ;;
+            all) echo "FEATURE_ARGS=--all-features" >> "$GITHUB_ENV" ;;
+            none) echo "FEATURE_ARGS=--no-default-features" >> "$GITHUB_ENV" ;;
+          esac
+      - shell: bash
+        run: cargo nextest run -p arcweight --all-targets ${FEATURE_ARGS:+"$FEATURE_ARGS"} --locked --profile ci -E 'not kind(bench)'
+      - name: Doctests
+        if: matrix.features != 'none'
+        shell: bash
+        run: cargo test -p arcweight --doc ${FEATURE_ARGS:+"$FEATURE_ARGS"} --locked
+      - name: Examples
+        if: matrix.features == 'default'
+        shell: bash
+        # the examples that build with the default features (`gpu_report` needs `gpu`
+        # and runs in the `gpu-metal` job)
+        run: |
+          examples="$(cargo metadata --no-deps --format-version 1 --locked | python ci/examples.py)"
+          test -n "$examples"
+          for name in $examples; do
+            cargo run --locked --quiet --example "$name" > /dev/null
+          done
 
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@master
-      with:
-        toolchain: ${{ matrix.rust }}
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-      with:
-        key: ${{ matrix.os }}-${{ matrix.rust }}
-
-    - name: Run tests (all features)
-      run: cargo test --workspace --all-features --verbose
-
-    - name: Run tests (no default features)
-      run: cargo test --workspace --no-default-features --verbose
-
-    - name: Run tests (parallel only)
-      run: cargo test --workspace --no-default-features --features parallel --verbose
-
-    - name: Run tests (serde only)
-      run: cargo test --workspace --no-default-features --features serde --verbose
-
-    - name: Run doc tests
-      run: cargo test --workspace --doc --all-features
-
-  msrv:
-    name: Minimum Supported Rust Version
-    runs-on: ubuntu-latest
+  gpu:
+    name: GPU feature (software Vulkan)
+    needs: [fmt, lint]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Mesa lavapipe: a CPU implementation of Vulkan, so wgpu finds an adapter on a
+      # runner without a GPU.
+      - name: Install Mesa lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+          vulkaninfo --summary
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpu
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: cargo nextest run -p arcweight --features gpu --locked --profile ci -E 'test(/gpu/)'
+        env:
+          WGPU_BACKEND: vulkan
+          # fail instead of skipping when no adapter is found
+          ARCWEIGHT_REQUIRE_GPU: "1"
 
-    - name: Install MSRV toolchain
-      uses: dtolnay/rust-toolchain@1.85.0
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Check MSRV compatibility
-      run: cargo check --workspace --all-features --verbose
-
-  fmt:
-    name: Formatting
-    runs-on: ubuntu-latest
+  # Metal is the only backend the GPU tests have run on (Apple M1 Max). This job runs them
+  # and the `gpu_report` command (`--quick`: every path once, times not meaningful) on a
+  # macOS runner. Not part of `ci-ok` until a run shows that the hosted runner exposes a
+  # Metal adapter: `ARCWEIGHT_REQUIRE_GPU=1` makes a missing adapter a failure, not a skip.
+  # The browser (wasm) target is not supported: the GPU code blocks on `pollster` and
+  # `poll(wait)`, which a browser's event loop cannot do.
+  gpu-metal:
+    name: GPU feature (Metal)
+    needs: [fmt, lint]
+    runs-on: macos-15
+    permissions:
+      contents: read
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt
-
-    - name: Check formatting
-      run: cargo fmt --all -- --check
-
-  clippy:
-    name: Clippy
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: clippy
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Run Clippy (all features)
-      run: cargo clippy --workspace --all-features --all-targets -- -D warnings
-
-    - name: Run Clippy (no default features)
-      run: cargo clippy --workspace --no-default-features --all-targets -- -D warnings
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: gpu-metal
+      - name: GPU tests and the gpu_report command
+        run: cargo run --release --features gpu --locked --example gpu_report -- --quick --out "$RUNNER_TEMP/gpu-report.json"
+        env:
+          ARCWEIGHT_REQUIRE_GPU: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gpu-report
+          path: ${{ runner.temp }}/gpu-report.json
+          if-no-files-found: ignore
 
   docs:
     name: Documentation
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Build documentation
-      run: cargo doc --workspace --all-features --no-deps --document-private-items
-      env:
-        RUSTDOCFLAGS: -D warnings
-
-  benchmarks:
-    name: Benchmarks
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Compile benchmarks
-      run: cargo bench --workspace --no-run --all-features --verbose
-
-  examples:
-    name: Examples
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Run examples
-      run: |
-        cargo run --example edit_distance
-        cargo run --example string_alignment
-        cargo run --example morphological_analyzer
-        cargo run --example phonological_rules
-        cargo run --example pronunciation_lexicon
-        cargo run --example transliteration
-        cargo run --example number_date_normalizer
-        cargo run --example spell_checking
-
-  security:
-    name: Security Audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
-      checks: write
       contents: read
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # docs.rs builds with nightly and `--cfg docsrs`; this job reproduces that build.
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-docs-rs@1.0.4,cargo-rdme@2.2.3,cargo-hack@${{ env.CARGO_HACK_VERSION }}
+      - run: cargo +nightly docs-rs -p arcweight
+      - name: Documentation under each feature set
+        # a dependent's `cargo doc` builds with its own choice of features: default
+        # features, none, or one feature alone must not leave a broken link
+        run: cargo hack doc -p arcweight --each-feature --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Documentation of the Python extension's Rust code
+        run: cargo doc -p arcweight-python --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: README matches the crate documentation
+        # cargo-rdme resolves intralinks with the nightly it was built against.
+        run: |
+          cargo rdme install-rust-toolchain-for-intralinks
+          cargo rdme --check
+      - name: Every 0.3.0 item maps to a documented 0.4.0 item
+        run: |
+          cargo doc -p arcweight --all-features --no-deps --locked
+          python3 ci/check_capability_map.py --docs target/doc
 
-    - name: Run security audit
-      uses: rustsec/audit-check@v2
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
+  # Not part of `ci-ok`: an external site that is down for an hour must not block a
+  # merge. A failure here is still a red check, and the scheduled workflow repeats it.
+  links:
+    name: Links
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # docs.rs links to this crate are checked against the documentation built here
+      - run: cargo doc -p arcweight --all-features --no-deps --locked
+      - name: Install lychee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LYCHEE: lychee-x86_64-unknown-linux-gnu
+          LYCHEE_SHA256: 1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
+        run: |
+          gh release download lychee-v0.24.2 --repo lycheeverse/lychee -p "$LYCHEE.tar.gz" -D "$RUNNER_TEMP"
+          echo "$LYCHEE_SHA256  $RUNNER_TEMP/$LYCHEE.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$LYCHEE.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$LYCHEE" >> "$GITHUB_PATH"
+      # DOIs through doi.org's handle API, docs.rs pages against the built documentation,
+      # links into `main` against this checkout; made-up links of each kind must fail first
+      - run: python3 ci/links.py --cache --summary "$GITHUB_STEP_SUMMARY"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  test-hygiene:
+    name: Test markers and capability map
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 ci/check_test_markers.py
+      # Every 0.3.0 item has a row in docs/capability-map/, its Python, feature, benchmark
+      # and example forms exist, and docs/migration-0.4.md is what the maps generate (the
+      # Rust forms are checked against the built documentation in the docs job).
+      - run: python3 ci/check_capability_map.py
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-hack@${{ env.CARGO_HACK_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Installs the toolchain named by `rust-version` and checks the library with each
+      # feature on its own and with all features, against the committed lock file.
+      - run: cargo hack check -p arcweight --rust-version --each-feature --locked
+
+  minimal-versions:
+    name: Minimal dependency versions
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-hack@${{ env.CARGO_HACK_VERSION }},cargo-minimal-versions@0.1.40
+      # `--direct`: every direct dependency at the lowest version its requirement allows,
+      # which is what a downstream crate with an old lock file can get.
+      - run: cargo minimal-versions check -p arcweight --all-features --direct
+
+  miri:
+    name: Miri (unsafe code)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: cargo +nightly miri setup --target x86_64-unknown-linux-gnu
+      # The unit tests of every module that contains `unsafe`, under Tree Borrows and under
+      # Stacked Borrows. The tests pinned by name in ci/miri-stacked-borrows-known.txt must
+      # fail at the Stacked Borrows violation in rkyv's derived `ArchivedOption` check
+      # (reproduced without ArcWeight; passes under Tree Borrows); every other test passes.
+      - run: python3 ci/miri.py --target x86_64-unknown-linux-gnu
 
   coverage:
-    name: Code Coverage
-    runs-on: ubuntu-latest
+    name: Coverage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # Codecov upload by OIDC, no token
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install && rustup component add llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-llvm-cov@0.9.4,cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: cargo llvm-cov nextest -p arcweight --all-features --locked --profile ci --lcov --output-path lcov.info
+      - run: cargo llvm-cov report -p arcweight --json --summary-only --output-path coverage-summary.json
+      # Fails if line coverage is below ci/coverage-floor.toml, or if a pull request lowers
+      # the floor relative to its base branch.
+      - name: Coverage floor
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_coverage_floor.py coverage-summary.json
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: lcov.info
+          use_oidc: true
+          fail_ci_if_error: false # Codecov availability does not gate merges; the floor above does.
 
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: llvm-tools-preview
-
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Install cargo-llvm-cov
-      uses: taiki-e/install-action@cargo-llvm-cov
-
-    - name: Generate coverage report
-      run: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info
-
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v5
-      with:
-        files: lcov.info
-        fail_ci_if_error: false
-        token: ${{ secrets.CODECOV_TOKEN }}
-
-  # Optional: check for outdated dependencies
-  dependencies:
-    name: Dependency Check
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Install cargo-outdated
-      run: cargo install cargo-outdated
-
-    - name: Check for outdated dependencies
-      run: cargo outdated --workspace --exit-code 1
-      continue-on-error: true
-
-  python-bindings:
-    name: Python Bindings
-    runs-on: ${{ matrix.os }}
+  python-build:
+    name: Python wheel (${{ matrix.platform.name }})
+    needs: [fmt, lint]
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12"]
-
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: macos-x86_64, runner: macos-15-intel }
+          - { name: windows-x86_64, runner: windows-2025 }
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # A debug-assertion build of the abi3 wheel: one wheel serves every supported Python.
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: "1.16.0"
+          working-directory: python
+          args: --profile dev --out ../dist --locked
+          manylinux: "off"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-wheel-${{ matrix.platform.name }}
+          path: dist/*.whl
+          if-no-files-found: error
 
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v6
-      with:
-        python-version: ${{ matrix.python-version }}
+  python-freethreaded:
+    # The cp314t wheel: the whole suite, including the threaded stress test, with the GIL
+    # disabled (the module declares that it does not need it).
+    name: Python 3.14t (${{ matrix.platform.name }})
+    needs: [fmt, lint]
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: macos-x86_64, runner: macos-15-intel }
+          - { name: windows-x86_64, runner: windows-2025 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # PYTHON_GIL stays out of the job's environment: on macOS, setup-python's installer
+      # runs the GIL build too, and that build aborts when PYTHON_GIL is 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: "3.14t"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: "1.16.0"
+          working-directory: python
+          args: --profile dev --out ../dist --locked --interpreter ${{ steps.python.outputs.python-path }}
+          manylinux: "off"
+      - name: Tests with the GIL disabled
+        shell: bash
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          PYTHON_GIL: "0"
+        run: |
+          "$PYTHON" -m pip install dist/*.whl --group python/pyproject.toml:test
+          "$PYTHON" -c "import sys, arcweight; assert not sys._is_gil_enabled()"
+          cd python && "$PYTHON" -P -m pytest
 
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
+  python-test:
+    name: Python ${{ matrix.python }} (${{ matrix.platform.name }})
+    needs: [python-build]
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: macos-x86_64, runner: macos-15-intel }
+          - { name: windows-x86_64, runner: windows-2025 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-wheel-${{ matrix.platform.name }}
+          path: dist
+      - name: Install the wheel and the test dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install dist/*.whl --group python/pyproject.toml:test
+      - name: Install OpenFst (pynini) for the differential tests
+        # one job reads the archives this package writes with OpenFst itself; the
+        # tests skip elsewhere and fail here if pynini is missing
+        if: matrix.platform.name == 'linux-x86_64' && matrix.python == '3.13'
+        shell: bash
+        run: |
+          python -m pip install "pynini==2.1.7"
+          echo "ARCWEIGHT_REQUIRE_OPENFST=1" >> "$GITHUB_ENV"
+      - name: Tests, docstring examples, documentation examples
+        shell: bash
+        working-directory: python
+        run: python -P -m pytest  # -P: import the installed wheel, not ./arcweight
+      - name: Type stubs match the extension
+        if: matrix.python == '3.14'
+        shell: bash
+        working-directory: python
+        run: python -P -m mypy.stubtest arcweight --allowlist stubtest-allowlist.txt
 
-    - name: Configure Rust cache
-      uses: Swatinem/rust-cache@v2
-
-    - name: Install maturin
-      run: pip install maturin
-
-    - name: Build Python bindings
-      run: maturin build --release --manifest-path pyo3-bindings/Cargo.toml --manylinux off
-
-    - name: Install Python bindings
-      run: pip install $(find pyo3-bindings/target/wheels target/wheels -name "*.whl" 2>/dev/null | head -1)
-
-    - name: Run Python tests
-      run: |
-        pip install pytest
-        python -m pytest pyo3-bindings/tests/ -v
+  ci-ok:
+    # The single required status check for branch protection.
+    name: CI passed
+    if: always()
+    needs:
+      [fmt, workflows, lint, check, test, gpu, docs, test-hygiene, msrv, minimal-versions, miri, coverage, python-build, python-test, python-freethreaded]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: All required jobs succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "A required job finished with: $r"
+              exit 1
+            fi
+          done

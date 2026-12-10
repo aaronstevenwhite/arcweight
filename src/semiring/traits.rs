@@ -27,6 +27,17 @@ use core::fmt::{Debug, Display};
 use core::ops::{Add, Mul};
 use num_traits::{One, Zero};
 
+/// The result of [`Semiring::closure`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Closure<W> {
+    /// The series converges to this weight.
+    Converges(W),
+    /// The series does not converge.
+    Diverges,
+    /// The semiring does not say.
+    Unknown,
+}
+
 /// Core semiring trait defining algebraic operations for weights.
 ///
 /// A **semiring** is an algebraic structure $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ that
@@ -181,6 +192,7 @@ use num_traits::{One, Zero};
 ///             commutative: true,
 ///             idempotent: false,
 ///             path: false,
+///             zero_sum_free: false,
 ///         }
 ///     }
 ///     
@@ -292,6 +304,42 @@ pub trait Semiring:
     fn approx_eq(&self, other: &Self, _epsilon: f64) -> bool {
         self == other
     }
+
+    /// Returns the weight rounded to a grid of step `delta`, as OpenFst's
+    /// `Quantize`: each real value `v` becomes $`\lfloor v / \delta + 1/2
+    /// \rfloor \delta`$, and infinities are kept. Weights that differ by
+    /// floating-point rounding then compare equal, unless they lie on either
+    /// side of a rounding boundary. The default returns the weight
+    /// unchanged, which is right for weights without real values.
+    fn quantize(&self, _delta: f64) -> Self {
+        self.clone()
+    }
+
+    /// Returns the closure (Kleene star) of the weight,
+    /// $`a^* = \bigoplus_{n \ge 0} a^n`$, when it is known to exist.
+    ///
+    /// The default is [`Closure::Unknown`]. Implementations return
+    /// [`Closure::Converges`] with the star when the series converges in the
+    /// semiring (exactly, or in the limit for real-valued semirings) and
+    /// [`Closure::Diverges`] when it does not. Shortest distance uses it to
+    /// close cycles exactly and to refuse divergent ones.
+    fn closure(&self) -> Closure<Self> {
+        Closure::Unknown
+    }
+
+    /// Returns the weight read as a non-negative sampling mass, when the
+    /// semiring has such a reading.
+    ///
+    /// Weighted random generation
+    /// ([`randgen`](crate::algorithms::randgen())) samples arcs in proportion
+    /// to it. The probability and real semirings return the value (`None` for
+    /// a negative real), the log and tropical semirings `e^{-v}` (their values
+    /// are negated logarithms, as in OpenFst's log-probability arc selector),
+    /// the Boolean semiring 1 or 0, and the integer semiring its value when
+    /// non-negative. The default is `None`.
+    fn sampling_mass(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Properties of a semiring that determine algorithmic optimizations and guarantees.
@@ -305,9 +353,11 @@ pub trait Semiring:
 /// ## Distributivity Properties
 ///
 /// - **Left semiring:** Multiplication distributes from the left:
-///   $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
-/// - **Right semiring:** Multiplication distributes from the right:
 ///   $`c \otimes (a \oplus b) = (c \otimes a) \oplus (c \otimes b)`$
+/// - **Right semiring:** Multiplication distributes from the right:
+///   $`(a \oplus b) \otimes c = (a \otimes c) \oplus (b \otimes c)`$
+///
+/// These are OpenFst's `kLeftSemiring` and `kRightSemiring`.
 ///
 /// Most practical semirings are both left and right semirings (true semirings).
 ///
@@ -330,6 +380,12 @@ pub trait Semiring:
 /// - **Single path:** Addition selects rather than combines
 /// - **Optimization:** Enables shortest-path semantics
 /// - **Determinism:** Reproducible results with consistent tie-breaking
+///
+/// ## Zero-sum-freeness
+/// No two non-zero weights sum to zero, as in the tropical, log,
+/// probability and Boolean semirings and not in the real or integer ones.
+/// Weighted determinization takes a subset's sum as its residual exactly
+/// when this holds.
 ///
 /// ## Commutativity
 /// Allows reordering optimizations:
@@ -389,9 +445,11 @@ pub trait Semiring:
 ///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemiringProperties {
-    /// Left semiring: (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c)
+    /// Left semiring: product distributes over sum on the left,
+    /// c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b) (OpenFst's `kLeftSemiring`)
     pub left_semiring: bool,
-    /// Right semiring: c ⊗ (a ⊕ b) = (c ⊗ a) ⊕ (c ⊗ b)
+    /// Right semiring: product distributes over sum on the right,
+    /// (a ⊕ b) ⊗ c = (a ⊗ c) ⊕ (b ⊗ c) (OpenFst's `kRightSemiring`)
     pub right_semiring: bool,
     /// Commutative: a ⊗ b = b ⊗ a
     pub commutative: bool,
@@ -399,6 +457,12 @@ pub struct SemiringProperties {
     pub idempotent: bool,
     /// Path property: a ⊕ b ∈ {a, b}
     pub path: bool,
+    /// Zero-sum-free: a ⊕ b = 0̄ only when a = b = 0̄. Weighted
+    /// determinization normalizes a subset by the sum of its weights where
+    /// this holds; where it does not (signed weights), a subset of non-zero
+    /// weights can sum to zero, and it is normalized by its least non-zero
+    /// weight instead.
+    pub zero_sum_free: bool,
 }
 
 impl Default for SemiringProperties {
@@ -409,24 +473,77 @@ impl Default for SemiringProperties {
             commutative: false,
             idempotent: false,
             path: false,
+            zero_sum_free: false,
+        }
+    }
+}
+
+/// The side of a product a division undoes, as OpenFst's `DivideType`.
+///
+/// For $`c = a \otimes b`$, left division by $`a`$ recovers $`b`$ and right
+/// division by $`b`$ recovers $`a`$. In a commutative semiring the two
+/// coincide and [`DivideType::Any`] names either; a non-commutative
+/// semiring refuses [`DivideType::Any`], since the side decides the
+/// quotient there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DivideType {
+    /// Left division: `c.divide(a, Left)` is a $`b`$ with
+    /// $`a \otimes b = c`$ (OpenFst's `DIVIDE_LEFT`).
+    Left,
+    /// Right division: `c.divide(b, Right)` is an $`a`$ with
+    /// $`a \otimes b = c`$ (OpenFst's `DIVIDE_RIGHT`).
+    Right,
+    /// Division in a commutative semiring, where left and right division
+    /// coincide (OpenFst's `DIVIDE_ANY`).
+    Any,
+}
+
+impl DivideType {
+    /// The requirement a semiring that refuses this side names, for
+    /// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement).
+    pub fn requirement(self) -> &'static str {
+        match self {
+            DivideType::Left => "left division",
+            DivideType::Right => "right division",
+            DivideType::Any => "division on either side (a commutative semiring)",
+        }
+    }
+
+    /// The error with which a semiring refuses division on this side.
+    pub fn refused(self) -> crate::Error {
+        crate::Error::SemiringRequirement {
+            algorithm: "divide",
+            requirement: self.requirement(),
         }
     }
 }
 
 /// Trait for weights that can be divided.
 ///
-/// A **divisible semiring** supports a division operation, enabling specialized
-/// algorithms like weight pushing and composition optimization. The division
-/// operation is the partial inverse of multiplication.
+/// A **divisible semiring** supports a division operation, the partial
+/// inverse of multiplication, enabling algorithms such as weighted
+/// determinization, weight pushing and minimization. In a non-commutative
+/// semiring division has a side ([`DivideType`]); each algorithm states the
+/// side it needs.
 ///
-/// # Mathematical Definition
+/// # Contract
 ///
-/// For a divisible semiring, if $`a \otimes b = c`$, then `c.divide(&b) = Some(a)`
-/// (when the division is defined).
+/// For $`c = a \otimes b`$:
 ///
-/// Division may be undefined when:
-/// - Dividing by zero ($`\bar{0}`$)
-/// - The result would be outside the semiring's domain
+/// - `c.divide(&a, DivideType::Left)` is `Ok(Some(q))` with
+///   $`a \otimes q = c`$, when such a $`q`$ exists;
+/// - `c.divide(&b, DivideType::Right)` is `Ok(Some(q))` with
+///   $`q \otimes b = c`$, when such a $`q`$ exists;
+/// - `c.divide(&x, DivideType::Any)` is either, in a commutative semiring,
+///   where they coincide.
+///
+/// The result is `Ok(None)` when no quotient exists, for instance when
+/// dividing by zero ($`\bar{0}`$), or, for strings, when the divisor's
+/// string is not a prefix (left) or suffix (right) of the dividend's. A
+/// semiring that does not implement a side refuses it with
+/// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement) naming
+/// the side ([`DivideType::refused`]); every non-commutative semiring
+/// refuses [`DivideType::Any`].
 ///
 /// # Examples
 ///
@@ -438,10 +555,10 @@ impl Default for SemiringProperties {
 /// let b = TropicalWeight::new(2.0);
 /// let c = a.times(&b); // 5.0 + 2.0 = 7.0
 ///
-/// // Division: c / b = a
-/// if let Some(result) = c.divide(&b) {
-///     assert_eq!(result, a); // 7.0 - 2.0 = 5.0
-/// }
+/// // Division: c / b = a, on either side (the semiring is commutative)
+/// assert_eq!(c.divide(&b, DivideType::Any)?, Some(a)); // 7.0 - 2.0 = 5.0
+/// assert_eq!(c.divide(&b, DivideType::Left)?, Some(a));
+/// # Ok::<(), arcweight::Error>(())
 /// ```
 ///
 /// # See Also
@@ -449,7 +566,11 @@ impl Default for SemiringProperties {
 /// - [`TropicalWeight`] implements this trait (division is subtraction)
 /// - [`LogWeight`] implements this trait (division is subtraction in log space)
 /// - [`ProbabilityWeight`] implements this trait (standard division)
-/// - [`BooleanWeight`] does NOT implement this (division not meaningful)
+/// - [`BooleanWeight`] implements this trait (`a / true = a`; division by
+///   `false`, the zero, is undefined)
+/// - [`GallicWeight`] implements left division (its divisor's string removed
+///   from the front) and right division (from the end), and refuses
+///   [`DivideType::Any`]
 ///
 /// # References
 ///
@@ -460,12 +581,36 @@ impl Default for SemiringProperties {
 /// [`LogWeight`]: crate::semiring::LogWeight
 /// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
+/// [`GallicWeight`]: crate::semiring::gallic::GallicWeight
 pub trait DivisibleSemiring: Semiring {
-    /// Division operation
-    fn divide(&self, other: &Self) -> Option<Self>;
+    /// Divides `self` by `other` on the side `side`: `Ok(None)` when no
+    /// quotient exists, and an error naming the side when the semiring does
+    /// not implement it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SemiringRequirement`](crate::Error::SemiringRequirement)
+    /// when the semiring does not divide on `side`.
+    fn divide(&self, other: &Self, side: DivideType) -> crate::Result<Option<Self>>;
 }
 
 /// Trait for weights that support star operation (Kleene closure).
+///
+/// `star` is the total form of [`Semiring::closure`], which is the one
+/// definition of the closure in the crate (shortest distance, epsilon
+/// removal and the exact closure of cyclic components use `closure`):
+///
+/// - when `closure()` is [`Closure::Converges`]`(x)`, `star()` is `x`;
+/// - when `closure()` is [`Closure::Diverges`], `star()` is the limit of the
+///   divergent series in the type: `-∞` for [`TropicalWeight`] and
+///   [`LogWeight`] (an infinitely good cost, an infinite mass), `+∞` for
+///   [`ProbabilityWeight`];
+/// - `closure()` is never [`Closure::Unknown`] for a type implementing this
+///   trait.
+///
+/// These laws, and the fixed point `a* = 1 ⊕ a ⊗ a*` wherever the closure
+/// converges, are checked for every implementation by property tests
+/// (`tests/kernel/semiring_laws.rs`).
 ///
 /// The **star semiring** enables Kleene closure operations, which compute the infinite
 /// sum representing all possible path repetitions. This is essential for epsilon
@@ -484,7 +629,8 @@ pub trait DivisibleSemiring: Semiring {
 ///
 /// Different semirings have different convergence properties:
 ///
-/// - **Tropical:** $`w^* = \bar{1}`$ for $`w \geq 0`$ (converges immediately)
+/// - **Tropical:** $`w^* = \bar{1}`$ for $`w \geq 0`$ (converges immediately);
+///   $`-\infty`$ for $`w < 0`$
 /// - **Boolean:** $`w^* = \bar{1}`$ for all $`w`$ (always converges)
 /// - **Probability:** $`w^* = \frac{1}{1-w}`$ for $`w < 1`$ (geometric series)
 ///
@@ -493,12 +639,18 @@ pub trait DivisibleSemiring: Semiring {
 /// ```rust
 /// use arcweight::prelude::*;
 ///
-/// // Boolean semiring: w* = true for any w ≠ false
-/// let w = BooleanWeight::one();
-/// let star = w.star(); // Always true (can reach via 0 or more steps)
+/// use arcweight::semiring::Closure;
 ///
-/// // Note: TropicalWeight does not implement StarSemiring in this implementation
-/// // Tropical star operation requires additional mathematical considerations
+/// // Boolean semiring: w* = true for every w
+/// assert_eq!(BooleanWeight::zero().star(), BooleanWeight::one());
+///
+/// // tropical: 0 for a non-negative cost, -inf (divergent) for a negative one
+/// assert_eq!(TropicalWeight::new(2.0).star(), TropicalWeight::one());
+/// assert_eq!(*TropicalWeight::new(-1.0).star().value(), f32::NEG_INFINITY);
+/// assert_eq!(TropicalWeight::new(-1.0).closure(), Closure::Diverges);
+///
+/// // probability: the geometric series
+/// assert_eq!(ProbabilityWeight::new(0.5).star(), ProbabilityWeight::new(2.0));
 /// ```
 ///
 /// # Applications
@@ -524,85 +676,106 @@ pub trait DivisibleSemiring: Semiring {
 /// [`BooleanWeight`]: crate::semiring::BooleanWeight
 /// [`TropicalWeight`]: crate::semiring::TropicalWeight
 /// [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
+/// [`LogWeight`]: crate::semiring::LogWeight
 pub trait StarSemiring: Semiring {
     /// Star operation: w* = 1 ⊕ w ⊕ w² ⊕ ...
     fn star(&self) -> Self;
 }
 
-/// Trait for semirings with natural ordering compatible with semiring operations.
+/// A selective semiring compared in its natural order.
 ///
-/// A **naturally ordered semiring** has a partial order $`\leq`$ that is compatible with
-/// both addition and multiplication operations. This ordering enables efficient
-/// shortest-path algorithms (like Dijkstra's) and provides convergence guarantees
-/// for iterative procedures.
+/// The *natural order* of an idempotent semiring is `a ≤ b` if and only if
+/// `a ⊕ b = a`: `a` is at least as good as `b`. In a selective semiring
+/// (`a ⊕ b` is always `a` or `b`, the path property) it is a total order, and
+/// the path sum of a set of paths is the weight of its least path, so
+/// shortest-path and pruning algorithms may search paths in natural order.
 ///
-/// # Mathematical Definition
+/// [`natural_cmp`](Self::natural_cmp) gives that order. It is not the order of
+/// the [`Ord`] supertrait, which is a storage order (for maps and sorting) and
+/// can run the other way: [`MaxWeight`](crate::semiring::MaxWeight) is ordered
+/// by value, while its natural order puts the larger value first.
 ///
-/// A semiring $`(K, \oplus, \otimes, \bar{0}, \bar{1})`$ is naturally ordered if there
-/// exists a partial order $`\leq`$ such that for all $`a, b, c \in K`$:
+/// # Laws
 ///
-/// 1. **Compatibility with $\oplus$:**
-///    - $`a \leq a \oplus b`$ and $`b \leq a \oplus b`$
+/// For all `a`, `b`, `c`:
 ///
-/// 2. **Monotonicity of $\oplus$:**
-///    - If $`a \leq b`$, then $`a \oplus c \leq b \oplus c`$
+/// - `natural_cmp` is a total order, and `a.natural_cmp(&b)` is `Less` or
+///   `Equal` exactly when `a.plus(&b) == a`;
+/// - it is monotone: `a ≤ b` implies `a ⊗ c ≤ b ⊗ c` and `c ⊗ a ≤ c ⊗ b`;
+/// - the semiring zero is the greatest element.
 ///
-/// 3. **Monotonicity of $\otimes$:**
-///    - If $`a \leq b`$, then $`a \otimes c \leq b \otimes c`$ and $`c \otimes a \leq c \otimes b`$
-///
-/// # Algorithmic Benefits
-///
-/// Natural ordering enables several important algorithmic optimizations:
-/// - **Monotonic algorithms:** Shortest-path algorithms maintain ordering invariants
-/// - **Early termination:** Can stop when optimal solution is proven
-/// - **Priority queues:** Efficient implementation of Dijkstra's algorithm variants
-/// - **Convergence proofs:** Mathematical guarantees for iterative procedures
+/// The tropical, min, max, and Boolean semirings implement it. The real,
+/// probability, log, and product semirings do not: they are not idempotent, or
+/// (product) not selective, so they have no total natural order.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use arcweight::prelude::*;
+/// use std::cmp::Ordering;
 ///
-/// // Tropical semiring is naturally ordered by ≤ on real numbers
-/// let w1 = TropicalWeight::new(2.0);
-/// let w2 = TropicalWeight::new(3.0);
-/// assert!(w1 <= w2);  // 2.0 ≤ 3.0
-///
-/// // Addition preserves ordering: min(2,3) = 2 ≤ max(2,3) = 3
-/// let sum = w1.plus(&w2);
-/// assert!(sum <= w1 && sum <= w2);  // min(a,b) ≤ a,b
-///
-/// // Boolean semiring is naturally ordered by false ≤ true  
-/// let false_w = BooleanWeight::zero();
-/// let true_w = BooleanWeight::one();
-/// assert!(false_w <= true_w);
+/// // in the max semiring, plus is max, so the larger value is better.
+/// let (a, b) = (MaxWeight::new(3.0), MaxWeight::new(1.0));
+/// assert_eq!(a.natural_cmp(&b), Ordering::Less);
+/// assert_eq!(a.plus(&b), a);
 /// ```
-///
-/// # Implementation Requirements
-///
-/// Types implementing this trait must:
-/// 1. Implement [`Ord`] with total ordering compatible with semiring structure
-/// 2. Ensure ordering is preserved by semiring operations
-/// 3. Provide efficient comparison operations for algorithm performance
-///
-/// # See Also
-///
-/// - [`TropicalWeight`] implements this trait
-/// - [`BooleanWeight`] implements this trait
-/// - [`MinWeight`] and [`MaxWeight`] implement this trait
-/// - Shortest-path algorithms that require natural ordering
 ///
 /// # References
 ///
-/// - Mohri, M. (2002). Semiring frameworks and algorithms for shortest-distance problems.
-///   *Journal of Automata, Languages and Combinatorics*, 7(3), 321–350.
-///   Section 3: "Naturally ordered semirings."
+/// - Mehryar Mohri. 2002. Semiring frameworks and algorithms for
+///   shortest-distance problems. *Journal of Automata, Languages and
+///   Combinatorics* 7, 3 (2002), 321–350.
+///   <https://doi.org/10.25596/jalc-2002-321>
+pub trait NaturallyOrderedSemiring: Semiring + Ord {
+    /// Compares two weights in the natural order: `Less` means better.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering;
+
+    /// Returns whether `self` is strictly better than `other`.
+    fn natural_less(&self, other: &Self) -> bool {
+        self.natural_cmp(other) == core::cmp::Ordering::Less
+    }
+}
+
+/// A semiring with a total order in which a sum is at least as good as each
+/// of its summands, used to rank strings by their weights.
 ///
-/// [`TropicalWeight`]: crate::semiring::TropicalWeight
-/// [`BooleanWeight`]: crate::semiring::BooleanWeight
-/// [`MinWeight`]: crate::semiring::MinWeight
-/// [`MaxWeight`]: crate::semiring::MaxWeight
-pub trait NaturallyOrderedSemiring: Semiring + Ord {}
+/// [`n_best_strings`](crate::algorithms::n_best_strings) emits strings in
+/// this order. The weight of a string is the ⊕ of the weights of its paths,
+/// so in the tropical semiring a string ranks by its best path and in the log
+/// and probability semirings by its total mass. A best-first search may stop
+/// at a string when it is better than the ⊕ of every string still unexplored,
+/// because by the second law that ⊕ is at least as good as each of them.
+///
+/// # Laws
+///
+/// For all `a`, `b`:
+///
+/// - `rank_cmp` is a total order, and `Less` means better;
+/// - `a ⊕ b` is at least as good as `a` (and so as `b`);
+/// - the semiring zero is the worst element.
+///
+/// The tropical weights rank by value (smaller is better), the log weight by
+/// value (a negated logarithm: smaller is more mass), and the probability
+/// weight by value (larger is better). The real and integer semirings have no
+/// such order, because adding a negative weight makes a sum worse than its
+/// summand; the min, max, and Boolean semirings have one (their natural
+/// order) but are not divisible, so strings cannot be ranked by
+/// determinization over them.
+///
+/// # Examples
+///
+/// ```rust
+/// use arcweight::prelude::*;
+/// use std::cmp::Ordering;
+///
+/// // 0.5 + 0.25 has more mass than 0.5
+/// let (a, b) = (LogWeight::new(0.5f64.ln().abs()), LogWeight::new(0.25f64.ln().abs()));
+/// assert_eq!(a.plus(&b).rank_cmp(&a), Ordering::Less);
+/// ```
+pub trait RankedSemiring: Semiring {
+    /// Compares two weights: `Less` means `self` is better.
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering;
+}
 
 /// Trait for semirings that support multiplicative inverse operations.
 ///
@@ -886,13 +1059,14 @@ mod tests {
         let b = TropicalWeight::new(2.0);
         let c = a.times(&b); // 5.0 + 2.0 = 7.0
 
-        // Test division: c / b should equal a
-        let result = c.divide(&b).unwrap();
-        assert_eq!(result, a); // 7.0 - 2.0 = 5.0
+        // Test division: c / b should equal a, on every side
+        for side in [DivideType::Left, DivideType::Right, DivideType::Any] {
+            assert_eq!(c.divide(&b, side).unwrap(), Some(a)); // 7.0 - 2.0 = 5.0
+        }
 
         // Test division by zero should return None
         let zero = TropicalWeight::zero();
-        assert!(c.divide(&zero).is_none());
+        assert!(c.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

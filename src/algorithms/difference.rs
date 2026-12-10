@@ -30,9 +30,9 @@
 //!   Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.). Springer,
 //!   Berlin, Heidelberg, 213-254.
 
-use crate::algorithms::{determinize, intersect};
+use crate::algorithms::intersect;
 use crate::arc::Arc;
-use crate::fst::{Fst, Label, MutableFst};
+use crate::fst::{ExpandedFst, Fst, Label, MutableFst};
 use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use core::hash::Hash;
@@ -61,10 +61,13 @@ use std::collections::{HashMap, HashSet};
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`] if:
-/// - Either input FST is not an acceptor (input labels must equal output labels)
-/// - The combined alphabet is empty (no non-epsilon labels)
-/// - Determinization or intersection fails
+/// Returns [`Error::Algorithm`] if either input is not an acceptor (input
+/// labels must equal output labels), and the errors of
+/// [`intersect`](crate::algorithms::intersect()) (a non-commutative semiring).
+///
+/// The result keeps the weights of `fst1` on the strings that `fst2` does not
+/// accept; the weights of `fst2` do not matter, only its language. Epsilon
+/// arcs in either operand are followed. Operands without arcs are allowed.
 ///
 /// # Examples
 ///
@@ -108,9 +111,9 @@ use std::collections::{HashMap, HashSet};
 pub fn difference<W, F1, F2, M>(fst1: &F1, fst2: &F2) -> Result<M>
 where
     W: DivisibleSemiring + Hash + Clone + Ord + Eq,
-    F1: Fst<W>,
+    F1: ExpandedFst<W>,
     F2: Fst<W>,
-    M: MutableFst<W> + Default,
+    M: MutableFst<W> + ExpandedFst<W> + Default,
 {
     // Step 1: Validate inputs are acceptors
     validate_acceptor(fst1)?;
@@ -120,7 +123,9 @@ where
     let alphabet = collect_alphabet(fst1, fst2)?;
 
     // Step 3: Build complement of fst2
-    let complement_fst2: M = build_complement(fst2, &alphabet)?;
+    let mut complement_fst2: M = build_complement(fst2, &alphabet)?;
+    // the complement reads the same alphabet as `fst2`
+    crate::utils::copy_symbols(fst2, &mut complement_fst2);
 
     // Step 4: Compute intersection of fst1 with complement(fst2)
     intersect(fst1, &complement_fst2)
@@ -167,12 +172,7 @@ fn collect_alphabet<W: Semiring, F1: Fst<W>, F2: Fst<W>>(
         }
     }
 
-    if alphabet.is_empty() {
-        return Err(Error::Algorithm(
-            "Empty alphabet in difference operation".into(),
-        ));
-    }
-
+    // an empty alphabet is fine: the complement is then {""} or nothing
     Ok(alphabet)
 }
 
@@ -185,8 +185,11 @@ fn build_complement<
     fst: &F,
     alphabet: &HashSet<Label>,
 ) -> Result<M> {
-    // First, ensure the FST is deterministic and complete
-    let det_fst: M = determinize(fst)?;
+    // the language of `fst` as an unweighted deterministic acceptor, by the
+    // subset construction with epsilon closures (weights do not decide
+    // membership, so they are dropped; determinizing the weighted machine
+    // would treat epsilon as a symbol and could fail to terminate)
+    let det_fst: M = subset_construction(fst);
     let complete_fst: M = make_complete(&det_fst, alphabet)?;
 
     // Now build the complement by flipping final states
@@ -232,6 +235,64 @@ fn build_complement<
     }
 
     Ok(complement)
+}
+
+/// The unweighted subset construction: a deterministic acceptor, all weights
+/// one, accepting the strings of the input acceptor (epsilon arcs followed).
+fn subset_construction<W: Semiring, F: Fst<W>, M: MutableFst<W> + Default>(fst: &F) -> M {
+    use std::collections::BTreeSet;
+    let mut out = M::default();
+    let Some(start) = fst.start() else {
+        let s = out.add_state();
+        out.set_start(s);
+        return out;
+    };
+    let closure = |set: BTreeSet<crate::fst::StateId>| {
+        let mut set = set;
+        let mut stack: Vec<_> = set.iter().copied().collect();
+        while let Some(q) = stack.pop() {
+            for a in fst.arcs(q) {
+                if a.ilabel == 0 && set.insert(a.nextstate) {
+                    stack.push(a.nextstate);
+                }
+            }
+        }
+        set
+    };
+    let first = closure(BTreeSet::from([start]));
+    let mut ids = HashMap::new();
+    let s0 = out.add_state();
+    out.set_start(s0);
+    ids.insert(first.clone(), s0);
+    let mut queue = vec![first];
+    while let Some(set) = queue.pop() {
+        let id = ids[&set];
+        if set.iter().any(|&q| fst.final_weight(q).is_some()) {
+            out.set_final(id, W::one());
+        }
+        let mut next: std::collections::BTreeMap<Label, BTreeSet<_>> = Default::default();
+        for &q in &set {
+            for a in fst.arcs(q) {
+                if a.ilabel != 0 {
+                    next.entry(a.ilabel).or_default().insert(a.nextstate);
+                }
+            }
+        }
+        for (label, targets) in next {
+            let t = closure(targets);
+            let tid = match ids.get(&t) {
+                Some(&x) => x,
+                None => {
+                    let x = out.add_state();
+                    ids.insert(t.clone(), x);
+                    queue.push(t);
+                    x
+                }
+            };
+            out.add_arc(id, Arc::new(label, label, W::one(), tid));
+        }
+    }
+    out
 }
 
 /// Make an FST complete by adding transitions to a sink state for missing alphabet symbols
@@ -399,8 +460,10 @@ mod tests {
         let _s0 = fst2.add_state();
         // No arcs in fst2
 
-        let result = collect_alphabet(&fst1, &fst2);
-        assert!(result.is_err()); // Should fail with empty alphabet
+        // an empty alphabet is accepted (KW-26): the difference of machines
+        // without symbols is still defined
+        let result = collect_alphabet(&fst1, &fst2).unwrap();
+        assert!(result.is_empty());
     }
 
     #[test]
@@ -495,9 +558,11 @@ mod tests {
         fst2.set_start(s0);
         fst2.set_final(s0, TropicalWeight::one());
 
-        // Difference with empty FST should fail (empty alphabet)
-        let result = difference::<TropicalWeight, _, _, VectorFst<TropicalWeight>>(&fst1, &fst2);
-        assert!(result.is_err());
+        // the empty machine minus anything is the empty relation (0.3.0
+        // refused it for an empty alphabet, KW-26)
+        let result =
+            difference::<TropicalWeight, _, _, VectorFst<TropicalWeight>>(&fst1, &fst2).unwrap();
+        assert!(result.states().all(|q| result.final_weight(q).is_none()));
     }
 
     #[test]

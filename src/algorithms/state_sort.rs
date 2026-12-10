@@ -206,7 +206,7 @@ pub enum StateSortType {
 /// - **Memory:** BFS uses queue (O(width)), DFS uses stack (O(depth))
 /// - **Preprocessing:** Consider [`connect`] first to remove unreachable states
 ///
-/// [`connect`]: crate::algorithms::connect::connect
+/// [`connect`]: fn@crate::algorithms::connect
 ///
 /// # Errors
 ///
@@ -265,66 +265,73 @@ pub enum StateSortType {
 /// - [`connect`] - Removes unreachable states before sorting
 /// - [`StateSortType`] - Enumeration of available sorting strategies
 ///
-/// [`connect`]: crate::algorithms::connect::connect
+/// [`connect`]: fn@crate::algorithms::connect
 pub fn state_sort<W, F>(fst: &F, sort_type: StateSortType) -> Result<VectorFst<W>>
 where
     W: Semiring + Clone,
     F: Fst<W>,
 {
-    // Empty FST case
-    if fst.num_states() == 0 {
-        return Ok(VectorFst::new());
-    }
-
-    // Compute state ordering based on sort type
-    let order = match sort_type {
-        StateSortType::BreadthFirst => compute_bfs_order(fst)?,
-        StateSortType::DepthFirst => compute_dfs_order(fst)?,
-        StateSortType::Topological => compute_topological_order(fst)?,
-    };
-
-    // Build state renumbering map
-    let mut state_map = HashMap::new();
-    for (new_id, &old_id) in order.iter().enumerate() {
-        state_map.insert(old_id, new_id as StateId);
-    }
-
-    // Create result FST with renumbered states
-    let mut result = VectorFst::new();
-
-    // Add all states in new order
-    for _ in &order {
-        result.add_state();
-    }
-
-    // Set start state (always becomes 0)
-    if let Some(start) = fst.start() {
-        if let Some(&new_start) = state_map.get(&start) {
-            result.set_start(new_start);
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<VectorFst<W>> {
+        // Empty FST case
+        if fst.num_states() == 0 {
+            return Ok(VectorFst::new());
         }
-    }
 
-    // Copy states with renumbered IDs
-    for &old_state in &order {
-        if let Some(&new_state) = state_map.get(&old_state) {
-            // Copy final weight
-            if let Some(weight) = fst.final_weight(old_state) {
-                result.set_final(new_state, weight.clone());
+        // Compute state ordering based on sort type
+        let order = match sort_type {
+            StateSortType::BreadthFirst => compute_bfs_order(fst)?,
+            StateSortType::DepthFirst => compute_dfs_order(fst)?,
+            StateSortType::Topological => compute_topological_order(fst)?,
+        };
+
+        // Build state renumbering map
+        let mut state_map = HashMap::new();
+        for (new_id, &old_id) in order.iter().enumerate() {
+            state_map.insert(old_id, new_id as StateId);
+        }
+
+        // Create result FST with renumbered states
+        let mut result = VectorFst::new();
+
+        // Add all states in new order
+        for _ in &order {
+            result.add_state();
+        }
+
+        // Set start state (always becomes 0)
+        if let Some(start) = fst.start() {
+            if let Some(&new_start) = state_map.get(&start) {
+                result.set_start(new_start);
             }
+        }
 
-            // Copy arcs with renumbered destinations
-            for arc in fst.arcs(old_state) {
-                if let Some(&new_nextstate) = state_map.get(&arc.nextstate) {
-                    result.add_arc(
-                        new_state,
-                        Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_nextstate),
-                    );
+        // Copy states with renumbered IDs
+        for &old_state in &order {
+            if let Some(&new_state) = state_map.get(&old_state) {
+                // Copy final weight
+                if let Some(weight) = fst.final_weight(old_state) {
+                    result.set_final(new_state, weight.clone());
+                }
+
+                // Copy arcs with renumbered destinations
+                for arc in fst.arcs(old_state) {
+                    if let Some(&new_nextstate) = state_map.get(&arc.nextstate) {
+                        result.add_arc(
+                            new_state,
+                            Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_nextstate),
+                        );
+                    }
                 }
             }
         }
-    }
 
-    Ok(result)
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
 }
 
 /// Compute breadth-first ordering of states

@@ -126,8 +126,10 @@
 //!
 //! ## [`GallicWeight`] — Gallic Semiring
 //!
-//! Combines label sequences with weights for FST composition and output tracking.
-//! Available variants: [`LeftGallic`], [`RightGallic`], [`MinGallic`], [`RestrictGallic`], [`UnionGallic`].
+//! Pairs label strings with weights. The one-pair variants are
+//! [`LeftGallic`] (the default, as in OpenFst), [`RightGallic`],
+//! [`MinGallic`], and [`RestrictGallic`]; [`SetGallic`] holds a set of pairs
+//! whose sum is their union (OpenFst's `GALLIC`) (see [`gallic`]).
 //!
 //! # Choosing a Semiring
 //!
@@ -158,6 +160,7 @@
 //! - [`DivisibleSemiring`]: Supports division operation for weight pushing
 //! - [`StarSemiring`]: Supports Kleene closure $`w^* = \bigoplus_{i=0}^{\infty} w^i`$
 //! - [`NaturallyOrderedSemiring`]: Has a compatible partial order
+//! - [`RankedSemiring`]: Has a total order in which a sum is at least as good as its summands
 //! - [`InvertibleSemiring`]: All non-zero elements have multiplicative inverses
 //!
 //! # References
@@ -174,30 +177,76 @@
 //! - Goodman, J. (1999). Semiring parsing. *Computational Linguistics*, 25(4), 573–605.
 
 mod boolean;
+pub mod expectation;
 pub mod gallic;
 mod integer;
+mod lexicographic;
 mod log;
 mod minmax;
 mod probability;
 mod product;
 mod real;
+pub mod reverse;
 mod string;
 mod traits;
 mod tropical;
 
 pub use boolean::BooleanWeight;
+pub use expectation::{ExpectationWeight, SecondOrderExpectationWeight};
 pub use integer::IntegerWeight;
+pub use lexicographic::LexicographicWeight;
 pub use log::LogWeight;
-pub use minmax::{MaxWeight, MinWeight};
+pub use minmax::{Max64Weight, MaxWeight, Min64Weight, MinWeight};
 pub use probability::ProbabilityWeight;
 pub use product::ProductWeight;
 pub use real::RealWeight;
+pub use reverse::{Reversible, RightStringWeight};
 pub use string::StringWeight;
 pub use traits::*;
-pub use tropical::TropicalWeight;
+pub use tropical::{Tropical64Weight, TropicalWeight};
+
+/// Rounds `v` to the grid of step `delta`, $`\lfloor v / \delta + 1/2
+/// \rfloor \delta`$, keeping infinities and NaN, as OpenFst's
+/// `FloatWeight::Quantize`; [`Semiring::quantize`] of the real-valued
+/// weights.
+pub(crate) fn quantize_value(v: f64, delta: f64) -> f64 {
+    if v.is_finite() {
+        (v / delta + 0.5).floor() * delta
+    } else {
+        v
+    }
+}
+
+/// Normalizes the infinity spellings that the weights' `Display` impls write
+/// (`∞`, `-∞`) and that OpenFst writes (`Infinity`, `-Infinity`) to a form
+/// that the standard float parsers accept.
+pub(crate) fn normalize_float_text(s: &str) -> &str {
+    match s.trim() {
+        "∞" | "+∞" => "inf",
+        "-∞" => "-inf",
+        t => t,
+    }
+}
+
+/// The weight for structure-only machines: machines built for their
+/// topology, whose numeric weights are kept elsewhere and attached later
+/// through [`Provenance`](crate::algorithms::compose::Provenance).
+///
+/// It is the Boolean semiring: [`BooleanWeight::one`](num_traits::One::one)
+/// marks an arc or a final state that exists, and zero marks absence, which
+/// structure-only work needs (a final weight of zero means "not final").
+/// Composition, union, concatenation, closure, projection, inversion,
+/// reversal, and the structure passes never merge arcs, so they produce
+/// the same states and arcs over `UnitWeight` as over any other
+/// commutative semiring; their provenance maps each arc to the leaf arcs
+/// whose weights it multiplies.
+pub type UnitWeight = BooleanWeight;
 
 // Re-export gallic types for convenience
+#[allow(deprecated)]
+pub use gallic::UnionGallic;
 pub use gallic::{
     GallicWeight, LeftGallic, LeftGallicWeight, MinGallic, MinGallicWeight, RestrictGallic,
-    RestrictGallicWeight, RightGallic, RightGallicWeight, StandardGallicWeight, UnionGallic,
+    RestrictGallicWeight, RightGallic, RightGallicWeight, SetGallic, StandardGallicWeight,
+    UnionGallicWeight,
 };

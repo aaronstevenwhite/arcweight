@@ -1,0 +1,32 @@
+[package]
+name = "arcweight-python"
+description = "Python bindings for ArcWeight (built with maturin; not published to crates.io)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_arcweight"
+# `cdylib` is the extension module; `rlib` lets `cargo test` link the crate's unit tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The bindings expose every format and algorithm the library offers, so they enable the
+# library's optional formats. `gpu` is not enabled.
+arcweight = { workspace = true, features = ["parallel", "serde", "zero-copy"] }
+# `abi3-py311`: one wheel per platform for CPython 3.11 and later (stable ABI).
+# The extension-module linking mode is selected by maturin through
+# PYO3_BUILD_EXTENSION_MODULE, so the `extension-module` feature is not used.
+pyo3 = { workspace = true, features = ["abi3-py311"] }
+numpy = { workspace = true }
+
+[features]
+# Build the extension with mimalloc as its Rust global allocator.
+fast-alloc = ["arcweight/fast-alloc"]
+
+[lints]
+workspace = true

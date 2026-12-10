@@ -207,7 +207,7 @@ use num_traits::{One, Zero};
 ///
 /// - [Core Concepts - Boolean Semiring](../../docs/core-concepts/semirings.md#boolean-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization problems
-/// - [`compose()`](crate::algorithms::compose) for building complex recognizers from Boolean FSTs
+/// - [`compose()`](fn@crate::algorithms::compose) for building complex recognizers from Boolean FSTs
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BooleanWeight(bool);
@@ -259,6 +259,10 @@ impl Mul for BooleanWeight {
 }
 
 impl Semiring for BooleanWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some(if *self.value() { 1.0 } else { 0.0 })
+    }
+
     type Value = bool;
 
     fn new(value: Self::Value) -> Self {
@@ -269,6 +273,10 @@ impl Semiring for BooleanWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        Closure::Converges(Self::one())
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,
@@ -276,11 +284,27 @@ impl Semiring for BooleanWeight {
             commutative: true,
             idempotent: true,
             path: true,
+            zero_sum_free: true,
         }
     }
 }
 
-impl NaturallyOrderedSemiring for BooleanWeight {}
+/// Division in the Boolean semiring: `a / true = a`, the only `x` with
+/// `x ∧ true = a`. Division by `false`, the zero, is undefined and returns
+/// `None`, as division by zero is in every divisible semiring.
+impl DivisibleSemiring for BooleanWeight {
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(other.0.then_some(*self))
+    }
+}
+
+impl NaturallyOrderedSemiring for BooleanWeight {
+    // true (one) is the better weight: true or false = true.
+    fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.cmp(self)
+    }
+}
 
 impl StarSemiring for BooleanWeight {
     fn star(&self) -> Self {

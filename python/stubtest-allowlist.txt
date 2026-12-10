@@ -1,0 +1,3 @@
+# PyO3 sets __all__ on the extension module at run time; the stub lists the names
+# themselves, and the package re-exports them with its own __all__.
+arcweight._arcweight.__all__

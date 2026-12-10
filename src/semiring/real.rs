@@ -497,6 +497,11 @@ impl Mul for RealWeight {
 }
 
 impl Semiring for RealWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        let v = *self.value();
+        (v >= 0.0).then_some(v)
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {
@@ -507,6 +512,15 @@ impl Semiring for RealWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        let a = *self.value();
+        if a.abs() < 1.0 {
+            Closure::Converges(Self::new(1.0 / (1.0 - a)))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,
@@ -514,21 +528,27 @@ impl Semiring for RealWeight {
             commutative: true,
             idempotent: false, // a + a ≠ a for most real numbers
             path: false,       // a + b ∉ {a, b} in general
+            zero_sum_free: false,
         }
     }
 
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
         (*self.0 - *other.0).abs() < epsilon
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self::new(super::quantize_value(*self.0, delta))
+    }
 }
 
 impl DivisibleSemiring for RealWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if Zero::is_zero(other) {
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if Zero::is_zero(other) {
             None
         } else {
             Some(Self::new(*self.0 / *other.0))
-        }
+        })
     }
 }
 
@@ -542,7 +562,8 @@ impl InvertibleSemiring for RealWeight {
     }
 }
 
-impl NaturallyOrderedSemiring for RealWeight {}
+// the real semiring is not idempotent (a + a = 2a), so it has no natural
+// order and does not implement `NaturallyOrderedSemiring`.
 
 impl FromStr for RealWeight {
     type Err = std::num::ParseFloatError;
@@ -675,7 +696,7 @@ mod tests {
         let zero = RealWeight::zero();
 
         // Normal division
-        let quotient = a.divide(&b).unwrap();
+        let quotient = a.divide(&b, DivideType::Any).unwrap().unwrap();
         assert_eq!(quotient, RealWeight::new(5.0));
 
         // Verify division identity: a = (a/b) * b
@@ -683,7 +704,7 @@ mod tests {
         assert!(verification.approx_eq(&a, 1e-10));
 
         // Division by zero
-        assert_eq!(a.divide(&zero), None);
+        assert_eq!(a.divide(&zero, DivideType::Any).unwrap(), None);
     }
 
     #[test]
@@ -921,7 +942,7 @@ mod tests {
         assert!(inf_times_finite.is_infinite());
 
         // Edge case: division involving infinity
-        if let Some(divided) = inf.divide(&finite) {
+        if let Some(divided) = inf.divide(&finite, DivideType::Any).unwrap() {
             assert!(divided.is_infinite());
         }
 

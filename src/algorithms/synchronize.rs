@@ -1,42 +1,34 @@
-//! FST synchronization algorithm for aligned input/output processing.
+//! Synchronization of transducers.
 //!
-//! Synchronizes finite-state transducers to ensure input and output labels
-//! are properly aligned for efficient processing and composition operations.
-//!
-//! # Overview
-//!
-//! An FST is *synchronized* if every successful path has the same number of
-//! input and output labels at every prefix. This property is important for
-//! certain algorithms that require input-output alignment, such as some
-//! composition variants and incremental processing.
+//! A transducer is *synchronized* when, on every accepting path, every arc
+//! before the last non-epsilon pair carries a non-epsilon label on both
+//! tapes, and the arcs after it carry a label on at most one tape. Any
+//! transducer with *bounded delay* (on every cycle of its trimmed part, as
+//! many input symbols as output symbols are read) has an equivalent
+//! synchronized transducer, built here by Mohri's construction as OpenFst's
+//! `Synchronize` does.
 //!
 //! # Algorithm
 //!
-//! The synchronization algorithm transforms an FST by:
-//! 1. Tracking input and output label buffers at each state
-//! 2. Creating new states representing (original_state, input_buffer, output_buffer) tuples
-//! 3. Emitting synchronized symbols when both buffers are non-empty
-//! 4. Only marking states as final when both buffers are empty
+//! A result state is a triple `(q, x, y)` of a source state and the input and
+//! output symbols read but not yet emitted; at most one of `x`, `y` is
+//! non-empty. From `(q, x, y)` and a source arc `q -a:b/w-> q'`, let
+//! `x' = x a` and `y' = y b` (epsilon contributes nothing). When both are
+//! non-empty, the result arc emits their first symbols and moves to
+//! `(q', rest of x', rest of y')`; otherwise it emits `eps:eps` and moves to
+//! `(q', x', y')`. A final source state with a non-empty buffer continues to
+//! a chain of states `(⊥, x, y)` that emit the remaining symbols, the last of
+//! which is final with weight one. Weights are carried unchanged, so each
+//! path of the source has exactly one path in the result with the same
+//! labels (as strings) and the same weight, and the weighted relation is
+//! preserved in every semiring.
 //!
 //! # Complexity
 //!
-//! - **Time:** $`O(|V| \times B^2 + |E| \times B)`$ where B is the maximum buffer size
-//! - **Space:** $`O(|V| \times B^2)`$ for synchronized states with buffer configurations
-//!
-//! # Mathematical Foundation
-//!
-//! For a transducer T, the synchronization operation creates a new transducer T'
-//! such that:
-//! - $`L(T') = L(T)`$ (language preservation)
-//! - Every path prefix in T' has balanced input/output label counts
-//! - Buffer states track the "debt" between input and output sequences
-//!
-//! # Use Cases
-//!
-//! - **Composition Preparation:** Prepare FSTs for algorithms requiring alignment
-//! - **Incremental Processing:** Enable streaming/incremental transduction
-//! - **Debugging:** Identify alignment issues in transducer construction
-//! - **Constraint Enforcement:** Ensure transducers meet synchronization requirements
+//! On a trimmed transducer with bounded delay the buffers hold at most
+//! `|Q| - 1` symbols, so the result has at most `|Q| · (1 + 2 Σ^{|Q|-1})`
+//! states; it is linear in the input when the delay is small. Time is linear
+//! in the size of the result.
 //!
 //! # Examples
 //!
@@ -44,172 +36,255 @@
 //! use arcweight::prelude::*;
 //! use arcweight::algorithms::synchronize;
 //!
-//! // Create an unsynchronized FST with more inputs than outputs initially
+//! // 0 -1:eps-> 1 -eps:2-> 2 (final): the relation {(1, 2)}.
 //! let mut fst = VectorFst::<TropicalWeight>::new();
-//! let s0 = fst.add_state();
-//! let s1 = fst.add_state();
-//! let s2 = fst.add_state();
-//! let s3 = fst.add_state();
+//! for _ in 0..3 {
+//!     fst.add_state();
+//! }
+//! fst.set_start(0);
+//! fst.set_final(2, TropicalWeight::one());
+//! fst.add_arc(0, Arc::new(1, 0, TropicalWeight::new(1.0), 1));
+//! fst.add_arc(1, Arc::new(0, 2, TropicalWeight::new(2.0), 2));
 //!
-//! fst.set_start(s0);
-//! fst.set_final(s3, TropicalWeight::one());
-//!
-//! // Input-only arc
-//! fst.add_arc(s0, Arc::new(1, 0, TropicalWeight::one(), s1));
-//! // Both input and output
-//! fst.add_arc(s1, Arc::new(2, 1, TropicalWeight::one(), s2));
-//! // Output-only arc
-//! fst.add_arc(s2, Arc::new(0, 2, TropicalWeight::one(), s3));
-//!
-//! // Synchronize the FST
 //! let synced: VectorFst<TropicalWeight> = synchronize(&fst)?;
-//!
-//! assert!(synced.start().is_some());
+//! // the first arc buffers the input symbol, the second emits the pair.
+//! let s = synced.start().unwrap();
+//! let first = synced.arcs(s).next().unwrap();
+//! assert_eq!((first.ilabel, first.olabel), (0, 0));
+//! let second = synced.arcs(first.nextstate).next().unwrap();
+//! assert_eq!((second.ilabel, second.olabel), (1, 2));
+//! assert!(synced.is_final(second.nextstate));
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
-//! # Warnings
-//!
-//! - Synchronization can cause significant state explosion for highly unbalanced FSTs
-//! - Not all FSTs can be meaningfully synchronized (e.g., those with infinite buffer requirements)
-//! - The algorithm may not terminate for FSTs with unbounded input-output imbalance
-//!
 //! # References
 //!
-//! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
-//!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
-//! - Frougny, C., and Sakarovitch, J. (1993). Synchronized rational relations
-//!   of finite and infinite words. *Theoretical Computer Science*, 108(1), 45-82.
-//!   <https://doi.org/10.1016/0304-3975(93)90230-Q>
+//! - Mehryar Mohri. 2009. Weighted automata algorithms. In *Handbook of
+//!   Weighted Automata*, Manfred Droste, Werner Kuich, and Heiko Vogler (Eds.).
+//!   Springer, Berlin, Heidelberg, 213–254.
+//!   <https://doi.org/10.1007/978-3-642-01492-5_6>
+//! - Christiane Frougny and Jacques Sakarovitch. 1993. Synchronized rational
+//!   relations of finite and infinite words. *Theoretical Computer Science*
+//!   108, 1 (1993), 45–82. <https://doi.org/10.1016/0304-3975(93)90230-Q>
 
+use crate::algorithms::structure::{accessible, coaccessible, components};
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 use std::collections::{HashMap, VecDeque};
 
-/// Synchronize a finite-state transducer for aligned label processing
+/// Returns a synchronized transducer with the same weighted relation.
 ///
-/// Transforms a transducer to ensure input and output labels are properly
-/// synchronized, enabling efficient composition and processing. Uses buffer
-/// states to manage label alignment and maintain transduction semantics.
+/// The construction is Mohri's: a result state is a source state with the
+/// input or output symbols read but not yet emitted; each arc emits one
+/// buffered symbol per tape when both tapes have one, and `eps:eps`
+/// otherwise; a final source state with a non-empty buffer continues on a
+/// chain that emits the rest. States that are
+/// not both accessible and coaccessible are dropped first; they carry no
+/// accepting path. A machine without a start state gives the empty machine;
+/// one without an accepting path gives a single non-final start state.
 ///
-/// # Algorithm Details
+/// # Semiring requirements
 ///
-/// - **Buffer States:** Manage input/output label alignment using state buffers
-/// - **Label Synchronization:** Ensure balanced input/output label sequences
-/// - **Time Complexity:** O(|V| × buffer_size² + |E| × buffer_size)
-/// - **Space Complexity:** O(|V| × buffer_size²) for synchronized states
-/// - **Transduction Preservation:** Maintains all input-output mappings exactly
+/// None: weights are copied, never combined.
 ///
-/// # Mathematical Foundation
+/// # Preconditions
 ///
-/// Synchronization addresses label alignment in transducers:
-/// - **Buffer Management:** Track input/output label sequences in state space
-/// - **Alignment Constraint:** Ensure input/output sequences can be synchronized
-/// - **State Expansion:** Create new states representing buffer configurations
-/// - **Transition Rules:** Define valid transitions based on buffer states
-///
-/// # Use Cases
-///
-/// ## Composition Preparation
-/// - **Transducer Alignment:** Prepare FSTs for efficient composition
-/// - **Label Matching:** Ensure proper label matching during composition
-/// - **Buffer Optimization:** Optimize buffer sizes for performance
-///
-/// ## String Processing
-/// - **Sequence Alignment:** Align input/output string sequences
-/// - **Stream Processing:** Process streaming data with proper alignment
-/// - **Real-Time Systems:** Maintain synchronization in real-time processing
-///
-/// # Performance Characteristics
-///
-/// - **State Explosion:** Buffer states can cause exponential growth
-/// - **Memory Usage:** Proportional to buffer size and original FST size
-/// - **Processing Efficiency:** Improves composition and matching performance
+/// The trimmed transducer must have bounded delay. This is checked before
+/// the construction, in time linear in the size of the input: every cycle
+/// among the live states must read as many input symbols as output symbols.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Algorithm`] if:
-/// - The input FST is invalid, corrupted, or malformed
-/// - The FST has no start state (required for synchronization)
-/// - Memory allocation fails during buffer state computation
-/// - Label synchronization creates inconsistent or invalid buffer states
-/// - The transducer structure prevents proper synchronization
+/// Returns [`Error::Precondition`] when the delay is unbounded.
+///
+/// # Complexity
+///
+/// Linear in the size of the input (trimming and the delay check) plus the
+/// size of the result; see the module documentation for its size.
 pub fn synchronize<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring,
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let mut result = M::default();
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let mut result = M::default();
+        let Some(start) = fst.start() else {
+            return Ok(result);
+        };
+        let acc = accessible(fst);
+        let coacc = coaccessible(fst);
+        let live = |s: StateId| acc[s as usize] && coacc[s as usize];
+        if !live(start) {
+            // no accepting path: a start state alone, as the construction
+            // gives without the dead states
+            let s0 = result.add_state();
+            result.set_start(s0);
+            return Ok(result);
+        }
+        let bound = acc.iter().zip(&coacc).filter(|(a, c)| **a && **c).count();
+        check_bounded_delay(fst, &live)?;
 
-    // state represents (original_state, input_buffer, output_buffer)
-    type SyncState = (StateId, Vec<Label>, Vec<Label>);
-    let mut state_map: HashMap<SyncState, StateId> = HashMap::new();
-    let mut queue: VecDeque<SyncState> = VecDeque::new();
-
-    // start state
-    let start = fst
-        .start()
-        .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-
-    let start_sync = (start, Vec::new(), Vec::new());
-    let start_new = result.add_state();
-    result.set_start(start_new);
-    state_map.insert(start_sync.clone(), start_new);
-    queue.push_back(start_sync);
-
-    // process states
-    while let Some((state, in_buffer, out_buffer)) = queue.pop_front() {
-        let current_new = state_map[&(state, in_buffer.clone(), out_buffer.clone())];
-
-        // process arcs
-        for arc in fst.arcs(state) {
-            let mut new_in_buffer = in_buffer.clone();
-            let mut new_out_buffer = out_buffer.clone();
-
-            // add labels to buffers
-            if arc.ilabel != 0 {
-                new_in_buffer.push(arc.ilabel);
+        let mut ids: HashMap<Key, StateId> = HashMap::new();
+        let mut queue: VecDeque<Key> = VecDeque::new();
+        let intern = |key: Key,
+                      result: &mut M,
+                      ids: &mut HashMap<Key, StateId>,
+                      queue: &mut VecDeque<Key>|
+         -> Result<StateId> {
+            // With bounded delay the buffer after a path is the difference
+            // of its input and output lengths, reached by a simple path, so
+            // it is shorter than the number of live states.
+            debug_assert!(
+                key.1.len() < bound.max(1) && key.2.len() < bound.max(1),
+                "a buffer of {} symbols with {bound} live states and bounded delay",
+                key.1.len().max(key.2.len())
+            );
+            if let Some(&id) = ids.get(&key) {
+                return Ok(id);
             }
-            if arc.olabel != 0 {
-                new_out_buffer.push(arc.olabel);
-            }
+            let id = result.add_state();
+            ids.insert(key.clone(), id);
+            queue.push_back(key);
+            Ok(id)
+        };
+        let s0 = intern(
+            (Some(start), Vec::new(), Vec::new()),
+            &mut result,
+            &mut ids,
+            &mut queue,
+        )?;
+        result.set_start(s0);
 
-            // emit synchronized symbols
-            while !new_in_buffer.is_empty() && !new_out_buffer.is_empty() {
-                let ilabel = new_in_buffer.remove(0);
-                let olabel = new_out_buffer.remove(0);
-
-                let next_sync = (arc.nextstate, new_in_buffer.clone(), new_out_buffer.clone());
-
-                let next_new = match state_map.get(&next_sync) {
-                    Some(&s) => s,
-                    None => {
-                        let s = result.add_state();
-                        state_map.insert(next_sync.clone(), s);
-                        queue.push_back(next_sync);
-                        s
+        while let Some(key) = queue.pop_front() {
+            let id = ids[&key];
+            let (q, x, y) = key;
+            match q {
+                Some(q) => {
+                    for arc in fst.arcs(q) {
+                        if !live(arc.nextstate) {
+                            continue;
+                        }
+                        let mut x2 = x.clone();
+                        let mut y2 = y.clone();
+                        if arc.ilabel != 0 {
+                            x2.push(arc.ilabel);
+                        }
+                        if arc.olabel != 0 {
+                            y2.push(arc.olabel);
+                        }
+                        let (il, ol) = if !x2.is_empty() && !y2.is_empty() {
+                            (x2.remove(0), y2.remove(0))
+                        } else {
+                            (0, 0)
+                        };
+                        let next = intern(
+                            (Some(arc.nextstate), x2, y2),
+                            &mut result,
+                            &mut ids,
+                            &mut queue,
+                        )?;
+                        result.add_arc(id, Arc::new(il, ol, arc.weight.clone(), next));
                     }
-                };
-
-                result.add_arc(
-                    current_new,
-                    Arc::new(ilabel, olabel, arc.weight.clone(), next_new),
-                );
+                    if let Some(fw) = fst.final_weight(q) {
+                        if x.is_empty() && y.is_empty() {
+                            result.set_final(id, fw.clone());
+                        } else {
+                            let (il, ol, rest) = split_first(&x, &y);
+                            let next = intern(rest, &mut result, &mut ids, &mut queue)?;
+                            result.add_arc(id, Arc::new(il, ol, fw.clone(), next));
+                        }
+                    }
+                }
+                None => {
+                    if x.is_empty() && y.is_empty() {
+                        result.set_final(id, W::one());
+                    } else {
+                        let (il, ol, rest) = split_first(&x, &y);
+                        let next = intern(rest, &mut result, &mut ids, &mut queue)?;
+                        result.add_arc(id, Arc::new(il, ol, W::one(), next));
+                    }
+                }
             }
         }
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
+}
 
-        // handle final states
-        if fst.is_final(state) && in_buffer.is_empty() && out_buffer.is_empty() {
-            if let Some(weight) = fst.final_weight(state) {
-                result.set_final(current_new, weight.clone());
+/// Refuses a transducer whose live part has unbounded delay, in time linear
+/// in its size.
+///
+/// The delay is bounded exactly when every cycle among live states reads as
+/// many input symbols as output symbols. Every cycle lies in one strongly
+/// connected component, and the cycles of a component all balance exactly
+/// when the component has a potential: a number `d(q)` per state with
+/// `d(q') = d(q) + |a| - |b|` on every arc `q -a:b-> q'` inside it (`|a|` is
+/// 1 for a symbol, 0 for epsilon). A depth-first search per component
+/// assigns `d` along a spanning tree and checks every other arc.
+fn check_bounded_delay<W: Semiring, F: Fst<W>>(
+    fst: &F,
+    live: &impl Fn(StateId) -> bool,
+) -> Result<()> {
+    let comps = components(fst);
+    let n = fst.num_states();
+    let mut potential: Vec<Option<i64>> = vec![None; n];
+    let step = |a: &Arc<W>| i64::from(a.ilabel != 0) - i64::from(a.olabel != 0);
+    for root in 0..n as StateId {
+        if !live(root) || potential[root as usize].is_some() {
+            continue;
+        }
+        potential[root as usize] = Some(0);
+        let mut stack = vec![root];
+        while let Some(q) = stack.pop() {
+            let dq = potential[q as usize].unwrap_or_default();
+            for a in fst.arcs(q) {
+                let t = a.nextstate;
+                if comps.component[t as usize] != comps.component[q as usize] || !live(t) {
+                    continue;
+                }
+                let dt = dq + step(&a);
+                match potential[t as usize] {
+                    None => {
+                        potential[t as usize] = Some(dt);
+                        stack.push(t);
+                    }
+                    Some(d) if d == dt => {}
+                    Some(_) => {
+                        return Err(Error::Precondition {
+                            algorithm: "synchronize",
+                            message: format!(
+                                "unbounded delay: the arc {q} -{}:{}-> {t} lies on a cycle that \
+                                 reads different numbers of input and output symbols",
+                                a.ilabel, a.olabel
+                            ),
+                        });
+                    }
+                }
             }
         }
     }
+    Ok(())
+}
 
-    Ok(result)
+/// A synchronization state: the source state (none after the end of a source
+/// path), the input read but not emitted, and the output read but not emitted.
+type Key = (Option<StateId>, Vec<Label>, Vec<Label>);
+
+/// Emits the first buffered symbol of each tape (epsilon when a buffer is
+/// empty) and returns the key of the state after the end of the source path.
+fn split_first(x: &[Label], y: &[Label]) -> (Label, Label, Key) {
+    let il = x.first().copied().unwrap_or(0);
+    let ol = y.first().copied().unwrap_or(0);
+    let xr = x.get(1..).unwrap_or(&[]).to_vec();
+    let yr = y.get(1..).unwrap_or(&[]).to_vec();
+    (il, ol, (None, xr, yr))
 }
 
 #[cfg(test)]
@@ -225,8 +300,10 @@ mod tests {
                 &fst,
             );
 
-        // Empty FST should return error (no start state)
-        assert!(result.is_err());
+        // the empty relation: the empty machine (as OpenFst), not an error
+        let result = result.unwrap();
+        assert_eq!(result.num_states(), 0);
+        assert!(result.start().is_none());
     }
 
     #[test]
@@ -234,13 +311,15 @@ mod tests {
         let mut fst = VectorFst::<TropicalWeight>::new();
         let s0 = fst.add_state();
         fst.set_final(s0, TropicalWeight::one());
-        // No start state set
+        // No start state set: the relation is empty, so is the result
 
         let result =
             synchronize::<TropicalWeight, VectorFst<TropicalWeight>, VectorFst<TropicalWeight>>(
                 &fst,
-            );
-        assert!(result.is_err());
+            )
+            .unwrap();
+        assert_eq!(result.num_states(), 0);
+        assert!(result.start().is_none());
     }
 
     #[test]
@@ -574,7 +653,7 @@ mod tests {
         fst.add_arc(s0, Arc::new(1, 0, TropicalWeight::one(), s1)); // Input only
         fst.add_arc(s1, Arc::new(2, 0, TropicalWeight::one(), s2)); // Input only
         fst.add_arc(s2, Arc::new(0, 1, TropicalWeight::one(), s3)); // Output only
-                                                                    // Missing one output to balance
+        // Missing one output to balance
 
         let result: VectorFst<TropicalWeight> = synchronize(&fst).unwrap();
 

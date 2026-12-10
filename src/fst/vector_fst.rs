@@ -32,7 +32,7 @@
 
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};
-use crate::properties::{compute_properties, FstProperties};
+use crate::properties::{FstProperties, compute_properties};
 use crate::semiring::Semiring;
 use core::slice;
 use smallvec::SmallVec;
@@ -51,6 +51,62 @@ struct VectorState<W: Semiring> {
     final_weight: Option<W>,
     /// Outgoing arcs - uses SmallVec for inline storage of up to 8 arcs
     arcs: ArcVec<W>,
+}
+
+/// Rounds `n` up to a multiple of `align` (a power of two).
+const fn round_up(n: usize, align: usize) -> usize {
+    (n + align - 1) & !(align - 1)
+}
+
+/// Returns the bytes of an arc in the byte model of a [`VectorFst`]: three
+/// 4-byte fields (input label, output label, next state) and the weight,
+/// padded to the weight's alignment.
+pub(crate) const fn vector_arc_model_bytes<W>() -> usize {
+    let align = if align_of::<W>() > 4 {
+        align_of::<W>()
+    } else {
+        4
+    };
+    round_up(12 + size_of::<W>(), align)
+}
+
+/// Returns the bytes of a state record in the byte model of a
+/// [`VectorFst`]: the final weight with a presence flag, padded to a word;
+/// one word for the arc count; and room for eight arcs inline (or, when
+/// the arcs are on the heap, a pointer and a length, which fit in the same
+/// room).
+pub(crate) const fn vector_state_model_bytes<W>() -> usize {
+    let word = size_of::<usize>();
+    let final_weight = round_up(round_up(size_of::<W>() + 1, align_of::<W>()), word);
+    let inline = ARC_INLINE_CAPACITY * vector_arc_model_bytes::<W>();
+    let room = if inline > 2 * word { inline } else { 2 * word };
+    round_up(final_weight + word + room, word)
+}
+
+/// Returns the bytes a [`VectorFst`] with the given arc counts per state
+/// holds in its byte model: one state record per state
+/// ([`vector_state_model_bytes`], with room for eight arcs inline) and, for
+/// a state with more than eight arcs, all its arcs on the heap
+/// ([`vector_arc_model_bytes`] each).
+///
+/// The model is computed from the size and alignment of `W` and the
+/// pointer width alone, so it is the same on every target of one pointer
+/// width and under every compiler, whatever layout the compiler gives the
+/// state record. On 64-bit targets it equals the record's actual size for
+/// the built-in weights (`tests` below), because the crate builds
+/// `smallvec` with its `union` layout.
+pub(crate) fn vector_fst_bytes<W: Semiring>(arcs_per_state: impl Iterator<Item = usize>) -> usize {
+    let inline = ARC_INLINE_CAPACITY;
+    arcs_per_state
+        .map(|k| {
+            vector_state_model_bytes::<W>()
+                + if k > inline {
+                    k * vector_arc_model_bytes::<W>()
+                } else {
+                    0
+                }
+        })
+        .sum()
 }
 
 impl<W: Semiring> Default for VectorState<W> {
@@ -286,6 +342,7 @@ pub struct VectorFst<W: Semiring> {
     states: Vec<VectorState<W>>,
     start: Option<StateId>,
     properties: FstProperties,
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring> VectorFst<W> {
@@ -305,6 +362,7 @@ impl<W: Semiring> VectorFst<W> {
             states: Vec::new(),
             start: None,
             properties: FstProperties::default(),
+            symbols: [None, None],
         }
     }
 
@@ -332,6 +390,7 @@ impl<W: Semiring> VectorFst<W> {
             states: Vec::with_capacity(states),
             start: None,
             properties: FstProperties::default(),
+            symbols: [None, None],
         }
     }
 
@@ -368,6 +427,18 @@ impl<W: Semiring> Fst<W> for VectorFst<W> {
         = VectorArcIterator<'a, W>
     where
         W: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
+    fn stored_arcs(&self, state: StateId) -> Option<&[Arc<W>]> {
+        Some(ExpandedFst::arcs_slice(self, state))
+    }
 
     fn start(&self) -> Option<StateId> {
         self.start
@@ -410,6 +481,14 @@ impl<W: Semiring> Fst<W> for VectorFst<W> {
 }
 
 impl<W: Semiring> MutableFst<W> for VectorFst<W> {
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[0] = table;
+    }
+
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        self.symbols[1] = table;
+    }
+
     /// # Examples
     ///
     /// ```
@@ -513,6 +592,28 @@ impl<W: Semiring> MutableFst<W> for VectorFst<W> {
         self.states.clear();
         self.start = None;
         self.properties = FstProperties::default();
+    }
+}
+
+impl<W: Semiring> crate::utils::TapeSymbols for VectorFst<W> {
+    fn num_tapes(&self) -> usize {
+        2
+    }
+
+    fn tape_symbols(&self, tape: usize) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols.get(tape).and_then(Option::as_ref)
+    }
+
+    fn set_tape_symbols(
+        &mut self,
+        tape: usize,
+        table: Option<std::sync::Arc<crate::utils::SymbolTable>>,
+    ) -> crate::Result<()> {
+        let slot = self.symbols.get_mut(tape).ok_or_else(|| {
+            crate::Error::InvalidOperation(format!("a two-tape machine has no tape {tape}"))
+        })?;
+        *slot = table;
+        Ok(())
     }
 }
 
@@ -624,6 +725,46 @@ mod tests {
         assert_eq!(arcs[1].olabel, 4);
         assert_eq!(*arcs[1].weight.value(), 2.0);
         assert_eq!(arcs[1].nextstate, s1);
+    }
+
+    /// The byte model of a `VectorFst` gives fixed numbers, derived by hand,
+    /// and on 64-bit targets equals the actual sizes of the arc and the state
+    /// record, so `CompactFst::compression_ratio` compares with the memory a
+    /// `VectorFst` takes. Tropical (`f32`): arc 12 + 4 = 16; record: final
+    /// weight 4 + 1 padded to 8, count word 8, eight arcs 128, so 144. Log
+    /// (`f64`): arc 12 + 8 = 20 padded to 24; record 16 + 8 + 192 = 216.
+    #[test]
+    fn test_vector_fst_byte_model() {
+        use crate::semiring::LogWeight;
+        assert_eq!(vector_arc_model_bytes::<TropicalWeight>(), 16);
+        assert_eq!(vector_arc_model_bytes::<LogWeight>(), 24);
+        if size_of::<usize>() == 8 {
+            assert_eq!(vector_state_model_bytes::<TropicalWeight>(), 144);
+            assert_eq!(vector_state_model_bytes::<LogWeight>(), 216);
+            assert_eq!(
+                vector_fst_bytes::<TropicalWeight>([1, 8, 9].into_iter()),
+                3 * 144 + 9 * 16
+            );
+        }
+        // the model is the layout this build gives the types
+        assert_eq!(
+            vector_arc_model_bytes::<TropicalWeight>(),
+            size_of::<Arc<TropicalWeight>>()
+        );
+        assert_eq!(
+            vector_arc_model_bytes::<LogWeight>(),
+            size_of::<Arc<LogWeight>>()
+        );
+        if size_of::<usize>() == 8 {
+            assert_eq!(
+                vector_state_model_bytes::<TropicalWeight>(),
+                size_of::<VectorState<TropicalWeight>>()
+            );
+            assert_eq!(
+                vector_state_model_bytes::<LogWeight>(),
+                size_of::<VectorState<LogWeight>>()
+            );
+        }
     }
 
     #[test]

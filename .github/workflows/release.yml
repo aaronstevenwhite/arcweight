@@ -1,0 +1,310 @@
+# Release: build, verify and publish one version of ArcWeight to crates.io and PyPI.
+#
+# Triggered by pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) that points to a commit on
+# main and names the version in the workspace manifest. Manual runs build and
+# smoke-test the artifacts without publishing.
+# The procedure is in PUBLISHING.md.
+#
+# Publishing uses trusted publishing (OIDC) on both registries: no registry token is
+# stored in this repository. The `crates-io` and `pypi` environments gate the two
+# publishing jobs and are the identities the registries trust.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MATURIN_VERSION: "1.16.0"
+
+jobs:
+  verify:
+    name: Verify version, changelog and API
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the tagged commit to be on main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::A release tag must point to a commit on main."
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: version
+        name: The tag names the workspace version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="$(cargo metadata --format-version 1 --no-deps --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "arcweight"))')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "Tag $REF_NAME does not match the workspace version $version."
+            exit 1
+          fi
+      - name: The changelog has a section for this version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: grep -q "^## \[$VERSION\] - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}$" CHANGELOG.md
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-semver-checks@0.52.0,cargo-nextest@0.9.152
+      # The version bump must be at least what the API change requires (against the
+      # newest release on crates.io).
+      - run: cargo semver-checks -p arcweight
+      - run: cargo nextest run -p arcweight --all-features --locked --profile ci
+      - run: cargo test -p arcweight --doc --all-features --locked
+      # Packages the crate exactly as `cargo publish` will and builds it from the package.
+      - run: cargo package -p arcweight --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crate
+          path: target/package/arcweight-*.crate
+          if-no-files-found: error
+
+  wheels:
+    name: Wheel ${{ matrix.platform.target }} (${{ matrix.platform.manylinux }}, ${{ matrix.python.abi }})
+    needs: verify
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { runner: ubuntu-24.04, target: x86_64, manylinux: "2_28", test: native }
+          - { runner: ubuntu-24.04-arm, target: aarch64, manylinux: "2_28", test: native }
+          - runner: ubuntu-24.04
+            target: x86_64
+            manylinux: musllinux_1_2
+            container: quay.io/pypa/musllinux_1_2_x86_64
+            test: alpine
+          - runner: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: musllinux_1_2
+            container: quay.io/pypa/musllinux_1_2_aarch64
+            test: alpine
+          - { runner: macos-15-intel, target: x86_64, manylinux: "off", test: native }
+          - { runner: macos-15, target: aarch64, manylinux: "off", test: native }
+          - { runner: windows-2025, target: x64, manylinux: "off", test: native }
+        # Windows requires a separate job for each ABI of the same Python version.
+        python:
+          - { version: "3.14", abi: abi3, container-python: /opt/python/cp314-cp314/bin/python }
+          - { version: "3.14t", abi: cp314t, container-python: /opt/python/cp314-cp314t/bin/python }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: python
+        if: matrix.platform.test == 'native'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python.version }}
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          working-directory: python
+          target: ${{ matrix.platform.target }}
+          manylinux: ${{ matrix.platform.manylinux }}
+          container: ${{ matrix.platform.container }}
+          args: >-
+            --release --locked --out ../dist
+            --interpreter "${{ matrix.platform.manylinux == 'off' && steps.python.outputs.python-path || matrix.python.container-python }}"
+      - name: Smoke-test the wheel on CPython 3.14 or 3.14t
+        if: matrix.platform.test == 'native'
+        shell: bash
+        env:
+          PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}
+          WHEEL_ABI: ${{ matrix.python.abi }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          "$PYTHON_EXECUTABLE" -m venv venv
+          if [ -x venv/bin/python ]; then bin=venv/bin; else bin=venv/Scripts; fi
+          "$bin/python" -m pip install --quiet --upgrade pip
+          "$bin/python" -m pip install --quiet dist/*-"$WHEEL_ABI"-*.whl
+          "$bin/python" ci/smoke_test_wheel.py "$VERSION"
+          if [ "$WHEEL_ABI" = abi3 ]; then
+            "$bin/python" -m pip install --quiet --group python/pyproject.toml:test
+            cd python && "../$bin/python" -P -m pytest
+          fi
+      - id: minimum-python
+        if: matrix.platform.test == 'native' && matrix.python.abi == 'abi3'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Smoke-test the abi3 wheel on CPython 3.11
+        if: matrix.platform.test == 'native' && matrix.python.abi == 'abi3'
+        shell: bash
+        env:
+          PYTHON_EXECUTABLE: ${{ steps.minimum-python.outputs.python-path }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          "$PYTHON_EXECUTABLE" -m venv venv-311
+          if [ -x venv-311/bin/python ]; then bin=venv-311/bin; else bin=venv-311/Scripts; fi
+          "$bin/python" -m pip install --quiet dist/*-abi3-*.whl
+          "$bin/python" ci/smoke_test_wheel.py "$VERSION"
+      - name: Smoke-test the musllinux wheel in Alpine
+        if: matrix.platform.test == 'alpine'
+        env:
+          CONTAINER: ${{ matrix.platform.container }}
+          PYTHON_EXECUTABLE: ${{ matrix.python.container-python }}
+          WHEEL_ABI: ${{ matrix.python.abi }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD:/io:ro" -w /io "$CONTAINER" sh -euc '
+            "$1" -m venv /tmp/arcweight-smoke
+            /tmp/arcweight-smoke/bin/python -m pip install --quiet dist/*-"$2"-*.whl
+            /tmp/arcweight-smoke/bin/python ci/smoke_test_wheel.py "$3"
+          ' smoke "$PYTHON_EXECUTABLE" "$WHEEL_ABI" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.platform.target }}-${{ matrix.platform.manylinux }}-${{ matrix.platform.runner }}-${{ matrix.python.abi }}
+          path: dist/*-${{ matrix.python.abi }}-*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Source distribution
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          working-directory: python
+          command: sdist
+          args: --out ../dist
+      # Builds a wheel from the sdist alone (as pip does on a platform without a wheel).
+      - name: Build from the sdist and smoke-test
+        run: |
+          rustup toolchain install
+          python -m venv venv
+          venv/bin/python -m pip install --quiet --upgrade pip
+          venv/bin/python -m pip install --quiet dist/*.tar.gz
+          venv/bin/python ci/smoke_test_wheel.py "${{ needs.verify.outputs.version }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  verify-distributions:
+    name: Verify the Python distributions
+    needs: [wheels, sdist]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{wheel-*,sdist}"
+          merge-multiple: true
+          path: dist
+      - name: Expect seven abi3 wheels, seven cp314t wheels and one sdist
+        run: |
+          ls -l dist
+          test "$(find dist -maxdepth 1 -name '*-abi3-*.whl' | wc -l)" -eq 7
+          test "$(find dist -maxdepth 1 -name '*-cp314t-*.whl' | wc -l)" -eq 7
+          test "$(find dist -maxdepth 1 -name '*.whl' | wc -l)" -eq 14
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 1
+
+  publish-crate:
+    name: Publish to crates.io
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, verify-distributions]
+    runs-on: ubuntu-24.04
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/arcweight/${{ needs.verify.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      # No `|| true`: if crates.io refuses the upload, the release stops here and PyPI is
+      # not touched. Re-running this job after a fix is safe.
+      - run: cargo publish -p arcweight --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, publish-crate]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/arcweight/${{ needs.verify.outputs.version }}/
+    permissions:
+      id-token: write # trusted publishing and PEP 740 attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{wheel-*,sdist}"
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+
+  github-release:
+    name: GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, publish-crate, publish-pypi]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Release notes from the changelog section
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }' CHANGELOG.md > notes.md
+          test -s notes.md
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ArcWeight $VERSION" \
+            --notes-file notes.md --verify-tag $prerelease artifacts/*

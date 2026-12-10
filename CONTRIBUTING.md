@@ -1,249 +1,176 @@
 # Contributing to ArcWeight
 
-Thank you for your interest in contributing to ArcWeight! This document provides guidelines and instructions for contributing to the project.
+This document describes how the repository is organized, what CI checks, and how to run
+the same checks locally.
 
-## Getting Started
+## Repository layout
 
-### Prerequisites
+| path | contents |
+|---|---|
+| `src/` | the `arcweight` library crate |
+| `tests/` | integration tests, the enumeration oracle (`tests/kernel/oracle.rs`), golden files |
+| `examples/` | example programs (each runs in CI, `gpu_report` on a macOS runner) |
+| `benches/suite/` | the benchmark suite (one Criterion binary) and its seeded input generators |
+| `python/` | the Python package: the `arcweight-python` crate (`src/`), the Python sources (`arcweight/`), the tests (`tests/`) |
+| `bench-compare/` | the comparison with rustfst and OpenFst (outside the workspace) |
+| `ci/` | scripts that CI runs (test markers, capability map, coverage floor, wheel smoke test) |
+| `docs/` | capability map, test migration, benchmark results |
 
-- Rust 1.85.0 or later (the project's MSRV)
-- Git
-- Basic familiarity with weighted finite-state transducers (see [documentation](https://docs.rs/arcweight))
+The repository is one Cargo workspace (`Cargo.toml` at the root); the version is written
+once, in `[workspace.package]`.
 
-### Setting Up Your Development Environment
+## Toolchain
 
-1. Fork the repository on GitHub
-2. Clone your fork:
-   ```bash
-   git clone https://github.com/yourusername/arcweight.git
-   cd arcweight
-   ```
-3. Build the project:
-   ```bash
-   cargo build
-   ```
-4. Run the test suite:
-   ```bash
-   cargo test --all-features
-   ```
+`rust-toolchain.toml` pins the stable toolchain that CI uses; `rustup` installs it on the
+first `cargo` command. The pin is raised in a commit of its own, after fixing what the new
+toolchain's lints report.
 
-## Development Workflow
+The minimum supported Rust version (MSRV) is `rust-version` in `Cargo.toml` (1.87, the
+oldest Rust that builds the `gpu` feature's wgpu 31; edition 2024 needs 1.85). It is tested in CI with `cargo hack check --rust-version`. It is
+raised only in a minor release, and never above the stable release before the previous one.
 
-### Creating a Branch
+The Python package supports CPython 3.11 and later (each version until its end of life);
+one stable-ABI (`abi3`) wheel per platform serves every supported version.
 
-Create a new branch for your work:
+Building the extension crate `arcweight-python`, which `cargo clippy --workspace` and
+`cargo build --workspace` include, runs pyo3's build script, and that needs CPython 3.11 or
+later, the floor of the stable ABI the extension targets. pyo3 takes the interpreter named
+by `PYO3_PYTHON`, then the active virtual or conda environment, then the first `python3` on
+`PATH`. Where that interpreter is older (a conda base environment with CPython 3.9 is
+common on macOS), the build fails with "cannot set a minimum Python version 3.11 higher than
+the interpreter version". The `just` recipes set `PYO3_PYTHON` to the CPython that uv finds
+or installs for the recipes' Python version (3.14) unless `PYO3_PYTHON` is already set, and
+run the scripts in `ci/` (which read TOML with `tomllib`, new in 3.11) under the same
+interpreter. Cargo commands run outside `just` need the same setting:
 
-```bash
-git checkout -b feature/your-feature-name
-# or
-git checkout -b fix/your-bug-fix
+```sh
+export PYO3_PYTHON="$(uv python find 3.14)"
 ```
 
-### Making Changes
+## Running the checks
 
-1. Make your changes following the code style guidelines below
-2. Add tests for new functionality
-3. Update documentation for any public API changes
-4. Run the test suite: `cargo test --all-features`
-5. Run the formatter: `cargo fmt --all`
-6. Run the linter: `cargo clippy --all-features --all-targets -- -D warnings`
+`just` lists the recipes in `justfile`; each runs the same command as the CI job of the
+same name.
 
-### Code Style
+| recipe | what it checks |
+|---|---|
+| `just fmt` | rustfmt, typos, taplo |
+| `just lint` | clippy with all features and with no default features, warnings denied |
+| `just check` | every feature combination (`cargo hack`), the `gpu` feature, all targets |
+| `just test` | nextest with default, all and no default features; doctests |
+| `just test-each-feature` | the tests with each feature on its own |
+| `just doc` | rustdoc as docs.rs builds it and under each feature set, and the Python extension's Rust docs, warnings denied; README against the crate docs |
+| `just examples` | every example program whose required features are on by default |
+| `just msrv` | the library on the MSRV toolchain |
+| `just deny` | advisories, licenses, sources (cargo-deny) |
+| `just coverage` | line coverage and the coverage floor |
+| `just miri` | Miri over the modules with `unsafe` code, under Tree Borrows and Stacked Borrows (`ci/miri.py`) |
+| `just mutants` | mutation testing of the algorithm modules (slow) |
+| `just python` | builds the extension in `.venv`, runs the Python suite and stubtest |
+| `just test-markers` | no test disabled without a linked reason; every 0.3.0 capability mapped |
+| `just ci` | all of the above that CI runs on every pull request |
 
-ArcWeight follows standard Rust conventions:
+Tool versions used by CI: cargo-nextest 0.9.152, cargo-hack 0.6.47, cargo-deny 0.22.3,
+cargo-llvm-cov 0.9.4, cargo-semver-checks 0.52.0, cargo-minimal-versions 0.1.40,
+cargo-mutants 27.1.0, cargo-rdme 2.2.3, typos 1.53.0, taplo 0.10.0, maturin 1.16.0,
+actionlint 1.7.12, git-cliff 2.14.2, cargo-release 1.1.7.
 
-- Use `rustfmt` for formatting (configuration in `rustfmt.toml`)
-- Follow Clippy suggestions (configuration in `clippy.toml`)
-- Write idiomatic Rust code using iterators, `Result` types, and zero-cost abstractions
-- Prefer trait-based abstractions for extensibility
-- Use descriptive variable names and add comments for complex algorithms
+## What CI checks
 
-### Documentation Standards
+Every pull request runs `.github/workflows/ci.yml`; the required check is **CI passed**.
+It covers formatting, clippy, the feature powerset, tests on Linux (x86_64 and aarch64),
+macOS and Windows, the `gpu` feature on a software Vulkan adapter, documentation under
+each feature set and the README check, MSRV, minimal dependency versions, Miri under both
+aliasing models, coverage with a floor that only
+rises (`ci/coverage-floor.toml`), the test-marker and capability-map checks, and the Python
+package on CPython 3.11 to 3.15 on five platforms. `bench.yml` runs the benchmark suite
+under CodSpeed on every pull request. `scheduled.yml` runs daily (advisories, newest
+dependencies, the beta toolchain, links) and weekly (mutation testing).
 
-All public APIs must be documented:
+The required GPU job runs on a software Vulkan adapter on Linux. The separate `gpu-metal`
+job runs the GPU tests and the `gpu_report` command on a macOS runner with
+`ARCWEIGHT_REQUIRE_GPU=1`. Browser WebGPU requires asynchronous device polling, while
+ArcWeight uses blocking `pollster` and `poll(wait)` calls.
 
-- **Module-level documentation**: Overview, main concepts, and examples
-- **Function-level documentation**: Purpose, parameters, return values, examples, and edge cases
-- **Examples**: All public functions should have runnable doc examples
-- **Complexity analysis**: Include time and space complexity for algorithms
-- **Mathematical notation**: Use Unicode symbols (⊕, ⊗, etc.) for semiring operations
+## Tests
 
-Example:
+A test checks a result against an expectation that does not come from the code under
+test: the enumeration oracle, a value derived by hand with the derivation written in the
+test, or a property that must hold by definition. A test that only checks that a call
+returns, or compares the implementation with itself, does not count.
 
-```rust
-/// Computes the shortest distance from the start state to all states.
-///
-/// Uses a generic single-source shortest-distance algorithm that works
-/// for any semiring supporting the required operations.
-///
-/// # Complexity
-///
-/// - Time: O(|V| + |E|) for acyclic FSTs
-/// - Space: O(|V|) for distance storage
-///
-/// where |V| is the number of states and |E| is the number of arcs.
-///
-/// # Examples
-///
-/// ```
-/// use arcweight::prelude::*;
-///
-/// let mut fst = VectorFst::<TropicalWeight>::new();
-/// // ... build FST ...
-/// let distances = shortest_distance(&fst)?;
-/// # Ok::<(), arcweight::Error>(())
-/// ```
-pub fn shortest_distance<W, F>(fst: &F) -> Result<Vec<W>>
-where
-    W: Semiring,
-    F: Fst<W>,
-{
-    // implementation
-}
+A test is never weakened to pass. A test that exposes a defect that cannot be fixed in the
+same change is marked as an expected failure with a linked reason (an issue, or a `KW-n`
+entry while the 0.4.0 revamp is in progress): `#[ignore = "<reason with link>"]` in Rust,
+`@pytest.mark.xfail(strict=True, reason="<reason with link>")` in Python.
+`ci/check_test_markers.py` fails CI on any other disabled test.
+
+Property tests (proptest, Hypothesis) pin their case counts in the test.
+
+### OpenFst checks
+
+Some tests compare with OpenFst itself, through `pywrapfst`, the OpenFst wrapper that
+pynini ships:
+
+| where | what it checks | how it finds OpenFst |
+|---|---|---|
+| `tests/kernel/formats.rs`, `openfst_reads_files_and_archives_this_crate_writes` | OpenFst reads the files and FAR archives the crate writes | the interpreter in `ARCWEIGHT_PYNINI_PYTHON`, else `python3` |
+| `python/tests/test_openfst_containers.py` | OpenFst reads the archives the Python package writes | `import pywrapfst` in the interpreter that runs pytest, which needs both pynini and `arcweight` |
+| `bench-compare/openfst_bench.py` | OpenFst's results and timings in the comparison of `docs/benchmarks.md` | run with an interpreter that has pynini |
+| `tests/golden/openfst_*.py` | write the golden files in `tests/golden/` | run with an interpreter that has pynini |
+
+Without pynini the first two print a reason and skip; `ARCWEIGHT_REQUIRE_OPENFST=1` makes
+a missing pynini a failure. CI installs pynini and sets the variable in one Rust test job
+and one Python test job (Linux x86_64).
+
+pynini 2.1.7 is on PyPI only as wheels for Linux x86_64 (CPython 3.9 to 3.14); conda-forge
+builds it for Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows (x86_64). On Linux
+x86_64, from PyPI:
+
+```sh
+uv venv -p 3.14 "$OPENFST_ENV" && uv pip install -p "$OPENFST_ENV" "pynini==2.1.7"
 ```
 
-### Testing
+On macOS, and on the other platforms, from conda-forge:
 
-ArcWeight uses multiple testing strategies:
-
-1. **Unit tests**: Test individual functions in isolation
-2. **Integration tests**: Test end-to-end workflows in `tests/`
-3. **Doc tests**: Examples in documentation are automatically tested
-4. **Property-based tests**: Use `proptest` for algorithmic properties
-
-All new functionality must include tests:
-
-```bash
-# Run all tests
-cargo test --all-features
-
-# Run specific test
-cargo test test_name
-
-# Run with output
-cargo test -- --nocapture
-
-# Run benchmarks (compile only)
-cargo bench --no-run
+```sh
+conda create -y -p "$OPENFST_ENV" -c conda-forge --override-channels python=3.14 pynini=2.1.7
 ```
 
-### Benchmarking
+Here `OPENFST_ENV` is a directory outside the repository. Then the Rust checks, and the
+Python checks against a wheel built by `just wheels` and installed into that environment
+(`-P` keeps the source tree's `arcweight` directory, which has no compiled extension, off
+the import path):
 
-When adding new algorithms or optimizations:
-
-1. Add benchmarks in `benches/` directory
-2. Use `criterion` for statistical analysis
-3. Document performance characteristics
-4. Run benchmarks: `cargo bench`
-
-### Submitting a Pull Request
-
-1. Push your changes to your fork:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-2. Open a pull request on GitHub
-3. Fill out the pull request template
-4. Wait for CI checks to pass
-5. Address any review feedback
-
-### Pull Request Guidelines
-
-- Keep pull requests focused on a single feature or fix
-- Write clear, descriptive commit messages
-- Include tests and documentation
-- Ensure all CI checks pass
-- Respond to review feedback promptly
-
-## Types of Contributions
-
-### Bug Fixes
-
-Bug fixes are always welcome! When submitting a bug fix:
-
-- Include a test that reproduces the bug
-- Reference any related issues
-- Explain the root cause and your fix
-
-### New Features
-
-Before implementing a significant new feature:
-
-1. Open an issue to discuss the feature
-2. Ensure it aligns with the project's goals
-3. Discuss the API design
-4. Implement with tests and documentation
-
-Good candidates for new features:
-- Additional FST algorithms from the literature
-- New semiring types
-- Performance optimizations
-- Additional FST storage formats
-
-### Documentation Improvements
-
-Documentation improvements are highly valued:
-
-- Fix typos and unclear explanations
-- Add examples for complex functionality
-- Improve API documentation
-- Add usage guides
-
-### Performance Improvements
-
-When submitting performance improvements:
-
-- Include before/after benchmark results
-- Explain the optimization technique
-- Ensure correctness is maintained
-- Consider trade-offs (speed vs. memory)
-
-## Code Review Process
-
-All contributions go through code review:
-
-1. Automated checks (CI) must pass
-2. At least one maintainer will review the code
-3. Address feedback and iterate
-4. Once approved, a maintainer will merge
-
-## Community Guidelines
-
-- Be respectful and inclusive
-- Help others learn and grow
-- Focus on constructive feedback
-- Follow the Rust Code of Conduct
-
-## Getting Help
-
-- **Questions**: Open a discussion on GitHub
-- **Bugs**: Open an issue with reproduction steps
-- **Features**: Open an issue to discuss before implementing
-- **Documentation**: [docs.rs/arcweight](https://docs.rs/arcweight)
-
-## Project Structure
-
+```sh
+ARCWEIGHT_PYNINI_PYTHON="$OPENFST_ENV/bin/python" ARCWEIGHT_REQUIRE_OPENFST=1 \
+    cargo nextest run -p arcweight --test kernel -E 'test(openfst)'
+uv pip install -p "$OPENFST_ENV/bin/python" --no-deps dist/arcweight-*.whl
+cd python && ARCWEIGHT_REQUIRE_OPENFST=1 "$OPENFST_ENV/bin/python" -P -m pytest \
+    tests/test_openfst_containers.py tests/test_openfst_golden.py
 ```
-arcweight/
-├── src/
-│   ├── algorithms/     # FST algorithms (compose, minimize, etc.)
-│   ├── fst/           # FST trait definitions and implementations
-│   ├── semiring/      # Semiring implementations
-│   └── lib.rs         # Library root
-├── examples/          # Real-world examples
-├── tests/             # Integration tests
-└── benches/           # Performance benchmarks
-```
+
+## Documentation
+
+Documentation follows `docs-voice` conventions: plain present-tense statements of what
+the library does, no sales language, performance stated as a complexity bound or a
+measured number with a link to the benchmark. Every public Rust item has a summary line,
+the sections that apply (`# Examples`, `# Errors`, `# Panics`, `# Safety`) and examples
+that run as doctests. Python docstrings are NumPy style with examples that run under
+`tests/test_docstrings.py`.
+
+## Changes and commits
+
+- Commit messages are one sentence in the third person present, ending with a period:
+  "Adds the epsilon-sequencing composition filter and makes it the default."
+- Every user-visible change has an entry under `[Unreleased]` in `CHANGELOG.md`.
+- No capability of a released version is removed. Merging duplicate entry points into one
+  with options is fine; record the mapping in the capability map.
+
+## Releases
+
+Releases are made by the maintainer; see `PUBLISHING.md`.
 
 ## License
 
-By contributing to ArcWeight, you agree that your contributions will be licensed under the Apache License, Version 2.0.
-
-## Recognition
-
-Contributors are recognized in:
-- Git commit history
-- GitHub contributors list
-- Release notes for significant contributions
-
-Thank you for contributing to ArcWeight!
+Contributions are licensed under the Apache License, Version 2.0.

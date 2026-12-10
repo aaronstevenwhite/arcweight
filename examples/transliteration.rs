@@ -965,7 +965,7 @@ impl TransliterationSystem {
 
             // Sort rules by source length (longest first) to handle digraphs correctly
             let mut sorted_rules = rules.clone();
-            sorted_rules.sort_by(|a, b| b.source.len().cmp(&a.source.len()));
+            sorted_rules.sort_by_key(|r| std::cmp::Reverse(r.source.len()));
 
             for rule in &sorted_rules {
                 result = result.replace(&rule.source, &rule.target);
@@ -987,7 +987,7 @@ fn build_transliteration_fst(rules: &[TransliterationRule]) -> VectorFst<Tropica
 
     // Sort rules by source length (longest first) to handle digraphs
     let mut sorted_rules = rules.to_vec();
-    sorted_rules.sort_by(|a, b| b.source.len().cmp(&a.source.len()));
+    sorted_rules.sort_by_key(|r| std::cmp::Reverse(r.source.len()));
 
     for rule in &sorted_rules {
         let mut current = start;

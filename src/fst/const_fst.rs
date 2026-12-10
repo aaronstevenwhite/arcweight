@@ -30,10 +30,10 @@
 //!   In *Proc. CIAA 2007*, LNCS 4783, pp. 11-23. Springer.
 
 use super::traits::*;
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 use core::slice;
 
 /// Immutable FST implementation optimized for memory efficiency and fast read-only access
@@ -313,6 +313,8 @@ pub struct ConstFst<W: Semiring> {
     start: Option<StateId>,
     /// Cached FST properties for efficient property queries
     properties: FstProperties,
+    /// input and output symbol tables
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 /// Compact state representation for ConstFst
@@ -409,6 +411,7 @@ impl<W: Semiring> ConstFst<W> {
             arcs: arcs.into_boxed_slice(),
             start: fst.start(),
             properties: fst.properties(),
+            symbols: [fst.input_symbols().cloned(), fst.output_symbols().cloned()],
         })
     }
 }
@@ -479,6 +482,18 @@ impl<W: Semiring> Fst<W> for ConstFst<W> {
         = ConstArcIterator<'a, W>
     where
         W: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[0].as_ref()
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        self.symbols[1].as_ref()
+    }
+
+    fn stored_arcs(&self, state: StateId) -> Option<&[Arc<W>]> {
+        Some(ExpandedFst::arcs_slice(self, state))
+    }
 
     fn start(&self) -> Option<StateId> {
         self.start

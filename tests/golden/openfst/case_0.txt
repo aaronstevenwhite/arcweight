@@ -1,0 +1,13 @@
+arc_type standard
+start 1
+final 0 4.48478317
+arc 0 9 5 2.73633504 0
+arc 0 3 3 2.93482041 0
+arc 1 4 2 2.940768 1
+isym 0 <eps>
+isym 1 s1
+isym 2 s2
+isym 3 s3
+isym 7 s7
+isym 9 s9
+isym 1000 s1000

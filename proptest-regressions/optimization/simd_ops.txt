@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f6466828bf435275d6d1f1c3012b7aecf47784b1618ae4eb6bf3390c55f512c2 # shrinks to (l, r) = ([Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(0.0)], [Tropical64Weight(NaN), Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(0.0)])
+cc 1186617a37f7d327813eb1f1236ccbc031d98359ec13a8ee97c176c0fbe0a5e3 # shrinks to (l, r) = ([Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(-inf)], [Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(0.0), Tropical64Weight(inf)])

@@ -75,25 +75,12 @@
 //! - **Memory:** $`O(\text{accessed states})`$, not full FST size
 //! - **Best for:** Large composition chains, grammar intersection
 //!
-//! ## [`LazyComposeFst`] - On-the-fly Composition
-//!
-//! Specialized lazy FST for computing composition results on demand without
-//! materializing the full composed automaton.
-//!
-//! - **Use case:** Composition where only a subset of paths is needed
-//! - **Performance:** 10-100x faster than full materialization for sparse access
-//! - **Memory:** Only stores accessed state pairs
-//! - **Best for:** Shortest path through composed FSTs, beam search
-//!
 //! ## [`ConcurrentFst`] - Thread-Safe Mutable FST
 //!
-//! Lock-free concurrent FST implementation for multi-threaded construction
-//! and traversal. Uses epoch-based memory reclamation.
-//!
-//! - **Use case:** Parallel FST construction and concurrent access
-//! - **Performance:** Near-linear scaling for read operations
-//! - **Memory:** Higher overhead due to synchronization primitives
-//! - **Best for:** Server applications, parallel algorithms
+//! A mutable FST for parallel construction and traversal. State lookups
+//! pin an epoch-protected directory. Each state has its own locks for arcs
+//! and final weights. A [`snapshot()`](ConcurrentFst::snapshot) captures a
+//! graph version for traversal during concurrent edits.
 //!
 //! ## [`CsrFst`] - Cache-Optimized CSR Format
 //!
@@ -156,32 +143,39 @@ mod compact_fst;
 mod concurrent_fst;
 mod const_fst;
 mod conversion;
+#[cfg(test)]
+mod counted;
 mod csr_fst;
 mod failure_fst;
-mod lazy_compose_fst;
+mod held;
 mod lazy_fst;
+mod state_store;
 mod traits;
 mod vector_fst;
 
-pub use cache_fst::CacheFst;
+pub use cache_fst::{CacheArcIterator, CacheFst};
 pub use compact_fst::{
-    AdaptiveConfig, BitPackCompactor, CompactFst, Compactor, ContextCompactor, DefaultCompactor,
-    DeltaCompactor, HuffmanCompactor, LZ4Compactor, QuantizationMode, QuantizedCompactor,
-    RunLengthCompactor, StreamingConfig, VarIntCompactor,
+    AdaptiveConfig, BitPackCompactor, CacheStats as CompactCacheStats, CompactArcIterator,
+    CompactElement, CompactFst, Compactor, CompressionAnalysis, CompressionMode,
+    CompressionStrategy, ContextCompactor, ContextData, ContextElement, DataCharacteristics,
+    DefaultCompactor, DeltaCompactor, DeltaElement, HuffmanCompactor, HuffmanElement, LZ4Compactor,
+    LZ4Element, QuantizationMode, QuantizedArc, QuantizedCompactor, RunLengthCompactor,
+    RunLengthElement, StreamedArc, StreamingConfig, VarIntCompactor, VarIntElement,
+    WeightConverter,
 };
-pub use concurrent_fst::{ConcurrentFst, ConcurrentFstSnapshot};
-pub use const_fst::ConstFst;
+pub use concurrent_fst::{ConcurrentArcIterator, ConcurrentFst, ConcurrentFstSnapshot};
+pub use const_fst::{ConstArcIterator, ConstFst};
 pub use conversion::{
+    BatchConverter, BoxedArcIterator, ConversionMetrics, ConversionStrategy, ConvertedFst,
     auto_convert, convert_to_cache, convert_to_compact, convert_to_compact_with, convert_to_const,
     convert_to_evicting_cache, convert_to_lazy, convert_to_vector, estimate_conversion_metrics,
-    BatchConverter, ConversionMetrics, ConversionStrategy, ConvertedFst,
 };
-pub use csr_fst::CsrFst;
-pub use failure_fst::FailureFst;
-pub use lazy_compose_fst::{LazyComposeArcIterator, LazyComposeFst};
+pub use csr_fst::{CsrArcIterator, CsrFst};
+pub use failure_fst::{FailureArcIterator, FailureFst, FailureMatchingArcIterator};
 pub use lazy_fst::{
-    CacheConfig, CacheStats, EvictingCacheFst, EvictionPolicy, LazyFstImpl, LazyState,
-    LazyStreamingConfig, MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,
+    CacheConfig, CachePerformanceStats, CacheStats, EvictingCacheArcIterator, EvictingCacheFst,
+    EvictionPolicy, LazyArcIterator, LazyFstImpl, LazyState, LazyStreamingConfig,
+    MemoryMappedProvider, StateGenerator, StreamingLazyFst, StreamingStats,
 };
 pub use traits::*;
-pub use vector_fst::VectorFst;
+pub use vector_fst::{VectorArcIterator, VectorFst};

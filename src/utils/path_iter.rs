@@ -140,9 +140,13 @@ impl<W: Semiring> FstPath<W> {
 
 /// Iterator over all accepting paths in an FST.
 ///
-/// This iterator performs a breadth-first search from the start state,
-/// yielding each complete path to a final state. Cycles are automatically
-/// detected and skipped to ensure termination.
+/// The iterator performs a breadth-first search from the start state and
+/// yields every accepting path that visits no state twice (a *simple* path),
+/// in order of length. A path that reaches a final state is yielded and is
+/// also extended further, so paths that pass through a final state are
+/// yielded too. Paths that would revisit a state are not followed, so on a
+/// cyclic machine the iterator yields the simple accepting paths only and
+/// terminates.
 ///
 /// # Complexity
 ///
@@ -171,7 +175,22 @@ pub struct PathsIterator<'a, W: Semiring, F: Fst<W>> {
     queue: VecDeque<(Vec<StateId>, Vec<Arc<W>>, W, StateId)>,
     max_paths: Option<usize>,
     paths_found: usize,
-    weight_threshold: Option<W>,
+    weight_threshold: Option<Threshold<W>>,
+}
+
+/// A bound on path weights in the natural order, with the comparison that
+/// decides it (`natural_less` of the semiring).
+struct Threshold<W> {
+    bound: W,
+    worse: fn(&W, &W) -> bool,
+}
+
+impl<W: core::fmt::Debug> core::fmt::Debug for Threshold<W> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Threshold")
+            .field("bound", &self.bound)
+            .finish()
+    }
 }
 
 impl<'a, W: Semiring, F: Fst<W>> PathsIterator<'a, W, F> {
@@ -240,7 +259,11 @@ impl<'a, W: Semiring, F: Fst<W>> PathsIterator<'a, W, F> {
     where
         W: crate::semiring::NaturallyOrderedSemiring,
     {
-        self.weight_threshold = Some(threshold);
+        // a path weight exceeds the bound when the bound is strictly better.
+        self.weight_threshold = Some(Threshold {
+            bound: threshold,
+            worse: |w, bound| bound.natural_less(w),
+        });
         self
     }
 }
@@ -257,42 +280,6 @@ where
             if let Some(max) = self.max_paths {
                 if self.paths_found >= max {
                     return None;
-                }
-            }
-
-            // Check weight threshold (only if set and semiring is naturally ordered)
-            if let Some(ref threshold) = self.weight_threshold {
-                // This comparison is safe because with_weight_threshold requires NaturallyOrderedSemiring
-                if weight > *threshold {
-                    continue;
-                }
-            }
-
-            // Check if current state is final
-            if let Some(final_weight) = self.fst.final_weight(current_state) {
-                let total_weight = weight.clone() * final_weight.clone();
-
-                // Check final weight threshold
-                if let Some(ref threshold) = self.weight_threshold {
-                    if total_weight > *threshold {
-                        // Continue exploring, but don't return this path
-                    } else {
-                        self.paths_found += 1;
-                        return Some(FstPath {
-                            states: states.clone(),
-                            arcs: arcs.clone(),
-                            weight: total_weight,
-                            final_state: current_state,
-                        });
-                    }
-                } else {
-                    self.paths_found += 1;
-                    return Some(FstPath {
-                        states: states.clone(),
-                        arcs: arcs.clone(),
-                        weight: total_weight,
-                        final_state: current_state,
-                    });
                 }
             }
 
@@ -313,8 +300,27 @@ where
                 self.queue
                     .push_back((next_states, next_arcs, next_weight, arc.nextstate));
             }
-        }
 
+            // Yield the path if it is accepting and within the threshold.
+            // Prefixes are never pruned by weight: with weights better than
+            // one (a negative tropical weight), an extension can improve.
+            if let Some(final_weight) = self.fst.final_weight(current_state) {
+                let total_weight = weight.clone() * final_weight.clone();
+                let within = match &self.weight_threshold {
+                    Some(t) => !(t.worse)(&total_weight, &t.bound),
+                    None => true,
+                };
+                if within {
+                    self.paths_found += 1;
+                    return Some(FstPath {
+                        states,
+                        arcs,
+                        weight: total_weight,
+                        final_state: current_state,
+                    });
+                }
+            }
+        }
         None
     }
 }

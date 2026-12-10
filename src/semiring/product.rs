@@ -269,7 +269,7 @@ use std::sync::OnceLock;
 /// );
 ///
 /// // Component-wise division for conditional probabilities
-/// if let Some(conditional) = joint.divide(&marginal) {
+/// if let Some(conditional) = joint.divide(&marginal, DivideType::Any).unwrap() {
 ///     // conditional.w1 ≈ P(A|B), conditional.w2 ≈ 1.0
 /// }
 /// ```
@@ -332,7 +332,7 @@ use std::sync::OnceLock;
 ///
 /// - [Core Concepts - Product Semiring](../../docs/core-concepts/semirings.md#product-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) and [`LogWeight`](crate::semiring::LogWeight) for common component semirings
-/// - [`compose()`](crate::algorithms::compose) for multi-weighted FST composition
+/// - [`compose()`](fn@crate::algorithms::compose) for multi-weighted FST composition
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProductWeight<W1: Semiring, W2: Semiring> {
@@ -629,6 +629,14 @@ where
         *self = Self::new(self.w1.clone(), self.w2.clone());
     }
 
+    fn closure(&self) -> Closure<Self> {
+        match (self.w1.closure(), self.w2.closure()) {
+            (Closure::Converges(a), Closure::Converges(b)) => Closure::Converges(Self::new(a, b)),
+            (Closure::Diverges, _) | (_, Closure::Diverges) => Closure::Diverges,
+            _ => Closure::Unknown,
+        }
+    }
+
     fn properties() -> SemiringProperties {
         let p1 = W1::properties();
         let p2 = W2::properties();
@@ -639,11 +647,16 @@ where
             commutative: p1.commutative && p2.commutative,
             idempotent: p1.idempotent && p2.idempotent,
             path: p1.path && p2.path,
+            zero_sum_free: p1.zero_sum_free && p2.zero_sum_free,
         }
     }
 
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
         self.w1.approx_eq(&other.w1, epsilon) && self.w2.approx_eq(&other.w2, epsilon)
+    }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self::new(self.w1.quantize(delta), self.w2.quantize(delta))
     }
 }
 
@@ -654,11 +667,18 @@ where
     W1::Value: Clone + Send + Sync,
     W2::Value: Clone + Send + Sync,
 {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        match (self.w1.divide(&other.w1), self.w2.divide(&other.w2)) {
-            (Some(w1), Some(w2)) => Some(Self::new(w1, w2)),
-            _ => None,
-        }
+    /// Divides componentwise on `side`; a component that refuses the side
+    /// refuses it for the product.
+    fn divide(&self, other: &Self, side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(
+            match (
+                self.w1.divide(&other.w1, side)?,
+                self.w2.divide(&other.w2, side)?,
+            ) {
+                (Some(w1), Some(w2)) => Some(Self::new(w1, w2)),
+                _ => None,
+            },
+        )
     }
 }
 
@@ -674,14 +694,9 @@ where
     }
 }
 
-impl<W1, W2> NaturallyOrderedSemiring for ProductWeight<W1, W2>
-where
-    W1: NaturallyOrderedSemiring,
-    W2: NaturallyOrderedSemiring,
-    W1::Value: Clone + Send + Sync,
-    W2::Value: Clone + Send + Sync,
-{
-}
+// a product of selective semirings is not selective (min(a, b) taken per
+// component need not be either operand), so its natural order is partial and
+// it does not implement `NaturallyOrderedSemiring`.
 
 // Default implementation for convenient construction
 impl<W1: Semiring + Default, W2: Semiring + Default> Default for ProductWeight<W1, W2> {
@@ -746,13 +761,13 @@ mod tests {
         let w1 = ProductWeight::new(TropicalWeight::new(5.0), ProbabilityWeight::new(0.6));
         let w2 = ProductWeight::new(TropicalWeight::new(2.0), ProbabilityWeight::new(0.3));
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.w1.value(), 3.0); // 5 - 2
         assert_eq!(*result.w2.value(), 2.0); // 0.6 / 0.3
 
         // Division by zero in either component should return None
         let zero = ProductWeight::<TropicalWeight, ProbabilityWeight>::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]
@@ -821,12 +836,16 @@ mod tests {
         let tolerance = 1e-10;
 
         // Associativity of addition
-        assert!(((a.clone() + b.clone()) + c.clone())
-            .approx_eq(&(a.clone() + (b.clone() + c.clone())), tolerance));
+        assert!(
+            ((a.clone() + b.clone()) + c.clone())
+                .approx_eq(&(a.clone() + (b.clone() + c.clone())), tolerance)
+        );
 
         // Associativity of multiplication
-        assert!(((a.clone() * b.clone()) * c.clone())
-            .approx_eq(&(a.clone() * (b.clone() * c.clone())), tolerance));
+        assert!(
+            ((a.clone() * b.clone()) * c.clone())
+                .approx_eq(&(a.clone() * (b.clone() * c.clone())), tolerance)
+        );
 
         // Commutativity of addition
         assert_eq!(a.clone() + b.clone(), b.clone() + a.clone());

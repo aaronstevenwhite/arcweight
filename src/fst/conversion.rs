@@ -71,10 +71,10 @@ use super::{
     CacheConfig, CacheFst, CompactFst, ConstFst, DefaultCompactor, EvictingCacheFst, LazyFstImpl,
     LazyState, VectorFst,
 };
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 
 /// Convert any FST to VectorFst (mutable format)
 ///
@@ -322,7 +322,7 @@ where
 /// ```
 pub fn convert_to_lazy<W, F>(
     fst: &F,
-) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync>>
+) -> Result<LazyFstImpl<W, impl Fn(StateId) -> Option<LazyState<W>> + Send + Sync + use<W, F>>>
 where
     W: Semiring,
     F: Fst<W>,
@@ -457,6 +457,26 @@ impl<W: Semiring> Fst<W> for ConvertedFst<W> {
         = BoxedArcIterator<'a, W>
     where
         Self: 'a;
+
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        match self {
+            ConvertedFst::Vector(fst) => fst.input_symbols(),
+            ConvertedFst::Const(fst) => fst.input_symbols(),
+            ConvertedFst::Compact(fst) => fst.input_symbols(),
+            ConvertedFst::Cache(fst) => fst.input_symbols(),
+            ConvertedFst::Lazy(fst) => fst.input_symbols(),
+        }
+    }
+
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        match self {
+            ConvertedFst::Vector(fst) => fst.output_symbols(),
+            ConvertedFst::Const(fst) => fst.output_symbols(),
+            ConvertedFst::Compact(fst) => fst.output_symbols(),
+            ConvertedFst::Cache(fst) => fst.output_symbols(),
+            ConvertedFst::Lazy(fst) => fst.output_symbols(),
+        }
+    }
 
     fn start(&self) -> Option<StateId> {
         match self {
@@ -658,7 +678,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fst::{EvictionPolicy, LazyStreamingConfig, VarIntCompactor};
+    use crate::fst::{EvictionPolicy, VarIntCompactor};
     use crate::prelude::*;
 
     fn create_test_fst() -> VectorFst<TropicalWeight> {
@@ -726,9 +746,8 @@ mod tests {
             max_cached_states: 1000,
             memory_limit: Some(10_000_000),
             eviction_policy: EvictionPolicy::LRU,
-            enable_memory_mapping: false,
             enable_prefetching: false,
-            streaming_config: LazyStreamingConfig::default(),
+            enable_state_compression: false,
         };
         let converted = convert_to_evicting_cache(original.clone(), cache_config);
 

@@ -76,10 +76,10 @@
 //! - Mohri, M. (2009). Weighted automata algorithms. In *Handbook of Weighted
 //!   Automata* (pp. 213-254). Springer. <https://doi.org/10.1007/978-3-642-01492-5_6>
 
-use crate::arc::Arc;
-use crate::fst::{Fst, Label, MutableFst, VectorFst};
-use crate::semiring::{Semiring, TropicalWeight};
 use crate::Result;
+use crate::arc::Arc;
+use crate::fst::{Fst, Label, MutableFst, StateId, VectorFst};
+use crate::semiring::{Semiring, TropicalWeight};
 use num_traits::One;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -125,6 +125,15 @@ pub struct EncodeTable<W: Semiring> {
 
     /// Next available encoded label
     next_label: Label,
+
+    /// The state that [`encode`] added to carry final weights, if any: a
+    /// final state whose final weight is not one gets an arc to it labelled
+    /// with the encoding of `(0, 0, final weight)`.
+    superfinal: Option<StateId>,
+
+    /// The symbol tables of the encoded machine, given back by [`decode`]
+    /// (the encoded machine has none: its labels are codes).
+    symbols: [Option<std::sync::Arc<crate::utils::SymbolTable>>; 2],
 }
 
 impl<W: Semiring + Hash + Eq + Clone> EncodeTable<W> {
@@ -134,6 +143,8 @@ impl<W: Semiring + Hash + Eq + Clone> EncodeTable<W> {
             encode_map: HashMap::new(),
             decode_vec: Vec::new(),
             next_label: 1, // Start from 1, reserve 0 for epsilon
+            superfinal: None,
+            symbols: [None, None],
         }
     }
 
@@ -192,7 +203,12 @@ impl<W: Semiring + Hash + Eq + Clone> Default for EncodeTable<W> {
 /// 2. For each arc in original FST:
 ///    - Encode (ilabel, olabel, weight) → encoded_label
 ///    - Create new arc with (encoded_label, encoded_label, One, nextstate)
-/// 3. Copy final weights as One (original final weight encoded separately if needed)
+/// 3. A final state with final weight one stays final with weight one; a
+///    final state with any other final weight `ρ` gets an arc, labelled with
+///    the encoding of `(0, 0, ρ)`, to a new final state (the *superfinal*
+///    state, recorded in the table), as OpenFst's `Encode` does when it
+///    encodes weights. So the encoded acceptor has the same paths as the
+///    input, and [`decode`] restores the final weights exactly.
 ///
 /// # Complexity
 ///
@@ -247,6 +263,7 @@ where
     F: Fst<W>,
 {
     let mut table = EncodeTable::new();
+    table.symbols = [fst.input_symbols().cloned(), fst.output_symbols().cloned()];
     let mut result = VectorFst::<TropicalWeight>::new();
 
     // Add same number of states
@@ -259,10 +276,25 @@ where
         result.set_start(start);
     }
 
-    // Copy final states with unit weight
+    // final weights: one stays on the state, anything else becomes an arc
+    // to the superfinal state
     for state in fst.states() {
-        if fst.is_final(state) {
-            result.set_final(state, TropicalWeight::one());
+        if let Some(w) = fst.final_weight(state) {
+            if *w == W::one() {
+                result.set_final(state, TropicalWeight::one());
+            } else {
+                let sf = match table.superfinal {
+                    Some(sf) => sf,
+                    None => {
+                        let sf = result.add_state();
+                        result.set_final(sf, TropicalWeight::one());
+                        table.superfinal = Some(sf);
+                        sf
+                    }
+                };
+                let l = table.encode(0, 0, w.clone());
+                result.add_arc(state, Arc::new(l, l, TropicalWeight::one(), sf));
+            }
         }
     }
 
@@ -304,7 +336,8 @@ where
 /// 2. For each encoded arc with label ℓ:
 ///    - Lookup (i, o, w) = table\[ℓ\]
 ///    - Create arc with original labels and weight
-/// 3. Copy final weights unchanged
+/// 3. Arcs into the superfinal state that [`encode`] added become final
+///    weights again, and that state is dropped
 ///
 /// # Performance Notes
 ///
@@ -347,9 +380,16 @@ where
     W: Semiring + Clone + Hash + Eq,
 {
     let mut result = VectorFst::<W>::new();
+    result.set_input_symbols(table.symbols[0].clone());
+    result.set_output_symbols(table.symbols[1].clone());
 
-    // Add same number of states
-    for _ in 0..fst.num_states() {
+    // the superfinal state that encode added, if it is still this machine's
+    // last state with no arcs: its incoming arcs become final weights again
+    let superfinal = table.superfinal.filter(|&sf| {
+        sf as usize + 1 == fst.num_states() && fst.num_arcs(sf) == 0 && fst.is_final(sf)
+    });
+    let n = fst.num_states() - usize::from(superfinal.is_some());
+    for _ in 0..n {
         result.add_state();
     }
 
@@ -358,24 +398,32 @@ where
         result.set_start(start);
     }
 
-    // Copy final states with unit weight from W
-    // Note: final weights are not encoded in this implementation
-    for state in fst.states() {
+    for state in (0..n).map(|q| q as StateId) {
         if fst.is_final(state) {
             result.set_final(state, W::one());
         }
     }
 
     // Decode arcs
-    for state in fst.states() {
+    for state in (0..n).map(|q| q as StateId) {
         for arc in fst.arcs(state) {
-            if let Some((ilabel, olabel, weight)) = table.decode(arc.ilabel) {
-                result.add_arc(state, Arc::new(ilabel, olabel, weight, arc.nextstate));
-            } else {
-                return Err(crate::Error::InvalidOperation(format!(
-                    "Failed to decode label {} at state {}",
-                    arc.ilabel, state
-                )));
+            match table.decode(arc.ilabel) {
+                Some((0, 0, weight)) if Some(arc.nextstate) == superfinal => {
+                    let fw = match result.final_weight(state) {
+                        Some(f) => f.plus(&weight),
+                        None => weight,
+                    };
+                    result.set_final(state, fw);
+                }
+                Some((ilabel, olabel, weight)) => {
+                    result.add_arc(state, Arc::new(ilabel, olabel, weight, arc.nextstate));
+                }
+                _ => {
+                    return Err(crate::Error::InvalidOperation(format!(
+                        "Failed to decode label {} at state {}",
+                        arc.ilabel, state
+                    )));
+                }
             }
         }
     }
@@ -432,9 +480,15 @@ mod tests {
 
         let (encoded, table) = encode(&fst).unwrap();
 
-        assert_eq!(encoded.num_states(), fst.num_states());
-        assert_eq!(encoded.num_arcs_total(), fst.num_arcs_total());
-        assert_eq!(table.size(), 1);
+        // the final weight 1.0 is not one, so it becomes an arc to a new
+        // superfinal state, encoded as a second tuple (0, 0, 1.0)
+        assert_eq!(encoded.num_states(), fst.num_states() + 1);
+        assert_eq!(encoded.num_arcs_total(), fst.num_arcs_total() + 1);
+        assert_eq!(table.size(), 2);
+        assert_eq!(table.decode(1), Some((0, 0, TropicalWeight::new(1.0))));
+        let decoded = decode(&encoded, &table).unwrap();
+        assert_eq!(decoded.final_weight(s1), Some(&TropicalWeight::new(1.0)));
+        assert_eq!(decoded.num_states(), fst.num_states());
     }
 
     #[test]
@@ -615,7 +669,12 @@ mod tests {
 
         assert_eq!(decoded.num_states(), fst.num_states());
         assert_eq!(decoded.num_arcs_total(), fst.num_arcs_total());
-        assert_eq!(table.size(), 5); // 5 unique arc tuples
+        // 5 unique arc tuples, plus the final weight 2.0 encoded as (0, 0, 2.0)
+        assert_eq!(table.size(), 6);
+        assert_eq!(
+            decoded.final_weight(states[4]),
+            Some(&TropicalWeight::new(2.0))
+        );
     }
 
     #[test]

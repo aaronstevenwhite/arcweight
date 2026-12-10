@@ -31,10 +31,10 @@
 //! - Mohri, M., Pereira, F., & Riley, M. (2002). Weighted Finite-State Transducers
 //!   in Speech Recognition. *Computer Speech & Language*, 16(1), 69-88.
 
+use crate::Result;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
 use crate::semiring::Semiring;
-use crate::Result;
 use core::fmt::Debug;
 
 /// State identifier type.
@@ -339,6 +339,52 @@ pub trait Fst<W: Semiring>: Debug + Send + Sync {
     fn is_empty(&self) -> bool {
         self.start().is_none() || self.num_states() == 0
     }
+
+    /// Returns the input symbol table (the table of tape 0), if any.
+    ///
+    /// A symbol table names the labels of one tape; label 0 is epsilon. The
+    /// default returns `None`. Every algorithm states, under "Symbol
+    /// tables", which tables its result carries; see
+    /// [`symbols_compatible`](crate::utils::symbols_compatible) for when two
+    /// tables may be identified.
+    fn input_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
+
+    /// Returns the output symbol table (the table of tape 1), if any. The
+    /// default returns `None`.
+    fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
+        None
+    }
+
+    /// Returns the arcs of `state` as a slice the machine already stores,
+    /// or `None` when it holds them in another form (computed on demand,
+    /// packed, or in columns). The default returns `None`; the machines
+    /// that implement [`ExpandedFst`] return
+    /// [`arcs_slice`](ExpandedFst::arcs_slice).
+    ///
+    /// Algorithms that read every machine through [`arcs`](Fst::arcs) use
+    /// it to borrow the arcs instead of collecting them; the arcs are the
+    /// same either way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use arcweight::prelude::*;
+    /// use arcweight::fst::CsrFst;
+    ///
+    /// let mut f = VectorFst::<TropicalWeight>::new();
+    /// let s = f.add_state();
+    /// f.add_arc(s, Arc::new(1, 1, TropicalWeight::one(), s));
+    /// assert_eq!(f.stored_arcs(s).map(<[_]>::len), Some(1));
+    /// // a CSR machine stores its arcs in columns
+    /// assert!(CsrFst::from_fst(&f)?.stored_arcs(s).is_none());
+    /// # Ok::<(), arcweight::Error>(())
+    /// ```
+    fn stored_arcs(&self, state: StateId) -> Option<&[Arc<W>]> {
+        let _ = state;
+        None
+    }
 }
 
 /// Trait for FSTs that support modification operations.
@@ -592,6 +638,24 @@ pub trait MutableFst<W: Semiring>: Fst<W> {
     ///
     /// $`O(V + E)`$ to deallocate all states and arcs.
     fn clear(&mut self);
+
+    /// Sets or clears the input symbol table (the table of tape 0).
+    ///
+    /// The default ignores the table: a type that does not store symbol
+    /// tables keeps none, and [`Fst::input_symbols`] stays `None`.
+    /// [`VectorFst`](crate::fst::VectorFst), [`ConstFst`], [`CompactFst`](crate::fst::CompactFst)
+    /// and [`ConcurrentFst`](crate::fst::ConcurrentFst) store it.
+    ///
+    /// [`ConstFst`]: crate::fst::ConstFst
+    fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        let _ = table;
+    }
+
+    /// Sets or clears the output symbol table (the table of tape 1), as
+    /// [`set_input_symbols`](MutableFst::set_input_symbols) does for tape 0.
+    fn set_output_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {
+        let _ = table;
+    }
 }
 
 /// Trait for FSTs with all states and arcs expanded in memory.

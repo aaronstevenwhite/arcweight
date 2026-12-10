@@ -97,7 +97,6 @@ pub trait GallicVariant: Clone + Debug + Send + Sync + 'static {
     /// - **LeftGallic**: Longest common prefix of labels
     /// - **RestrictGallic**: Requires identical label sequences
     /// - **MinGallic**: Selects labels of minimum weight
-    /// - **UnionGallic**: General union logic
     ///
     /// # Arguments
     ///

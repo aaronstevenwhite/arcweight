@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc db34b4b30fd550853a440821bd718345e91dc63cfd7137e7572a44a32dd4d66e # shrinks to spec = Spec { num_states: 2, start: 0, finals: [Some(1), Some(1)], arcs: [(0, 0, 0, 1, 1)] }, k = 2
+cc 943468cf3cfbb9d4ff2681a3e4f67ad8fcbe4ae34f0e10b71b35eb8ba839d46b # shrinks to spec = Spec { num_states: 3, start: 0, finals: [None, Some(2), Some(2)], arcs: [(1, 0, 0, 3, 2), (0, 0, 0, 1, 1), (0, 2, 3, 2, 1)] }, k = 4
+cc 6e8650f18f3b08fdff9ea1f6371338a3ed7932d200f605ecc64d11566fd65e34 # shrinks to spec = Spec { num_states: 2, start: 0, finals: [Some(1), Some(1)], arcs: [(0, 0, 0, 1, 1)] }, k = 2
+cc aef7b2d555a7d35ef8c10104c17ef235877e0d391549438a6021ace42f60544a # shrinks to spec = Spec { num_states: 2, start: 0, finals: [None, None], arcs: [(1, 0, 0, 1, 1)] }
+cc f291893df1a4795ac564e82e26aaa4de8259c0a6cba0ae248b72d8860b191488 # shrinks to spec = Spec { num_states: 2, start: 0, finals: [Some(1), None], arcs: [(1, 0, 0, 3, 0), (0, 0, 0, 3, 1), (0, 0, 0, 2, 1), (0, 0, 0, 1, 1)] }

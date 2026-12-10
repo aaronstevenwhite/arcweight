@@ -202,7 +202,7 @@ use ordered_float::OrderedFloat;
 ///
 /// // Normalize each probability
 /// let normalized: Vec<_> = log_probs.iter()
-///     .map(|&p| p.divide(&log_z).unwrap())
+///     .map(|&p| p.divide(&log_z, DivideType::Any).unwrap().unwrap())
 ///     .collect();
 ///
 /// // Verify normalization (sum should be 1.0)
@@ -270,10 +270,33 @@ impl LogWeight {
     }
 }
 
+impl StarSemiring for LogWeight {
+    /// Returns `a* = -ln(1 / (1 - e^{-a}))`, the closure when `a > 0`
+    /// (probability below one), and `-∞` (probability `+∞`, the value of the
+    /// divergent series) otherwise; [`Semiring::closure`] reports the
+    /// divergence instead.
+    fn star(&self) -> Self {
+        match self.closure() {
+            Closure::Converges(s) => s,
+            _ => Self::new(f64::NEG_INFINITY),
+        }
+    }
+}
+
+impl core::str::FromStr for LogWeight {
+    type Err = core::num::ParseFloatError;
+
+    /// Parses a value written by `Display`, or by OpenFst (`Infinity`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        super::normalize_float_text(s).parse::<f64>().map(Self::new)
+    }
+}
+
 impl fmt::Display for LogWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_infinite() {
-            write!(f, "∞")
+            // `-∞` is a divergent cost, not the zero `∞`
+            write!(f, "{}∞", if self.0.is_sign_negative() { "-" } else { "" })
         } else {
             let value = self.0;
             write!(f, "{value}")
@@ -287,7 +310,9 @@ impl Zero for LogWeight {
     }
 
     fn is_zero(&self) -> bool {
-        self.0.is_infinite()
+        // zero is the cost +inf; a cost of -inf is an infinite mass (a
+        // divergent closure), not zero.
+        *self.0 == f64::INFINITY
     }
 }
 
@@ -326,6 +351,10 @@ impl Mul for LogWeight {
 }
 
 impl Semiring for LogWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some((-*self.value()).exp())
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {
@@ -336,6 +365,16 @@ impl Semiring for LogWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        // a* = 1 / (1 - p) with p = exp(-v); converges iff p < 1, that is v > 0.
+        let v = *self.value();
+        if v > 0.0 {
+            Closure::Converges(Self::new((-(-v).exp_m1()).ln()))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,
@@ -343,6 +382,7 @@ impl Semiring for LogWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: true,
         }
     }
 
@@ -353,17 +393,29 @@ impl Semiring for LogWeight {
             (self.0 - other.0).abs() < epsilon
         }
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self(OrderedFloat(super::quantize_value(self.0.0, delta)))
+    }
+}
+
+/// By value: a smaller negated logarithm is more mass.
+impl RankedSemiring for LogWeight {
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
 }
 
 impl DivisibleSemiring for LogWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if <Self as num_traits::Zero>::is_zero(other) {
+    /// Commutative: every side divides alike (subtraction in log space).
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if <Self as num_traits::Zero>::is_zero(other) {
             None
         } else if <Self as num_traits::Zero>::is_zero(self) {
             Some(Self::zero())
         } else {
             Some(Self(self.0 - other.0))
-        }
+        })
     }
 }
 
@@ -445,12 +497,12 @@ mod tests {
         let w1 = LogWeight::new(5.0);
         let w2 = LogWeight::new(3.0);
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.value(), 2.0);
 
         // Division by zero should return None
         let zero = LogWeight::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

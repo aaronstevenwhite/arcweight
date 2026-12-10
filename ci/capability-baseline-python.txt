@@ -1,0 +1,140 @@
+# Python, feature and benchmark rows of capability-baseline.md (0.3.0, bec1c8e)
+python `function compose`
+python `function minimize`
+python `function determinize`
+python `function union`
+python `function concat`
+python `function reverse`
+python `function shortest_path`
+python `function shortest_path_single`
+python `function closure`
+python `function closure_plus`
+python `function minimize_hopcroft`
+python `function shortest_distance_acyclic`
+python `function shortest_distance_acyclic_reverse`
+python `function shortest_distance_auto`
+python `function is_acyclic`
+python `function intersect`
+python `function difference`
+python `function remove_epsilons`
+python `function connect`
+python `function shortest_distance`
+python `function randgen`
+python `function project_input`
+python `function project_output`
+python `function synchronize`
+python `function push_weights`
+python `function push_labels`
+python `function prune`
+python `function state_sort`
+python `function topsort`
+python `function weight_convert`
+python `function reweight`
+python `function condense`
+python `function partition`
+python `function encode`
+python `function decode`
+python `class PyEncodeTable`
+python `function decode_linear_fst`
+python `function decode_linear_fst_input`
+python `function decode_linear_fst_output`
+python `function compose_with_lookahead`
+python `function compose_bounded`
+python `function arc_sort`
+python `function arc_sum`
+python `function arc_unique`
+python `function isomorphic`
+python `function replace`
+python `function compose_parallel`
+python `function determinize_parallel`
+python `function minimize_parallel`
+python `function shortest_distance_parallel`
+python `class PyArc`
+python `class PyVectorFst`
+python `class PyConstFst`
+python `class PyFstProperties`
+python `class PyFailureFst`
+python `class PyFarReader`
+python `class PyFarWriter`
+python `function open_far_py`
+python `function create_far_py`
+python `function read_text_py`
+python `function write_text_py`
+python `function read_openfst_py`
+python `function write_openfst_py`
+python `function read_rkyv_py`
+python `function write_rkyv_py`
+python `function serialize_rkyv_py`
+python `function deserialize_rkyv_py`
+python `class PyTropicalWeight`
+python `class PyBooleanWeight`
+python `class PyLogWeight`
+python `class PyProbabilityWeight`
+python `class PyRealWeight`
+python `class PyIntegerWeight`
+python `class PyStringWeight`
+python `class PyMinWeight`
+python `class PyMaxWeight`
+python `class PySymbolTable`
+python `class PyFstPath`
+python `function draw_fst_py`
+python `function draw_fst_default_py`
+python `class PyDrawingConfig`
+feature `default`
+feature `parallel`
+feature `serde`
+feature `fast-alloc`
+feature `zero-copy`
+feature `gpu`
+bench `benches/algorithms/acyclic_shortest_path.rs`
+bench `benches/algorithms/hopcroft_minimization.rs`
+bench `benches/algorithms/parallel_composition.rs`
+bench `benches/cache/prefetching.rs`
+bench `benches/cache/state_reordering.rs`
+bench `benches/core/basic_operations.rs`
+bench `benches/core/closure_ops.rs`
+bench `benches/core/composition.rs`
+bench `benches/core/concat.rs`
+bench `benches/core/creation.rs`
+bench `benches/core/determinization.rs`
+bench `benches/core/difference.rs`
+bench `benches/core/epsilon_removal.rs`
+bench `benches/core/intersect.rs`
+bench `benches/core/minimization.rs`
+bench `benches/core/projection.rs`
+bench `benches/core/reverse.rs`
+bench `benches/core/shortest_distance.rs`
+bench `benches/core/shortest_path.rs`
+bench `benches/core/sorting.rs`
+bench `benches/core/synchronize.rs`
+bench `benches/core/union.rs`
+bench `benches/fst_types/fst_type_comparison.rs`
+bench `benches/fst_types/mod.rs`
+bench `benches/hashing/hashmap_comparison.rs`
+bench `benches/io/binary_format.rs`
+bench `benches/io/deserialization.rs`
+bench `benches/io/serialization.rs`
+bench `benches/main.rs`
+bench `benches/memory/arc_storage.rs`
+bench `benches/memory/memory_operations.rs`
+bench `benches/memory/memory_usage.rs`
+bench `benches/memory/state_management.rs`
+bench `benches/memory_layout/smallvec_arcs.rs`
+bench `benches/optimization/connect.rs`
+bench `benches/optimization/epsilon_removal.rs`
+bench `benches/optimization/minimization.rs`
+bench `benches/optimization/optimization.rs`
+bench `benches/optimization/prune.rs`
+bench `benches/optimization/weight_pushing.rs`
+bench `benches/parallel/arc_processing.rs`
+bench `benches/parallel/parallel_operations.rs`
+bench `benches/parallel/parallel_ops.rs`
+bench `benches/parallel/parallel_processing.rs`
+bench `benches/parallel/parallel_state_processing.rs`
+bench `benches/parallel/state_processing.rs`
+bench `benches/parallel/weight_processing.rs`
+bench `benches/semirings/mod.rs`
+bench `benches/semirings/semiring_fst_ops.rs`
+bench `benches/semirings/semiring_operations.rs`
+bench `benches/serialization/rkyv_zerocopy.rs`
+bench `benches/simd/weight_operations.rs`

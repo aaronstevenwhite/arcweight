@@ -54,7 +54,7 @@ use num_traits::{One, Zero};
 /// - **Value Range:** Finite sequences over an alphabet $`\Sigma^*`$ (plus special zero element)
 /// - **Addition ($`\oplus`$):** $`\mathrm{lcp}(a, b)`$ - longest common prefix of two strings
 /// - **Multiplication ($`\otimes`$):** $`a \cdot b`$ - string concatenation
-/// - **Zero ($`\bar{0}`$):** Special marker (represented as `[0xFF]`) - impossible/rejected string
+/// - **Zero ($`\bar{0}`$):** no string at all (an explicit flag, distinct from every byte string)
 /// - **One ($`\bar{1}`$):** Empty string $`\varepsilon`$ - identity for concatenation
 ///
 /// # Key Properties
@@ -187,8 +187,10 @@ use num_traits::{One, Zero};
 /// assert_eq!(concat.to_string().unwrap(), "hellohelp");
 ///
 /// // Identity elements
-/// assert_eq!(StringWeight::zero().as_bytes(), &[0xFF]);  // Special zero marker
+/// assert!(Semiring::is_zero(&StringWeight::zero()));      // no string at all
 /// assert_eq!(StringWeight::one().as_bytes(), &[]);       // Empty string
+/// // every byte string is a string, never the zero
+/// assert!(!Semiring::is_zero(&StringWeight::from_bytes(vec![0xFF])));
 /// ```
 ///
 /// # Advanced Applications
@@ -319,29 +321,60 @@ use num_traits::{One, Zero};
 /// - **Non-Commutative:** Order matters in concatenation
 /// - **Idempotent Addition:** `lcp(s, s) = s` for any string s
 /// - **Identity Elements:** Empty string for multiplication, special marker for addition
-/// - **Distributive:** Left and right distributivity hold
+/// - **Distributive:** on the left only: $`c \cdot \mathrm{lcp}(a, b) =
+///   \mathrm{lcp}(ca, cb)`$, while $`\mathrm{lcp}(1, 2) \cdot 1 = 1`$ and
+///   $`\mathrm{lcp}(11, 21) = \varepsilon`$
 ///
 /// # See Also
 ///
 /// - [Core Concepts - String Semiring](../../docs/core-concepts/semirings.md#string-semiring) for mathematical background
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization-based string processing
-/// - [`compose()`](crate::algorithms::compose) for string-to-string transduction
+/// - [`compose()`](fn@crate::algorithms::compose) for string-to-string transduction
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct StringWeight(Vec<u8>);
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "Option<Vec<u8>>", into = "Option<Vec<u8>>")
+)]
+pub struct StringWeight {
+    /// The string; empty for zero.
+    bytes: Vec<u8>,
+    /// Whether this is the semiring zero (no string at all), which is
+    /// distinct from every string, the empty string and `[0xFF]` included.
+    zero: bool,
+}
+
+impl From<Option<Vec<u8>>> for StringWeight {
+    fn from(v: Option<Vec<u8>>) -> Self {
+        match v {
+            Some(bytes) => StringWeight { bytes, zero: false },
+            None => StringWeight::zero(),
+        }
+    }
+}
+
+impl From<StringWeight> for Option<Vec<u8>> {
+    fn from(w: StringWeight) -> Self {
+        (!w.zero).then_some(w.bytes)
+    }
+}
 
 impl StringWeight {
     /// Empty string (one element)
-    pub const EMPTY: Self = Self(Vec::new());
+    pub const EMPTY: Self = Self {
+        bytes: Vec::new(),
+        zero: false,
+    };
 
-    /// Create from bytes
+    /// Creates the weight of a string of bytes. Every byte string, `[0xFF]`
+    /// included, is a string and never the zero.
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+        Self { bytes, zero: false }
     }
 
     /// Create from string slice
     pub fn from_string(s: &str) -> Self {
-        Self(s.as_bytes().to_vec())
+        Self::from_bytes(s.as_bytes().to_vec())
     }
 
     /// Convert to string
@@ -351,31 +384,35 @@ impl StringWeight {
     /// Returns an error if:
     /// - The internal byte sequence is not valid UTF-8
     pub fn to_string(&self) -> Result<String, core::str::Utf8Error> {
-        core::str::from_utf8(&self.0).map(|s| s.to_string())
+        core::str::from_utf8(&self.bytes).map(|s| s.to_string())
     }
 
-    /// Get bytes
+    /// Returns the string's bytes; empty for the zero, which has no string
+    /// (tell the two apart with [`Semiring::is_zero`]).
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 
     /// Longest common prefix
     fn lcp(&self, other: &Self) -> Self {
-        let len = self.0.len().min(other.0.len());
+        let len = self.bytes.len().min(other.bytes.len());
         let mut i = 0;
-        while i < len && self.0[i] == other.0[i] {
+        while i < len && self.bytes[i] == other.bytes[i] {
             i += 1;
         }
-        Self(self.0[..i].to_vec())
+        Self::from_bytes(self.bytes[..i].to_vec())
     }
 }
 
 impl fmt::Display for StringWeight {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.zero {
+            return write!(f, "zero");
+        }
         match self.to_string() {
             Ok(s) => write!(f, "\"{s}\""),
             Err(_) => {
-                let bytes = &self.0;
+                let bytes = &self.bytes;
                 write!(f, "{bytes:?}")
             }
         }
@@ -384,12 +421,14 @@ impl fmt::Display for StringWeight {
 
 impl Zero for StringWeight {
     fn zero() -> Self {
-        // special marker for zero (infinity)
-        Self(vec![0xFF])
+        Self {
+            bytes: Vec::new(),
+            zero: true,
+        }
     }
 
     fn is_zero(&self) -> bool {
-        self.0 == vec![0xFF]
+        self.zero
     }
 }
 
@@ -403,9 +442,9 @@ impl Add for StringWeight {
     type Output = Self;
 
     fn add(self, rhs: Self) -> Self::Output {
-        if <Self as num_traits::Zero>::is_zero(&self) {
+        if self.zero {
             rhs
-        } else if <Self as num_traits::Zero>::is_zero(&rhs) {
+        } else if rhs.zero {
             self
         } else {
             self.lcp(&rhs)
@@ -417,12 +456,12 @@ impl Mul for StringWeight {
     type Output = Self;
 
     fn mul(self, rhs: Self) -> Self::Output {
-        if <Self as num_traits::Zero>::is_zero(&self) || <Self as num_traits::Zero>::is_zero(&rhs) {
+        if self.zero || rhs.zero {
             Self::zero()
         } else {
-            let mut result = self.0;
-            result.extend_from_slice(&rhs.0);
-            Self(result)
+            let mut result = self.bytes;
+            result.extend_from_slice(&rhs.bytes);
+            Self::from_bytes(result)
         }
     }
 }
@@ -430,21 +469,26 @@ impl Mul for StringWeight {
 impl Semiring for StringWeight {
     type Value = Vec<u8>;
 
+    /// Returns the weight of the string `value` (never the zero).
     fn new(value: Self::Value) -> Self {
-        Self(value)
+        Self::from_bytes(value)
     }
 
+    /// Returns the string; empty for the zero.
     fn value(&self) -> &Self::Value {
-        &self.0
+        &self.bytes
     }
 
     fn properties() -> SemiringProperties {
+        // the left string semiring distributes on the left only:
+        // ("1" + "2") ⊗ "1" = "1" but "11" + "21" = "".
         SemiringProperties {
             left_semiring: true,
-            right_semiring: true,
+            right_semiring: false,
             commutative: false,
             idempotent: true,
             path: false,
+            zero_sum_free: true,
         }
     }
 }
@@ -495,7 +539,8 @@ mod tests {
         let one = StringWeight::one();
 
         assert_eq!(format!("{w}"), "\"test\"");
-        assert_eq!(format!("{zero}"), "[255]");
+        // the zero has no string; 0.3.0 displayed its old sentinel [255] (D12)
+        assert_eq!(format!("{zero}"), "zero");
         assert_eq!(format!("{one}"), "\"\"");
     }
 
@@ -552,7 +597,8 @@ mod tests {
     fn test_string_properties() {
         let props = StringWeight::properties();
         assert!(props.left_semiring);
-        assert!(props.right_semiring);
+        // left distributive only: ("1" + "2") "1" = "1", "11" + "21" = ""
+        assert!(!props.right_semiring);
         assert!(!props.commutative); // String concatenation is not commutative
         assert!(props.idempotent);
         assert!(!props.path);

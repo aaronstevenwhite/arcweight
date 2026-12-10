@@ -123,7 +123,7 @@ fn test_sort_before_composition() {
     arc_sort(&mut fst2, ArcSortType::ByInput).unwrap();
 
     // Compose - should work correctly regardless of arc order
-    let result: VectorFst<TropicalWeight> = compose(&fst1, &fst2, DefaultComposeFilter).unwrap();
+    let result: VectorFst<TropicalWeight> = compose(&fst1, &fst2).unwrap();
 
     // Verify composition is correct
     assert!(result.num_states() > 0);

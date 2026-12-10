@@ -147,7 +147,7 @@ use ordered_float::OrderedFloat;
 /// let marginal_positive = disease_and_positive.plus(&healthy_and_positive);
 ///
 /// // Posterior: P(disease | test_positive) = P(disease, positive) / P(positive)
-/// let posterior_disease = disease_and_positive.divide(&marginal_positive).unwrap();
+/// let posterior_disease = disease_and_positive.divide(&marginal_positive, DivideType::Any).unwrap().unwrap();
 /// println!("Posterior probability of disease: {:.3}", posterior_disease.value());
 /// ```
 ///
@@ -183,7 +183,7 @@ use ordered_float::OrderedFloat;
 /// let marginal_prob = ProbabilityWeight::new(0.6);
 ///
 /// // Conditional probability: P(A | B) = P(A and B) / P(B)
-/// let conditional = joint_prob.divide(&marginal_prob).unwrap();
+/// let conditional = joint_prob.divide(&marginal_prob, DivideType::Any).unwrap().unwrap();
 /// assert!((conditional.value() - 0.5).abs() < 1e-15);  // P(A | B) = 0.5
 /// ```
 ///
@@ -218,7 +218,7 @@ use ordered_float::OrderedFloat;
 ///
 /// // Normalize to valid probability distribution
 /// let normalized: Vec<_> = weights.iter()
-///     .map(|&w| w.divide(&total).unwrap())
+///     .map(|&w| w.divide(&total, DivideType::Any).unwrap().unwrap())
 ///     .collect();
 ///
 /// // Verify normalization
@@ -286,7 +286,7 @@ use ordered_float::OrderedFloat;
 /// - [Core Concepts - Probability Semiring](../../docs/core-concepts/semirings.md#probability-semiring) for mathematical background
 /// - [`LogWeight`](crate::semiring::LogWeight) for numerically stable probability computation
 /// - [`TropicalWeight`](crate::semiring::TropicalWeight) for optimization problems
-#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Eq, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProbabilityWeight(OrderedFloat<f64>);
 
@@ -338,6 +338,10 @@ impl Mul for ProbabilityWeight {
 }
 
 impl Semiring for ProbabilityWeight {
+    fn sampling_mass(&self) -> Option<f64> {
+        Some(*self.value())
+    }
+
     type Value = f64;
 
     fn new(value: Self::Value) -> Self {
@@ -348,6 +352,15 @@ impl Semiring for ProbabilityWeight {
         &self.0
     }
 
+    fn closure(&self) -> Closure<Self> {
+        let p = *self.value();
+        if (0.0..1.0).contains(&p) {
+            Closure::Converges(Self::new(1.0 / (1.0 - p)))
+        } else {
+            Closure::Diverges
+        }
+    }
+
     fn properties() -> SemiringProperties {
         SemiringProperties {
             left_semiring: true,
@@ -355,30 +368,46 @@ impl Semiring for ProbabilityWeight {
             commutative: true,
             idempotent: false,
             path: false,
+            zero_sum_free: true,
         }
     }
 
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
         (self.0 - other.0).abs() < epsilon
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self(OrderedFloat(super::quantize_value(self.0.0, delta)))
+    }
+}
+
+/// By value, larger first.
+impl RankedSemiring for ProbabilityWeight {
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.0.cmp(&self.0)
+    }
 }
 
 impl DivisibleSemiring for ProbabilityWeight {
-    fn divide(&self, other: &Self) -> Option<Self> {
-        if <Self as num_traits::Zero>::is_zero(other) {
+    /// Commutative: every side divides alike.
+    fn divide(&self, other: &Self, _side: DivideType) -> crate::Result<Option<Self>> {
+        Ok(if <Self as num_traits::Zero>::is_zero(other) {
             None
         } else {
             Some(Self(self.0 / other.0))
-        }
+        })
     }
 }
 
 impl StarSemiring for ProbabilityWeight {
+    /// Returns `p* = 1 / (1 - p)` for `0 <= p < 1`, and `+∞`, the value of
+    /// the divergent series, where [`Semiring::closure`] reports
+    /// divergence (`p >= 1`, and values outside the semiring's carrier
+    /// `[0, ∞)`).
     fn star(&self) -> Self {
-        if *self.0 >= 1.0 {
-            Self(OrderedFloat(f64::INFINITY))
-        } else {
-            Self(OrderedFloat(1.0 / (1.0 - *self.0)))
+        match self.closure() {
+            crate::semiring::Closure::Converges(s) => s,
+            _ => Self(OrderedFloat(f64::INFINITY)),
         }
     }
 }
@@ -463,12 +492,12 @@ mod tests {
         let w1 = ProbabilityWeight::new(0.6);
         let w2 = ProbabilityWeight::new(0.3);
 
-        let result = w1.divide(&w2).unwrap();
+        let result = w1.divide(&w2, DivideType::Any).unwrap().unwrap();
         assert_eq!(*result.value(), 2.0);
 
         // Division by zero should return None
         let zero = ProbabilityWeight::zero();
-        assert!(w1.divide(&zero).is_none());
+        assert!(w1.divide(&zero, DivideType::Any).unwrap().is_none());
     }
 
     #[test]

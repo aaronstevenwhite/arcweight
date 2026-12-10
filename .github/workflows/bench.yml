@@ -1,0 +1,314 @@
+# Benchmarks.
+#
+# - `codspeed`: the Criterion suite under CodSpeed's CPU simulation (instruction counts,
+#   stable across runs). CodSpeed reports regressions on pull requests as a status check;
+#   make "CodSpeed Performance Analysis" a required check to gate merges on it. It is the
+#   only gating benchmark.
+# - `wall-clock`: the same suite timed on a GitHub runner, reported in the job summary and
+#   uploaded; it never fails on a regression (shared runners are too noisy to gate on).
+# - `compare`: ArcWeight, rustfst and OpenFst on the same inputs, on Linux, Windows and
+#   macOS runners as reference machines; one job per runner, the three libraries
+#   interleaved (bench-compare/compare.py).
+# - `before-after`: two ArcWeight commits, built in one job and interleaved, on the same
+#   three runners; for kernel changes. The commits are those of the change at hand: on a
+#   push to a pull request labelled `benchmark` and on a push to main, the branch's head
+#   before the push and after it; on dispatch, the `before` and `after` given. A before
+#   commit against which the current harness does not compile fails the job, naming the
+#   API it misses.
+# - `crossover`: for each parallel entry point, the size from which running it in parallel
+#   overtakes running it on one thread (with the library's sequential form for reference),
+#   on the same three runners; the measurement behind the entry points' size thresholds.
+#
+# On a pull request labelled `benchmark`, `compare` and `crossover` run with the
+# dispatch's default rounds when the label is added and on every push while it is there,
+# and `before-after` on every such push; adding any other label runs no job.
+#
+# Every job of the last three records its machine (CPU model, cores, memory, OS image,
+# rustc), writes its tables to the job summary and uploads its raw samples. Their times
+# are comparable within a row (same runner, same run), not across runners. The GPU is
+# not measured here: `gpu_report` runs on a local machine with a GPU.
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # opened, synchronize and reopened for CodSpeed; labeled for the `benchmark` label
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC: wall clock, comparison and crossover
+  workflow_dispatch:
+    inputs:
+      compare:
+        description: Compare ArcWeight with rustfst and OpenFst on each runner
+        type: boolean
+        default: true
+      crossover:
+        description: Measure the crossover of the parallel functions on each runner
+        type: boolean
+        default: false
+      before:
+        description: Before/after mode, the commit before the change (a hash or a ref such as origin/main; with `after`)
+        type: string
+        default: ""
+      after:
+        description: Before/after mode, the commit after the change (a hash or a ref; with `before`)
+        type: string
+        default: ""
+      rounds:
+        description: Interleaved rounds per measurement (at least 7)
+        type: number
+        default: 9
+
+permissions: {}
+
+concurrency:
+  # a label event has a group of its own, so that adding a label cancels no run
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'labeled' && github.event.label.name || 'commits' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # the conda-forge OpenFst build that pynini links, on every operating system
+  OPENFST_PACKAGES: python=3.14 pynini=2.1.7 openfst=1.8.4
+
+jobs:
+  codspeed:
+    name: CodSpeed (instruction counts)
+    if: github.event_name != 'schedule' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # CodSpeed upload by OIDC, no token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-codspeed@6.1.0
+      - run: cargo codspeed build -p arcweight --features parallel,serde,zero-copy --bench suite
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        with:
+          mode: simulation
+          run: cargo codspeed run -p arcweight --bench suite
+
+  wall-clock:
+    name: Wall clock (report only)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Run the suite
+        run: cargo bench -p arcweight --bench suite --all-features --locked -- --output-format bencher | tee bench.txt
+      - name: Summary
+        run: |
+          {
+            echo "### Wall-clock benchmarks ($(nproc) cores, $(uname -m), $ImageOS $ImageVersion)"
+            echo '```'
+            grep '^test ' bench.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wall-clock-${{ github.sha }}
+          path: |
+            bench.txt
+            target/criterion
+          if-no-files-found: error
+
+  compare:
+    name: Compare with rustfst and OpenFst (${{ matrix.os }})
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare) || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # a login shell, so that the micromamba environment (OpenFst, pynini) is active
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: openfst
+          create-args: -c conda-forge ${{ env.OPENFST_PACKAGES }}
+          init-shell: bash
+          cache-environment: true
+      - name: Build the harness
+        working-directory: bench-compare
+        run: cargo build --release --locked
+      - name: Compare, interleaved
+        env:
+          ROUNDS: ${{ inputs.rounds || 9 }}
+          OS: ${{ matrix.os }}
+          SHA: ${{ github.sha }}
+        run: |
+          harness=bench-compare/target/release/arcweight-bench-compare
+          python -I -c "import pywrapfst"
+          python bench-compare/compare.py compare \
+            --worker "arcweight=$harness --worker arcweight" \
+            --worker "rustfst=$harness --worker rustfst" \
+            --worker "openfst=python -I bench-compare/openfst_bench.py --worker" \
+            --rounds "$ROUNDS" \
+            --title "ArcWeight, rustfst and OpenFst on $OS" \
+            --meta "runner=$OS" --meta "arcweight=$SHA" --meta "rustfst=1.3.1" \
+            --meta "openfst=$OPENFST_PACKAGES (conda-forge)" \
+            --out results
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/results.md ]; then
+            cat results/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No results: an earlier step failed, and its log says why." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: comparison-${{ matrix.os }}-${{ github.sha }}
+          path: results/
+          if-no-files-found: error
+
+  before-after:
+    name: Before and after (${{ matrix.os }})
+    if: (github.event_name == 'workflow_dispatch' && inputs.before != '' && inputs.after != '') || github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Check out both commits
+        # the harness and driver come from this run's commit; the library from each input
+        env:
+          # a push (to the pull request's branch or to main): the head before it and after
+          # it; a dispatch: the commits given
+          BEFORE: ${{ github.event_name == 'workflow_dispatch' && inputs.before || github.event.before }}
+          AFTER: ${{ github.event_name == 'workflow_dispatch' && inputs.after || github.event.after }}
+        run: |
+          # a head replaced by a force push is no longer on a branch; fetch it by its hash
+          for commit in "$BEFORE" "$AFTER"; do
+            git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch --no-tags origin "$commit"
+          done
+          before=$(git rev-parse --verify "$BEFORE^{commit}")
+          after=$(git rev-parse --verify "$AFTER^{commit}")
+          git worktree add --detach "$RUNNER_TEMP/arcweight-before" "$before"
+          git worktree add --detach "$RUNNER_TEMP/arcweight-after" "$after"
+          {
+            echo "BEFORE_SHA=$before"
+            echo "AFTER_SHA=$after"
+          } >> "$GITHUB_ENV"
+      - name: Build the harness against each commit
+        run: |
+          for side in before after; do
+            python bench-compare/compare.py build \
+              --arcweight-src "$RUNNER_TEMP/arcweight-$side" \
+              --work "$RUNNER_TEMP/build-$side" \
+              --out "$RUNNER_TEMP/bin/harness-$side"
+          done
+      - name: Compare, interleaved
+        env:
+          ROUNDS: ${{ inputs.rounds || 9 }}
+          OS: ${{ matrix.os }}
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          python bench-compare/compare.py compare \
+            --worker "before=$bin/harness-before --worker arcweight" \
+            --worker "after=$bin/harness-after --worker arcweight" \
+            --rounds "$ROUNDS" \
+            --title "ArcWeight before and after on $OS" \
+            --meta "runner=$OS" --meta "before=$BEFORE_SHA" --meta "after=$AFTER_SHA" \
+            --meta "harness=${{ github.sha }}" \
+            --out results
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/results.md ]; then
+            cat results/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No results: an earlier step failed, and its log says why." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: before-after-${{ matrix.os }}-${{ github.sha }}
+          path: results/
+          if-no-files-found: error
+
+  crossover:
+    name: Parallel crossover (${{ matrix.os }})
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crossover) || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build the harness
+        working-directory: bench-compare
+        run: cargo build --release --locked
+      - name: Measure
+        env:
+          ROUNDS: ${{ inputs.rounds || 9 }}
+        run: |
+          python bench-compare/compare.py crossover \
+            --binary bench-compare/target/release/arcweight-bench-crossover \
+            --rounds "$ROUNDS" --out results
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/results.md ]; then
+            cat results/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No results: an earlier step failed, and its log says why." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: crossover-${{ matrix.os }}-${{ github.sha }}
+          path: results/
+          if-no-files-found: error

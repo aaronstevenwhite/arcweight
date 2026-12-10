@@ -9,7 +9,7 @@
 //!   speech recognition. *Computer Speech & Language*, 16(1), 69-88.
 
 use crate::fst::Label;
-use crate::semiring::gallic::variant::{longest_common_prefix, GallicVariant};
+use crate::semiring::gallic::variant::{GallicVariant, longest_common_prefix};
 use crate::semiring::{Semiring, SemiringProperties};
 
 /// Left Gallic semiring variant.
@@ -141,16 +141,20 @@ impl GallicVariant for LeftGallic {
         "Left"
     }
 
+    /// Left distributive when `W` is: $`c \cdot \mathrm{lcp}(a, b) =
+    /// \mathrm{lcp}(ca, cb)`$. Not right distributive: $`\mathrm{lcp}(1, 2)
+    /// \cdot 1 = 1`$ while $`\mathrm{lcp}(11, 21) = \varepsilon`$. Idempotent
+    /// when `W` is; not commutative (strings concatenate); not a path
+    /// semiring.
     fn properties<W: Semiring>() -> SemiringProperties {
+        let w = W::properties();
         SemiringProperties {
-            left_semiring: true,
-            right_semiring: true,
-            // LCP operation is not commutative (unless labels are always equal)
+            left_semiring: w.left_semiring,
+            right_semiring: false,
             commutative: false,
-            // Idempotent if weight is idempotent and labels match
-            idempotent: false,
-            // Not a path semiring (LCP doesn't select one operand)
+            idempotent: w.idempotent,
             path: false,
+            zero_sum_free: w.zero_sum_free,
         }
     }
 }
@@ -249,9 +253,22 @@ mod tests {
         let props = LeftGallic::properties::<TropicalWeight>();
 
         assert!(props.left_semiring);
-        assert!(props.right_semiring);
-        assert!(!props.commutative); // LCP is not commutative
-        assert!(!props.idempotent); // Generally not idempotent
+        // 0.3.0 claimed right distributivity; the definition refutes it:
+        // (lcp(1, 2), 1) times (1, 1) is "1", but lcp(11, 21) is the empty string
+        assert!(!props.right_semiring);
+        type G = crate::semiring::gallic::GallicWeight<TropicalWeight, LeftGallic>;
+        let one = TropicalWeight::new(1.0);
+        let (a, b, c) = (
+            G::from_label(1, one),
+            G::from_label(2, one),
+            G::from_label(1, one),
+        );
+        assert_eq!(a.plus(&b).times(&c).labels(), &[1]);
+        assert!(a.times(&c).plus(&b.times(&c)).labels().is_empty());
+        assert!(!props.commutative); // strings concatenate
+        // 0.3.0 claimed no idempotence; lcp(s, s) = s and tropical sum is idempotent
+        assert!(props.idempotent);
+        assert_eq!(a.plus(&a), a);
         assert!(!props.path); // LCP doesn't select one operand
     }
 

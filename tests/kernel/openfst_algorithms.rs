@@ -744,10 +744,11 @@ fn minimize_matches_openfst() {
 }
 
 /// Hopcroft's minimization of unweighted deterministic acceptors: OpenFst's
-/// machine up to the numbering of its states. On weighted acceptors it
-/// refines the states by their weights as they stand, without pushing them
-/// first, and can return a machine larger than the minimal one, so the
-/// weighted cases are not compared until it pushes.
+/// machine up to the numbering of its states. The restriction to unweighted
+/// cases is temporary: on weighted acceptors `minimize_hopcroft` refines the
+/// states by their weights as they stand, without pushing them first, and
+/// can return a machine larger than the minimal one. When it pushes first,
+/// the weighted cases return here and the test drops `_unweighted`.
 #[test]
 fn minimize_hopcroft_matches_openfst_unweighted() {
     check("minimize", |c| {

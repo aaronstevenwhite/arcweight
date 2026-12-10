@@ -244,6 +244,40 @@ fn minimize_keeps_the_arcs_a_right_division_dropped() {
     same_relation(&f, &m, 5).unwrap();
 }
 
+/// Weight pushing and Hopcroft minimization state a division side, but
+/// refuse a semiring that is not commutative, where the sides would differ:
+/// over left Gallic weights both refuse with the requirement named, in
+/// either direction of pushing, so the side they state is that of a
+/// commutative semiring, where every side divides alike.
+#[test]
+fn pushing_refuses_a_noncommutative_semiring() {
+    assert!(!Gallic::<LeftGallic>::properties().commutative);
+    let mut f = VectorFst::<Gallic<LeftGallic>>::new();
+    let (s, p) = (f.add_state(), f.add_state());
+    f.set_start(s);
+    f.add_arc(s, Arc::new(1, 1, g(&[7], 1.0), p));
+    f.set_final(p, g(&[8], 0.0));
+    let refused = |e: &Error| {
+        matches!(
+            e,
+            Error::SemiringRequirement {
+                requirement: "commutative",
+                ..
+            }
+        )
+    };
+    for push_to_initial in [true, false] {
+        let config = arcweight::algorithms::PushConfig {
+            push_to_initial,
+            ..Default::default()
+        };
+        let r: arcweight::Result<VectorFst<_>> = arcweight::algorithms::push(&f, config);
+        assert!(r.as_ref().is_err_and(refused), "{r:?}");
+    }
+    let r: arcweight::Result<VectorFst<_>> = minimize_hopcroft(&f);
+    assert!(r.as_ref().is_err_and(refused), "{r:?}");
+}
+
 /// In the real semiring a subset of non-zero weights can sum to zero: after
 /// the label 1, the subset `{p: 1, q: -1}`. Its residual is the least
 /// weight, -1, not the sum, and the relation is kept.

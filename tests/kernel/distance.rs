@@ -768,3 +768,103 @@ proptest! {
         }
     }
 }
+
+/// A `side` by `side` grid whose states are joined to their four
+/// neighbours in both directions, with seeded costs in `[0, 4)` in steps of
+/// 1/16; state 0 is the start and the last state is final. Its paths are
+/// long, so first-in first-out relaxation improves most states many times
+/// before they settle.
+fn grid(side: usize, seed: u64) -> VectorFst<TropicalWeight> {
+    let mut x = seed;
+    let mut cost = move || {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((x >> 33) % 64) as f32 / 16.0
+    };
+    let mut f = VectorFst::<TropicalWeight>::new();
+    for _ in 0..side * side {
+        f.add_state();
+    }
+    f.set_start(0);
+    f.set_final((side * side - 1) as StateId, TropicalWeight::one());
+    for r in 0..side {
+        for c in 0..side {
+            let q = (r * side + c) as StateId;
+            let mut next = Vec::new();
+            if r > 0 {
+                next.push((r - 1) * side + c);
+            }
+            if r + 1 < side {
+                next.push((r + 1) * side + c);
+            }
+            if c > 0 {
+                next.push(r * side + c - 1);
+            }
+            if c + 1 < side {
+                next.push(r * side + c + 1);
+            }
+            for t in next {
+                f.add_arc(q, Arc::new(1, 1, TropicalWeight::new(cost()), t as StateId));
+            }
+        }
+    }
+    f
+}
+
+/// Asserts that the default options and shortest-first order give the
+/// same distances, bit for bit, in both directions, and that they are
+/// Bellman-Ford's forward distances.
+fn assert_auto_is_shortest_first(f: &VectorFst<TropicalWeight>, what: &str) {
+    for direction in [Direction::Forward, Direction::Reverse] {
+        let auto = ShortestDistanceOptions {
+            direction,
+            exact_threshold: 0,
+            ..Default::default()
+        };
+        let first = ShortestDistanceOptions {
+            method: DistanceMethod::ShortestFirst,
+            ..auto
+        };
+        let a = shortest_distance_with(f, &auto).unwrap();
+        let b = shortest_distance_with(f, &first).unwrap();
+        let bits = |d: &[TropicalWeight]| d.iter().map(|w| w.value().to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&a), bits(&b), "{what}, {direction:?}");
+        if direction == Direction::Forward {
+            let bf: Vec<u32> = bellman_ford_f32(f).iter().map(|x| x.to_bits()).collect();
+            assert_eq!(bits(&a), bf, "{what}: Bellman-Ford");
+        }
+    }
+}
+
+/// The default closes a large component by first-in first-out relaxation
+/// for a few passes over its arcs, then continues in shortest-first order
+/// from the values reached, with the states still queued pending. Both
+/// branches give the shortest-first distances: the random machines settle
+/// within the passes, and the grids, whose long paths need many more passes
+/// (about 4 per arc at 100 by 100 and 18 at 300 by 300, measured), switch
+/// to shortest-first order part way.
+#[test]
+fn auto_relaxes_first_in_first_out_and_continues_in_shortest_first_order() {
+    for (n, seed) in [(5_000, 8), (20_000, 9)] {
+        assert_auto_is_shortest_first(&random_nonnegative(n, seed), "random");
+    }
+    for (side, seed) in [(100, 7), (160, 11)] {
+        assert_auto_is_shortest_first(&grid(side, seed), "grid");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// The default against shortest-first order on random machines with
+    /// nonnegative costs, every component closed without exact
+    /// elimination: the same distances, bit for bit, in both directions.
+    #[test]
+    fn auto_matches_shortest_first_bit_for_bit(s in cyclic_spec(GenParams::default())) {
+        let t = machines::build::<TropicalWeight>(&s);
+        if t.states().all(|q| t.arcs(q).all(|a| *a.weight.value() >= 0.0)) && t.start().is_some() {
+            assert_auto_is_shortest_first(&t, "random spec");
+        }
+    }
+}

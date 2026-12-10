@@ -173,16 +173,20 @@ memory, OS and runner image, rustc), writes its table to the job summary and upl
 raw samples as an artifact. Tables from these runs are added here with the runner and the
 run they come from.
 
-On a pull request, the label `benchmark` runs the comparison, the before/after comparison
-of the pull request's base and head commits, and the crossover, once when the label is
-added and again on each push while the label stays.
+On a pull request, the label `benchmark` runs the comparison and the crossover once when
+the label is added and again on each push while the label stays, and on each such push
+the before/after comparison of the branch's head before and after the push.
 
 ### Before and after a change
 
-Given two commits (`before` and `after`, `workflow_dispatch`), `bench.yml` builds the
-harness of the run's commit against each, on each runner, and interleaves the two builds
-of ArcWeight as above (`compare.py build`, then `compare.py compare` with workers `before`
-and `after`), with the same result checks between them. Locally:
+For two commits, `bench.yml` builds the harness of the run's commit against each, on each
+runner, and interleaves the two builds of ArcWeight as above (`compare.py build`, then
+`compare.py compare` with workers `before` and `after`), with the same result checks
+between them. The two commits are the head before and after a push to a pull request
+labelled `benchmark` or to `main`, or the `before` and `after` given to
+`workflow_dispatch` (for instance a pull request's base and head). When the harness does
+not compile against the before commit, because the public API it calls differs there, the
+job fails and lists the compiler's errors. Locally:
 
 ```sh
 python bench-compare/compare.py build --arcweight-src <checkout of a commit> \

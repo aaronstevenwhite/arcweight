@@ -50,6 +50,7 @@ import json
 import math
 import os
 import platform
+import re
 import shlex
 import shutil
 import statistics
@@ -58,6 +59,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# terminal colour codes, which cargo writes when CARGO_TERM_COLOR is `always`
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 ROOT = HERE.parent
 K_BEST = 25
 MAX_POPS = 2_000_000
@@ -556,11 +559,18 @@ def build(args: argparse.Namespace) -> int:
         raise SystemExit("bench-compare/Cargo.toml no longer names arcweight by `path = \"..\"`")
     (harness / "Cargo.toml").write_text(manifest.replace(old, f'arcweight = {{ path = "{source.as_posix()}"'), encoding="utf-8")
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"))
-    if subprocess.run(["cargo", "build", "--release"], cwd=harness, env=env).returncode != 0:
-        # the harness is this commit's; the library is the given commit's
+    run = subprocess.run(
+        ["cargo", "build", "--release"], cwd=harness, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    print(run.stdout, flush=True)
+    if run.returncode != 0:
+        # the harness is this commit's; the library is the given commit's, so a compile
+        # error is a change in the public API the harness calls
+        plain = ANSI.sub("", run.stdout)
+        errors = sorted({line.strip() for line in plain.splitlines() if line.startswith("error[")})
         raise SystemExit(
             f"the harness does not compile against the ArcWeight at {args.arcweight_src}: "
-            "before/after needs two commits with the public API the harness calls"
+            "the public API it calls differs there:\n  " + "\n  ".join(errors or ["(no error[...] line; see the log above)"])
         )
     binary = work / "target" / "release" / ("arcweight-bench-compare" + (".exe" if os.name == "nt" else ""))
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)

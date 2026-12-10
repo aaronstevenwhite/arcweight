@@ -10,14 +10,17 @@
 #   macOS runners as reference machines; one job per runner, the three libraries
 #   interleaved (bench-compare/compare.py).
 # - `before-after`: two ArcWeight commits, built in one job and interleaved, on the same
-#   three runners; for kernel changes. Runs when both `before` and `after` are given, or
-#   on a pull request with the base and head commits.
+#   three runners; for kernel changes. The commits are those of the change at hand: on a
+#   push to a pull request labelled `benchmark` and on a push to main, the branch's head
+#   before the push and after it; on dispatch, the `before` and `after` given. A before
+#   commit against which the current harness does not compile fails the job, naming the
+#   API it misses.
 # - `crossover`: where each `*_parallel` function overtakes its sequential form, on the
 #   same three runners.
 #
-# On a pull request labelled `benchmark`, the last three jobs run with the dispatch's
-# default rounds when the label is added and on every push while it is there; adding any
-# other label runs no job.
+# On a pull request labelled `benchmark`, `compare` and `crossover` run with the
+# dispatch's default rounds when the label is added and on every push while it is there,
+# and `before-after` on every such push; adding any other label runs no job.
 #
 # Every job of the last three records its machine (CPU model, cores, memory, OS image,
 # rustc), writes its tables to the job summary and uploads its raw samples. Their times
@@ -44,11 +47,11 @@ on:
         type: boolean
         default: false
       before:
-        description: Before/after mode, the commit or ref before the change (with `after`)
+        description: Before/after mode, the commit before the change (a hash or a ref such as origin/main; with `after`)
         type: string
         default: ""
       after:
-        description: Before/after mode, the commit or ref after the change (with `before`)
+        description: Before/after mode, the commit after the change (a hash or a ref; with `before`)
         type: string
         default: ""
       rounds:
@@ -184,7 +187,7 @@ jobs:
 
   before-after:
     name: Before and after (${{ matrix.os }})
-    if: (github.event_name == 'workflow_dispatch' && inputs.before != '' && inputs.after != '') || (github.event_name == 'pull_request' && ((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))))
+    if: (github.event_name == 'workflow_dispatch' && inputs.before != '' && inputs.after != '') || github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))
     strategy:
       fail-fast: false
       matrix:
@@ -208,10 +211,15 @@ jobs:
       - name: Check out both commits
         # the harness and driver come from this run's commit; the library from each input
         env:
-          # on a pull request, its base and head commits (fetched with the merge commit)
-          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.before }}
-          AFTER: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.after }}
+          # a push (to the pull request's branch or to main): the head before it and after
+          # it; a dispatch: the commits given
+          BEFORE: ${{ github.event_name == 'workflow_dispatch' && inputs.before || github.event.before }}
+          AFTER: ${{ github.event_name == 'workflow_dispatch' && inputs.after || github.event.after }}
         run: |
+          # a head replaced by a force push is no longer on a branch; fetch it by its hash
+          for commit in "$BEFORE" "$AFTER"; do
+            git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch --no-tags origin "$commit"
+          done
           before=$(git rev-parse --verify "$BEFORE^{commit}")
           after=$(git rev-parse --verify "$AFTER^{commit}")
           git worktree add --detach "$RUNNER_TEMP/arcweight-before" "$before"

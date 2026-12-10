@@ -882,6 +882,10 @@ where
 /// to [`Self::materialize`] only; [`ReplaceConfig::max_depth`] and cycle
 /// detection do not apply (the state budget bounds the expansion).
 ///
+/// A state's arcs and final weight, once computed, are kept for the life
+/// of the expansion and never evicted, so memory grows with the states
+/// read, up to the `max_states` budget.
+///
 /// # Errors
 ///
 /// Reading a state fails with [`crate::Error::BudgetExceeded`] when it

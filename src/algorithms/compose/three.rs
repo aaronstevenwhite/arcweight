@@ -33,6 +33,12 @@ const ALGORITHM: &str = "three-way composition";
 /// built by matching the arcs of the outer machines together against the
 /// middle one, and expanded state by state when read.
 ///
+/// A state is expanded the first time its arcs, final weight, or provenance
+/// is read, and the expansion is kept for the life of the composition and
+/// never evicted, as in [`LazyCompose`](super::LazyCompose).
+/// [`ComposeOptions::max_states`] bounds the composed states and
+/// [`ComposeOptions::max_work`] the moves examined (see Errors).
+///
 /// This is the 3-way composition of Allauzen and Mohri \[1\]. A state is a
 /// triple of operand states with one filter state for each of the two
 /// compositions, $`T_1 \circ T_2`$ (the *inner* filter) and

@@ -20,8 +20,11 @@ pub type ComposeChain<'a, W> = Box<dyn ArcSource<W> + 'a>;
 /// No intermediate machine is built: a state of the result is a tuple of
 /// one state per machine (and one filter state per node), expanded when it
 /// is read, and each node expands only the states of its left operand that
-/// the node above it reaches. [`ComposeOptions::max_states`] bounds the
-/// number of states of every node separately. Provenance refers to the
+/// the node above it reaches. Every node keeps the expansions it computes
+/// for the life of the chain, as [`LazyCompose`] does, and evicts none.
+/// [`ComposeOptions::max_states`] bounds the number of states of every
+/// node separately, and [`ComposeOptions::max_work`] the moves each node
+/// examines. Provenance refers to the
 /// machines as leaves `0..n` and is available through the
 /// [`ArcSource`] methods or, for the whole reachable result, through
 /// [`compose_chain_materialize`].
@@ -50,7 +53,8 @@ pub type ComposeChain<'a, W> = Box<dyn ArcSource<W> + 'a>;
 ///
 /// Returns [`Error::InvalidOperation`] for an empty list,
 /// [`Error::SemiringRequirement`] for a non-commutative semiring, and,
-/// while expanding, [`Error::BudgetExceeded`] when a node exceeds its
+/// while expanding, [`Error::BudgetExceeded`] or
+/// [`Error::WorkBudgetExceeded`] when a node exceeds its state or work
 /// budget.
 ///
 /// # Examples

@@ -46,10 +46,16 @@ impl<T> std::fmt::Debug for SlotTable<T> {
 /// The composition of two arc sources, expanded state by state when read.
 ///
 /// A state is expanded the first time its arcs, final weight, or provenance
-/// is requested, and the expansion is kept, so every later answer is the
-/// same. Expansion fails with [`Error::BudgetExceeded`] when it would create
-/// more composed states than [`ComposeOptions::max_states`] allows; the
-/// states expanded before the failure stay readable.
+/// is requested: its admitted moves are formed, and the composed states
+/// they reach are created (numbered in the order they are discovered) but
+/// not expanded. The expansion (arcs, final weight and provenance) is kept
+/// for the life of the composition and never evicted, so every later
+/// answer is the same and memory grows with the states read. Expansion
+/// fails with [`Error::BudgetExceeded`] when it would create more composed
+/// states than [`ComposeOptions::max_states`] allows, and with
+/// [`Error::WorkBudgetExceeded`] when it would examine more moves than
+/// [`ComposeOptions::max_work`] allows; the states expanded before the
+/// failure stay readable.
 ///
 /// A `LazyCompose` is itself an [`ArcSource`], so compositions nest: the
 /// left operand of a composition may be another composition, which composes

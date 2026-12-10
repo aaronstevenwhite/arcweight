@@ -16,8 +16,8 @@
 //! (`enable_prefetching`) and stores arcs packed
 //! (`enable_state_compression`). Each type can store the states that leave
 //! the cache to a [`MemoryMappedProvider`] and load them back before
-//! computing them, and write its cache to a checkpoint file and read it back
-//! ([`LazyFstImpl::enable_checkpointing`]). A [`LazyStreamingConfig`] sets
+//! computing them. With the `serde` feature, `enable_checkpointing` opens
+//! a file for writing and restoring cached states. A [`LazyStreamingConfig`] sets
 //! the streaming of [`StreamingLazyFst`], and of [`LazyFstImpl`] while it
 //! streams.
 //!
@@ -83,7 +83,7 @@ use std::sync::{Arc as StdArc, RwLock};
 ///
 /// # Checkpoints
 ///
-/// [`enable_checkpointing`](Self::enable_checkpointing) names a checkpoint
+/// With the `serde` feature, `enable_checkpointing` names a checkpoint
 /// file. [`checkpoint`](Self::checkpoint) appends every cached state to it,
 /// stores them to the memory provider and flushes it, and empties the cache;
 /// [`restore_checkpoint`](Self::restore_checkpoint) reads the file back into
@@ -540,7 +540,8 @@ pub enum EvictionPolicy {
 pub struct LazyStreamingConfig {
     /// [`StreamingLazyFst`]: the states generated in a batch. [`LazyFstImpl`]:
     /// the most states the cache holds while streaming (or
-    /// `max_cached_states`, if fewer).
+    /// `max_cached_states`, if fewer). The batch width is clamped to
+    /// `1..=NO_STATE_ID` for [`StreamingLazyFst`].
     pub stream_buffer_size: usize,
     /// [`StreamingLazyFst`]: the states below the generation offset kept when
     /// the cache passes `memory_checkpoint_threshold`. [`LazyFstImpl`]: the
@@ -930,9 +931,8 @@ where
     /// # Errors
     ///
     /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when
-    /// checkpointing is not enabled
-    /// ([`enable_checkpointing`](Self::enable_checkpointing)); an I/O or
-    /// provider failure, including the first failure of work done during
+    /// checkpointing is not enabled with `enable_checkpointing` (requires
+    /// `serde`); an I/O or provider failure, including the first failure of work done during
     /// reads (storing an evicted state, an automatic checkpoint) since the
     /// last one reported. The cache is left as it was on a failure before
     /// the write.
@@ -1142,9 +1142,10 @@ where
 /// A machine whose states a [`StateGenerator`] generates in batches, with a
 /// window over the states generated last.
 ///
-/// A read of a state not in the cache generates the batch that holds it:
-/// the `stream_buffer_size` states from the largest multiple of
-/// `stream_buffer_size` not above it. The batch enters the cache (states
+/// A read of a state not in the cache generates the batch that holds it.
+/// The batch starts at the largest multiple of the batch width at or below
+/// the state, and ends at or before the last valid state ID.
+/// The batch enters the cache (states
 /// already cached keep their entries) and becomes the generation buffer,
 /// which holds the last batch only; the generation offset is one past the
 /// highest state generated. States can be read in any order; a state the
@@ -1286,19 +1287,23 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
     /// batch replaces the generation buffer and enters the cache (states
     /// already cached keep their entries).
     fn generate_batch_holding(&self, target: StateId) -> Option<LazyState<W>> {
-        if !self.generator.has_more_states(target) {
+        if target == NO_STATE_ID || !self.generator.has_more_states(target) {
             return None;
         }
-        let batch_size = self.streaming_config.stream_buffer_size.max(1);
-        let batch_start = target - target % batch_size as StateId;
+        let width = self
+            .streaming_config
+            .stream_buffer_size
+            .clamp(1, NO_STATE_ID as usize) as StateId;
+        let batch_start = target - target % width;
+        let batch_size = width.min(NO_STATE_ID - batch_start) as usize;
         let batch = self.generator.generate_batch(batch_start, batch_size);
         let found = batch
             .iter()
             .find(|(q, _)| *q == target)
             .map(|(_, lazy_state)| lazy_state.clone());
-        {
+        if let Some(last) = batch.iter().map(|(q, _)| *q).max() {
             let mut offset = self.generation_offset.write().unwrap();
-            *offset = (*offset).max(batch_start.saturating_add(batch_size as StateId));
+            *offset = (*offset).max(last.saturating_add(1));
         }
         let pack = self.cache.packs();
         for (q, lazy_state) in &batch {
@@ -1366,9 +1371,9 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
     /// `memory_limit`. Neither removes `keep`, the state read.
     fn apply_streaming_memory_management(&self, keep: StateId) {
         if self.cache.memory() > self.streaming_config.memory_checkpoint_threshold {
-            let offset = *self.generation_offset.read().unwrap();
+            let offset = *self.generation_offset.read().unwrap() as usize;
             let cutoff =
-                offset.saturating_sub(self.streaming_config.checkpoint_interval as StateId);
+                offset.saturating_sub(self.streaming_config.checkpoint_interval) as StateId;
             self.cache.drop_where(|q| q < cutoff && q != keep);
         }
         self.cache
@@ -1436,9 +1441,8 @@ impl<W: Semiring, G: StateGenerator<W>> StreamingLazyFst<W, G> {
     /// # Errors
     ///
     /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when
-    /// checkpointing is not enabled
-    /// ([`enable_checkpointing`](Self::enable_checkpointing)); an I/O or
-    /// provider failure, including the first failure of work done during
+    /// checkpointing is not enabled with `enable_checkpointing` (requires
+    /// `serde`); an I/O or provider failure, including the first failure of work done during
     /// reads (storing an evicted state, an automatic checkpoint) since the
     /// last one reported. The cache is left as it was on a failure before
     /// the write.
@@ -1841,9 +1845,8 @@ impl<F: Fst<W>, W: Semiring> EvictingCacheFst<F, W> {
     /// # Errors
     ///
     /// [`Error::InvalidOperation`](crate::Error::InvalidOperation) when
-    /// checkpointing is not enabled
-    /// ([`enable_checkpointing`](Self::enable_checkpointing)); an I/O or
-    /// provider failure, including the first failure of work done during
+    /// checkpointing is not enabled with `enable_checkpointing` (requires
+    /// `serde`); an I/O or provider failure, including the first failure of work done during
     /// reads (storing an evicted state, an automatic checkpoint) since the
     /// last one reported. The cache is left as it was on a failure before
     /// the write.
@@ -2609,6 +2612,49 @@ mod tests {
         }
         assert_eq!(f.streaming_stats().generation_offset, 20);
         assert_eq!(f.generator.batches(), 5);
+    }
+
+    /// The offset counts states the generator returned, including a short last batch.
+    #[test]
+    fn streaming_offset_uses_the_last_generated_state() {
+        let f = streaming(19, 8, usize::MAX, unlimited());
+        assert_eq!(f.final_weight(18), Some(&TropicalWeight::new(18.0)));
+        assert_eq!(f.streaming_stats().buffered_states, 3);
+        assert_eq!(f.streaming_stats().generation_offset, 19);
+    }
+
+    /// A batch can end at the sentinel without wrapping its end.
+    #[test]
+    fn streaming_reads_the_highest_valid_state_id() {
+        let f = streaming(NO_STATE_ID, 8, usize::MAX, unlimited());
+        let last = NO_STATE_ID - 1;
+        assert_eq!(
+            f.final_weight(last),
+            Some(&TropicalWeight::new(last as f32))
+        );
+        assert_eq!(f.streaming_stats().generation_offset, NO_STATE_ID);
+        assert_eq!(f.streaming_stats().buffered_states, 7);
+        assert_eq!(f.final_weight(NO_STATE_ID), None);
+    }
+
+    /// A width or window above the range of state IDs spans all valid states.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn streaming_uses_the_full_width_of_its_configuration() {
+        let wide = usize::try_from(u64::from(NO_STATE_ID) + 1).unwrap();
+        let f = StreamingLazyFst::new(
+            ChainBatches::new(3),
+            LazyStreamingConfig {
+                stream_buffer_size: wide,
+                checkpoint_interval: wide,
+                memory_checkpoint_threshold: 0,
+            },
+            unlimited(),
+        );
+        assert_eq!(f.final_weight(2), Some(&TropicalWeight::new(2.0)));
+        assert_eq!(f.streaming_stats().cached_states, 3);
+        assert_eq!(f.streaming_stats().generation_offset, 3);
+        assert_eq!(f.generator.batches(), 1);
     }
 
     /// The cache keeps within `max_cached_states`, and the state just read

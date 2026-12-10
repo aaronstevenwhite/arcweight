@@ -87,11 +87,10 @@ package on CPython 3.11 to 3.15 on five platforms. `bench.yml` runs the benchmar
 under CodSpeed on every pull request. `scheduled.yml` runs daily (advisories, newest
 dependencies, the beta toolchain, links) and weekly (mutation testing).
 
-The GPU tests have run only on Metal (Apple silicon). The `gpu-metal` job runs them and the
-`gpu_report` command on a macOS runner with `ARCWEIGHT_REQUIRE_GPU=1`; it is not required
-until a run shows that the hosted runner exposes a Metal adapter. The browser (wasm) target
-is not supported: the GPU code blocks on `pollster` and `poll(wait)`, which a browser's event
-loop cannot do.
+The required GPU job runs on a software Vulkan adapter on Linux. The separate `gpu-metal`
+job runs the GPU tests and the `gpu_report` command on a macOS runner with
+`ARCWEIGHT_REQUIRE_GPU=1`. Browser WebGPU requires asynchronous device polling, while
+ArcWeight uses blocking `pollster` and `poll(wait)` calls.
 
 ## Tests
 

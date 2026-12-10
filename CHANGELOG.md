@@ -35,8 +35,9 @@ lists every renamed or replaced Rust and Python item.
   choice through `algorithms::distance::{Backend, shortest_distance_on}`, `GpuOptions` and
   `GpuLimits`, `batch_reduce_sum` and `batch_log_sum_exp`, `Error::GpuUnsupported`, and
   the `gpu_report` example, which runs the GPU tests and times every GPU path against the
-  CPU on the machine it runs on. The GPU tests have run on Metal only; the browser (wasm)
-  target is not supported, since the GPU code blocks on `pollster` and `poll(wait)`.
+  CPU on the machine it runs on. CI tests the GPU feature on Metal and software Vulkan.
+  Browser WebGPU requires asynchronous device polling, while ArcWeight uses blocking
+  `pollster` and `poll(wait)` calls.
 - `Tropical64Weight`, `Min64Weight` and `Max64Weight`: the tropical, min and max semirings
   over `f64`, with the laws, star, division and order of their 32-bit forms, for costs `f32`
   cannot hold. `Tropical64Weight` is read and written as OpenFst's `tropical64` arc type

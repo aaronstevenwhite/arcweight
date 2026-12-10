@@ -491,7 +491,8 @@ impl<W: Semiring> StateCache<W> {
         state: StateId,
         read: impl FnOnce(&Stored<W>) -> Option<R>,
     ) -> Option<R> {
-        let r = self.entries.read().unwrap().get(&state).and_then(read)?;
+        let entries = self.entries.read().unwrap();
+        let r = entries.get(&state).and_then(read)?;
         lock(&self.tracker).record_access(state);
         self.hits.fetch_add(1, Relaxed);
         Some(r)
@@ -506,9 +507,12 @@ impl<W: Semiring> StateCache<W> {
         self.entries.read().unwrap().get(&state).and_then(read)
     }
 
-    /// Records an access of `state` for the eviction policy.
+    /// Records an access of `state` while it remains cached.
     pub(crate) fn record_access(&self, state: StateId) {
-        lock(&self.tracker).record_access(state);
+        let entries = self.entries.read().unwrap();
+        if entries.contains_key(&state) {
+            lock(&self.tracker).record_access(state);
+        }
     }
 
     /// Records an entry computed ahead of its read.
@@ -757,7 +761,8 @@ impl<W: Semiring> StateCache<W> {
 
     /// Removes every entry and the access record; the counts stay.
     pub(crate) fn clear(&self) {
-        self.entries.write().unwrap().clear();
+        let mut entries = self.entries.write().unwrap();
+        entries.clear();
         *lock(&self.tracker) = AccessTracker::new();
     }
 
@@ -787,6 +792,30 @@ impl<W: Semiring> StateCache<W> {
 mod tests {
     use super::*;
     use crate::semiring::TropicalWeight;
+
+    /// A read that finishes after eviction cannot reinsert tracking metadata.
+    #[test]
+    fn eviction_keeps_only_cached_states_in_the_access_tracker() {
+        let cache = StateCache::<TropicalWeight>::new(CacheConfig::default());
+        for state in 0..3 {
+            cache.update(state, |entry| {
+                *entry = Some(Stored {
+                    arcs: None,
+                    final_weight: Some(None),
+                });
+            });
+            cache.record_access(state);
+        }
+
+        cache.evict(&[], 1);
+        cache.record_access(0);
+        let tracker = lock(&cache.tracker);
+        assert_eq!(
+            tracker.lru_timestamps.keys().copied().collect::<Vec<_>>(),
+            [2]
+        );
+        assert_eq!(tracker.lfu_counts.keys().copied().collect::<Vec<_>>(), [2]);
+    }
 
     /// Packing keeps every label, target (also below the previous one, and
     /// at the extremes) and weight.

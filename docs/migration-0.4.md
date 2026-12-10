@@ -162,7 +162,9 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/determinize.rs
 
-- `fn determinize`: same name; zero subset entries dropped.
+- `fn determinize`: same name; zero subset entries dropped; now a call of `determinize_from` with the start state at weight one, numbering unchanged.
+- `fn determinize_from`: crate private; determinizes from a weighted initial subset, optionally identifying subsets after quantization (breadth first, then renumbered as `determinize`), returning the initial weight; covered through `minimize` and `parallel::parallel_minimize_equals_minimize`.
+- `fn numbered_as_determinize`: crate private; moved here from parallel.rs and shared by both determinization forms.
 
 ### src/algorithms/difference.rs
 
@@ -183,11 +185,17 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/minimize.rs
 
-- `fn minimize`: same name; epsilon removal before each determinization.
+- `fn minimize`: same name; epsilon removal first; Brzozowski's construction with each determinization started from the weighted subset of the reversal's initial states and subsets identified after quantizing at 1e-6, so the result is minimal and has `minimize_hopcroft`'s state count.
+- `fn reversed`: crate private; the reverse with the final states as weighted initial states and no new state.
+- `type DeterminizeFrom`: crate private; the signature shared by the sequential and parallel weighted-subset determinizations.
 
 ### src/algorithms/minimize_hopcroft.rs
 
-- `fn minimize_hopcroft`: same name; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n).
+- `fn minimize_hopcroft`: same name, bound now `DivisibleSemiring + Eq + Hash`: trims, pushes weights toward the start, refines with weights quantized at 1e-6 (OpenFst's kShortestDelta), puts the start's total back; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n).
+- `fn merge_equivalent_states`: new, `merge_equivalent_states`; the former refinement without pushing, for every semiring with Eq and Hash; minimal only on pushed deterministic input.
+- `const MINIMIZE_DELTA`: crate private; 1e-6, the pushing and quantization tolerance of the two minimizers.
+- `fn put_initial_weight`: crate private; puts an initial weight on the start state's arcs and final weight, or on every final weight when an arc enters the start (commutative semirings), so a minimal machine stays minimal; `the_initial_weight_of_a_re_entered_start_state`, `test_hopcroft_combines_arc_weights`.
+- `fn push_for_minimization`: crate private; trim, then weight pushing toward the start with the start's total returned apart; used by `minimize_hopcroft` and `minimize_parallel`.
 
 ### src/algorithms/parallel.rs
 
@@ -197,9 +205,12 @@ also marked in `CHANGELOG.md`.
 - `fn shortest_distance_parallel`: same name; rewritten: layers of the condensation in parallel, exact in every semiring.
 - `fn delta_stepping_shortest_distance`: same name; rewritten as Meyer-Sanders with growable buckets, refuses non-idempotent semirings and negative weights.
 - `fn determinize_parallel`: same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering.
+- `fn determinize_parallel_from`: crate private; the parallel form of `determinize_from`, which `determinize_parallel` and `minimize_with` (parallel) call; with a sequential fallback without the feature.
 - `fn determinize_parallel`: same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering.
-- `fn minimize_parallel`: same name; parallel partition refinement, bounds `Semiring + Hash + Eq + Send + Sync` in both forms.
-- `fn minimize_parallel` (without `parallel`): same bounds as the parallel form; runs `minimize_hopcroft` (0.3.0 ran Brzozowski `minimize`, a different algorithm with different bounds).
+- `fn minimize_parallel`: same name; bound now `DivisibleSemiring + Hash + Eq + Send + Sync` in both forms: pushes as `minimize_hopcroft` does, then the parallel refinement with quantized weights.
+- `fn minimize_parallel` (without `parallel`): same bounds as the parallel form; runs `minimize_hopcroft`.
+- `fn merge_equivalent_states_parallel`: new, `merge_equivalent_states_parallel`; the former parallel refinement without pushing, bounds Semiring, Hash, Eq, Send and Sync; without `parallel` runs `merge_equivalent_states`.
+- `fn refine_parallel`: crate private; Moore refinement in parallel rounds under a weight key, shared by the two parallel functions.
 
 ### src/algorithms/project.rs
 
@@ -213,7 +224,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/push.rs
 
-- `struct PushConfig`: same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation.
+- `struct PushConfig`: same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation; `push_labels` pushes labels in the direction of `push_to_initial`, as OpenFst.
 - `fn push`: same name; rewritten over `shortest_distance_with` with OpenFst start handling; refuses non-commutative semirings and cancelling potentials.
 - `fn push_weights`: same name; as `push`.
 - `fn push_labels`: same name; implemented (was a copy of the input): longest-common-prefix label pushing.
@@ -324,7 +335,7 @@ also marked in `CHANGELOG.md`.
 ### Python API
 
 - `function compose`: `compose(a, b)` (method "default": exact epsilon-sequencing filter; `method=` takes every filter of the core crate, "alt_sequence", "match", "trivial", "null", "lookahead", "push_weights" and "push_labels", on `compose` and `compose_with_provenance`; `matcher="auto"` or `"sorted"` and `special=SpecialMatcher` (sigma, rho, phi) on every function with `ComposeOptions`; `compose_three(a, b, c, method=, outer_method=)` is three-way composition, the machine and provenance of `compose_chain`; the core crate's `ArcSource` trait, with `known_acceptor`, `leaf_arc_weight`, `leaf_final_weight` and `final_arc_leaves`, is not exposed, because the bindings build composition sources inside `compose`, `compose_chain` and `LazyComposition`, where `"auto"` rewriting reads `known_acceptor` and provenance reads the final-arc leaves).
-- `function minimize`: `minimize(fst)`; `minimize(fst, parallel=True)` runs both determinizations in parallel (`minimize_with` with `MinimizeOptions { parallel: true }`) and returns the same machine.
+- `function minimize`: `minimize(fst)`; `minimize(fst, parallel=True)` runs both determinizations in parallel (`minimize_with` with `MinimizeOptions { parallel: true }`) and returns the same machine; `method="hopcroft"` pushes then refines (minimal; tropical, log, probability, real, boolean); `method="merge"` refines the weights as they stand in every hashable semiring (integer machines move there from `"hopcroft"`).
 - `function determinize`: `determinize(fst)`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.
 - `function concat`: `concat(a, b)`; `concat_with_provenance`.

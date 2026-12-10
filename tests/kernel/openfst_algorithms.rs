@@ -730,13 +730,14 @@ fn pushed(m: &Raw) -> Raw {
 /// Minimization of deterministic acceptors (OpenFst's `determinize`, then
 /// `connect`, of random acceptors). Unweighted, OpenFst's machine up to the
 /// numbering of its states. Weighted, OpenFst pushes the weights toward the
-/// start before it merges states, and neither ArcWeight form does, so both
-/// results are pushed the same way before the comparison: minimal
+/// start before it merges states; `minimize` does not, so with `repush` both
+/// results are pushed the same way before the comparison (minimal
 /// deterministic machines of one relation, pushed, are unique up to the
-/// numbering of their states.
-fn minimize_against_openfst(c: &Case, ours: Raw) -> Vec<Expect> {
+/// numbering of their states). `minimize_hopcroft` pushes as OpenFst does,
+/// and its result is compared as it stands.
+fn minimize_against_openfst(c: &Case, ours: Raw, repush: bool) -> Vec<Expect> {
     let mut e = Expect::new(c, "out", ours, Agreement::Isomorphic);
-    if c.params[0] == "1" {
+    if repush && c.params[0] == "1" {
         e.ours = pushed(&e.ours);
         e.theirs = pushed(&e.theirs);
     }
@@ -748,25 +749,20 @@ fn minimize_matches_openfst() {
     check("minimize", |c| {
         let m = tropical(c.machine("in"));
         let ours = minimize::<_, _, VectorFst<_>>(&m).expect("minimize");
-        minimize_against_openfst(c, raw::<TropicalWeight, _>(&ours))
+        minimize_against_openfst(c, raw::<TropicalWeight, _>(&ours), true)
     });
 }
 
-/// Hopcroft's minimization of unweighted deterministic acceptors: OpenFst's
-/// machine up to the numbering of its states. The restriction to unweighted
-/// cases is temporary: on weighted acceptors `minimize_hopcroft` refines the
-/// states by their weights as they stand, without pushing them first, and
-/// can return a machine larger than the minimal one. When it pushes first,
-/// the weighted cases return here and the test drops `_unweighted`.
+/// Hopcroft's minimization of deterministic acceptors, weighted and
+/// unweighted: `minimize_hopcroft` pushes the weights toward the start state
+/// before refining, as OpenFst's `Minimize` does, so its result is OpenFst's
+/// machine up to the numbering of its states, without pushing it again.
 #[test]
-fn minimize_hopcroft_matches_openfst_unweighted() {
+fn minimize_hopcroft_matches_openfst() {
     check("minimize", |c| {
-        if c.params[0] != "0" {
-            return Vec::new();
-        }
         let m = tropical(c.machine("in"));
         let ours = minimize_hopcroft::<_, _, VectorFst<_>>(&m).expect("minimize_hopcroft");
-        minimize_against_openfst(c, raw::<TropicalWeight, _>(&ours))
+        minimize_against_openfst(c, raw::<TropicalWeight, _>(&ours), false)
     });
 }
 

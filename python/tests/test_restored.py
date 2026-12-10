@@ -203,6 +203,8 @@ def test_parallel_determinize_preserves_the_relation(fst):
     {"parallel": True},
     {"method": "hopcroft"},
     {"method": "hopcroft", "parallel": True},
+    {"method": "merge"},
+    {"method": "merge", "parallel": True},
 ])
 @settings(max_examples=100)
 @given(data=st.data())
@@ -220,10 +222,24 @@ def test_parallel_minimization_is_hopcrofts_refinement(data):
     fst = data.draw(st.sampled_from(["tropical", "log"]).flatmap(
         lambda s: machines(s, acceptor=True, epsilons=False)))
     det = aw.determinize(fst)
-    sequential = aw.minimize(det, method="hopcroft")
-    parallel = aw.minimize(det, method="hopcroft", parallel=True)
-    assert parallel.num_states == sequential.num_states
-    assert parallel.num_arcs == sequential.num_arcs
+    for method in ("hopcroft", "merge"):
+        sequential = aw.minimize(det, method=method)
+        parallel = aw.minimize(det, method=method, parallel=True)
+        assert parallel.num_states == sequential.num_states
+        assert parallel.num_arcs == sequential.num_arcs
+
+
+@settings(max_examples=100)
+@given(data=st.data())
+def test_hopcroft_minimization_is_minimal(data):
+    # pushing before the refinement gives as many states as Brzozowski's construction,
+    # and refining the weights as they stand never gives fewer
+    fst = data.draw(st.sampled_from(["tropical", "log"]).flatmap(
+        lambda s: machines(s, acceptor=True, epsilons=False)))
+    det = aw.determinize(fst)
+    hopcroft = aw.minimize(det, method="hopcroft")
+    assert hopcroft.num_states == aw.minimize(det).num_states
+    assert aw.minimize(det, method="merge").num_states >= hopcroft.num_states
 
 
 def _minimized(fst: aw.Fst, parallel: bool) -> aw.Fst | str:
@@ -280,6 +296,25 @@ def test_minimize_hopcroft_merges_equivalent_states():
     fst.add_arc(2, 3, 3, True, 3)
     fst.set_final(3)
     assert aw.minimize(fst, method="hopcroft").num_states == 3
+
+
+def test_semirings_without_division_minimize_by_merging():
+    # integer weights have no division to push with: hopcroft refuses and names merge,
+    # which refines the weights as they stand
+    fst = aw.Fst("integer")
+    fst.add_states(4)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 2, 1)
+    fst.add_arc(0, 2, 2, 2, 2)
+    fst.add_arc(1, 3, 3, 5, 3)
+    fst.add_arc(2, 3, 3, 5, 3)
+    fst.set_final(3)
+    with pytest.raises(aw.SemiringError, match="merge"):
+        aw.minimize(fst, method="hopcroft")
+    for parallel in (False, True):
+        merged = aw.minimize(fst, method="merge", parallel=parallel)
+        assert merged.num_states == 3
+        assert_same_relation("integer", relation(merged), relation(fst))
 
 
 # --- shortest distance variants --------------------------------------------------------

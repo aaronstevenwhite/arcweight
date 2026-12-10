@@ -1122,20 +1122,26 @@ pub fn determinize(py: Python<'_>, fst: &PyFst, parallel: bool) -> PyResult<PyFs
 /// Parameters
 /// ----------
 /// fst : Fst
-/// method : {"default", "hopcroft"}, default "default"
+/// method : {"default", "hopcroft", "merge"}, default "default"
 ///     ``"default"`` calls ``arcweight::algorithms::minimize``, Brzozowski's construction:
-///     reverse, remove epsilons and determinize, twice, then connect. ``"hopcroft"`` calls
-///     ``minimize_hopcroft``, Hopcroft's O(n log n) partition refinement treating weights
-///     as part of the labels.
+///     reverse, remove epsilons and determinize from the weighted initial subset, twice,
+///     then connect. ``"hopcroft"`` calls ``minimize_hopcroft``: it trims the machine,
+///     pushes its weights toward the start state, then runs Hopcroft's O(n log n)
+///     partition refinement treating the weights, quantized to a grid of step 1e-6, as
+///     part of the labels; it returns as many states as ``"default"``. ``"merge"`` calls
+///     ``merge_equivalent_states``, the same refinement on the weights as they stand
+///     (without pushing), for every semiring whose weights can be hashed, including those
+///     without division (integer, min and max); it is minimal on deterministic machines
+///     whose weights are already pushed.
 /// parallel : bool, default False
 ///     With ``method="default"``, call ``arcweight::algorithms::minimize_with`` with
 ///     ``MinimizeOptions { parallel: true }``: both determinizations run as
 ///     ``determinize_parallel`` (reversal, epsilon removal and connection stay on the
 ///     calling thread), and the result is the machine the sequential form returns, state
 ///     for state. With ``method="hopcroft"``, call
-///     ``arcweight::algorithms::parallel::minimize_parallel``, the same refinement with
-///     each round in parallel: it reaches the partition ``minimize_hopcroft`` reaches, so
-///     on a weighted machine it can return more states than ``method="default"``.
+///     ``arcweight::algorithms::parallel::minimize_parallel``, and with ``method="merge"``,
+///     ``arcweight::algorithms::parallel::merge_equivalent_states_parallel``: the same
+///     refinements with each round in parallel, reaching the same partitions.
 ///
 /// Raises
 /// ------
@@ -1159,12 +1165,22 @@ pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> Py
         ("hopcroft", false) => unary(
             py,
             fst,
-            |m| map_machine!(m, f => arcweight::algorithms::minimize_hopcroft(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
+            |m| map_machine!(m, f => arcweight::algorithms::minimize_hopcroft(f), [Tropical, Log, Probability, Real, Boolean], "minimize", "a divisible semiring with hashable weights (use method=\"merge\" otherwise)"),
         ),
         ("hopcroft", true) => unary(
             py,
             fst,
-            |m| map_machine!(m, f => arcweight::algorithms::parallel::minimize_parallel(f), [Tropical, Log, Real, Boolean, Integer], "minimize", "hashable weights"),
+            |m| map_machine!(m, f => arcweight::algorithms::parallel::minimize_parallel(f), [Tropical, Log, Probability, Real, Boolean], "minimize", "a divisible semiring with hashable weights (use method=\"merge\" otherwise)"),
+        ),
+        ("merge", false) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::merge_equivalent_states(f), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "minimize", "hashable weights"),
+        ),
+        ("merge", true) => unary(
+            py,
+            fst,
+            |m| map_machine!(m, f => arcweight::algorithms::parallel::merge_equivalent_states_parallel(f), [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "minimize", "hashable weights"),
         ),
         (other, _) => Err(PyValueError::new_err(format!(
             "unknown minimization method {other:?}"

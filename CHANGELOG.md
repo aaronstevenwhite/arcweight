@@ -380,6 +380,12 @@ lists every renamed or replaced Rust and Python item.
   with `InvalidMachineError`. `read_binary` refuses a weight record with unread bytes.
   `MachineArrays` import reads the NumPy buffers in place (no copy) when the machine is
   built, so writes made to them after `from_numpy` are seen then.
+- **Breaking**, Python: `minimize(method="hopcroft")` pushes weights before the
+  refinement and returns minimal machines; it takes the tropical, log, probability, real
+  and boolean semirings. `minimize(method="merge")` refines the weights as they stand
+  (`merge_equivalent_states`, or `merge_equivalent_states_parallel` with `parallel=True`)
+  in every semiring with hashable weights. Migration: integer machines minimized with
+  `method="hopcroft"` use `method="merge"`.
 - **Breaking**, Python: the minimum Python version is 3.11 (3.8, 3.9 and 3.10 have reached
   their end of life). The package is built with PyO3 0.30 and maturin 1.16.
 - **Breaking**, Python: `VectorFst` is `Fst`; `set_start(s)` is `fst.start = s`;

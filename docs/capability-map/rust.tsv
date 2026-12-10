@@ -398,7 +398,9 @@ src/algorithms/connect.rs	`fn connect`	changed	connect	same name, `algorithms::s
 src/algorithms/decode.rs	`fn decode_linear_fst`	unchanged	decode_linear_fst	same name
 src/algorithms/decode.rs	`fn decode_linear_fst_input`	unchanged	decode_linear_fst_input	same name
 src/algorithms/decode.rs	`fn decode_linear_fst_output`	unchanged	decode_linear_fst_output	same name
-src/algorithms/determinize.rs	`fn determinize`	changed	determinize	same name; zero subset entries dropped
+src/algorithms/determinize.rs	`fn determinize`	changed	determinize	same name; zero subset entries dropped; now a call of `determinize_from` with the start state at weight one, numbering unchanged
+src/algorithms/determinize.rs	`fn determinize_from`	changed	determinize_from	crate private; determinizes from a weighted initial subset, optionally identifying subsets after quantization (breadth first, then renumbered as `determinize`), returning the initial weight; covered through `minimize` and `parallel::parallel_minimize_equals_minimize`
+src/algorithms/determinize.rs	`fn numbered_as_determinize`	changed	numbered_as_determinize	crate private; moved here from parallel.rs and shared by both determinization forms
 src/algorithms/difference.rs	`fn difference`	changed	difference	same name; complement by unweighted subset construction with epsilon closure, empty alphabet allowed, bound unchanged
 src/algorithms/encode.rs	`struct EncodeTable`	unchanged	EncodeTable	same name
 src/algorithms/encode.rs	`fn new`	unchanged	new	same name
@@ -409,8 +411,14 @@ src/algorithms/encode.rs	`fn encode`	unchanged	encode	same name
 src/algorithms/encode.rs	`fn decode`	unchanged	decode	same name
 src/algorithms/intersect.rs	`fn intersect`	changed	intersect	same name, `algorithms::compose::intersect` (exact; refuses non-acceptors)
 src/algorithms/isomorphic.rs	`fn isomorphic`	changed	isomorphic	same name; compares the parts reached from the start states, as OpenFst does, with `isomorphic_with` and `IsomorphicOptions` for a work budget
-src/algorithms/minimize.rs	`fn minimize`	changed	minimize	same name; epsilon removal before each determinization
-src/algorithms/minimize_hopcroft.rs	`fn minimize_hopcroft`	changed	minimize_hopcroft	same name; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n)
+src/algorithms/minimize.rs	`fn minimize`	changed	minimize	same name; epsilon removal first; Brzozowski's construction with each determinization started from the weighted subset of the reversal's initial states and subsets identified after quantizing at 1e-6, so the result is minimal and has `minimize_hopcroft`'s state count
+src/algorithms/minimize.rs	`fn reversed`	changed	reversed	crate private; the reverse with the final states as weighted initial states and no new state
+src/algorithms/minimize.rs	`type DeterminizeFrom`	changed	DeterminizeFrom	crate private; the signature shared by the sequential and parallel weighted-subset determinizations
+src/algorithms/minimize_hopcroft.rs	`fn minimize_hopcroft`	changed	minimize_hopcroft	same name, bound now `DivisibleSemiring + Eq + Hash`: trims, pushes weights toward the start, refines with weights quantized at 1e-6 (OpenFst's kShortestDelta), puts the start's total back; letters are (ilabel, olabel, weight) triples, block numbering fixed, refinable-partition Hopcroft O(m log n)
+src/algorithms/minimize_hopcroft.rs	`fn merge_equivalent_states`	changed	merge_equivalent_states	new, `merge_equivalent_states`; the former refinement without pushing, for every semiring with Eq and Hash; minimal only on pushed deterministic input
+src/algorithms/minimize_hopcroft.rs	`const MINIMIZE_DELTA`	changed	MINIMIZE_DELTA	crate private; 1e-6, the pushing and quantization tolerance of the two minimizers
+src/algorithms/minimize_hopcroft.rs	`fn put_initial_weight`	changed	put_initial_weight	crate private; puts an initial weight on the start state's arcs and final weight, or on every final weight when an arc enters the start (commutative semirings), so a minimal machine stays minimal; `the_initial_weight_of_a_re_entered_start_state`, `test_hopcroft_combines_arc_weights`
+src/algorithms/minimize_hopcroft.rs	`fn push_for_minimization`	changed	push_for_minimization	crate private; trim, then weight pushing toward the start with the start's total returned apart; used by `minimize_hopcroft` and `minimize_parallel`
 src/algorithms/mod.rs	`mod parallel`	unchanged	parallel	same name
 src/algorithms/parallel.rs	`fn map_weights_parallel`	unchanged	map_weights_parallel	same name
 src/algorithms/parallel.rs	`fn map_weights_parallel`	unchanged	map_weights_parallel	same name
@@ -426,15 +434,18 @@ src/algorithms/parallel.rs	`fn shortest_distance_parallel`	changed	shortest_dist
 src/algorithms/parallel.rs	`fn delta_stepping_shortest_distance`	changed	delta_stepping_shortest_distance	same name; rewritten as Meyer-Sanders with growable buckets, refuses non-idempotent semirings and negative weights
 src/algorithms/parallel.rs	`fn delta_stepping_shortest_distance`	unchanged	delta_stepping_shortest_distance	same name (non-parallel fallback to `shortest_distance`)
 src/algorithms/parallel.rs	`fn determinize_parallel`	changed	determinize_parallel	same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering
+src/algorithms/parallel.rs	`fn determinize_parallel_from`	changed	determinize_parallel_from	crate private; the parallel form of `determinize_from`, which `determinize_parallel` and `minimize_with` (parallel) call; with a sequential fallback without the feature
 src/algorithms/parallel.rs	`fn determinize_parallel`	changed	determinize_parallel	same name; shares the subset step with `determinize` (label pairs, output labels kept,), breadth-first levels expanded in parallel, deterministic numbering
-src/algorithms/parallel.rs	`fn minimize_parallel`	changed	minimize_parallel	same name; parallel partition refinement, bounds `Semiring + Hash + Eq + Send + Sync` in both forms
-src/algorithms/parallel.rs	`fn minimize_parallel` (without `parallel`)	changed	minimize_hopcroft	same bounds as the parallel form; runs `minimize_hopcroft` (0.3.0 ran Brzozowski `minimize`, a different algorithm with different bounds)
+src/algorithms/parallel.rs	`fn minimize_parallel`	changed	minimize_parallel	same name; bound now `DivisibleSemiring + Hash + Eq + Send + Sync` in both forms: pushes as `minimize_hopcroft` does, then the parallel refinement with quantized weights
+src/algorithms/parallel.rs	`fn minimize_parallel` (without `parallel`)	changed	minimize_hopcroft	same bounds as the parallel form; runs `minimize_hopcroft`
+src/algorithms/parallel.rs	`fn merge_equivalent_states_parallel`	changed	merge_equivalent_states_parallel	new, `merge_equivalent_states_parallel`; the former parallel refinement without pushing, bounds Semiring, Hash, Eq, Send and Sync; without `parallel` runs `merge_equivalent_states`
+src/algorithms/parallel.rs	`fn refine_parallel`	changed	refine_parallel	crate private; Moore refinement in parallel rounds under a weight key, shared by the two parallel functions
 src/algorithms/partition.rs	`fn partition`	unchanged	partition	same name
 src/algorithms/project.rs	`fn project_input`	replaced	project	redundant with `project(fst, ProjectTape::Input)`
 src/algorithms/project.rs	`fn project_output`	replaced	project	redundant with `project(fst, ProjectTape::Output)`
 src/algorithms/prune.rs	`struct PruneConfig`	changed	PruneConfig	generic over the weight, `PruneConfig<W>`, defaults as OpenFst's `PruneOptions`: `weight_threshold: Option<W>`, `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath` (the arcs of the n best paths, cycles included, as `shortest_path` with `PathSet::All` and OpenFst's `ShortestPath(nshortest)` count them, with the states they visit and the final weights where they end, before the thresholds; it kept every accessible state); `use_forward_backward` is replaced by `measure: PruneMeasure` (`Paths` | `Prefixes`), `reference: PruneReference` (`BestPath` | `Absolute`) and `state_order: PruneStateOrder` (`Reached` | `Best`): its false branch was `Prefixes` + `Absolute`, its true branch `Paths` + `Absolute` intersected with `Paths` + `BestPath` at the same threshold (two prunes), and its state threshold `Best`
 src/algorithms/prune.rs	`fn prune`	changed	prune	same name; OpenFst's `Prune` step for step (reverse shortest distance, best-first exploration in OpenFst's heap order, state threshold counted when a state is reached, natural order of the semiring)
-src/algorithms/push.rs	`struct PushConfig`	changed	PushConfig	same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation
+src/algorithms/push.rs	`struct PushConfig`	changed	PushConfig	same name and fields; `max_iterations` is now a per-state relaxation budget of the potential computation; `push_labels` pushes labels in the direction of `push_to_initial`, as OpenFst
 src/algorithms/push.rs	`fn push`	changed	push	same name; rewritten over `shortest_distance_with` with OpenFst start handling; refuses non-commutative semirings and cancelling potentials
 src/algorithms/push.rs	`fn push_weights`	changed	push_weights	same name; as `push`
 src/algorithms/push.rs	`fn push_labels`	changed	push_labels	same name; implemented (was a copy of the input): longest-common-prefix label pushing

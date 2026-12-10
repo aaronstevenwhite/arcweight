@@ -5,10 +5,11 @@ use crate::chain::spread_weights;
 use crate::machines::{self, Bridge, GenParams, Spec, acyclic_spec, cyclic_spec};
 use crate::oracle::{self, diff_relations};
 use crate::provenance::check_laws;
+use crate::special::{kind_strategy, matched_spec, swap};
 use arcweight::algorithms::compose::{
     AltSequenceFilter, ArcSource, ComposeFilter, ComposeOptions, EpsilonFilter, LazyCompose, Leaf,
-    MatchFilter, MatcherKind, Provenance, SequenceFilter, SpecialMatcher, ThreeWayCompose,
-    compose_chain_materialize, compose_three,
+    MatchFilter, MatchSide, MatcherKind, Provenance, RewriteMode, SequenceFilter,
+    SpecialMatcher, ThreeWayCompose, compose_chain_materialize, compose_three,
 };
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -386,15 +387,6 @@ fn three_way_composition_keeps_an_infinite_operand_on_demand() {
 #[test]
 fn three_way_composition_refuses_what_it_does_not_do() {
     let (x, t) = (word(&[1, 2]), edit_transducer(3));
-    // special labels are matched by nested composition
-    let o = ComposeOptions {
-        special: Some(SpecialMatcher::rho(9)),
-        ..ComposeOptions::default()
-    };
-    assert!(matches!(
-        compose_three(&x, &t, &x, &o),
-        Err(Error::Precondition { .. })
-    ));
     // the sorted matcher refuses an unsorted middle state, as nested
     // composition does
     let mut unsorted = t.clone();
@@ -492,4 +484,353 @@ fn a_pair_with_a_zero_final_product_is_not_final() {
         m.arcs(0).map(|a| (a.ilabel, a.olabel)).collect::<Vec<_>>(),
         vec![(1, 0)]
     );
+}
+
+/// Composes `t` as the nested composition `(t0 ∘ t1) ∘ t2` under filters
+/// `f` and `g` with special matchers `inner` and `outer` at its two nodes,
+/// and as the three-way composition with the same, and requires that both
+/// refuse or both give the same machine and provenance. Returns whether
+/// they composed.
+fn special_against_nested<W, F, G>(
+    t: [&VectorFst<W>; 3],
+    f: F,
+    g: G,
+    inner: Option<SpecialMatcher>,
+    outer: Option<SpecialMatcher>,
+) -> std::result::Result<bool, String>
+where
+    W: Semiring,
+    F: EpsilonFilter + ComposeFilter<W> + Clone,
+    G: EpsilonFilter + ComposeFilter<W> + Clone,
+{
+    let options = |special| ComposeOptions {
+        special,
+        ..ComposeOptions::default()
+    };
+    let nested = LazyCompose::new(Leaf(t[0]), Leaf(t[1]), f.clone(), &options(inner))
+        .and_then(|i| LazyCompose::new(i, Leaf(t[2]), g.clone(), &options(outer)))
+        .and_then(|n| n.materialize::<VectorFst<W>>());
+    let three = ThreeWayCompose::new(
+        Leaf(t[0]),
+        Leaf(t[1]),
+        Leaf(t[2]),
+        f,
+        g,
+        &ComposeOptions::default(),
+    )
+    .and_then(|c| c.with_specials(inner, outer))
+    .and_then(|c| c.materialize::<VectorFst<W>>());
+    let name = format!("{inner:?} {outer:?}");
+    match (nested, three) {
+        (Ok((want, want_prov)), Ok((got, got_prov))) => {
+            if let Some(d) = difference(&want, &got) {
+                return Err(format!("{name}: {d}"));
+            }
+            if let Some(d) = provenance_difference(&want_prov, &got_prov) {
+                return Err(format!("{name}: {d}"));
+            }
+            Ok(true)
+        }
+        (Err(_), Err(_)) => Ok(false),
+        (Ok(_), Err(e)) => Err(format!("{name}: three-way refuses ({e}), nested composes")),
+        (Err(e), Ok(_)) => Err(format!("{name}: nested refuses ({e}), three-way composes")),
+    }
+}
+
+/// Every pair of epsilon filters; returns whether the case composed.
+fn special_every_filter_pair<W: Semiring>(
+    t: [&VectorFst<W>; 3],
+    inner: Option<SpecialMatcher>,
+    outer: Option<SpecialMatcher>,
+) -> std::result::Result<bool, String> {
+    let s = SequenceFilter::default;
+    let m = MatchFilter::default;
+    let a = AltSequenceFilter::default;
+    let mut composed = special_against_nested(t, s(), s(), inner, outer)?;
+    composed &= special_against_nested(t, m(), m(), inner, outer)?;
+    composed &= special_against_nested(t, a(), a(), inner, outer)?;
+    composed &= special_against_nested(t, s(), m(), inner, outer)?;
+    composed &= special_against_nested(t, m(), a(), inner, outer)?;
+    composed &= special_against_nested(t, a(), s(), inner, outer)?;
+    Ok(composed)
+}
+
+/// A special matcher: kind, label, side, and rewrite mode.
+fn matcher() -> impl Strategy<Value = SpecialMatcher> {
+    (
+        kind_strategy(),
+        prop_oneof![Just(MatchSide::Right), Just(MatchSide::Left)],
+        prop_oneof![
+            Just(RewriteMode::Auto),
+            Just(RewriteMode::Always),
+            Just(RewriteMode::Never)
+        ],
+    )
+        .prop_map(|((kind, label), side, rewrite)| SpecialMatcher {
+            kind,
+            label,
+            side,
+            rewrite,
+        })
+}
+
+/// A machine with special arcs on its input (`input`) or output, or a
+/// cyclic machine over the plain labels.
+fn operand(sp: Option<(SpecialMatcher, bool)>) -> BoxedStrategy<Spec> {
+    match sp {
+        Some((m, true)) => matched_spec(m.kind, m.label).boxed(),
+        Some((m, false)) => matched_spec(m.kind, m.label).prop_map(|s| swap(&s)).boxed(),
+        None => cyclic_spec(GenParams {
+            max_states: 5,
+            max_arcs: 7,
+            max_label: 3,
+            epsilon_percent: 30,
+        })
+        .boxed(),
+    }
+}
+
+/// A case: special matchers at one or both nodes, and the three machines,
+/// each carrying the special arcs its node matches. With the special label
+/// of the inner node on the middle machine's input and that of the outer
+/// node on its output, the middle machine carries both: some of its arcs
+/// write the outer label.
+fn special_case()
+-> impl Strategy<Value = ([Spec; 3], Option<SpecialMatcher>, Option<SpecialMatcher>)> {
+    (prop::option::of(matcher()), prop::option::of(matcher()))
+        .prop_filter("a special label at some node", |(i, o)| {
+            i.is_some() || o.is_some()
+        })
+        .prop_flat_map(|(inner, outer)| {
+            let on = |m: Option<SpecialMatcher>, side| m.filter(|m| m.side == side);
+            let t1 = operand(on(inner, MatchSide::Left).map(|m| (m, false)));
+            let t2 = match (on(inner, MatchSide::Right), on(outer, MatchSide::Left)) {
+                (Some(m), _) => operand(Some((m, true))),
+                (None, Some(m)) => operand(Some((m, false))),
+                (None, None) => operand(None),
+            };
+            let t3 = operand(on(outer, MatchSide::Right).map(|m| (m, true)));
+            let both = on(inner, MatchSide::Right).zip(on(outer, MatchSide::Left));
+            (
+                t1,
+                t2,
+                t3,
+                prop::collection::vec(any::<bool>(), 16),
+                Just(inner),
+                Just(outer),
+            )
+                .prop_map(move |(t1, mut t2, t3, marks, inner, outer)| {
+                    if let Some((_, o)) = both {
+                        for (a, &m) in t2.arcs.iter_mut().zip(&marks) {
+                            if m && a.1 != o.label {
+                                a.2 = o.label;
+                            }
+                        }
+                    }
+                    ([t1, t2, t3], inner, outer)
+                })
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// With sigma, rho, or phi labels at either node, on either side, in
+    /// every rewrite mode, the three-way composition is the nested
+    /// composition with the same special matchers, state for state and bit
+    /// for bit, and refuses exactly when it refuses.
+    #[test]
+    fn three_way_composition_with_special_labels_is_nested_composition(
+        (specs, inner, outer) in special_case(),
+    ) {
+        let n: Vec<VectorFst<IntegerWeight>> = specs.iter().map(machines::build).collect();
+        special_every_filter_pair([&n[0], &n[1], &n[2]], inner, outer)
+            .map_err(TestCaseError::fail)?;
+        let l: Vec<VectorFst<LogWeight>> = specs.iter().map(spread_weights).collect();
+        special_every_filter_pair([&l[0], &l[1], &l[2]], inner, outer)
+            .map_err(TestCaseError::fail)?;
+    }
+}
+
+/// A backoff language model over labels 1 to 3 with a phi label: state 1
+/// reads 1 and falls back to state 0, which reads 1 to 3.
+fn backoff(phi: u32) -> VectorFst<TropicalWeight> {
+    let mut lm = VectorFst::new();
+    let (s0, s1) = (lm.add_state(), lm.add_state());
+    lm.set_start(s1);
+    lm.set_final(s0, TropicalWeight::one());
+    lm.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+    lm.add_arc(s1, Arc::new(phi, 0, TropicalWeight::new(0.5), s0));
+    for l in 1..=3 {
+        lm.add_arc(s0, Arc::new(l, l, TropicalWeight::new(2.0), s0));
+    }
+    lm
+}
+
+/// Edits of a word scored by a backoff model with failure arcs: the
+/// labels the model reads at a state and the states its failure arcs reach
+/// are finite, so three-way composition forms only the edits it can read,
+/// where nested composition forms every edit over 30 labels. Both give the
+/// same machine.
+#[test]
+fn three_way_composition_through_failure_arcs_forms_only_what_they_read() {
+    let phi = 99;
+    let (x, t, lm) = (word(&[1, 2]), edit_transducer(30), backoff(phi));
+    let outer = ComposeOptions {
+        special: Some(SpecialMatcher::phi(phi)),
+        ..ComposeOptions::default()
+    };
+    let o = ComposeOptions::default();
+    let inner = LazyCompose::new(Leaf(&x), Leaf(&t), SequenceFilter::default(), &o).unwrap();
+    let nested = LazyCompose::new(inner, Leaf(&lm), SequenceFilter::default(), &outer).unwrap();
+    let (want, _): (VectorFst<TropicalWeight>, _) = nested.materialize().unwrap();
+    let three = ThreeWayCompose::new(
+        Leaf(&x),
+        Leaf(&t),
+        Leaf(&lm),
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        &o,
+    )
+    .unwrap()
+    .with_specials(None, Some(SpecialMatcher::phi(phi)))
+    .unwrap();
+    let (got, _): (VectorFst<TropicalWeight>, _) = three.materialize().unwrap();
+    assert_eq!(difference(&want, &got), None);
+    let (n, s) = (nested.compose_stats(), three.compose_stats());
+    assert!(
+        s.examined_arcs < n.examined_arcs && s.visited_states < n.visited_states,
+        "three-way {s:?}, nested {n:?}"
+    );
+}
+
+/// Special labels on the composition of the left and middle machines: a
+/// rho arc of the middle machine's output stands for every label the right
+/// machine reads that no other arc writes. The lateral matcher forms the
+/// composed arcs by label, so the rho arcs are formed once per label read,
+/// not for every label the left machine offers.
+#[test]
+fn rho_on_the_middle_output_matches_laterally() {
+    let rho = 99;
+    // the middle machine copies 1 and maps every other label to rho
+    let mut m = VectorFst::<TropicalWeight>::new();
+    let q = m.add_state();
+    m.set_start(q);
+    m.set_final(q, TropicalWeight::one());
+    m.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+    for l in 2..=30 {
+        m.add_arc(q, Arc::new(l, rho, TropicalWeight::new(1.0), q));
+    }
+    let (x, y) = (word(&[1, 5, 9]), word(&[1, 7, 7]));
+    let sp = SpecialMatcher::rho(rho)
+        .on(MatchSide::Left)
+        .with_rewrite(RewriteMode::Never);
+    for (inner, outer) in [(None, Some(sp))] {
+        let t = special_against_nested(
+            [&x, &m, &y],
+            SequenceFilter::default(),
+            SequenceFilter::default(),
+            inner,
+            outer,
+        )
+        .unwrap();
+        assert!(t);
+    }
+    let three = ThreeWayCompose::new(
+        Leaf(&x),
+        Leaf(&m),
+        Leaf(&y),
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        &ComposeOptions::default(),
+    )
+    .unwrap()
+    .with_specials(None, Some(sp))
+    .unwrap();
+    let (got, _): (VectorFst<TropicalWeight>, _) = three.materialize().unwrap();
+    // 1 5 9 : 1 7 7 through 1:1, 5:rho, 9:rho, weight 2
+    assert_eq!(got.num_states(), 4);
+    let path: Vec<_> = (0..3)
+        .map(|q| {
+            let a = got.arcs(q).next().expect("an arc");
+            (a.ilabel, a.olabel, *a.weight.value())
+        })
+        .collect();
+    assert_eq!(path, vec![(1, 1, 0.0), (5, 7, 1.0), (9, 7, 1.0)]);
+}
+
+/// The refusals of special matching: the right machine reading the special
+/// label of the composition of the left and middle machines, two failure
+/// arcs at one composed pair, and a sigma label of epsilon.
+#[test]
+fn three_way_special_matching_refuses_as_nested_composition_does() {
+    let phi = 9;
+    let mut m = VectorFst::<TropicalWeight>::new();
+    let (q, r) = (m.add_state(), m.add_state());
+    m.set_start(q);
+    m.set_final(r, TropicalWeight::one());
+    // two arcs writing the phi label from one state: two failure arcs of
+    // the composition at the pair
+    m.add_arc(q, Arc::new(1, phi, TropicalWeight::one(), r));
+    m.add_arc(q, Arc::new(1, phi, TropicalWeight::new(1.0), r));
+    let (x, y) = (word(&[1]), word(&[2]));
+    let sp = SpecialMatcher::phi(phi).on(MatchSide::Left);
+    let r = special_against_nested(
+        [&x, &m, &y],
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        None,
+        Some(sp),
+    );
+    assert_eq!(r, Ok(false));
+    // the right machine reads the special label
+    let z = word(&[phi]);
+    let r = special_against_nested(
+        [&x, &m, &z],
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        None,
+        Some(sp),
+    );
+    assert_eq!(r, Ok(false));
+    let three = ThreeWayCompose::new(
+        Leaf(&x),
+        Leaf(&m),
+        Leaf(&z),
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        &ComposeOptions::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        three.with_specials(Some(SpecialMatcher::sigma(0)), None),
+        Err(Error::Precondition { .. })
+    ));
+}
+
+/// The same special matcher at both nodes through the options, as
+/// `compose_chain` applies its options at every node.
+#[test]
+fn options_set_the_special_label_of_both_nodes() {
+    let rho = 9;
+    let mut g = VectorFst::<TropicalWeight>::new();
+    let q = g.add_state();
+    g.set_start(q);
+    g.set_final(q, TropicalWeight::one());
+    g.add_arc(q, Arc::new(1, 1, TropicalWeight::one(), q));
+    g.add_arc(q, Arc::new(rho, rho, TropicalWeight::new(1.0), q));
+    let x = word(&[1, 2, 3]);
+    let o = ComposeOptions {
+        special: Some(SpecialMatcher::rho(rho)),
+        ..ComposeOptions::default()
+    };
+    let (chain, chain_prov): (VectorFst<TropicalWeight>, _) =
+        compose_chain_materialize(&[&x, &g, &g], &o).unwrap();
+    let (three, three_prov): (VectorFst<TropicalWeight>, _) = compose_three(&x, &g, &g, &o)
+        .unwrap()
+        .materialize()
+        .unwrap();
+    assert_eq!(difference(&chain, &three), None);
+    assert_eq!(provenance_difference(&chain_prov, &three_prov), None);
+    assert_eq!(three.num_states(), 4);
 }

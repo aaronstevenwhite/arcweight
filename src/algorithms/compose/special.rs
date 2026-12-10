@@ -225,6 +225,17 @@ impl Special {
         matched: &S,
         algorithm: &'static str,
     ) -> Result<Self> {
+        Self::resolve_known(m, || matched.known_acceptor(), algorithm)
+    }
+
+    /// Checks `m`, with `known` saying whether the operand that carries the
+    /// special arcs is known to be an acceptor (read only under
+    /// [`RewriteMode::Auto`]).
+    pub(crate) fn resolve_known(
+        m: &SpecialMatcher,
+        known: impl FnOnce() -> Result<Option<bool>>,
+        algorithm: &'static str,
+    ) -> Result<Self> {
         if m.label == 0 && !matches!(m.kind, SpecialKind::Phi { .. }) {
             return Err(Error::Precondition {
                 algorithm,
@@ -234,7 +245,7 @@ impl Special {
         let rewrite = match m.rewrite {
             RewriteMode::Always => Rewrite::Both,
             RewriteMode::Never => Rewrite::Shared,
-            RewriteMode::Auto => match matched.known_acceptor()? {
+            RewriteMode::Auto => match known()? {
                 Some(true) => Rewrite::Both,
                 Some(false) => Rewrite::Shared,
                 None => Rewrite::Undetermined,
@@ -263,7 +274,7 @@ impl Special {
     /// [`Error::Precondition`] when the rewrite is undetermined and the
     /// other label of `a` is the special label, the one case where the
     /// choice changes the result.
-    fn rewrite<W: Semiring>(
+    pub(crate) fn rewrite<W: Semiring>(
         &self,
         a: &Arc<W>,
         label: Label,

@@ -236,7 +236,7 @@ fn check_all<W: Bridge>(t1: &Spec, t2: &Spec, sp: SpecialMatcher) -> TestResult 
 /// random acyclic machine plus special arcs forward or to their own state,
 /// at most one per state for phi (epsilon arcs too when the phi label is
 /// 0), optionally an acceptor.
-fn matched_spec(kind: SpecialKind, label: u32) -> impl Strategy<Value = Spec> {
+pub(crate) fn matched_spec(kind: SpecialKind, label: u32) -> impl Strategy<Value = Spec> {
     let p = GenParams {
         max_states: 5,
         max_arcs: 7,
@@ -284,7 +284,7 @@ fn matched_spec(kind: SpecialKind, label: u32) -> impl Strategy<Value = Spec> {
         })
 }
 
-fn swap(s: &Spec) -> Spec {
+pub(crate) fn swap(s: &Spec) -> Spec {
     let mut r = s.clone();
     for a in &mut r.arcs {
         std::mem::swap(&mut a.1, &mut a.2);
@@ -292,7 +292,7 @@ fn swap(s: &Spec) -> Spec {
     r
 }
 
-fn kind_strategy() -> impl Strategy<Value = (SpecialKind, u32)> {
+pub(crate) fn kind_strategy() -> impl Strategy<Value = (SpecialKind, u32)> {
     prop_oneof![
         Just((SpecialKind::Sigma, SPECIAL)),
         Just((SpecialKind::Rho, SPECIAL)),

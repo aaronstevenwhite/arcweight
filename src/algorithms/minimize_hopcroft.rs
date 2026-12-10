@@ -863,6 +863,33 @@ mod tests {
 
     /// A semiring that is not commutative is refused: weight pushing needs
     /// it.
+    /// The placement follows the declared commutativity: in a
+    /// non-commutative semiring the initial weight of a re-entered start
+    /// state stays in front of every path, on an epsilon arc from a new
+    /// start state; the final weights are left alone, since `x ⊗ f` is not
+    /// `f ⊗ x` there.
+    #[test]
+    fn a_noncommutative_initial_weight_stays_on_a_start_state() {
+        use crate::semiring::StringWeight;
+        let w = StringWeight::from_string;
+        assert!(!StringWeight::properties().commutative);
+        let mut m = VectorFst::<StringWeight>::new();
+        let s = m.add_state();
+        m.set_start(s);
+        m.set_final(s, StringWeight::one());
+        m.add_arc(s, Arc::new(1, 1, w("xz"), s));
+        put_initial_weight(&mut m, w("z"));
+        assert_eq!(m.num_states(), 2);
+        let start = m.start().unwrap();
+        assert_ne!(start, s);
+        assert_eq!(m.final_weight(start), None);
+        let a: Vec<_> = m.arcs(start).collect();
+        assert_eq!((a.len(), a[0].ilabel, a[0].olabel), (1, 0, 0));
+        assert_eq!((&a[0].weight, a[0].nextstate), (&w("z"), s));
+        assert_eq!(m.final_weight(s), Some(&StringWeight::one()));
+        assert_eq!(m.arcs(s).next().unwrap().weight, w("xz"));
+    }
+
     #[test]
     fn a_noncommutative_semiring_is_refused() {
         use crate::semiring::gallic::{GallicWeight, LeftGallic};

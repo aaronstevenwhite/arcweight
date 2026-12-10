@@ -32,6 +32,7 @@
 //!   Weighted Finite-State Transducer Library. *Theoretical Computer Science*,
 //!   231(1), 17-32.
 
+use super::held::HeldWeights;
 use super::traits::*;
 use crate::arc::{Arc, ArcIterator};
 use crate::properties::FstProperties;
@@ -364,6 +365,8 @@ pub struct CacheFst<W: Semiring, F: Fst<W>> {
     arc_cache: RwLock<HashMap<StateId, Vec<Arc<W>>>>,
     /// Thread-safe cache for final weights, indexed by state ID
     weight_cache: RwLock<HashMap<StateId, Option<W>>>,
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
     /// Phantom data to maintain proper generic constraints
     _phantom: core::marker::PhantomData<W>,
 }
@@ -409,6 +412,7 @@ impl<W: Semiring, F: Fst<W>> CacheFst<W, F> {
             fst: SyncArc::new(fst),
             arc_cache: RwLock::new(HashMap::new()),
             weight_cache: RwLock::new(HashMap::new()),
+            held: HeldWeights::new(),
             _phantom: core::marker::PhantomData,
         }
     }
@@ -556,9 +560,22 @@ impl<W: Semiring, F: Fst<W>> Fst<W> for CacheFst<W, F> {
         self.fst.start()
     }
 
+    /// Returns the final weight of `state` from the cache, reading it from
+    /// the wrapped machine the first time (and after
+    /// [`clear_cache`](CacheFst::clear_cache)). The weight is lent from a copy
+    /// held for as long as the machine is borrowed (clearing the cache does
+    /// not free it), one copy per final state read.
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        // cache lookup and storage would need redesign
-        self.fst.final_weight(state)
+        let cached = self.weight_cache.read().unwrap().get(&state).cloned();
+        let weight = match cached {
+            Some(w) => w,
+            None => {
+                let w = self.fst.final_weight(state).cloned();
+                self.weight_cache.write().unwrap().insert(state, w.clone());
+                w
+            }
+        }?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
@@ -615,5 +632,30 @@ mod tests {
         // Basic properties should be accessible
         assert_eq!(cache_fst.num_states(), 0);
         assert!(cache_fst.is_empty());
+    }
+
+    /// Arcs and final weights are read from the wrapped machine once per
+    /// state, and again after the cache is cleared.
+    #[test]
+    fn arcs_and_final_weights_are_read_through_once() {
+        use crate::fst::counted::{Counted, chain};
+        let f = CacheFst::new(Counted::new(chain(3)));
+        for _ in 0..3 {
+            for q in 0..3 {
+                assert_eq!(f.final_weight(q), Some(&TropicalWeight::new(q as f32)));
+                assert_eq!(f.arcs(q).count(), usize::from(q < 2));
+            }
+        }
+        for q in 0..3 {
+            assert_eq!(
+                (f.fst.final_reads(q), f.fst.arc_reads(q)),
+                (1, 1),
+                "state {q}"
+            );
+        }
+        f.clear_cache();
+        assert_eq!(f.final_weight(1), Some(&TropicalWeight::new(1.0)));
+        assert_eq!(f.arcs(1).count(), 1);
+        assert_eq!((f.fst.final_reads(1), f.fst.arc_reads(1)), (2, 2));
     }
 }

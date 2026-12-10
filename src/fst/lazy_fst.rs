@@ -1548,34 +1548,47 @@ impl<W: Semiring, G: StateGenerator<W>> Fst<W> for StreamingLazyFst<W, G> {
 ///
 /// let cached_fst = EvictingCacheFst::new(expensive_fst, config);
 /// ```
-#[derive(Debug)]
 pub struct EvictingCacheFst<F: Fst<W>, W: Semiring> {
     /// Inner FST implementation being wrapped
     inner: F,
-    /// Cache for arc data by state
-    arc_cache: RwLock<HashMap<StateId, Vec<Arc<W>>>>,
-    /// Cache for final weights by state  
-    final_weight_cache: RwLock<HashMap<StateId, Option<W>>>,
-    /// Cache for state metadata (num_arcs, etc.)
-    metadata_cache: RwLock<HashMap<StateId, StateMetadata>>,
+    /// The cached part of each state read: its arcs, its final weight, or both
+    entries: RwLock<HashMap<StateId, CachedState<W>>>,
     /// Cache configuration and eviction policy
     cache_config: CacheConfig,
     /// Access tracking for LRU/LFU eviction
     access_tracker: RwLock<AccessTracker>,
     /// Cache performance statistics
     stats: RwLock<CachePerformanceStats>,
+    /// Final weights lent through `Fst::final_weight`
+    held: HeldWeights<W>,
 }
 
-/// Metadata about a cached state
+impl<F: Fst<W>, W: Semiring> std::fmt::Debug for EvictingCacheFst<F, W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EvictingCacheFst")
+            .field("inner", &self.inner)
+            .field("cache_config", &self.cache_config)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The cached part of a state: its arcs and its final weight (`Some(None)`
+/// for a state read as not final), each present once read.
 #[derive(Debug, Clone)]
-struct StateMetadata {
-    /// Number of outgoing arcs
-    num_arcs: usize,
-    /// Whether state has been fully computed
-    #[allow(dead_code)]
-    is_computed: bool,
-    /// Memory footprint estimate
-    memory_size: usize,
+struct CachedState<W: Semiring> {
+    arcs: Option<Vec<Arc<W>>>,
+    final_weight: Option<Option<W>>,
+}
+
+impl<W: Semiring> CachedState<W> {
+    /// The bytes the entry is counted as: the entry itself and its arcs.
+    fn memory_size(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self
+                .arcs
+                .as_ref()
+                .map_or(0, |a| a.len() * std::mem::size_of::<Arc<W>>())
+    }
 }
 
 /// Access tracking for eviction policies
@@ -1669,12 +1682,11 @@ impl<F: Fst<W>, W: Semiring> EvictingCacheFst<F, W> {
     pub fn new(inner: F, cache_config: CacheConfig) -> Self {
         Self {
             inner,
-            arc_cache: RwLock::new(HashMap::new()),
-            final_weight_cache: RwLock::new(HashMap::new()),
-            metadata_cache: RwLock::new(HashMap::new()),
+            entries: RwLock::new(HashMap::new()),
             cache_config,
             access_tracker: RwLock::new(AccessTracker::new()),
             stats: RwLock::new(CachePerformanceStats::default()),
+            held: HeldWeights::new(),
         }
     }
 
@@ -1683,167 +1695,110 @@ impl<F: Fst<W>, W: Semiring> EvictingCacheFst<F, W> {
         Self::new(inner, CacheConfig::default())
     }
 
+    /// Reads a part of `state` (`get`) from the cache, or computes it from
+    /// the inner machine (`compute`) and stores it (`store`), then evicts
+    /// down to the limits, never `state`.
+    fn read<R: Clone>(
+        &self,
+        state: StateId,
+        get: impl Fn(&CachedState<W>) -> Option<R>,
+        compute: impl FnOnce() -> R,
+        store: impl FnOnce(&mut CachedState<W>, R),
+    ) -> R {
+        self.access_tracker.write().unwrap().record_access(state);
+        let hit = self.entries.read().unwrap().get(&state).and_then(&get);
+        let mut stats = self.stats.write().unwrap();
+        stats.total_accesses += 1;
+        if let Some(r) = hit {
+            stats.cache_hits += 1;
+            return r;
+        }
+        stats.cache_misses += 1;
+        drop(stats);
+        let r = compute();
+        let mut entries = self.entries.write().unwrap();
+        store(
+            entries.entry(state).or_insert(CachedState {
+                arcs: None,
+                final_weight: None,
+            }),
+            r.clone(),
+        );
+        self.apply_eviction_policy(&mut entries, Some(state));
+        r
+    }
+
     /// Get cached arcs for a state, computing if necessary
     fn get_cached_arcs(&self, state: StateId) -> Vec<Arc<W>> {
-        // Record access for eviction policy
-        {
-            let mut tracker = self.access_tracker.write().unwrap();
-            tracker.record_access(state);
-        }
-
-        // Try cache first
-        {
-            let cache = self.arc_cache.read().unwrap();
-            if let Some(arcs) = cache.get(&state) {
-                // Cache hit
-                {
-                    let mut stats = self.stats.write().unwrap();
-                    stats.total_accesses += 1;
-                    stats.cache_hits += 1;
-                }
-                return arcs.clone();
-            }
-        }
-
-        // Cache miss - compute from inner FST
-        let arcs: Vec<Arc<W>> = self.inner.arcs(state).collect();
-
-        // Update statistics
-        {
-            let mut stats = self.stats.write().unwrap();
-            stats.total_accesses += 1;
-            stats.cache_misses += 1;
-        }
-
-        // Cache the result
-        {
-            let mut arc_cache = self.arc_cache.write().unwrap();
-            let mut metadata_cache = self.metadata_cache.write().unwrap();
-
-            // Store arc data
-            arc_cache.insert(state, arcs.clone());
-
-            // Store metadata
-            let memory_size = arcs.len() * std::mem::size_of::<Arc<W>>();
-            metadata_cache.insert(
-                state,
-                StateMetadata {
-                    num_arcs: arcs.len(),
-                    is_computed: true,
-                    memory_size,
-                },
-            );
-
-            // Apply eviction policy if needed
-            self.apply_eviction_policy(&mut arc_cache, &mut metadata_cache);
-        }
-
-        arcs
+        self.read(
+            state,
+            |e| e.arcs.clone(),
+            || self.inner.arcs(state).collect(),
+            |e, arcs| e.arcs = Some(arcs),
+        )
     }
 
     /// Get cached final weight for a state, computing if necessary
-    #[allow(dead_code)]
     fn get_cached_final_weight(&self, state: StateId) -> Option<W> {
-        // Record access
-        {
-            let mut tracker = self.access_tracker.write().unwrap();
-            tracker.record_access(state);
-        }
-
-        // Try cache first
-        {
-            let cache = self.final_weight_cache.read().unwrap();
-            if let Some(weight_opt) = cache.get(&state) {
-                // Cache hit
-                {
-                    let mut stats = self.stats.write().unwrap();
-                    stats.total_accesses += 1;
-                    stats.cache_hits += 1;
-                }
-                return weight_opt.clone();
-            }
-        }
-
-        // Cache miss - compute from inner FST
-        let weight = self.inner.final_weight(state).cloned();
-
-        // Update statistics
-        {
-            let mut stats = self.stats.write().unwrap();
-            stats.total_accesses += 1;
-            stats.cache_misses += 1;
-        }
-
-        // Cache the result
-        {
-            let mut cache = self.final_weight_cache.write().unwrap();
-            cache.insert(state, weight.clone());
-        }
-
-        weight
+        self.read(
+            state,
+            |e| e.final_weight.clone(),
+            || self.inner.final_weight(state).cloned(),
+            |e, w| e.final_weight = Some(w),
+        )
     }
 
-    /// Apply eviction policy to manage cache memory usage
+    /// Evicts states chosen by the eviction policy until the cache is within
+    /// its state count and memory limits, never evicting `keep` (the state
+    /// just read).
     fn apply_eviction_policy(
         &self,
-        arc_cache: &mut HashMap<StateId, Vec<Arc<W>>>,
-        metadata_cache: &mut HashMap<StateId, StateMetadata>,
+        entries: &mut HashMap<StateId, CachedState<W>>,
+        keep: Option<StateId>,
     ) {
         if self.cache_config.eviction_policy == EvictionPolicy::None {
             return;
         }
-
-        let needs_eviction = arc_cache.len() > self.cache_config.max_cached_states
-            || self.cache_config.memory_limit.is_some_and(|limit| {
-                let current_usage: usize =
-                    metadata_cache.values().map(|meta| meta.memory_size).sum();
-                current_usage > limit
-            });
-
-        if !needs_eviction {
-            return;
-        }
-
-        // Choose state to evict
-        let states: Vec<StateId> = arc_cache.keys().copied().collect();
-
-        let evict_state = {
-            let mut tracker = self.access_tracker.write().unwrap();
-            tracker.choose_eviction_candidate(&self.cache_config.eviction_policy, &states)
-        };
-
-        if let Some(state) = evict_state {
-            // Perform eviction
-            arc_cache.remove(&state);
-            metadata_cache.remove(&state);
-            {
-                let mut final_weight_cache = self.final_weight_cache.write().unwrap();
-                final_weight_cache.remove(&state);
+        let mut tracker = self.access_tracker.write().unwrap();
+        loop {
+            let needs_eviction = entries.len() > self.cache_config.max_cached_states
+                || self.cache_config.memory_limit.is_some_and(|limit| {
+                    entries
+                        .values()
+                        .map(CachedState::memory_size)
+                        .sum::<usize>()
+                        > limit
+                });
+            if !needs_eviction {
+                return;
             }
-            {
-                let mut tracker = self.access_tracker.write().unwrap();
-                tracker.remove_state(state);
-            }
-            {
-                let mut stats = self.stats.write().unwrap();
-                stats.evictions += 1;
-            }
+            let candidates: Vec<StateId> = entries
+                .keys()
+                .copied()
+                .filter(|&q| Some(q) != keep)
+                .collect();
+            let Some(victim) =
+                tracker.choose_eviction_candidate(&self.cache_config.eviction_policy, &candidates)
+            else {
+                return;
+            };
+            entries.remove(&victim);
+            tracker.remove_state(victim);
+            self.stats.write().unwrap().evictions += 1;
         }
     }
 
     /// Get current cache statistics
     pub fn cache_stats(&self) -> CacheStats {
-        let arc_cache = self.arc_cache.read().unwrap();
-        let final_weight_cache = self.final_weight_cache.read().unwrap();
-        let metadata_cache = self.metadata_cache.read().unwrap();
+        let entries = self.entries.read().unwrap();
         let stats = self.stats.read().unwrap();
-
-        let memory_usage: usize = metadata_cache.values().map(|meta| meta.memory_size).sum();
-
         CacheStats {
-            cached_states: arc_cache.len(),
-            cached_final_weights: final_weight_cache.len(),
-            memory_usage,
+            cached_states: entries.len(),
+            cached_final_weights: entries
+                .values()
+                .filter(|e| matches!(e.final_weight, Some(Some(_))))
+                .count(),
+            memory_usage: entries.values().map(CachedState::memory_size).sum(),
             estimated_total_states: self.inner.num_states(),
             hit_rate: stats.hit_rate(),
         }
@@ -1851,25 +1806,19 @@ impl<F: Fst<W>, W: Semiring> EvictingCacheFst<F, W> {
 
     /// Clear all cached data
     pub fn clear_cache(&self) {
-        let mut arc_cache = self.arc_cache.write().unwrap();
-        let mut final_weight_cache = self.final_weight_cache.write().unwrap();
-        let mut metadata_cache = self.metadata_cache.write().unwrap();
+        let mut entries = self.entries.write().unwrap();
         let mut tracker = self.access_tracker.write().unwrap();
-
-        arc_cache.clear();
-        final_weight_cache.clear();
-        metadata_cache.clear();
+        entries.clear();
         *tracker = AccessTracker::new();
     }
 
     /// Update cache configuration at runtime
     pub fn update_cache_config(&mut self, new_config: CacheConfig) {
         self.cache_config = new_config;
-
-        // Apply new limits immediately if more restrictive
-        let mut arc_cache = self.arc_cache.write().unwrap();
-        let mut metadata_cache = self.metadata_cache.write().unwrap();
-        self.apply_eviction_policy(&mut arc_cache, &mut metadata_cache);
+        let entries = self.entries.get_mut().unwrap();
+        let mut entries = std::mem::take(entries);
+        self.apply_eviction_policy(&mut entries, None);
+        *self.entries.get_mut().unwrap() = entries;
     }
 
     /// Get reference to the inner FST
@@ -1930,20 +1879,16 @@ impl<F: Fst<W>, W: Semiring> Fst<W> for EvictingCacheFst<F, W> {
         self.inner.start()
     }
 
+    /// Returns the final weight of `state` from the cache, reading it from
+    /// the inner machine on a miss. The weight is lent from a copy held for
+    /// as long as the machine is borrowed (evicting the state does not free
+    /// it), one copy per final state read.
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        self.inner.final_weight(state)
+        let weight = self.get_cached_final_weight(state)?;
+        Some(self.held.hold(state, 0, || weight))
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
-        // Check metadata cache first
-        {
-            let metadata_cache = self.metadata_cache.read().unwrap();
-            if let Some(metadata) = metadata_cache.get(&state) {
-                return metadata.num_arcs;
-            }
-        }
-
-        // Fall back to getting cached arcs (which will populate metadata)
         self.get_cached_arcs(state).len()
     }
 
@@ -2394,5 +2339,103 @@ mod tests {
         assert_eq!(f.cache_stats().cached_states, 4);
         f.num_arcs(0);
         assert_eq!(computed(&counts, 0), 1);
+    }
+
+    fn evicting(
+        n: usize,
+        max_cached_states: usize,
+        policy: EvictionPolicy,
+    ) -> EvictingCacheFst<crate::fst::counted::Counted<TropicalWeight>, TropicalWeight> {
+        use crate::fst::counted::{Counted, chain};
+        let config = CacheConfig {
+            max_cached_states,
+            memory_limit: None,
+            eviction_policy: policy,
+            ..CacheConfig::default()
+        };
+        EvictingCacheFst::new(Counted::new(chain(n)), config)
+    }
+
+    /// The evicting cache keeps final weights as it keeps arcs: a state's
+    /// final weight is read from the inner machine once while the state
+    /// stays cached, and the reads count as hits and misses.
+    #[test]
+    fn evicting_cache_keeps_final_weights() {
+        let f = evicting(3, 10, EvictionPolicy::LRU);
+        for _ in 0..3 {
+            for q in 0..3 {
+                assert_eq!(f.final_weight(q), Some(&TropicalWeight::new(q as f32)));
+            }
+        }
+        for q in 0..3 {
+            assert_eq!(f.inner().final_reads(q), 1, "state {q}");
+        }
+        let stats = f.performance_stats();
+        assert_eq!((stats.cache_hits, stats.cache_misses), (6, 3));
+        assert_eq!(f.cache_stats().cached_final_weights, 3);
+        // a state cached for its final weight and then for its arcs is one
+        // entry
+        f.arcs(0).count();
+        assert_eq!(f.cache_stats().cached_states, 3);
+        f.clear_cache();
+        f.final_weight(0);
+        assert_eq!(f.inner().final_reads(0), 2);
+    }
+
+    /// Lowering the limits evicts down to them, and a read evicts as many
+    /// states as it takes to get within the memory limit.
+    #[test]
+    fn evicting_cache_evicts_down_to_its_limits() {
+        for policy in [
+            EvictionPolicy::LRU,
+            EvictionPolicy::LFU,
+            EvictionPolicy::Random,
+        ] {
+            let mut f = evicting(12, 10, policy.clone());
+            for q in 0..10 {
+                f.arcs(q).count();
+            }
+            assert_eq!(f.cache_stats().cached_states, 10, "{policy:?}");
+            f.update_cache_config(CacheConfig {
+                max_cached_states: 3,
+                memory_limit: None,
+                eviction_policy: policy.clone(),
+                ..CacheConfig::default()
+            });
+            assert_eq!(f.cache_stats().cached_states, 3, "{policy:?}");
+            assert_eq!(f.performance_stats().evictions, 7, "{policy:?}");
+            // a memory limit of one entry: every read leaves one state
+            let one = f.cache_stats().memory_usage / 3;
+            f.update_cache_config(CacheConfig {
+                max_cached_states: usize::MAX,
+                memory_limit: Some(one),
+                eviction_policy: policy.clone(),
+                ..CacheConfig::default()
+            });
+            assert_eq!(f.cache_stats().cached_states, 1, "{policy:?}");
+            f.arcs(11).count();
+            assert_eq!(f.cache_stats().cached_states, 1, "{policy:?}");
+        }
+    }
+
+    /// The state just read stays cached whatever the policy: with one cached
+    /// state, the least frequently used state is the one just read, yet a
+    /// second read of it is a hit.
+    #[test]
+    fn evicting_cache_keeps_the_state_just_read() {
+        for policy in [
+            EvictionPolicy::LRU,
+            EvictionPolicy::LFU,
+            EvictionPolicy::Random,
+        ] {
+            let f = evicting(3, 1, policy.clone());
+            for _ in 0..3 {
+                f.arcs(0).count();
+            }
+            f.arcs(1).count();
+            f.arcs(1).count();
+            assert_eq!(f.inner().arc_reads(1), 1, "{policy:?}");
+            assert_eq!(f.inner().arc_reads(0), 1, "{policy:?}");
+        }
     }
 }

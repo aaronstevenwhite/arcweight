@@ -146,6 +146,8 @@ mod compact_fst;
 mod concurrent_fst;
 mod const_fst;
 mod conversion;
+#[cfg(test)]
+mod counted;
 mod csr_fst;
 mod failure_fst;
 mod held;

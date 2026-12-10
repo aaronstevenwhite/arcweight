@@ -82,7 +82,7 @@ pub enum RewriteMode {
     /// (every arc has equal labels), otherwise the shared-tape label only,
     /// as OpenFst decides it. Whether the operand is an acceptor is read
     /// from what it knows without expanding on-demand states
-    /// ([`ArcSource::known_acceptor`](super::ArcSource::known_acceptor)):
+    /// ([`ArcSource::known_acceptor`]):
     /// a stored machine's properties, and for an on-demand composition or
     /// grammar what its parts declare.
     ///

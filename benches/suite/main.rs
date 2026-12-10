@@ -113,6 +113,7 @@ fn shortest(c: &mut Criterion) {
     let config = ShortestPathConfig {
         nshortest: 10,
         unique: false,
+        ..ShortestPathConfig::default()
     };
     let lat = inputs::lattice(20, 10, 10, 10, trop);
     g.bench_function("lattice-10best/20x10", |bench| {

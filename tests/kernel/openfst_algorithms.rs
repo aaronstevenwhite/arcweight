@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use arcweight::algorithms::distance::Direction;
 use arcweight::algorithms::{
-    ArcSortType, PRUNE_DELTA, ProjectTape, PruneConfig, PushConfig, ReweightType,
-    ShortestDistanceOptions, arc_sort, arc_sum, arc_unique, closure, closure_plus, concat, connect,
-    determinize, difference, encode, intersect, invert, minimize, minimize_hopcroft, project,
-    prune, push, push_labels, remove_epsilons_with, reverse, reweight, shortest_distance_with,
-    synchronize, topsort, union,
+    ArcSortType, PRUNE_DELTA, PathSet, ProjectTape, PruneConfig, PushConfig, ReweightType,
+    ShortestDistanceOptions, ShortestPathConfig, arc_sort, arc_sum, arc_unique, closure,
+    closure_plus, concat, connect, determinize, difference, encode, intersect, invert, minimize,
+    minimize_hopcroft, project, prune, push, push_labels, remove_epsilons_with, reverse, reweight,
+    shortest_distance_with, shortest_path, synchronize, topsort, union,
 };
 use arcweight::prelude::*;
 use ordered_float::OrderedFloat;
@@ -38,6 +38,9 @@ struct Case {
     flags: BTreeMap<String, i64>,
     /// OpenFst's encoding table: label to `(ilabel, olabel, weight)`.
     codes: BTreeMap<u32, (i64, i64, f64)>,
+    /// OpenFst's best paths: weight, the state at which the path ends (or
+    /// -1), and the indices of its arcs or the labels it reads.
+    paths: Vec<(f64, i64, Vec<i64>)>,
 }
 
 impl Case {
@@ -89,6 +92,11 @@ fn parse() -> Vec<Case> {
             "arc" => {
                 let m = cur.machines.get_mut(&role).expect("a machine");
                 m.arcs.push((n(1), n(2) as u32, n(3) as u32, w(4), n(5)));
+            }
+            "path" => {
+                let items = f[3..].iter().map(|x| x.parse().expect("an item")).collect();
+                cur.paths
+                    .push((w(1), f[2].parse().expect("an end state"), items));
             }
             "code" => {
                 let label = |i: usize| f[i].parse::<i64>().expect("a label");
@@ -1333,4 +1341,128 @@ fn comparisons_reject_what_differs() {
         checked >= 20,
         "only {checked} cases had the shape these checks need"
     );
+}
+
+/// The accepting paths of an acyclic machine (as `shortest_path` returns):
+/// each one's weight and the `(ilabel, olabel, weight)` of its arcs, sorted.
+fn tree_paths(m: &Raw) -> Vec<(OrderedFloat<f64>, Vec<(u32, u32, OrderedFloat<f64>)>)> {
+    let out = outgoing(m);
+    let finals: BTreeMap<usize, f64> = m.finals.iter().copied().collect();
+    let mut found = Vec::new();
+    let mut stack: Vec<(usize, f64, Vec<(u32, u32, OrderedFloat<f64>)>)> =
+        m.start.into_iter().map(|s| (s, 0.0, Vec::new())).collect();
+    while let Some((s, w, arcs)) = stack.pop() {
+        if let Some(rho) = finals.get(&s) {
+            found.push((OrderedFloat(w + rho), arcs.clone()));
+        }
+        for &(i, o, aw, d) in &out[s] {
+            let mut next = arcs.clone();
+            next.push((i, o, OrderedFloat(aw)));
+            stack.push((d, w + aw, next));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The n best paths, cycles included (`PathSet::All`), against OpenFst's
+/// `ShortestPath` with `unique=false`: the same paths, arc for arc, with the
+/// same weights. The golden file names the arcs of each of OpenFst's paths
+/// by their index, read here as the arcs' labels and weights, since
+/// `shortest_path` returns its paths as a tree of copies. Ties between the
+/// n-th and the (n+1)-th path, which each library breaks in its own order,
+/// were drawn out of the cases.
+#[test]
+fn n_shortest_paths_match_openfst() {
+    let mut through_cycles = 0;
+    for c in cases("nshortest") {
+        let input = c.machine("in");
+        let n: usize = c.params[0].parse().expect("n");
+        let config = ShortestPathConfig {
+            nshortest: n,
+            unique: false,
+            paths: PathSet::All,
+        };
+        let ours: VectorFst<TropicalWeight> =
+            shortest_path(&tropical(input), config).expect("shortest_path");
+        let ours = tree_paths(&raw::<TropicalWeight, _>(&ours));
+        let mut theirs: Vec<_> = c
+            .paths
+            .iter()
+            .map(|(w, _, ids)| {
+                let arcs = ids
+                    .iter()
+                    .map(|&k| {
+                        let a = input.arcs[k as usize];
+                        (a.1, a.2, OrderedFloat(a.3))
+                    })
+                    .collect::<Vec<_>>();
+                (OrderedFloat(*w), arcs)
+            })
+            .collect();
+        theirs.sort();
+        through_cycles += usize::from(c.paths.iter().any(|(_, _, ids)| {
+            let mut sorted = ids.clone();
+            sorted.sort_unstable();
+            sorted.windows(2).any(|p| p[0] == p[1])
+        }));
+        assert_eq!(ours, theirs, "{}: input {input:?}", c.label());
+    }
+    assert!(
+        through_cycles >= 10,
+        "only {through_cycles} cases go round a cycle"
+    );
+}
+
+/// Pruning to the arcs of the n best paths (`npath`): OpenFst's n best
+/// paths, cycles included, as the input's own arcs, with the final weights
+/// at which they end; the same machine, state for state.
+#[test]
+fn npath_matches_openfst() {
+    check("nshortest", |c| {
+        let config = PruneConfig {
+            npath: Some(c.params[0].parse().expect("n")),
+            ..PruneConfig::default()
+        };
+        let ours = prune::<_, _, VectorFst<_>>(&tropical(c.machine("in")), config).expect("prune");
+        vec![Expect::new(
+            c,
+            "out",
+            raw::<TropicalWeight, _>(&ours),
+            Agreement::Identical,
+        )]
+    });
+}
+
+/// The best paths of the n best strings (`unique`), cycles included,
+/// against OpenFst's `ShortestPath` with `unique=true` on acceptors without
+/// epsilons: the same strings with the same weights. OpenFst determinizes
+/// the machine for uniqueness, which it does for acceptors only and in
+/// which an epsilon is a symbol; ArcWeight reads an epsilon as the empty
+/// string, so the two agree where there are none.
+#[test]
+fn n_shortest_strings_match_openfst() {
+    for c in cases("nshortest_unique") {
+        let input = c.machine("in");
+        let n: usize = c.params[0].parse().expect("n");
+        let config = ShortestPathConfig {
+            nshortest: n,
+            unique: true,
+            paths: PathSet::All,
+        };
+        let ours: VectorFst<TropicalWeight> =
+            shortest_path(&tropical(input), config).expect("shortest_path");
+        let mut ours: Vec<_> = tree_paths(&raw::<TropicalWeight, _>(&ours))
+            .into_iter()
+            .map(|(w, arcs)| (w, arcs.iter().map(|a| i64::from(a.0)).collect::<Vec<_>>()))
+            .collect();
+        ours.sort();
+        let mut theirs: Vec<_> = c
+            .paths
+            .iter()
+            .map(|(w, _, labels)| (OrderedFloat(*w), labels.clone()))
+            .collect();
+        theirs.sort();
+        assert_eq!(ours, theirs, "{}: input {input:?}", c.label());
+    }
 }

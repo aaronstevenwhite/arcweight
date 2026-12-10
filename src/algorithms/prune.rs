@@ -20,11 +20,12 @@
 //!
 //! [`shortest_distance_with`]: crate::algorithms::shortest_distance_with
 
+use crate::Result;
 use crate::algorithms::distance::{Direction, ShortestDistanceOptions, shortest_distance_with};
+use crate::algorithms::shortest_path::n_best_paths_all;
 use crate::arc::Arc;
 use crate::fst::{Fst, MutableFst, StateId, VectorFst};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
-use crate::{Error, Result};
 use std::cmp::Ordering;
 
 /// OpenFst's `kDelta`, the default convergence tolerance of pruning's
@@ -117,8 +118,16 @@ pub struct PruneConfig<W> {
     /// [`state_order`](Self::state_order). `None` (the default) is no
     /// limit. `Some(0)` gives the empty machine.
     pub state_threshold: Option<usize>,
-    /// Keeps the arcs and states of the `n` best paths. Refused: see
-    /// [`prune`].
+    /// Keeps only the arcs of the `n` best accepting paths, cycles included,
+    /// the states they visit, and the final weights at which they end, before
+    /// the thresholds prune what remains. The paths are those of
+    /// [`shortest_path`](crate::algorithms::shortest_path()) with
+    /// [`PathSet::All`](crate::algorithms::PathSet::All), as OpenFst's
+    /// `ShortestPath` counts them: a path that goes round a cycle once more
+    /// is another path. The result may hold more than `n` paths, since kept
+    /// arcs combine (and a kept cycle may be taken any number of times), but
+    /// its `n` best paths are the input's. `None` (the default) keeps every
+    /// path; `Some(0)` gives the empty machine.
     pub npath: Option<usize>,
     /// The convergence tolerance of the shortest distances
     /// ([`ShortestDistanceOptions::delta`]). Default [`PRUNE_DELTA`], as
@@ -188,10 +197,10 @@ impl<W> Default for PruneConfig<W> {
 ///
 /// Returns the error of a shortest distance: [`Error::Precondition`] when a
 /// cyclic component diverges (a negative tropical cycle) or exceeds its
-/// relaxation budget. Refuses [`PruneConfig::npath`] with
-/// [`Error::InvalidOperation`]: keeping the `n` best paths is computed from
-/// the n-best path search, which this build does not include, and pruning
-/// does not return the machine unpruned in its place.
+/// relaxation budget; with [`PruneConfig::npath`], the errors of
+/// [`shortest_path`](crate::algorithms::shortest_path()), among them
+/// [`Error::Precondition`] for a cycle on an accepting path whose weight is
+/// better than one (no best path exists).
 ///
 /// # Examples
 ///
@@ -219,7 +228,6 @@ impl<W> Default for PruneConfig<W> {
 /// ```
 ///
 /// [`Error::Precondition`]: crate::Error::Precondition
-/// [`Error::InvalidOperation`]: crate::Error::InvalidOperation
 /// [`NaturallyOrderedSemiring::natural_cmp`]: crate::semiring::NaturallyOrderedSemiring::natural_cmp
 pub fn prune<W, F, M>(fst: &F, config: PruneConfig<W>) -> Result<M>
 where
@@ -227,13 +235,21 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    if config.npath.is_some() {
-        return Err(Error::InvalidOperation(
-            "prune: npath keeps the arcs of the n best paths, which is computed from the n-best \
-             path search (algorithms::nbest); this build does not include it, so npath is \
-             refused rather than returning the machine unpruned"
-                .into(),
-        ));
+    if let Some(n) = config.npath {
+        let result = if config.weight_threshold.is_none() && config.state_threshold.is_none() {
+            keep_best_paths::<W, F, M>(fst, n)
+        } else {
+            keep_best_paths::<W, F, VectorFst<W>>(fst, n).and_then(|kept| {
+                prune::<W, VectorFst<W>, M>(
+                    &kept,
+                    PruneConfig {
+                        npath: None,
+                        ..config
+                    },
+                )
+            })
+        };
+        return crate::utils::with_symbols(fst, result);
     }
     let result = match (config.state_threshold, config.state_order) {
         (Some(n), PruneStateOrder::Best) if n > 0 => prune_best_first::<W, F, VectorFst<W>>(
@@ -247,6 +263,65 @@ where
         _ => prune_best_first(fst, &config),
     };
     crate::utils::with_symbols(fst, result)
+}
+
+/// The arcs of the `n` best accepting paths of `fst`, cycles included, as
+/// the search of [`shortest_path`] with [`PathSet::All`] finds them: the
+/// states those paths visit, in their order, the arcs they take, in their
+/// order, and the final weights of the states at which they end.
+fn keep_best_paths<W, F, M>(fst: &F, n: usize) -> Result<M>
+where
+    W: NaturallyOrderedSemiring,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    let mut out = M::default();
+    let Some(start) = fst.start() else {
+        return Ok(out);
+    };
+    let paths = n_best_paths_all(fst, start, n, false)?;
+    if paths.is_empty() {
+        return Ok(out);
+    }
+    let size = fst.num_states();
+    let mut kept: Vec<Vec<bool>> = vec![Vec::new(); size];
+    let mut visited = vec![false; size];
+    let mut ends = vec![false; size];
+    for p in &paths {
+        for (i, &position) in p.positions.iter().enumerate() {
+            let s = p.states[i] as usize;
+            if kept[s].is_empty() {
+                kept[s] = vec![false; fst.num_arcs(p.states[i])];
+            }
+            kept[s][position] = true;
+        }
+        for &s in &p.states {
+            visited[s as usize] = true;
+        }
+        ends[*p.states.last().expect("a path visits its start") as usize] = true;
+    }
+    let mut number = vec![StateId::MAX; size];
+    for s in (0..size).filter(|&s| visited[s]) {
+        number[s] = out.add_state();
+    }
+    out.set_start(number[start as usize]);
+    for s in (0..size).filter(|&s| visited[s]) {
+        let q = s as StateId;
+        if ends[s] {
+            if let Some(rho) = fst.final_weight(q) {
+                out.set_final(number[s], rho.clone());
+            }
+        }
+        for (position, a) in fst.arcs(q).enumerate() {
+            if kept[s].get(position).copied().unwrap_or(false) {
+                out.add_arc(
+                    number[s],
+                    Arc::new(a.ilabel, a.olabel, a.weight, number[a.nextstate as usize]),
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `less(a, b)`: `a` is strictly better than `b` in the natural order
@@ -787,9 +862,8 @@ mod tests {
     }
 
     #[test]
-    fn test_prune_refuses_npath_rather_than_returning_the_input() {
-        // two paths of costs 1.5 and 2.5: keeping the best one needs the
-        // n-best search, so npath is refused, naming it
+    fn test_npath_keeps_the_arcs_of_the_best_paths() {
+        // two paths, of costs 1.5 (through state 1) and 2.5 (through 2)
         let fst = machine(
             4,
             &[(3, 0.0)],
@@ -800,13 +874,124 @@ mod tests {
                 (2, 4, 0.5, 3),
             ],
         );
+        let npath = |n| {
+            let config = PruneConfig {
+                npath: Some(n),
+                ..Default::default()
+            };
+            prune::<_, _, VectorFst<T>>(&fst, config).unwrap()
+        };
+        // states 0, 1 and 3 renumbered 0, 1 and 2
+        assert_eq!(
+            shape(&npath(1)),
+            (
+                Some(0),
+                vec![
+                    (None, vec![(1, 1.0, 1)]),
+                    (None, vec![(2, 0.5, 2)]),
+                    (Some(0.0), vec![])
+                ]
+            )
+        );
+        assert_eq!(shape(&npath(2)), shape(&fst));
+        assert_eq!(shape(&npath(5)), shape(&fst));
+        assert_eq!(npath(0).num_states(), 0);
+    }
+
+    #[test]
+    fn test_npath_counts_the_paths_round_a_cycle() {
+        // a/1 to a final state, b/1 back: the paths a, aba, ababa, ... cost
+        // 1, 3, 5, ...; the second best goes round the cycle
+        let fst = machine(2, &[(1, 0.0)], &[(0, 1, 1.0, 1), (1, 2, 1.0, 0)]);
+        let npath = |n| {
+            let config = PruneConfig {
+                npath: Some(n),
+                ..Default::default()
+            };
+            shape(&prune::<_, _, VectorFst<T>>(&fst, config).unwrap())
+        };
+        assert_eq!(
+            npath(1),
+            (
+                Some(0),
+                vec![(None, vec![(1, 1.0, 1)]), (Some(0.0), vec![])]
+            )
+        );
+        assert_eq!(npath(2), shape(&fst));
+    }
+
+    #[test]
+    fn test_npath_keeps_final_weights_only_where_kept_paths_end() {
+        // the best path a b (cost 2) passes the final state 1, whose own
+        // path a (cost 6) is not kept
+        let fst = machine(3, &[(1, 5.0), (2, 0.0)], &[(0, 1, 1.0, 1), (1, 2, 1.0, 2)]);
         let config = PruneConfig {
             npath: Some(1),
             ..Default::default()
         };
-        let err = prune::<_, _, VectorFst<T>>(&fst, config).unwrap_err();
-        assert!(matches!(err, Error::InvalidOperation(_)));
-        assert!(err.to_string().contains("n-best path search"), "{err}");
+        let kept = prune::<_, _, VectorFst<T>>(&fst, config).unwrap();
+        assert_eq!(
+            shape(&kept),
+            (
+                Some(0),
+                vec![
+                    (None, vec![(1, 1.0, 1)]),
+                    (None, vec![(2, 1.0, 2)]),
+                    (Some(0.0), vec![])
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn test_npath_comes_before_the_thresholds() {
+        // three parallel paths of costs 1, 2 and 4: npath 2 keeps the first
+        // two, and a threshold of 0.5 above the best then keeps only the
+        // first
+        let fst = machine(
+            2,
+            &[(1, 0.0)],
+            &[(0, 1, 1.0, 1), (0, 2, 2.0, 1), (0, 3, 4.0, 1)],
+        );
+        let config = PruneConfig {
+            npath: Some(2),
+            weight_threshold: Some(T::new(0.5)),
+            ..Default::default()
+        };
+        let kept = prune::<_, _, VectorFst<T>>(&fst, config).unwrap();
+        assert_eq!(
+            shape(&kept),
+            (
+                Some(0),
+                vec![(None, vec![(1, 1.0, 1)]), (Some(0.0), vec![])]
+            )
+        );
+        let config = PruneConfig {
+            npath: Some(2),
+            weight_threshold: Some(T::new(1.5)),
+            ..Default::default()
+        };
+        let kept = prune::<_, _, VectorFst<T>>(&fst, config).unwrap();
+        assert_eq!(
+            shape(&kept),
+            (
+                Some(0),
+                vec![(None, vec![(1, 1.0, 1), (2, 2.0, 1)]), (Some(0.0), vec![])]
+            )
+        );
+    }
+
+    #[test]
+    fn test_npath_refuses_an_improving_cycle_on_an_accepting_path() {
+        let fst = machine(2, &[(1, 0.0)], &[(0, 1, 1.0, 1), (1, 2, -1.0, 1)]);
+        let config = PruneConfig {
+            npath: Some(1),
+            ..Default::default()
+        };
+        assert!(matches!(
+            prune::<_, _, VectorFst<T>>(&fst, config),
+            Err(Error::Precondition { .. })
+        ));
     }
 
     /// A best path s0 -> s1 -> s2 of cost 2 (s1 also final with weight 100)

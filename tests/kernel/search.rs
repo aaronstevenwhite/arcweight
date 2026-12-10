@@ -2,7 +2,7 @@
 //! probability-weighted machine, and the lexicographic search over product
 //! weights, each against path enumeration.
 
-use crate::machines::{self, GenParams, acyclic_spec, to_oracle};
+use crate::machines::{self, GenParams, acyclic_spec, cyclic_spec, to_oracle};
 use crate::oracle::{self, Real};
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -81,6 +81,7 @@ where
         ShortestPathConfig {
             nshortest: k,
             unique: false,
+            ..ShortestPathConfig::default()
         },
     )
     .unwrap();
@@ -107,6 +108,7 @@ where
         ShortestPathConfig {
             nshortest: k,
             unique: true,
+            ..ShortestPathConfig::default()
         },
     )
     .unwrap();
@@ -122,8 +124,85 @@ where
     Ok(())
 }
 
+/// The accepting paths of a tropical machine as (strings, cost): with
+/// `simple`, those that visit no state twice; otherwise every path of cost
+/// at most `bound`, which is all of them up to that cost since every arc
+/// costs at least 1.
+fn tropical_paths(f: &VectorFst<TropicalWeight>, simple: bool, bound: f64) -> Vec<(Labels, f64)> {
+    let mut out = Vec::new();
+    let Some(start) = f.start() else {
+        return out;
+    };
+    let mut stack = vec![(start, Vec::new(), Vec::new(), 0.0f64, vec![start])];
+    while let Some((s, i, o, w, visited)) = stack.pop() {
+        if let Some(rho) = f.final_weight(s) {
+            let total = w + f64::from(*rho.value());
+            if total <= bound {
+                out.push(((i.clone(), o.clone()), total));
+            }
+        }
+        for a in f.arcs(s) {
+            let cost = w + f64::from(*a.weight.value());
+            if cost > bound || (simple && visited.contains(&a.nextstate)) {
+                continue;
+            }
+            let (mut i2, mut o2, mut v2) = (i.clone(), o.clone(), visited.clone());
+            if a.ilabel != 0 {
+                i2.push(a.ilabel);
+            }
+            if a.olabel != 0 {
+                o2.push(a.olabel);
+            }
+            v2.push(a.nextstate);
+            stack.push((a.nextstate, i2, o2, cost, v2));
+        }
+    }
+    out
+}
+
+/// The paths of the tree `shortest_path` returns, as (strings, cost).
+fn found_paths(best: &VectorFst<TropicalWeight>) -> Vec<(Labels, f64)> {
+    tropical_paths(best, false, f64::INFINITY)
+}
+
+/// The n best paths of cyclic machines, in both path sets, against
+/// enumeration. `Simple` (Yen's algorithm) gives the n best of the paths
+/// that visit no state twice; `All` the n best of every path, enumerated up
+/// to the cost of the worst path found (every arc costs at least 1, so the
+/// enumeration is finite and holds every path that cheap). Each path found
+/// is a path of the set with its cost, and the costs are the n least.
+fn check_path_sets(spec: &machines::Spec, k: usize) -> std::result::Result<(), TestCaseError> {
+    let f = machines::build::<TropicalWeight>(spec);
+    let neg = |v: &[(Labels, f64)]| v.iter().map(|(l, w)| (l.clone(), -w)).collect::<Vec<_>>();
+    for set in [PathSet::Simple, PathSet::All] {
+        let config = ShortestPathConfig {
+            nshortest: k,
+            unique: false,
+            paths: set,
+        };
+        let found = found_paths(&shortest_path(&f, config).unwrap());
+        let bound = match set {
+            PathSet::Simple => f64::INFINITY,
+            // a machine with fewer than k paths has no useful cycle, so
+            // its paths have fewer arcs than states
+            PathSet::All if found.len() < k => 3.0 * spec.num_states as f64,
+            PathSet::All => found.iter().map(|p| p.1).fold(0.0, f64::max),
+        };
+        let all = tropical_paths(&f, set == PathSet::Simple, bound);
+        check_most_probable(&neg(&all), &neg(&found), k)?;
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+    #[test]
+    fn nbest_paths_of_cyclic_machines_match_enumeration(
+        spec in cyclic_spec(GenParams::default()), k in 1usize..6
+    ) {
+        check_path_sets(&spec, k)?;
+    }
 
     // regression: the n-best result merged paths by input state, so two
     // found paths through a common state produced extra paths and a shared
@@ -144,7 +223,7 @@ proptest! {
         let p = halved(&machines::build::<ProbabilityWeight>(&spec), |v| v / 2.0);
         let r = halved(&machines::build::<RealWeight>(&spec), |v| v / 2.0);
         let l = halved(&machines::build::<LogWeight>(&spec), |v| v + std::f64::consts::LN_2);
-        let config = ShortestPathConfig { nshortest: k, unique: false };
+        let config = ShortestPathConfig { nshortest: k, unique: false, ..ShortestPathConfig::default() };
         let bp: VectorFst<ProbabilityWeight> = most_probable_path(&p, config.clone()).unwrap();
         let br: VectorFst<RealWeight> = most_probable_path(&r, config.clone()).unwrap();
         let bl: VectorFst<LogWeight> = most_probable_path(&l, config).unwrap();
@@ -167,7 +246,7 @@ proptest! {
         }
         let per_string: Vec<(Labels, f64)> = best.into_iter().collect();
         let b: VectorFst<ProbabilityWeight> =
-            most_probable_path(&p, ShortestPathConfig { nshortest: k, unique: true }).unwrap();
+            most_probable_path(&p, ShortestPathConfig { nshortest: k, unique: true, ..ShortestPathConfig::default() }).unwrap();
         let found = mass_paths(&b);
         let mut seen = std::collections::BTreeSet::new();
         for (l, _) in &found {
@@ -293,7 +372,7 @@ proptest! {
         }).unwrap();
         let all = pair_paths(&f);
         let best: VectorFst<Pair> =
-            lexicographic_shortest_path(&f, ShortestPathConfig { nshortest: k, unique: false }).unwrap();
+            lexicographic_shortest_path(&f, ShortestPathConfig { nshortest: k, unique: false, ..ShortestPathConfig::default() }).unwrap();
         let found = pair_paths(&best);
         prop_assert_eq!(found.len(), k.min(all.len()));
         let mut pool = all.clone();
@@ -696,6 +775,7 @@ fn most_probable_path_ranks_in_64_bits() {
             ShortestPathConfig {
                 nshortest: 2,
                 unique: false,
+                ..ShortestPathConfig::default()
             },
         )
         .unwrap();

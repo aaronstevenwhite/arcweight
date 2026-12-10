@@ -259,6 +259,25 @@ def test_shortest_path_n_best_on_a_hand_built_machine():
     assert r == {((2,), (2,)): 1.0, ((3,), (3,)): 2.0}
 
 
+def test_shortest_path_ranks_all_paths_or_the_simple_ones():
+    # 1 to a final state and 2 back: all paths go round the cycle (costs 1, 3, 5), and
+    # the only simple path does not
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.set_final(1)
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(1, 2, 2, 1.0, 0)
+    assert relation(aw.shortest_path(fst, 3), 24) == {
+        ((1,), (1,)): 1.0,
+        ((1, 2, 1), (1, 2, 1)): 3.0,
+        ((1, 2, 1, 2, 1), (1, 2, 1, 2, 1)): 5.0,
+    }
+    assert relation(aw.shortest_path(fst, 3, paths="simple"), 24) == {((1,), (1,)): 1.0}
+    with pytest.raises(ValueError, match="paths"):
+        aw.shortest_path(fst, 3, paths="loopless")  # pyright: ignore[reportArgumentType]
+
+
 @pytest.mark.parametrize("semiring", ["log", "probability", "integer", "real"])
 def test_shortest_path_refuses_semirings_without_a_natural_order(semiring):
     with pytest.raises(aw.SemiringError, match="naturally ordered"):

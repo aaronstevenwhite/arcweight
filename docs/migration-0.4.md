@@ -204,7 +204,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/prune.rs
 
-- `struct PruneConfig`: generic over the weight, `PruneConfig<W>`, defaults as OpenFst's `PruneOptions`: `weight_threshold: Option<W>`, `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath` (refused with `InvalidOperation` until the n-best search lands; it kept every accessible state); `use_forward_backward` is replaced by `measure: PruneMeasure` (`Paths` | `Prefixes`), `reference: PruneReference` (`BestPath` | `Absolute`) and `state_order: PruneStateOrder` (`Reached` | `Best`): its false branch was `Prefixes` + `Absolute`, its true branch `Paths` + `Absolute` intersected with `Paths` + `BestPath` at the same threshold (two prunes), and its state threshold `Best`.
+- `struct PruneConfig`: generic over the weight, `PruneConfig<W>`, defaults as OpenFst's `PruneOptions`: `weight_threshold: Option<W>`, `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath` (the arcs of the n best paths, cycles included, as `shortest_path` with `PathSet::All` and OpenFst's `ShortestPath(nshortest)` count them, with the states they visit and the final weights where they end, before the thresholds; it kept every accessible state); `use_forward_backward` is replaced by `measure: PruneMeasure` (`Paths` | `Prefixes`), `reference: PruneReference` (`BestPath` | `Absolute`) and `state_order: PruneStateOrder` (`Reached` | `Best`): its false branch was `Prefixes` + `Absolute`, its true branch `Paths` + `Absolute` intersected with `Paths` + `BestPath` at the same threshold (two prunes), and its state threshold `Best`.
 - `fn prune`: same name; OpenFst's `Prune` step for step (reverse shortest distance, best-first exploration in OpenFst's heap order, state threshold counted when a state is reached, natural order of the semiring).
 
 ### src/algorithms/push.rs
@@ -251,7 +251,8 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/shortest_path.rs
 
-- `fn shortest_path`: same name; Yen's k-shortest loopless paths rewritten, `unique` compares strings with epsilons dropped; through tropical costs -ln m(w), original weights kept) and `lexicographic_shortest_path` (product weights, through `LexicographicWeight`).
+- `struct ShortestPathConfig`: same name; a third field `paths: PathSet` (`All`, the default, every accepting path with cycles included, as OpenFst's `ShortestPath`; `Simple`, the paths that visit no state twice, which n > 1 ranked in 0.3.0).
+- `fn shortest_path`: same name; n > 1 ranks every path by default (`PathSet::All`, Mohri and Riley's best-first search over prefixes, each state expanded at most n times; `PathSet::Simple` is Yen's k-shortest loopless paths rewritten, `unique` compares strings with epsilons dropped; through tropical costs -ln m(w), original weights kept) and `lexicographic_shortest_path` (product weights, through `LexicographicWeight`).
 
 ### src/algorithms/streaming.rs
 
@@ -324,7 +325,7 @@ also marked in `CHANGELOG.md`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.
 - `function concat`: `concat(a, b)`; `concat_with_provenance`.
 - `function reverse`: `reverse(fst)`; `reverse_with_provenance`.
-- `function shortest_path`: `shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights; `n_best_strings(fst, n, tape=)` for the n best distinct strings of one tape with their weights (tropical, log, probability).
+- `function shortest_path`: `shortest_path(fst, n, unique=, paths=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings; `paths="all"`, the default, ranks every path with cycles included, as OpenFst, and `paths="simple"` the paths that visit no state twice) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights; `n_best_strings(fst, n, tape=)` for the n best distinct strings of one tape with their weights (tropical, log, probability).
 - `function shortest_path_single`: `shortest_path(fst, method="single")`.
 - `function closure`: `closure(fst)`; `closure_with_provenance`.
 - `function closure_plus`: `closure(fst, plus=True)`.

@@ -523,6 +523,174 @@ def isomorphic_cases(rng):
         end()
 
 
+def spread_weights(rng, f):
+    """`f` with arc and final weights redrawn from the multiples of 1/16
+    from 1/16 to 4: exact in 32 bits, no cycle of weight zero, and few
+    equal path weights."""
+    g = pynini.Fst(arc_type="standard")
+    for _ in range(f.num_states()):
+        g.add_state()
+    g.set_start(f.start())
+
+    def w():
+        return fst.Weight("tropical", (1 + rng.below(64)) / 16.0)
+
+    for s in range(f.num_states()):
+        if float(f.final(s)) != float("inf"):
+            g.set_final(s, w())
+        for a in f.arcs(s):
+            g.add_arc(s, fst.Arc(a.ilabel, a.olabel, w(), a.nextstate))
+    return g
+
+
+def tree_paths(t, item):
+    """The paths of OpenFst's shortest-path tree `t`: their weights, and
+    the `item` (label of an arc, or None for OpenFst's own epsilons) of
+    each arc along them."""
+    out = []
+
+    def go(s, items, w):
+        fw = float(t.final(s))
+        if fw != float("inf"):
+            out.append((w + fw, tuple(items)))
+        for a in t.arcs(s):
+            x = item(a)
+            go(a.nextstate, items + ([] if x is None else [x]), w + float(a.weight))
+
+    if t.start() != -1:
+        go(t.start(), [], 0.0)
+    return sorted(out)
+
+
+def arc_index(a):
+    """The input arc a relabelled arc stands for, or None for OpenFst's own
+    epsilons."""
+    return a.ilabel - 1 if a.ilabel else None
+
+
+def arc_label(a):
+    """The label of an arc, or None for an epsilon."""
+    return a.ilabel or None
+
+
+def tied_at(paths, n):
+    """Whether the n-th and (n+1)-th best of `paths` (sorted) tie, so that
+    which of them is kept is OpenFst's heap order."""
+    return len(paths) > n and paths[n - 1][0] == paths[n][0]
+
+
+def nshortest_cases(rng):
+    """The n best paths, cycles included (OpenFst's `ShortestPath` with
+    `unique=false`). Each arc of the input is relabelled with its index
+    (from 1, in state order) before the search, which leaves the weights,
+    and so the ranking, unchanged, and makes every path OpenFst returns
+    name the arcs it takes. Machines whose n-th and (n+1)-th best paths
+    tie are drawn again. Records `path <weight> <end> <arc index> ...`
+    (indices from 0), and as role `out` the input restricted to the arcs of
+    those paths and the final weights at which they end (prune's `npath`)."""
+    for acyclic in (True, False):
+        cid = 0
+        while cid < CASES:
+            f = spread_weights(
+                rng,
+                random_machine(
+                    rng,
+                    "tropical",
+                    acyclic=acyclic,
+                    epsilons=10,
+                    max_states=7 if acyclic else 5,
+                    labels=3,
+                    max_arcs=14 if acyclic else 10,
+                    finals=3,
+                ),
+            )
+            n = 1 + rng.below(6)
+            arcs = [(s, a) for s in range(f.num_states()) for a in f.arcs(s)]
+            r = pynini.Fst(arc_type="standard")
+            for _ in range(f.num_states()):
+                r.add_state()
+            r.set_start(0)
+            for s in range(f.num_states()):
+                r.set_final(s, f.final(s))
+            for k, (s, a) in enumerate(arcs):
+                r.add_arc(s, fst.Arc(k + 1, k + 1, a.weight, a.nextstate))
+            if tied_at(tree_paths(fst.shortestpath(r, nshortest=n + 1), arc_index), n):
+                continue
+            paths = tree_paths(fst.shortestpath(r, nshortest=n), arc_index)
+            case("nshortest", cid, "tropical", n, int(acyclic))
+            emit("in", f)
+            kept_arcs = sorted({k for _, ks in paths for k in ks})
+            ends = {}
+            for w, ks in paths:
+                ends[arcs[ks[-1]][1].nextstate if ks else 0] = True
+                print(f"path {w!r} {arcs[ks[-1]][1].nextstate if ks else 0}", *ks)
+            kept_states = (
+                sorted(
+                    {0}
+                    | {arcs[k][0] for k in kept_arcs}
+                    | {arcs[k][1].nextstate for k in kept_arcs}
+                )
+                if paths
+                else []
+            )
+            number = {q: i for i, q in enumerate(kept_states)}
+            out = pynini.Fst(arc_type="standard")
+            for _ in kept_states:
+                out.add_state()
+            if paths:
+                out.set_start(0)
+            for q in kept_states:
+                if q in ends:
+                    out.set_final(number[q], f.final(q))
+            for k in kept_arcs:
+                s, a = arcs[k]
+                out.add_arc(
+                    number[s],
+                    fst.Arc(a.ilabel, a.olabel, a.weight, number[a.nextstate]),
+                )
+            emit("out", out)
+            end()
+            cid += 1
+
+
+def nshortest_unique_cases(rng):
+    """The n best paths with distinct strings (OpenFst's `ShortestPath`
+    with `unique=true`), on acceptors without epsilons: OpenFst determinizes
+    for uniqueness, which takes acceptors only, and reads an epsilon as a
+    symbol. Records `path <weight> -1 <label> ...`, one per string; machines
+    whose n-th and (n+1)-th best strings tie are drawn again."""
+    for acyclic in (True, False):
+        cid = 0
+        while cid < CASES:
+            f = spread_weights(
+                rng,
+                random_machine(
+                    rng,
+                    "tropical",
+                    acyclic=acyclic,
+                    acceptor=True,
+                    max_states=6 if acyclic else 4,
+                    labels=2,
+                    max_arcs=12 if acyclic else 8,
+                    finals=3,
+                ),
+            )
+            n = 1 + rng.below(6)
+            more = tree_paths(
+                fst.shortestpath(f, nshortest=n + 1, unique=True), arc_label
+            )
+            if tied_at(more, n):
+                continue
+            case("nshortest_unique", cid, "tropical", n, int(acyclic))
+            emit("in", f)
+            for w, labels in tree_paths(
+                fst.shortestpath(f, nshortest=n, unique=True), arc_label
+            ):
+                print(f"path {w!r} -1", *labels)
+            end()
+            cid += 1
+
+
 def main(build_dir):
     build_helper(build_dir)
     rng = Lcg(SEED)
@@ -542,6 +710,8 @@ def main(build_dir):
     reweight_cases(rng)
     encode_cases(rng)
     isomorphic_cases(rng)
+    nshortest_cases(rng)
+    nshortest_unique_cases(rng)
     sys.stdout.flush()
 
 

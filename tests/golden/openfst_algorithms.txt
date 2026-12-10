@@ -31978,3 +31978,3319 @@ arc 2 1 2 1.0 2
 arc 2 0 3 0.0 2
 flag isomorphic 1
 end
+case nshortest 0 tropical 1 1
+machine in 5 0
+final 0 0.5
+final 4 2.25
+arc 0 1 3 0.6875 4
+arc 0 2 1 1.125 3
+arc 0 1 2 1.375 2
+arc 1 3 3 3.5625 2
+arc 1 3 2 2.4375 2
+arc 1 1 2 3.3125 4
+arc 1 1 0 1.125 3
+arc 1 3 1 1.8125 2
+arc 2 2 3 0.5625 4
+arc 3 1 1 2.25 4
+path 0.5 0
+machine out 1 0
+final 0 0.5
+end
+case nshortest 1 tropical 3 1
+machine in 4 0
+final 1 0.8125
+final 2 3.625
+final 3 0.0625
+machine out 0 -1
+end
+case nshortest 2 tropical 5 1
+machine in 4 0
+final 0 1.0625
+final 2 0.125
+final 3 1.75
+arc 0 2 3 2.0 3
+arc 0 2 3 0.75 3
+arc 0 2 1 0.3125 1
+arc 0 3 1 1.3125 1
+arc 0 0 1 2.25 2
+arc 1 3 3 1.5 2
+arc 2 2 2 1.125 3
+arc 2 1 1 3.125 3
+arc 2 0 1 3.1875 3
+path 1.0625 0
+path 1.9375 2 2 5
+path 2.375 2 4
+path 2.5 3 1
+path 2.9375 2 3 5
+machine out 4 0
+final 0 1.0625
+final 2 0.125
+final 3 1.75
+arc 0 2 3 0.75 3
+arc 0 2 1 0.3125 1
+arc 0 3 1 1.3125 1
+arc 0 0 1 2.25 2
+arc 1 3 3 1.5 2
+end
+case nshortest 3 tropical 4 1
+machine in 7 0
+final 6 2.4375
+arc 0 1 1 1.3125 5
+arc 4 0 1 3.6875 6
+arc 5 2 2 1.4375 6
+arc 5 1 3 1.8125 6
+path 5.1875 6 0 2
+path 5.5625 6 0 3
+machine out 3 0
+final 2 2.4375
+arc 0 1 1 1.3125 1
+arc 1 2 2 1.4375 2
+arc 1 1 3 1.8125 2
+end
+case nshortest 4 tropical 6 1
+machine in 7 0
+final 3 3.0625
+final 4 1.125
+final 5 1.25
+final 6 1.6875
+arc 0 3 1 0.0625 2
+arc 0 1 2 2.75 5
+arc 1 2 3 2.0625 4
+arc 2 2 1 3.3125 3
+arc 3 3 2 4.0 5
+arc 4 1 0 1.25 6
+arc 4 2 3 1.0625 6
+arc 5 0 1 1.25 6
+path 4.0 5 1
+path 5.6875 6 1 7
+path 6.4375 3 0 3
+path 8.625 5 0 3 4
+path 10.3125 6 0 3 4 7
+machine out 5 0
+final 2 3.0625
+final 3 1.25
+final 4 1.6875
+arc 0 3 1 0.0625 1
+arc 0 1 2 2.75 3
+arc 1 2 1 3.3125 2
+arc 2 3 2 4.0 3
+arc 3 0 1 1.25 4
+end
+case nshortest 5 tropical 5 1
+machine in 7 0
+final 2 2.5625
+final 6 1.8125
+arc 0 2 2 2.5625 4
+arc 1 1 2 3.25 2
+arc 1 1 1 2.125 5
+arc 2 2 3 3.3125 3
+arc 3 2 3 3.9375 6
+arc 3 2 2 0.9375 5
+arc 3 2 0 1.125 4
+arc 3 3 2 2.9375 4
+arc 3 1 3 2.5625 4
+arc 4 2 3 3.375 5
+arc 4 3 2 3.1875 6
+arc 5 2 1 0.125 6
+path 7.5625 6 0 10
+path 7.875 6 0 9 11
+machine out 4 0
+final 3 1.8125
+arc 0 2 2 2.5625 1
+arc 1 2 3 3.375 2
+arc 1 3 2 3.1875 3
+arc 2 2 1 0.125 3
+end
+case nshortest 6 tropical 5 1
+machine in 2 0
+final 0 0.75
+final 1 0.75
+arc 0 1 2 3.4375 1
+arc 0 3 2 2.4375 1
+arc 0 3 1 3.125 1
+arc 0 0 3 2.1875 1
+arc 0 1 1 1.75 1
+path 0.75 0
+path 2.5 1 4
+path 2.9375 1 3
+path 3.1875 1 1
+path 3.875 1 2
+machine out 2 0
+final 0 0.75
+final 1 0.75
+arc 0 3 2 2.4375 1
+arc 0 3 1 3.125 1
+arc 0 0 3 2.1875 1
+arc 0 1 1 1.75 1
+end
+case nshortest 7 tropical 5 1
+machine in 5 0
+final 4 0.875
+arc 0 3 0 3.875 4
+arc 0 2 2 0.4375 1
+arc 0 3 1 1.125 4
+arc 0 0 3 3.4375 2
+arc 1 0 2 3.1875 2
+arc 2 2 3 2.0625 4
+arc 2 1 3 2.3125 3
+arc 2 1 1 1.5625 4
+arc 3 0 3 2.125 4
+arc 3 0 1 1.0 4
+arc 3 2 1 1.3125 4
+arc 3 1 1 0.0625 4
+path 2.0 4 2
+path 4.75 4 0
+path 5.875 4 3 7
+path 6.0625 4 1 4 7
+path 6.375 4 3 5
+machine out 4 0
+final 3 0.875
+arc 0 3 0 3.875 3
+arc 0 2 2 0.4375 1
+arc 0 3 1 1.125 3
+arc 0 0 3 3.4375 2
+arc 1 0 2 3.1875 2
+arc 2 2 3 2.0625 3
+arc 2 1 1 1.5625 3
+end
+case nshortest 8 tropical 4 1
+machine in 6 0
+final 5 3.1875
+arc 0 2 2 1.25 2
+arc 0 0 0 1.5625 3
+arc 0 3 2 2.8125 5
+arc 0 3 0 0.875 2
+arc 1 1 3 0.125 4
+arc 2 0 1 1.5 3
+arc 2 2 2 3.75 3
+arc 2 1 3 2.25 4
+arc 2 1 1 1.625 5
+arc 3 2 1 0.6875 5
+arc 3 2 3 1.375 4
+arc 4 2 2 3.25 5
+arc 4 3 2 0.625 5
+arc 4 3 3 0.25 5
+path 5.4375 5 1 9
+path 5.6875 5 3 8
+path 6.0 5 2
+path 6.0625 5 0 8
+machine out 4 0
+final 3 3.1875
+arc 0 2 2 1.25 1
+arc 0 0 0 1.5625 2
+arc 0 3 2 2.8125 3
+arc 0 3 0 0.875 1
+arc 1 1 1 1.625 3
+arc 2 2 1 0.6875 3
+end
+case nshortest 9 tropical 3 1
+machine in 7 0
+final 4 1.6875
+final 6 0.5625
+arc 0 3 2 3.875 1
+arc 0 1 2 2.0625 4
+arc 2 1 2 0.375 4
+arc 3 2 2 1.625 6
+arc 3 3 1 1.6875 5
+arc 3 3 1 2.5625 6
+arc 3 3 2 3.25 6
+arc 3 1 3 3.375 6
+arc 4 1 2 3.5625 6
+arc 5 1 3 2.3125 6
+arc 5 3 1 2.75 6
+arc 5 3 1 1.875 6
+arc 5 1 1 2.5625 6
+path 3.75 4 1
+path 6.1875 6 1 8
+machine out 3 0
+final 1 1.6875
+final 2 0.5625
+arc 0 1 2 2.0625 1
+arc 1 1 2 3.5625 2
+end
+case nshortest 10 tropical 5 1
+machine in 4 0
+final 3 1.6875
+arc 0 1 1 3.4375 3
+arc 1 2 1 1.4375 3
+arc 1 1 3 3.9375 2
+arc 1 2 2 3.375 3
+arc 1 3 2 1.6875 3
+arc 2 2 1 0.5625 3
+path 5.125 3 0
+machine out 2 0
+final 1 1.6875
+arc 0 1 1 3.4375 1
+end
+case nshortest 11 tropical 5 1
+machine in 4 0
+final 1 3.625
+final 3 2.1875
+arc 0 1 3 0.125 2
+arc 0 1 3 0.25 1
+arc 0 1 0 1.75 2
+arc 0 3 1 2.9375 1
+arc 1 2 1 3.6875 3
+arc 1 3 1 3.5625 3
+arc 1 2 1 0.625 3
+arc 1 2 2 2.625 3
+arc 2 1 0 1.0 3
+arc 2 1 2 3.375 3
+arc 2 1 1 0.5625 3
+arc 2 1 3 0.125 3
+path 2.4375 3 0 11
+path 2.875 3 0 10
+path 3.0625 3 1 6
+path 3.3125 3 0 8
+path 3.875 1 1
+machine out 4 0
+final 1 3.625
+final 3 2.1875
+arc 0 1 3 0.125 2
+arc 0 1 3 0.25 1
+arc 1 2 1 0.625 3
+arc 2 1 0 1.0 3
+arc 2 1 1 0.5625 3
+arc 2 1 3 0.125 3
+end
+case nshortest 12 tropical 2 1
+machine in 5 0
+final 4 0.75
+arc 0 1 1 1.625 4
+arc 0 3 3 2.9375 1
+arc 1 3 2 0.5625 3
+arc 1 3 1 1.6875 3
+arc 1 2 2 3.0625 4
+arc 2 2 2 1.0625 4
+arc 2 1 3 0.0625 3
+arc 2 0 1 0.9375 3
+arc 2 1 3 3.9375 3
+arc 2 3 0 2.625 3
+arc 3 2 0 0.4375 4
+arc 3 0 1 3.9375 4
+path 2.375 4 0
+path 4.6875 4 1 2 10
+machine out 4 0
+final 3 0.75
+arc 0 1 1 1.625 3
+arc 0 3 3 2.9375 1
+arc 1 3 2 0.5625 2
+arc 2 2 0 0.4375 3
+end
+case nshortest 13 tropical 3 1
+machine in 6 0
+final 0 0.5
+final 2 3.625
+final 5 1.75
+arc 0 2 1 4.0 3
+arc 0 3 2 1.4375 3
+arc 1 1 2 1.4375 2
+arc 2 1 2 0.9375 3
+arc 3 1 1 2.25 5
+path 0.5 0
+path 5.4375 5 1 4
+path 8.0 5 0 4
+machine out 3 0
+final 0 0.5
+final 2 1.75
+arc 0 2 1 4.0 1
+arc 0 3 2 1.4375 1
+arc 1 1 1 2.25 2
+end
+case nshortest 14 tropical 4 1
+machine in 7 0
+final 1 2.375
+final 2 2.6875
+final 5 3.125
+final 6 2.1875
+arc 2 3 2 0.75 3
+arc 4 1 1 1.1875 5
+arc 5 1 2 1.0625 6
+machine out 0 -1
+end
+case nshortest 15 tropical 1 1
+machine in 3 0
+final 1 0.625
+final 2 0.1875
+arc 0 3 2 1.375 1
+arc 0 2 3 3.4375 1
+arc 0 3 1 1.25 1
+arc 0 2 3 0.3125 1
+arc 0 2 2 3.3125 1
+arc 0 3 1 1.5625 2
+arc 1 0 3 0.3125 2
+arc 1 0 2 1.75 2
+arc 1 2 1 2.5 2
+path 0.8125 2 3 6
+machine out 3 0
+final 2 0.1875
+arc 0 2 3 0.3125 1
+arc 1 0 3 0.3125 2
+end
+case nshortest 16 tropical 4 1
+machine in 1 0
+final 0 0.125
+path 0.125 0
+machine out 1 0
+final 0 0.125
+end
+case nshortest 17 tropical 1 1
+machine in 1 0
+final 0 1.1875
+path 1.1875 0
+machine out 1 0
+final 0 1.1875
+end
+case nshortest 18 tropical 4 1
+machine in 6 0
+final 2 2.3125
+final 5 3.3125
+arc 0 2 1 2.125 1
+arc 0 2 2 3.5625 1
+arc 0 1 1 1.25 3
+arc 1 2 2 3.5 5
+arc 1 1 2 0.3125 4
+arc 1 1 1 2.375 5
+arc 2 2 1 2.4375 5
+arc 2 2 3 2.0 4
+arc 3 3 3 0.625 4
+path 7.8125 5 0 5
+path 8.9375 5 0 3
+path 9.25 5 1 5
+path 10.375 5 1 3
+machine out 3 0
+final 2 3.3125
+arc 0 2 1 2.125 1
+arc 0 2 2 3.5625 1
+arc 1 2 2 3.5 2
+arc 1 1 1 2.375 2
+end
+case nshortest 19 tropical 5 1
+machine in 2 0
+final 1 3.6875
+arc 0 3 0 4.0 1
+arc 0 0 1 3.875 1
+path 7.5625 1 1
+path 7.6875 1 0
+machine out 2 0
+final 1 3.6875
+arc 0 3 0 4.0 1
+arc 0 0 1 3.875 1
+end
+case nshortest 20 tropical 2 1
+machine in 3 0
+final 1 3.375
+final 2 3.9375
+arc 0 0 1 1.875 2
+arc 0 1 3 1.125 1
+arc 0 3 2 0.6875 2
+arc 0 3 1 0.5625 1
+path 3.9375 1 3
+path 4.5 1 1
+machine out 2 0
+final 1 3.375
+arc 0 1 3 1.125 1
+arc 0 3 1 0.5625 1
+end
+case nshortest 21 tropical 1 1
+machine in 5 0
+final 1 2.5
+final 4 0.625
+arc 0 3 2 1.875 4
+arc 0 3 3 2.3125 2
+arc 1 3 3 1.5 4
+arc 1 1 1 2.875 2
+arc 1 2 1 1.875 2
+arc 1 3 1 1.4375 4
+arc 1 3 1 1.75 2
+arc 2 1 2 3.5 4
+arc 3 0 0 1.0625 4
+arc 3 2 2 0.9375 4
+arc 3 1 2 3.8125 4
+arc 3 1 0 3.1875 4
+arc 3 3 2 1.1875 4
+arc 3 1 3 2.6875 4
+path 2.5 4 0
+machine out 2 0
+final 1 0.625
+arc 0 3 2 1.875 1
+end
+case nshortest 22 tropical 6 1
+machine in 1 0
+final 0 0.8125
+path 0.8125 0
+machine out 1 0
+final 0 0.8125
+end
+case nshortest 23 tropical 4 1
+machine in 2 0
+final 1 3.875
+arc 0 2 2 2.8125 1
+path 6.6875 1 0
+machine out 2 0
+final 1 3.875
+arc 0 2 2 2.8125 1
+end
+case nshortest 24 tropical 5 1
+machine in 1 0
+final 0 0.4375
+path 0.4375 0
+machine out 1 0
+final 0 0.4375
+end
+case nshortest 25 tropical 4 1
+machine in 4 0
+final 1 2.625
+final 2 0.0625
+final 3 1.3125
+arc 0 2 3 3.1875 3
+arc 0 2 3 3.375 2
+arc 1 2 1 2.9375 2
+arc 2 3 1 3.25 3
+arc 2 3 2 3.9375 3
+arc 2 3 2 0.8125 3
+path 3.4375 2 1
+path 4.5 3 0
+path 5.5 3 1 5
+path 7.9375 3 1 3
+machine out 3 0
+final 1 0.0625
+final 2 1.3125
+arc 0 2 3 3.1875 2
+arc 0 2 3 3.375 1
+arc 1 3 1 3.25 2
+arc 1 3 2 0.8125 2
+end
+case nshortest 26 tropical 1 1
+machine in 4 0
+final 0 0.375
+final 3 1.25
+arc 0 2 2 1.375 1
+arc 0 3 0 1.75 1
+arc 0 2 1 3.4375 1
+arc 0 0 0 2.5 1
+arc 1 3 0 2.75 2
+arc 1 0 0 0.6875 3
+arc 1 3 3 2.8125 2
+arc 1 0 2 2.875 3
+arc 1 2 2 2.9375 2
+arc 2 1 2 2.8125 3
+arc 2 3 3 0.25 3
+arc 2 1 2 0.125 3
+path 0.375 0
+machine out 1 0
+final 0 0.375
+end
+case nshortest 27 tropical 5 1
+machine in 6 0
+final 1 1.125
+final 2 2.6875
+final 3 3.8125
+final 5 1.625
+arc 0 3 2 1.75 4
+arc 0 3 3 0.625 2
+arc 0 3 3 3.3125 2
+arc 1 2 3 2.5625 5
+arc 1 1 3 0.875 2
+arc 2 3 1 1.375 3
+arc 3 0 2 2.5 4
+arc 3 2 3 1.6875 5
+arc 4 2 0 1.9375 5
+path 3.3125 2 1
+path 5.3125 5 0 8
+path 5.3125 5 1 5 7
+path 5.8125 3 1 5
+path 6.0 2 2
+machine out 5 0
+final 1 2.6875
+final 2 3.8125
+final 4 1.625
+arc 0 3 2 1.75 3
+arc 0 3 3 0.625 1
+arc 0 3 3 3.3125 1
+arc 1 3 1 1.375 2
+arc 2 2 3 1.6875 4
+arc 3 2 0 1.9375 4
+end
+case nshortest 28 tropical 2 1
+machine in 5 0
+final 2 1.625
+final 4 3.25
+arc 0 2 2 0.125 1
+arc 0 3 1 0.75 3
+arc 1 1 2 2.375 3
+arc 2 0 2 3.25 4
+arc 2 0 1 1.0 3
+machine out 0 -1
+end
+case nshortest 29 tropical 4 1
+machine in 5 0
+final 3 3.8125
+final 4 3.875
+arc 3 2 2 2.0 4
+machine out 0 -1
+end
+case nshortest 30 tropical 6 1
+machine in 5 0
+final 0 1.75
+final 1 0.375
+final 4 1.9375
+arc 0 2 2 0.9375 3
+arc 0 3 1 2.6875 3
+arc 1 0 1 0.125 4
+arc 1 3 1 0.625 2
+arc 1 1 0 2.8125 3
+arc 2 2 2 2.3125 3
+arc 2 1 3 4.0 4
+arc 2 1 2 0.6875 3
+arc 3 2 2 3.5625 4
+arc 3 0 1 0.125 4
+arc 3 3 2 3.0625 4
+path 1.75 0
+path 3.0 4 0 9
+path 4.75 4 1 9
+path 5.9375 4 0 10
+path 6.4375 4 0 8
+path 7.6875 4 1 10
+machine out 3 0
+final 0 1.75
+final 2 1.9375
+arc 0 2 2 0.9375 1
+arc 0 3 1 2.6875 1
+arc 1 2 2 3.5625 2
+arc 1 0 1 0.125 2
+arc 1 3 2 3.0625 2
+end
+case nshortest 31 tropical 2 1
+machine in 1 0
+final 0 2.25
+path 2.25 0
+machine out 1 0
+final 0 2.25
+end
+case nshortest 32 tropical 4 1
+machine in 7 0
+final 0 1.75
+final 2 2.4375
+final 4 2.125
+final 5 2.625
+final 6 2.75
+arc 0 1 3 3.3125 6
+arc 2 1 3 3.0 6
+arc 3 3 2 3.75 5
+arc 5 3 0 0.9375 6
+path 1.75 0
+path 6.0625 6 0
+machine out 2 0
+final 0 1.75
+final 1 2.75
+arc 0 1 3 3.3125 1
+end
+case nshortest 33 tropical 6 1
+machine in 6 0
+final 0 3.8125
+final 1 2.4375
+final 5 4.0
+arc 0 3 3 3.5625 2
+arc 0 2 0 1.4375 2
+arc 0 1 3 0.875 4
+arc 0 1 2 3.1875 4
+arc 0 1 2 3.0 2
+arc 1 0 3 3.3125 4
+arc 2 1 1 3.25 3
+arc 2 0 2 4.0 3
+arc 3 1 3 3.375 4
+arc 3 1 1 1.4375 5
+arc 4 3 1 2.8125 5
+arc 4 1 0 1.0 5
+arc 4 1 3 3.1875 5
+path 3.8125 0
+path 5.875 5 2 11
+path 7.6875 5 2 10
+path 8.0625 5 2 12
+path 8.1875 5 3 11
+path 10.0 5 3 10
+machine out 3 0
+final 0 3.8125
+final 2 4.0
+arc 0 1 3 0.875 1
+arc 0 1 2 3.1875 1
+arc 1 3 1 2.8125 2
+arc 1 1 0 1.0 2
+arc 1 1 3 3.1875 2
+end
+case nshortest 34 tropical 6 1
+machine in 7 0
+final 4 2.125
+final 5 0.5
+final 6 1.9375
+arc 0 2 2 0.875 4
+arc 1 1 2 0.8125 5
+arc 3 0 1 0.6875 4
+arc 3 1 2 0.375 4
+arc 4 1 3 0.3125 5
+arc 4 0 0 3.1875 5
+arc 4 3 3 1.6875 5
+arc 5 1 3 4.0 6
+arc 5 2 1 0.9375 6
+path 1.6875 5 0 4
+path 3.0 4 0
+path 3.0625 5 0 6
+path 4.0625 6 0 4 8
+path 4.5625 5 0 5
+path 5.4375 6 0 6 8
+machine out 4 0
+final 1 2.125
+final 2 0.5
+final 3 1.9375
+arc 0 2 2 0.875 1
+arc 1 1 3 0.3125 2
+arc 1 0 0 3.1875 2
+arc 1 3 3 1.6875 2
+arc 2 2 1 0.9375 3
+end
+case nshortest 35 tropical 3 1
+machine in 6 0
+final 1 2.875
+final 5 3.125
+arc 0 2 2 3.25 2
+arc 0 1 2 2.0625 5
+arc 0 0 3 0.1875 2
+arc 1 0 1 2.125 2
+arc 2 2 1 2.1875 3
+arc 3 0 2 1.25 5
+arc 3 2 0 0.375 5
+arc 4 2 3 3.1875 5
+arc 4 1 1 2.0625 5
+path 5.1875 5 1
+path 5.875 5 2 4 6
+path 6.75 5 2 4 5
+machine out 4 0
+final 3 3.125
+arc 0 1 2 2.0625 3
+arc 0 0 3 0.1875 1
+arc 1 2 1 2.1875 2
+arc 2 0 2 1.25 3
+arc 2 2 0 0.375 3
+end
+case nshortest 36 tropical 3 1
+machine in 6 0
+final 5 3.0
+arc 0 0 3 3.5 1
+arc 0 2 2 1.25 2
+arc 0 3 3 2.0625 3
+arc 1 2 2 3.0625 2
+arc 1 3 3 2.1875 3
+arc 1 1 3 2.0 4
+arc 3 2 1 2.0625 5
+arc 3 1 2 3.875 5
+arc 3 0 1 2.125 5
+arc 4 1 2 1.875 5
+arc 4 1 2 3.375 5
+path 7.125 5 2 6
+path 7.1875 5 2 8
+path 8.9375 5 2 7
+machine out 3 0
+final 2 3.0
+arc 0 3 3 2.0625 1
+arc 1 2 1 2.0625 2
+arc 1 1 2 3.875 2
+arc 1 0 1 2.125 2
+end
+case nshortest 37 tropical 1 1
+machine in 3 0
+final 1 3.9375
+final 2 0.5625
+machine out 0 -1
+end
+case nshortest 38 tropical 5 1
+machine in 4 0
+final 0 3.125
+final 3 0.4375
+arc 0 1 1 1.75 3
+arc 0 1 3 1.6875 2
+arc 1 2 3 0.6875 2
+arc 1 0 1 4.0 2
+arc 2 0 1 3.8125 3
+path 2.1875 3 0
+path 3.125 0
+path 5.9375 3 1 4
+machine out 3 0
+final 0 3.125
+final 2 0.4375
+arc 0 1 1 1.75 2
+arc 0 1 3 1.6875 1
+arc 1 0 1 3.8125 2
+end
+case nshortest 39 tropical 1 1
+machine in 2 0
+final 1 2.25
+arc 0 3 1 2.0625 1
+arc 0 0 2 3.875 1
+arc 0 1 3 3.0625 1
+arc 0 1 0 0.625 1
+arc 0 3 2 2.3125 1
+arc 0 0 2 1.5625 1
+path 2.875 1 3
+machine out 2 0
+final 1 2.25
+arc 0 1 0 0.625 1
+end
+case nshortest 40 tropical 6 1
+machine in 4 0
+final 1 1.9375
+final 2 1.75
+final 3 3.8125
+arc 0 2 2 2.4375 3
+arc 0 2 0 3.875 3
+arc 0 1 3 3.375 3
+arc 0 2 3 0.25 1
+arc 0 2 1 1.25 2
+arc 1 3 3 0.4375 3
+arc 1 1 2 3.6875 3
+arc 2 2 2 0.4375 3
+path 2.1875 1 3
+path 3.0 2 4
+path 4.5 3 3 5
+path 5.5 3 4 7
+path 6.25 3 0
+path 7.1875 3 2
+machine out 4 0
+final 1 1.9375
+final 2 1.75
+final 3 3.8125
+arc 0 2 2 2.4375 3
+arc 0 1 3 3.375 3
+arc 0 2 3 0.25 1
+arc 0 2 1 1.25 2
+arc 1 3 3 0.4375 3
+arc 2 2 2 0.4375 3
+end
+case nshortest 41 tropical 3 1
+machine in 6 0
+final 2 0.8125
+final 5 3.625
+arc 0 3 2 2.5625 3
+arc 0 1 1 1.125 1
+arc 0 0 2 2.8125 4
+arc 1 3 3 2.5625 2
+arc 1 3 3 2.625 3
+arc 1 0 0 4.0 2
+arc 1 3 1 0.375 4
+arc 1 0 2 2.0 5
+arc 2 1 0 3.9375 3
+arc 2 1 2 0.6875 4
+arc 2 3 2 1.0 3
+arc 4 3 3 1.25 5
+arc 4 3 0 0.0625 5
+path 4.5 2 1 3
+path 5.1875 5 1 6 12
+path 5.9375 2 1 5
+machine out 5 0
+final 2 0.8125
+final 4 3.625
+arc 0 1 1 1.125 1
+arc 1 3 3 2.5625 2
+arc 1 0 0 4.0 2
+arc 1 3 1 0.375 3
+arc 3 3 0 0.0625 4
+end
+case nshortest 42 tropical 6 1
+machine in 2 0
+final 1 0.4375
+arc 0 0 1 0.75 1
+arc 0 3 0 3.0625 1
+arc 0 2 1 1.3125 1
+path 1.1875 1 0
+path 1.75 1 2
+path 3.5 1 1
+machine out 2 0
+final 1 0.4375
+arc 0 0 1 0.75 1
+arc 0 3 0 3.0625 1
+arc 0 2 1 1.3125 1
+end
+case nshortest 43 tropical 2 1
+machine in 4 0
+final 3 4.0
+arc 0 1 3 0.75 1
+arc 1 3 1 1.5625 2
+arc 1 1 2 2.75 2
+arc 1 2 0 2.9375 3
+arc 1 2 0 1.9375 3
+arc 1 0 2 1.1875 3
+arc 1 3 1 2.4375 3
+arc 2 1 1 1.375 3
+arc 2 1 2 2.875 3
+arc 2 1 1 0.8125 3
+path 5.9375 3 0 5
+path 6.6875 3 0 4
+machine out 3 0
+final 2 4.0
+arc 0 1 3 0.75 1
+arc 1 2 0 1.9375 2
+arc 1 0 2 1.1875 2
+end
+case nshortest 44 tropical 3 1
+machine in 2 0
+final 1 3.875
+arc 0 2 1 0.25 1
+arc 0 3 2 0.25 1
+arc 0 1 2 2.5625 1
+arc 0 0 2 0.25 1
+arc 0 1 0 3.6875 1
+arc 0 0 0 3.25 1
+arc 0 3 1 3.0 1
+arc 0 0 2 2.75 1
+arc 0 3 3 1.25 1
+arc 0 2 3 1.1875 1
+arc 0 2 1 2.75 1
+arc 0 2 3 3.375 1
+path 4.125 1 0
+path 4.125 1 1
+path 4.125 1 3
+machine out 2 0
+final 1 3.875
+arc 0 2 1 0.25 1
+arc 0 3 2 0.25 1
+arc 0 0 2 0.25 1
+end
+case nshortest 45 tropical 1 1
+machine in 3 0
+final 1 2.4375
+final 2 3.1875
+machine out 0 -1
+end
+case nshortest 46 tropical 2 1
+machine in 3 0
+final 0 3.5
+final 2 1.0625
+arc 0 3 1 1.6875 2
+arc 0 1 1 4.0 1
+arc 1 1 0 0.75 2
+arc 1 1 3 0.3125 2
+path 2.75 2 0
+path 3.5 0
+machine out 2 0
+final 0 3.5
+final 1 1.0625
+arc 0 3 1 1.6875 1
+end
+case nshortest 47 tropical 3 1
+machine in 3 0
+final 2 0.875
+arc 0 3 2 1.3125 1
+arc 0 0 0 0.9375 2
+arc 0 3 1 3.5625 1
+arc 0 1 2 1.25 2
+arc 0 0 1 0.1875 1
+arc 0 2 2 0.75 2
+arc 1 3 1 1.125 2
+arc 1 1 1 0.0625 2
+arc 1 2 1 1.25 2
+arc 1 3 3 0.4375 2
+arc 1 3 3 0.4375 2
+arc 1 2 0 0.625 2
+arc 1 2 2 3.6875 2
+arc 1 1 3 3.0625 2
+path 1.125 2 4 7
+path 1.5 2 4 9
+path 1.5 2 4 10
+machine out 3 0
+final 2 0.875
+arc 0 0 1 0.1875 1
+arc 1 1 1 0.0625 2
+arc 1 3 3 0.4375 2
+arc 1 3 3 0.4375 2
+end
+case nshortest 48 tropical 2 1
+machine in 6 0
+final 0 0.625
+final 2 1.5625
+final 3 3.1875
+final 5 2.875
+path 0.625 0
+machine out 1 0
+final 0 0.625
+end
+case nshortest 49 tropical 6 1
+machine in 4 0
+final 0 3.5
+final 3 2.0
+arc 1 0 3 0.1875 3
+path 3.5 0
+machine out 1 0
+final 0 3.5
+end
+case nshortest 50 tropical 2 1
+machine in 6 0
+final 1 3.75
+final 4 0.625
+final 5 0.125
+arc 0 2 1 3.4375 1
+arc 0 1 3 1.6875 2
+arc 0 2 1 1.8125 3
+arc 1 3 3 2.0625 2
+arc 2 3 2 0.0625 5
+arc 2 0 2 3.125 5
+arc 2 1 3 1.25 3
+arc 2 1 3 2.6875 5
+arc 3 2 3 3.0 5
+arc 4 3 2 2.9375 5
+path 1.875 5 1 4
+path 4.5 5 1 7
+machine out 3 0
+final 2 0.125
+arc 0 1 3 1.6875 1
+arc 1 3 2 0.0625 2
+arc 1 1 3 2.6875 2
+end
+case nshortest 51 tropical 2 1
+machine in 7 0
+final 0 3.625
+final 1 1.3125
+final 5 0.625
+final 6 3.625
+arc 0 3 2 1.125 2
+arc 2 1 1 2.1875 4
+arc 2 2 1 1.125 6
+arc 3 3 1 1.625 5
+arc 3 1 1 3.375 5
+arc 4 1 0 2.9375 5
+path 3.625 0
+path 5.875 6 0 2
+machine out 3 0
+final 0 3.625
+final 2 3.625
+arc 0 3 2 1.125 1
+arc 1 2 1 1.125 2
+end
+case nshortest 52 tropical 5 1
+machine in 3 0
+final 2 0.9375
+arc 1 1 1 1.5 2
+arc 1 2 2 1.25 2
+arc 1 1 1 1.75 2
+arc 1 0 1 1.625 2
+arc 1 0 2 2.375 2
+arc 1 2 1 0.875 2
+arc 1 2 0 2.1875 2
+machine out 0 -1
+end
+case nshortest 53 tropical 6 1
+machine in 6 0
+final 0 2.5
+final 3 1.625
+final 5 4.0
+arc 0 2 2 3.0 3
+arc 1 3 3 0.75 3
+arc 1 2 1 1.9375 4
+arc 1 1 3 3.3125 5
+arc 3 3 3 1.4375 5
+arc 3 2 1 1.4375 5
+arc 4 1 1 2.25 5
+arc 4 0 3 1.625 5
+arc 4 3 2 1.8125 5
+path 2.5 0
+path 4.625 3 0
+path 8.4375 5 0 4
+path 8.4375 5 0 5
+machine out 3 0
+final 0 2.5
+final 1 1.625
+final 2 4.0
+arc 0 2 2 3.0 1
+arc 1 3 3 1.4375 2
+arc 1 2 1 1.4375 2
+end
+case nshortest 54 tropical 4 1
+machine in 1 0
+final 0 0.4375
+path 0.4375 0
+machine out 1 0
+final 0 0.4375
+end
+case nshortest 55 tropical 2 1
+machine in 7 0
+final 0 3.5
+final 1 3.625
+final 3 2.6875
+final 5 1.0
+final 6 2.5625
+arc 0 0 1 3.0 2
+arc 0 3 1 3.3125 5
+arc 1 1 2 1.9375 2
+arc 2 1 1 2.0625 3
+arc 2 3 3 3.625 6
+arc 2 3 2 2.625 5
+arc 3 2 0 3.4375 5
+arc 4 1 3 3.375 6
+arc 4 3 3 2.25 6
+arc 4 1 3 3.0625 6
+arc 5 3 0 0.5625 6
+path 3.5 0
+path 4.3125 5 1
+machine out 2 0
+final 0 3.5
+final 1 1.0
+arc 0 3 1 3.3125 1
+end
+case nshortest 56 tropical 6 1
+machine in 1 0
+final 0 2.0625
+path 2.0625 0
+machine out 1 0
+final 0 2.0625
+end
+case nshortest 57 tropical 3 1
+machine in 1 0
+final 0 0.25
+path 0.25 0
+machine out 1 0
+final 0 0.25
+end
+case nshortest 58 tropical 4 1
+machine in 3 0
+final 2 0.5
+arc 0 2 1 3.6875 2
+arc 1 1 3 3.5625 2
+path 4.1875 2 0
+machine out 2 0
+final 1 0.5
+arc 0 2 1 3.6875 1
+end
+case nshortest 59 tropical 5 1
+machine in 3 0
+final 2 0.25
+arc 0 2 1 1.6875 1
+arc 0 2 3 2.6875 1
+arc 0 2 2 0.8125 2
+arc 0 1 0 3.625 1
+arc 1 3 1 0.9375 2
+arc 1 2 3 2.5625 2
+path 1.0625 2 2
+path 2.875 2 0 4
+path 3.875 2 1 4
+path 4.5 2 0 5
+path 4.8125 2 3 4
+machine out 3 0
+final 2 0.25
+arc 0 2 1 1.6875 1
+arc 0 2 3 2.6875 1
+arc 0 2 2 0.8125 2
+arc 0 1 0 3.625 1
+arc 1 3 1 0.9375 2
+arc 1 2 3 2.5625 2
+end
+case nshortest 0 tropical 6 0
+machine in 2 0
+final 0 2.75
+final 1 0.9375
+arc 0 1 1 3.3125 0
+arc 1 3 0 1.75 1
+path 2.75 0
+path 6.0625 0 0
+path 9.375 0 0 0
+path 12.6875 0 0 0 0
+path 16.0 0 0 0 0 0
+path 19.3125 0 0 0 0 0 0
+machine out 1 0
+final 0 2.75
+arc 0 1 1 3.3125 0
+end
+case nshortest 1 tropical 3 0
+machine in 3 0
+final 1 2.0625
+final 2 0.5625
+arc 0 1 3 0.625 1
+arc 1 2 3 0.6875 1
+arc 2 1 2 3.6875 0
+arc 2 3 2 1.9375 2
+path 2.6875 1 0
+path 3.375 1 0 1
+path 4.0625 1 0 1 1
+machine out 2 0
+final 1 2.0625
+arc 0 1 3 0.625 1
+arc 1 2 3 0.6875 1
+end
+case nshortest 2 tropical 1 0
+machine in 5 0
+final 2 3.9375
+final 4 2.5625
+arc 1 1 1 1.5625 0
+arc 3 3 1 1.3125 0
+machine out 0 -1
+end
+case nshortest 3 tropical 4 0
+machine in 1 0
+final 0 0.5625
+arc 0 0 1 1.3125 0
+arc 0 2 0 1.125 0
+arc 0 2 3 0.5 0
+arc 0 2 3 2.375 0
+arc 0 3 2 2.9375 0
+arc 0 2 1 1.375 0
+arc 0 0 3 3.875 0
+arc 0 3 1 0.3125 0
+path 0.5625 0
+path 0.875 0 7
+path 1.0625 0 2
+path 1.1875 0 7 7
+machine out 1 0
+final 0 0.5625
+arc 0 2 3 0.5 0
+arc 0 3 1 0.3125 0
+end
+case nshortest 4 tropical 2 0
+machine in 4 0
+final 0 1.0
+final 2 0.6875
+final 3 1.6875
+arc 0 2 1 3.625 0
+arc 0 3 2 0.625 0
+path 1.0 0
+path 1.625 0 1
+machine out 1 0
+final 0 1.0
+arc 0 3 2 0.625 0
+end
+case nshortest 5 tropical 6 0
+machine in 2 0
+final 1 1.4375
+arc 0 1 3 4.0 0
+machine out 0 -1
+end
+case nshortest 6 tropical 1 0
+machine in 5 0
+final 3 2.25
+final 4 2.3125
+machine out 0 -1
+end
+case nshortest 7 tropical 3 0
+machine in 2 0
+final 0 1.875
+final 1 0.5625
+arc 0 1 3 3.9375 1
+path 1.875 0
+path 4.5 1 0
+machine out 2 0
+final 0 1.875
+final 1 0.5625
+arc 0 1 3 3.9375 1
+end
+case nshortest 8 tropical 5 0
+machine in 5 0
+final 0 2.5625
+final 3 0.125
+final 4 2.0625
+arc 0 1 0 2.0 4
+arc 1 1 1 3.5 0
+arc 2 2 2 2.4375 1
+arc 4 1 2 1.875 2
+arc 4 2 3 3.75 2
+arc 4 0 0 1.3125 2
+path 2.5625 0
+path 4.0625 4 0
+path 11.8125 0 0 5 2 1
+path 12.375 0 0 3 2 1
+path 13.3125 4 0 5 2 1 0
+machine out 4 0
+final 0 2.5625
+final 3 2.0625
+arc 0 1 0 2.0 3
+arc 1 1 1 3.5 0
+arc 2 2 2 2.4375 1
+arc 3 1 2 1.875 2
+arc 3 0 0 1.3125 2
+end
+case nshortest 9 tropical 2 0
+machine in 3 0
+final 2 2.75
+arc 0 1 3 3.6875 0
+arc 0 1 2 4.0 1
+arc 0 3 2 1.6875 2
+arc 1 3 3 3.4375 1
+arc 2 2 0 2.1875 1
+arc 2 1 2 1.625 1
+arc 2 2 2 3.3125 1
+path 4.4375 2 2
+path 8.125 2 0 2
+machine out 2 0
+final 1 2.75
+arc 0 1 3 3.6875 0
+arc 0 3 2 1.6875 1
+end
+case nshortest 10 tropical 3 0
+machine in 1 0
+final 0 3.5625
+arc 0 3 3 2.8125 0
+arc 0 3 1 1.4375 0
+path 3.5625 0
+path 5.0 0 1
+path 6.375 0 0
+machine out 1 0
+final 0 3.5625
+arc 0 3 3 2.8125 0
+arc 0 3 1 1.4375 0
+end
+case nshortest 11 tropical 1 0
+machine in 1 0
+final 0 3.25
+arc 0 0 0 0.5 0
+arc 0 2 2 0.125 0
+arc 0 0 0 3.4375 0
+arc 0 2 2 3.5625 0
+arc 0 3 1 0.4375 0
+arc 0 2 1 1.3125 0
+arc 0 1 2 1.1875 0
+arc 0 3 3 1.9375 0
+arc 0 2 3 2.0 0
+path 3.25 0
+machine out 1 0
+final 0 3.25
+end
+case nshortest 12 tropical 4 0
+machine in 2 0
+final 0 2.75
+final 1 1.0
+arc 0 1 3 1.9375 0
+arc 0 2 1 3.1875 1
+arc 0 1 3 2.4375 1
+arc 0 0 1 0.6875 1
+arc 1 1 3 3.1875 1
+arc 1 0 3 2.6875 1
+arc 1 2 1 3.3125 0
+arc 1 3 3 1.3125 1
+arc 1 3 3 3.0 1
+arc 1 1 1 3.75 0
+path 1.6875 1 3
+path 2.75 0
+path 3.0 1 3 7
+path 3.4375 1 2
+machine out 2 0
+final 0 2.75
+final 1 1.0
+arc 0 1 3 2.4375 1
+arc 0 0 1 0.6875 1
+arc 1 3 3 1.3125 1
+end
+case nshortest 13 tropical 2 0
+machine in 1 0
+final 0 4.0
+arc 0 2 3 2.0 0
+arc 0 2 1 2.0625 0
+arc 0 3 2 0.0625 0
+arc 0 2 3 0.5625 0
+arc 0 2 2 2.375 0
+arc 0 1 1 1.5 0
+arc 0 2 1 3.875 0
+arc 0 1 1 2.375 0
+arc 0 1 3 1.375 0
+path 4.0 0
+path 4.0625 0 2
+machine out 1 0
+final 0 4.0
+arc 0 3 2 0.0625 0
+end
+case nshortest 14 tropical 6 0
+machine in 4 0
+final 0 1.4375
+final 1 2.25
+final 3 1.5625
+arc 0 0 3 1.75 3
+arc 1 1 3 1.6875 2
+arc 2 3 0 2.0 0
+arc 3 3 1 1.4375 2
+arc 3 1 2 3.125 0
+path 1.4375 0
+path 3.3125 3 0
+path 6.3125 0 0 4
+path 6.625 0 0 3 2
+path 8.1875 3 0 4 0
+path 8.5 3 0 3 2 0
+machine out 3 0
+final 0 1.4375
+final 2 1.5625
+arc 0 0 3 1.75 2
+arc 1 3 0 2.0 0
+arc 2 3 1 1.4375 1
+arc 2 1 2 3.125 0
+end
+case nshortest 15 tropical 4 0
+machine in 3 0
+final 2 1.5
+arc 1 2 1 0.6875 0
+machine out 0 -1
+end
+case nshortest 16 tropical 5 0
+machine in 1 0
+final 0 1.625
+arc 0 0 3 2.875 0
+arc 0 1 1 1.625 0
+arc 0 1 2 3.9375 0
+arc 0 3 1 3.75 0
+path 1.625 0
+path 3.25 0 1
+path 4.5 0 0
+path 4.875 0 1 1
+path 5.375 0 3
+machine out 1 0
+final 0 1.625
+arc 0 0 3 2.875 0
+arc 0 1 1 1.625 0
+arc 0 3 1 3.75 0
+end
+case nshortest 17 tropical 3 0
+machine in 4 0
+final 1 1.0
+final 2 0.0625
+final 3 0.5
+arc 0 3 2 3.5625 3
+arc 0 3 1 3.125 3
+arc 1 1 3 0.5625 0
+arc 2 3 3 1.1875 0
+arc 2 1 2 1.3125 3
+arc 2 0 1 3.375 1
+arc 2 2 3 3.875 0
+arc 2 2 3 1.625 2
+arc 3 0 3 0.9375 3
+arc 3 0 3 2.1875 3
+path 3.625 3 1
+path 4.0625 3 0
+path 4.5625 3 1 8
+machine out 2 0
+final 1 0.5
+arc 0 3 2 3.5625 1
+arc 0 3 1 3.125 1
+arc 1 0 3 0.9375 1
+end
+case nshortest 18 tropical 5 0
+machine in 3 0
+final 2 1.875
+arc 0 2 1 2.875 1
+arc 0 1 2 1.9375 0
+arc 0 2 3 4.0 2
+arc 2 1 1 1.25 2
+path 5.875 2 2
+path 7.125 2 2 3
+path 7.8125 2 1 2
+path 8.375 2 2 3 3
+path 9.0625 2 1 2 3
+machine out 2 0
+final 1 1.875
+arc 0 1 2 1.9375 0
+arc 0 2 3 4.0 1
+arc 1 1 1 1.25 1
+end
+case nshortest 19 tropical 5 0
+machine in 5 0
+final 4 2.75
+arc 0 3 2 2.125 3
+arc 2 2 0 2.6875 1
+arc 2 3 2 1.8125 2
+arc 2 2 3 1.4375 4
+machine out 0 -1
+end
+case nshortest 20 tropical 2 0
+machine in 5 0
+final 4 2.25
+arc 0 0 2 2.875 4
+arc 4 2 0 1.1875 4
+path 5.125 4 0
+path 6.3125 4 0 1
+machine out 2 0
+final 1 2.25
+arc 0 0 2 2.875 1
+arc 1 2 0 1.1875 1
+end
+case nshortest 21 tropical 4 0
+machine in 2 0
+final 1 3.4375
+arc 0 1 1 3.375 1
+arc 0 3 1 3.5 0
+arc 0 1 3 2.25 1
+path 5.6875 1 2
+path 6.8125 1 0
+path 9.1875 1 1 2
+path 10.3125 1 1 0
+machine out 2 0
+final 1 3.4375
+arc 0 1 1 3.375 1
+arc 0 3 1 3.5 0
+arc 0 1 3 2.25 1
+end
+case nshortest 22 tropical 4 0
+machine in 3 0
+final 2 3.75
+arc 0 1 1 0.6875 1
+arc 0 1 2 3.0625 2
+arc 0 1 3 2.125 1
+arc 0 1 2 3.0 1
+arc 1 1 2 1.8125 0
+arc 1 3 3 2.625 2
+arc 1 2 1 1.4375 0
+arc 2 1 3 1.9375 2
+arc 2 2 1 3.0 1
+arc 2 1 3 0.25 0
+path 6.8125 2 1
+path 7.0625 2 0 5
+path 8.5 2 2 5
+path 8.75 2 1 7
+machine out 3 0
+final 2 3.75
+arc 0 1 1 0.6875 1
+arc 0 1 2 3.0625 2
+arc 0 1 3 2.125 1
+arc 1 3 3 2.625 2
+arc 2 1 3 1.9375 2
+end
+case nshortest 23 tropical 1 0
+machine in 3 0
+final 1 3.625
+final 2 3.0
+arc 0 1 1 1.75 2
+arc 2 1 3 2.8125 0
+path 4.75 2 0
+machine out 2 0
+final 1 3.0
+arc 0 1 1 1.75 1
+end
+case nshortest 24 tropical 5 0
+machine in 3 0
+final 0 3.75
+final 2 1.6875
+arc 1 3 2 1.75 0
+arc 1 2 3 2.625 1
+arc 2 1 0 1.5 0
+path 3.75 0
+machine out 1 0
+final 0 3.75
+end
+case nshortest 25 tropical 3 0
+machine in 3 0
+final 0 0.375
+final 1 2.375
+final 2 3.5625
+path 0.375 0
+machine out 1 0
+final 0 0.375
+end
+case nshortest 26 tropical 2 0
+machine in 3 0
+final 0 1.375
+final 2 2.0
+arc 1 3 1 0.875 1
+arc 1 1 3 0.4375 2
+arc 2 2 0 0.375 0
+arc 2 1 3 2.875 0
+arc 2 1 3 3.0 1
+path 1.375 0
+machine out 1 0
+final 0 1.375
+end
+case nshortest 27 tropical 3 0
+machine in 5 0
+final 0 0.5
+final 3 3.25
+final 4 3.3125
+arc 0 2 1 3.9375 3
+arc 0 2 1 3.25 0
+arc 3 2 1 3.625 2
+arc 4 3 0 0.5625 0
+arc 4 3 1 0.4375 2
+arc 4 3 1 3.75 2
+path 0.5 0
+path 3.75 0 1
+path 7.0 0 1 1
+machine out 1 0
+final 0 0.5
+arc 0 2 1 3.25 0
+end
+case nshortest 28 tropical 2 0
+machine in 2 0
+final 1 3.8125
+arc 0 0 1 0.3125 1
+arc 0 2 3 2.5 0
+arc 0 0 1 1.5 1
+arc 0 3 3 3.375 0
+arc 0 2 1 1.25 1
+arc 1 1 3 1.625 0
+arc 1 0 2 0.3125 0
+arc 1 1 2 1.4375 1
+arc 1 2 3 3.875 1
+arc 1 1 2 1.4375 1
+path 4.125 1 0
+path 4.75 1 0 6 0
+machine out 2 0
+final 1 3.8125
+arc 0 0 1 0.3125 1
+arc 1 0 2 0.3125 0
+end
+case nshortest 29 tropical 6 0
+machine in 4 0
+final 1 2.125
+final 2 2.3125
+final 3 0.5
+arc 0 2 2 2.875 0
+arc 0 3 1 0.125 2
+arc 1 2 2 1.25 0
+arc 2 2 1 0.5 3
+arc 3 3 3 2.4375 0
+arc 3 3 1 0.5 3
+arc 3 1 1 2.8125 3
+path 1.125 3 1 3
+path 1.625 3 1 3 5
+path 2.125 3 1 3 5 5
+path 2.4375 2 1
+path 2.625 3 1 3 5 5 5
+path 3.125 3 1 3 5 5 5 5
+machine out 3 0
+final 1 2.3125
+final 2 0.5
+arc 0 3 1 0.125 1
+arc 1 2 1 0.5 2
+arc 2 3 1 0.5 2
+end
+case nshortest 30 tropical 1 0
+machine in 5 0
+final 0 2.25
+final 2 0.3125
+final 3 0.125
+final 4 1.0
+arc 0 0 3 1.9375 2
+arc 0 3 1 1.0 3
+arc 1 3 2 3.625 0
+arc 1 3 0 1.5 2
+arc 3 3 2 0.25 1
+arc 3 3 3 0.8125 1
+arc 3 1 1 0.0625 3
+path 1.125 3 1
+machine out 2 0
+final 1 0.125
+arc 0 3 1 1.0 1
+end
+case nshortest 31 tropical 3 0
+machine in 4 0
+final 1 2.6875
+final 3 2.8125
+arc 0 2 3 1.9375 0
+arc 1 0 2 1.25 2
+arc 1 2 3 1.5 2
+arc 1 3 2 0.375 0
+arc 1 1 1 2.1875 1
+arc 2 2 2 2.125 0
+arc 3 1 1 3.875 3
+machine out 0 -1
+end
+case nshortest 32 tropical 2 0
+machine in 5 0
+final 2 2.9375
+final 4 3.3125
+arc 2 3 3 0.6875 1
+arc 2 3 2 1.375 0
+arc 4 0 1 1.0 3
+arc 4 2 2 1.75 2
+machine out 0 -1
+end
+case nshortest 33 tropical 4 0
+machine in 2 0
+final 1 3.125
+arc 0 1 3 3.25 0
+arc 0 3 2 0.5 1
+arc 0 3 3 3.75 1
+arc 0 2 3 1.625 1
+arc 1 1 2 2.9375 0
+arc 1 1 1 3.6875 0
+arc 1 1 1 1.625 0
+arc 1 1 1 3.0 1
+arc 1 2 1 2.25 0
+arc 1 1 2 2.0625 1
+path 3.625 1 1
+path 4.75 1 3
+path 5.6875 1 1 9
+path 5.75 1 1 6 1
+machine out 2 0
+final 1 3.125
+arc 0 3 2 0.5 1
+arc 0 2 3 1.625 1
+arc 1 1 1 1.625 0
+arc 1 1 2 2.0625 1
+end
+case nshortest 34 tropical 3 0
+machine in 5 0
+final 4 0.875
+arc 0 2 1 1.75 1
+arc 1 3 2 0.0625 4
+arc 2 0 2 2.875 0
+arc 3 2 2 0.25 2
+arc 3 2 2 1.375 1
+arc 4 1 3 2.0 0
+path 2.6875 4 0 1
+path 6.5 4 0 1 5 0 1
+path 10.3125 4 0 1 5 0 1 5 0 1
+machine out 3 0
+final 2 0.875
+arc 0 2 1 1.75 1
+arc 1 3 2 0.0625 2
+arc 2 1 3 2.0 0
+end
+case nshortest 35 tropical 3 0
+machine in 2 0
+final 1 2.4375
+arc 0 1 2 1.8125 0
+arc 0 2 0 1.875 0
+arc 0 1 2 3.9375 0
+arc 0 1 3 1.125 1
+arc 0 0 1 1.25 0
+arc 0 1 2 3.0625 0
+arc 1 3 2 3.3125 0
+arc 1 3 3 0.1875 0
+arc 1 2 1 2.625 0
+arc 1 1 2 0.5 0
+path 3.5625 1 3
+path 4.8125 1 4 3
+path 4.875 1 3 7 3
+machine out 2 0
+final 1 2.4375
+arc 0 1 3 1.125 1
+arc 0 0 1 1.25 0
+arc 1 3 3 0.1875 0
+end
+case nshortest 36 tropical 6 0
+machine in 5 0
+final 3 3.375
+final 4 1.125
+arc 0 3 1 3.0 4
+arc 1 0 2 1.125 4
+arc 2 1 2 0.4375 3
+arc 4 1 2 1.0 1
+path 4.125 4 0
+path 6.25 4 0 3 1
+path 8.375 4 0 3 1 3 1
+path 10.5 4 0 3 1 3 1 3 1
+path 12.625 4 0 3 1 3 1 3 1 3 1
+path 14.75 4 0 3 1 3 1 3 1 3 1 3 1
+machine out 3 0
+final 2 1.125
+arc 0 3 1 3.0 2
+arc 1 0 2 1.125 2
+arc 2 1 2 1.0 1
+end
+case nshortest 37 tropical 2 0
+machine in 3 0
+final 0 2.6875
+final 1 3.3125
+final 2 2.75
+arc 0 2 3 0.75 2
+arc 0 1 0 2.9375 2
+arc 1 1 3 1.1875 2
+path 2.6875 0
+path 3.5 2 0
+machine out 2 0
+final 0 2.6875
+final 1 2.75
+arc 0 2 3 0.75 1
+end
+case nshortest 38 tropical 2 0
+machine in 2 0
+final 1 0.75
+machine out 0 -1
+end
+case nshortest 39 tropical 5 0
+machine in 1 0
+final 0 1.8125
+arc 0 3 2 1.1875 0
+arc 0 3 3 0.125 0
+path 1.8125 0
+path 1.9375 0 1
+path 2.0625 0 1 1
+path 2.1875 0 1 1 1
+path 2.3125 0 1 1 1 1
+machine out 1 0
+final 0 1.8125
+arc 0 3 3 0.125 0
+end
+case nshortest 40 tropical 2 0
+machine in 1 0
+final 0 0.3125
+arc 0 2 3 2.9375 0
+arc 0 2 2 1.875 0
+path 0.3125 0
+path 2.1875 0 1
+machine out 1 0
+final 0 0.3125
+arc 0 2 2 1.875 0
+end
+case nshortest 41 tropical 3 0
+machine in 3 0
+final 0 1.0625
+final 2 1.25
+arc 0 3 1 0.75 1
+arc 0 2 0 0.625 1
+arc 0 2 2 1.125 2
+arc 0 2 1 3.5625 2
+arc 0 2 1 4.0 1
+arc 0 3 3 1.8125 1
+arc 0 3 3 3.625 1
+arc 1 2 3 2.875 0
+arc 1 3 2 1.75 1
+arc 2 2 1 3.125 0
+path 1.0625 0
+path 2.375 2 2
+path 4.5625 0 1 7
+machine out 3 0
+final 0 1.0625
+final 2 1.25
+arc 0 2 0 0.625 1
+arc 0 2 2 1.125 2
+arc 1 2 3 2.875 0
+end
+case nshortest 42 tropical 5 0
+machine in 1 0
+final 0 3.3125
+arc 0 0 3 2.3125 0
+arc 0 2 3 3.0625 0
+arc 0 1 0 3.125 0
+arc 0 3 0 1.875 0
+arc 0 3 2 3.6875 0
+arc 0 2 2 0.9375 0
+arc 0 2 1 2.25 0
+arc 0 1 3 0.25 0
+arc 0 1 0 2.6875 0
+arc 0 2 3 1.8125 0
+path 3.3125 0
+path 3.5625 0 7
+path 3.8125 0 7 7
+path 4.0625 0 7 7 7
+path 4.25 0 5
+machine out 1 0
+final 0 3.3125
+arc 0 2 2 0.9375 0
+arc 0 1 3 0.25 0
+end
+case nshortest 43 tropical 4 0
+machine in 2 0
+final 0 1.1875
+final 1 0.125
+path 1.1875 0
+machine out 1 0
+final 0 1.1875
+end
+case nshortest 44 tropical 6 0
+machine in 1 0
+final 0 2.9375
+arc 0 3 2 2.1875 0
+path 2.9375 0
+path 5.125 0 0
+path 7.3125 0 0 0
+path 9.5 0 0 0 0
+path 11.6875 0 0 0 0 0
+path 13.875 0 0 0 0 0 0
+machine out 1 0
+final 0 2.9375
+arc 0 3 2 2.1875 0
+end
+case nshortest 45 tropical 2 0
+machine in 3 0
+final 0 0.875
+final 1 0.875
+final 2 0.5
+arc 1 0 3 3.25 0
+arc 2 1 1 2.9375 2
+arc 2 1 2 3.0 2
+path 0.875 0
+machine out 1 0
+final 0 0.875
+end
+case nshortest 46 tropical 1 0
+machine in 5 0
+final 0 2.875
+final 1 2.75
+final 4 1.625
+arc 0 3 2 0.1875 4
+arc 0 1 0 1.8125 4
+arc 2 3 3 0.5 2
+arc 2 0 1 1.6875 4
+arc 2 2 2 4.0 0
+arc 2 3 3 2.75 2
+arc 3 0 2 0.4375 0
+arc 3 3 0 2.625 4
+arc 3 1 1 0.1875 0
+arc 4 2 2 0.625 1
+path 1.8125 4 0
+machine out 2 0
+final 1 1.625
+arc 0 3 2 0.1875 1
+end
+case nshortest 47 tropical 4 0
+machine in 4 0
+final 1 0.125
+final 3 0.8125
+arc 0 0 2 0.25 3
+arc 0 2 3 3.5625 1
+arc 1 1 2 3.5625 0
+arc 1 1 3 0.6875 2
+arc 1 2 1 2.4375 1
+arc 1 3 3 3.75 2
+arc 2 2 0 3.6875 3
+arc 3 2 1 0.5625 0
+path 1.0625 3 0
+path 1.875 3 0 7 0
+path 2.6875 3 0 7 0 7 0
+path 3.5 3 0 7 0 7 0 7 0
+machine out 2 0
+final 1 0.8125
+arc 0 0 2 0.25 1
+arc 1 2 1 0.5625 0
+end
+case nshortest 48 tropical 4 0
+machine in 1 0
+final 0 3.375
+arc 0 3 2 3.25 0
+arc 0 2 3 0.6875 0
+path 3.375 0
+path 4.0625 0 1
+path 4.75 0 1 1
+path 5.4375 0 1 1 1
+machine out 1 0
+final 0 3.375
+arc 0 2 3 0.6875 0
+end
+case nshortest 49 tropical 4 0
+machine in 4 0
+final 0 3.75
+final 1 3.4375
+final 3 3.375
+arc 0 0 2 0.75 3
+path 3.75 0
+path 4.125 3 0
+machine out 2 0
+final 0 3.75
+final 1 3.375
+arc 0 0 2 0.75 1
+end
+case nshortest 50 tropical 4 0
+machine in 1 0
+final 0 1.5625
+arc 0 1 2 2.9375 0
+path 1.5625 0
+path 4.5 0 0
+path 7.4375 0 0 0
+path 10.375 0 0 0 0
+machine out 1 0
+final 0 1.5625
+arc 0 1 2 2.9375 0
+end
+case nshortest 51 tropical 1 0
+machine in 5 0
+final 0 2.3125
+final 1 1.625
+final 2 2.625
+final 4 2.125
+arc 0 1 3 3.625 0
+arc 1 2 1 1.1875 2
+path 2.3125 0
+machine out 1 0
+final 0 2.3125
+end
+case nshortest 52 tropical 4 0
+machine in 5 0
+final 2 3.125
+final 4 1.75
+machine out 0 -1
+end
+case nshortest 53 tropical 2 0
+machine in 5 0
+final 0 2.375
+final 1 2.4375
+final 2 1.75
+final 3 2.4375
+final 4 2.4375
+arc 0 2 1 2.125 3
+arc 2 1 0 3.5625 3
+arc 4 2 1 2.0625 3
+arc 4 2 3 1.0 0
+path 2.375 0
+path 4.5625 3 0
+machine out 2 0
+final 0 2.375
+final 1 2.4375
+arc 0 2 1 2.125 1
+end
+case nshortest 54 tropical 2 0
+machine in 1 0
+final 0 2.625
+path 2.625 0
+machine out 1 0
+final 0 2.625
+end
+case nshortest 55 tropical 5 0
+machine in 3 0
+final 2 3.875
+arc 0 3 3 1.5625 1
+arc 0 0 1 1.9375 1
+arc 1 3 2 2.9375 2
+arc 1 3 3 1.625 1
+arc 1 3 1 2.875 2
+arc 2 1 3 0.75 2
+path 8.3125 2 0 4
+path 8.375 2 0 2
+path 8.6875 2 1 4
+path 8.75 2 1 2
+path 9.0625 2 0 4 5
+machine out 3 0
+final 2 3.875
+arc 0 3 3 1.5625 1
+arc 0 0 1 1.9375 1
+arc 1 3 2 2.9375 2
+arc 1 3 1 2.875 2
+arc 2 1 3 0.75 2
+end
+case nshortest 56 tropical 1 0
+machine in 2 0
+final 1 3.3125
+arc 0 1 1 3.3125 1
+arc 1 3 0 3.75 0
+arc 1 2 3 1.1875 1
+arc 1 1 3 0.9375 0
+path 6.625 1 0
+machine out 2 0
+final 1 3.3125
+arc 0 1 1 3.3125 1
+end
+case nshortest 57 tropical 5 0
+machine in 5 0
+final 0 3.8125
+final 4 0.875
+arc 0 1 3 2.9375 4
+arc 2 1 1 2.25 1
+arc 2 1 1 0.75 1
+arc 3 1 0 2.375 2
+arc 3 0 1 1.25 2
+path 3.8125 0
+path 3.8125 4 0
+machine out 2 0
+final 0 3.8125
+final 1 0.875
+arc 0 1 3 2.9375 1
+end
+case nshortest 58 tropical 1 0
+machine in 5 0
+final 2 3.1875
+final 4 3.125
+arc 0 1 1 0.9375 4
+arc 1 3 2 1.75 0
+path 4.0625 4 0
+machine out 2 0
+final 1 3.125
+arc 0 1 1 0.9375 1
+end
+case nshortest 59 tropical 5 0
+machine in 5 0
+final 0 0.625
+final 4 1.1875
+arc 0 1 3 3.6875 4
+arc 1 3 3 3.0625 3
+arc 2 2 2 1.25 3
+arc 3 3 1 1.875 0
+arc 3 3 3 2.75 2
+arc 3 3 0 1.4375 4
+arc 4 1 1 0.9375 0
+arc 4 0 3 1.25 2
+arc 4 2 2 3.6875 3
+path 0.625 0
+path 4.875 4 0
+path 5.25 0 0 6
+path 8.6875 0 0 7 2 3
+path 8.8125 4 0 7 2 5
+machine out 4 0
+final 0 0.625
+final 3 1.1875
+arc 0 1 3 3.6875 3
+arc 1 2 2 1.25 2
+arc 2 3 1 1.875 0
+arc 2 3 0 1.4375 3
+arc 3 1 1 0.9375 0
+arc 3 0 3 1.25 1
+end
+case nshortest_unique 0 tropical 5 1
+machine in 6 0
+final 5 0.25
+arc 2 2 2 1.0 3
+end
+case nshortest_unique 1 tropical 6 1
+machine in 6 0
+final 5 3.25
+arc 0 2 2 3.625 1
+arc 1 1 1 1.5625 5
+arc 2 1 1 1.375 4
+arc 2 1 1 0.75 3
+arc 2 1 1 2.625 4
+arc 3 2 2 3.125 5
+arc 3 2 2 2.0 5
+arc 4 1 1 0.25 5
+arc 4 2 2 3.3125 5
+path 8.4375 -1 2 1
+end
+case nshortest_unique 2 tropical 6 1
+machine in 3 0
+final 0 3.5
+final 1 3.25
+final 2 3.875
+arc 1 2 2 2.5625 2
+path 3.5 -1
+end
+case nshortest_unique 3 tropical 6 1
+machine in 5 0
+final 1 1.4375
+final 2 2.5
+final 4 4.0
+arc 0 2 2 1.75 3
+arc 0 1 1 3.0625 2
+arc 0 1 1 2.3125 1
+arc 1 1 1 0.9375 3
+arc 2 1 1 3.1875 4
+arc 2 1 1 3.0 3
+arc 2 1 1 3.3125 3
+arc 3 2 2 2.25 4
+arc 3 2 2 2.1875 4
+arc 3 1 1 0.9375 4
+path 3.75 -1 1
+path 6.6875 -1 2 1
+path 7.9375 -1 2 2
+path 8.1875 -1 1 1 1
+path 9.4375 -1 1 1 2
+path 10.25 -1 1 1
+end
+case nshortest_unique 4 tropical 4 1
+machine in 1 0
+final 0 2.125
+path 2.125 -1
+end
+case nshortest_unique 5 tropical 6 1
+machine in 5 0
+final 4 2.5625
+arc 0 1 1 1.0 4
+arc 0 1 1 1.4375 2
+arc 1 1 1 0.875 4
+arc 2 1 1 3.625 3
+arc 3 1 1 0.125 4
+arc 3 1 1 0.5 4
+arc 3 2 2 3.375 4
+path 3.5625 -1 1
+path 7.75 -1 1 1 1
+path 11.0 -1 1 1 2
+end
+case nshortest_unique 6 tropical 3 1
+machine in 5 0
+final 4 0.0625
+arc 0 1 1 1.125 4
+arc 0 1 1 2.125 3
+arc 1 2 2 3.0 3
+arc 1 2 2 2.0625 2
+arc 1 2 2 3.0 4
+arc 1 1 1 3.1875 2
+arc 1 1 1 2.9375 2
+arc 3 1 1 1.375 4
+path 1.1875 -1 1
+path 3.5625 -1 1 1
+end
+case nshortest_unique 7 tropical 4 1
+machine in 1 0
+final 0 3.3125
+path 3.3125 -1
+end
+case nshortest_unique 8 tropical 1 1
+machine in 4 0
+final 0 0.6875
+final 2 3.4375
+final 3 0.6875
+arc 0 2 2 0.5 3
+arc 2 1 1 2.125 3
+path 0.6875 -1
+end
+case nshortest_unique 9 tropical 5 1
+machine in 3 0
+final 2 2.4375
+arc 0 2 2 2.4375 1
+arc 0 2 2 1.25 1
+arc 0 2 2 0.3125 1
+arc 0 1 1 2.0 1
+arc 1 2 2 3.875 2
+arc 1 2 2 1.875 2
+arc 1 2 2 0.5625 2
+arc 1 2 2 1.3125 2
+arc 1 2 2 2.875 2
+path 3.3125 -1 2 2
+path 5.0 -1 1 2
+end
+case nshortest_unique 10 tropical 5 1
+machine in 6 0
+final 3 3.125
+final 5 0.4375
+end
+case nshortest_unique 11 tropical 4 1
+machine in 3 0
+final 2 2.875
+arc 0 2 2 2.9375 2
+arc 0 1 1 2.4375 1
+arc 1 2 2 2.375 2
+path 5.8125 -1 2
+path 7.6875 -1 1 2
+end
+case nshortest_unique 12 tropical 2 1
+machine in 6 0
+final 2 3.4375
+final 4 0.8125
+final 5 0.5
+end
+case nshortest_unique 13 tropical 5 1
+machine in 3 0
+final 2 3.0
+arc 0 2 2 2.9375 1
+arc 0 2 2 3.375 1
+arc 0 1 1 1.4375 2
+arc 0 2 2 0.5625 2
+arc 0 2 2 2.3125 2
+arc 0 1 1 0.5625 1
+arc 0 1 1 3.5 2
+arc 0 2 2 2.5625 1
+arc 0 2 2 3.5 2
+arc 1 1 1 1.75 2
+arc 1 2 2 3.75 2
+arc 1 2 2 2.5625 2
+path 3.5625 -1 2
+path 4.4375 -1 1
+path 5.3125 -1 1 1
+path 6.125 -1 1 2
+path 7.3125 -1 2 1
+end
+case nshortest_unique 14 tropical 1 1
+machine in 2 0
+final 0 0.0625
+final 1 0.0625
+arc 0 2 2 0.625 1
+arc 0 2 2 0.875 1
+arc 0 1 1 1.9375 1
+arc 0 1 1 1.6875 1
+path 0.0625 -1
+end
+case nshortest_unique 15 tropical 1 1
+machine in 5 0
+final 0 2.125
+final 1 2.125
+final 3 3.4375
+final 4 3.75
+arc 0 1 1 2.75 2
+path 2.125 -1
+end
+case nshortest_unique 16 tropical 6 1
+machine in 1 0
+final 0 2.625
+path 2.625 -1
+end
+case nshortest_unique 17 tropical 4 1
+machine in 4 0
+final 0 1.4375
+final 3 0.125
+arc 1 1 1 1.6875 2
+path 1.4375 -1
+end
+case nshortest_unique 18 tropical 2 1
+machine in 5 0
+final 0 2.875
+final 4 3.125
+arc 0 1 1 3.25 4
+arc 0 2 2 1.6875 1
+arc 1 2 2 3.6875 2
+arc 2 1 1 2.125 3
+arc 2 1 1 0.625 4
+arc 2 1 1 0.125 4
+arc 3 1 1 0.125 4
+arc 3 2 2 0.3125 4
+arc 3 2 2 1.5 4
+path 2.875 -1
+path 6.375 -1 1
+end
+case nshortest_unique 19 tropical 2 1
+machine in 3 0
+final 0 2.1875
+final 2 1.4375
+arc 0 2 2 2.375 1
+arc 0 1 1 0.875 1
+arc 0 1 1 1.4375 1
+arc 0 2 2 0.625 1
+arc 0 2 2 1.375 1
+arc 0 2 2 3.3125 2
+arc 1 2 2 1.375 2
+path 2.1875 -1
+path 3.4375 -1 2 2
+end
+case nshortest_unique 20 tropical 2 1
+machine in 1 0
+final 0 0.4375
+path 0.4375 -1
+end
+case nshortest_unique 21 tropical 4 1
+machine in 2 0
+final 1 2.625
+arc 0 1 1 2.5625 1
+path 5.1875 -1 1
+end
+case nshortest_unique 22 tropical 2 1
+machine in 2 0
+final 0 1.5
+final 1 3.4375
+arc 0 2 2 0.9375 1
+arc 0 1 1 0.75 1
+arc 0 2 2 3.1875 1
+arc 0 2 2 0.0625 1
+arc 0 2 2 3.8125 1
+arc 0 1 1 0.75 1
+path 1.5 -1
+path 3.5 -1 2
+end
+case nshortest_unique 23 tropical 3 1
+machine in 5 0
+final 1 1.3125
+final 4 3.3125
+arc 0 1 1 0.125 3
+arc 1 1 1 0.5 2
+arc 1 2 2 1.5625 3
+arc 1 2 2 3.3125 2
+arc 2 1 1 0.5625 3
+arc 2 2 2 0.4375 4
+arc 2 2 2 0.5 3
+arc 2 1 1 0.875 4
+arc 3 2 2 1.125 4
+arc 3 1 1 0.3125 4
+path 3.75 -1 1 1
+path 4.5625 -1 1 2
+end
+case nshortest_unique 24 tropical 5 1
+machine in 3 0
+final 2 3.0625
+arc 0 1 1 2.625 1
+arc 0 1 1 3.375 1
+arc 0 2 2 2.1875 2
+arc 0 2 2 4.0 2
+arc 0 2 2 1.3125 2
+arc 1 2 2 3.125 2
+arc 1 2 2 3.25 2
+path 4.375 -1 2
+path 8.8125 -1 1 2
+end
+case nshortest_unique 25 tropical 2 1
+machine in 3 0
+final 2 3.6875
+arc 0 1 1 1.375 1
+arc 0 2 2 2.6875 2
+arc 0 1 1 3.0 1
+arc 1 2 2 3.625 2
+arc 1 2 2 0.0625 2
+arc 1 2 2 0.375 2
+arc 1 2 2 2.0 2
+arc 1 1 1 3.0625 2
+path 5.125 -1 1 2
+path 6.375 -1 2
+end
+case nshortest_unique 26 tropical 1 1
+machine in 6 0
+final 0 3.125
+final 3 2.9375
+final 5 3.4375
+arc 0 1 1 3.875 2
+arc 1 2 2 2.8125 5
+arc 1 1 1 0.5625 3
+arc 1 1 1 1.4375 4
+arc 3 2 2 3.4375 4
+path 3.125 -1
+end
+case nshortest_unique 27 tropical 5 1
+machine in 3 0
+final 1 2.125
+final 2 3.125
+arc 1 1 1 0.125 2
+arc 1 1 1 0.5 2
+arc 1 1 1 3.8125 2
+end
+case nshortest_unique 28 tropical 1 1
+machine in 6 0
+final 3 4.0
+final 5 2.4375
+end
+case nshortest_unique 29 tropical 1 1
+machine in 5 0
+final 0 3.5
+final 4 3.0
+arc 1 1 1 3.75 2
+arc 1 1 1 1.1875 2
+arc 2 2 2 0.5625 3
+arc 3 1 1 2.125 4
+arc 3 2 2 0.9375 4
+path 3.5 -1
+end
+case nshortest_unique 30 tropical 3 1
+machine in 5 0
+final 3 2.0
+final 4 2.9375
+arc 3 1 1 0.625 4
+end
+case nshortest_unique 31 tropical 3 1
+machine in 4 0
+final 0 1.0
+final 3 0.125
+arc 1 2 2 3.3125 2
+path 1.0 -1
+end
+case nshortest_unique 32 tropical 4 1
+machine in 5 0
+final 0 3.5625
+final 2 2.0625
+final 4 2.3125
+arc 0 1 1 0.625 3
+arc 0 2 2 3.25 3
+arc 0 2 2 2.875 3
+arc 0 2 2 2.9375 4
+arc 1 2 2 3.375 3
+arc 1 1 1 3.375 2
+arc 2 2 2 0.8125 4
+arc 3 1 1 0.125 4
+path 3.0625 -1 1 1
+path 3.5625 -1
+path 5.25 -1 2
+path 5.3125 -1 2 1
+end
+case nshortest_unique 33 tropical 3 1
+machine in 3 0
+final 2 3.75
+arc 0 2 2 0.1875 2
+arc 0 1 1 3.0625 2
+arc 0 2 2 1.625 2
+arc 0 1 1 3.3125 1
+arc 0 2 2 1.5625 1
+arc 0 1 1 1.8125 2
+arc 0 2 2 3.8125 1
+arc 1 2 2 2.0 2
+arc 1 1 1 0.25 2
+arc 1 1 1 2.5 2
+arc 1 1 1 4.0 2
+path 3.9375 -1 2
+path 5.5625 -1 1
+path 5.5625 -1 2 1
+end
+case nshortest_unique 34 tropical 2 1
+machine in 1 0
+final 0 1.4375
+path 1.4375 -1
+end
+case nshortest_unique 35 tropical 1 1
+machine in 4 0
+final 2 3.9375
+final 3 1.4375
+arc 0 1 1 0.3125 2
+arc 0 2 2 1.5625 3
+arc 0 1 1 1.875 1
+arc 1 2 2 0.4375 3
+arc 1 2 2 3.9375 2
+arc 2 1 1 3.0625 3
+path 3.0 -1 2
+end
+case nshortest_unique 36 tropical 1 1
+machine in 4 0
+final 1 0.3125
+final 2 3.125
+final 3 2.0
+arc 0 1 1 2.0625 2
+arc 0 2 2 3.0 3
+arc 0 2 2 3.75 1
+arc 1 2 2 1.5625 2
+arc 1 2 2 3.6875 3
+arc 1 2 2 2.1875 3
+arc 1 1 1 2.9375 3
+arc 2 1 1 3.5625 3
+arc 2 1 1 2.9375 3
+path 4.0625 -1 2
+end
+case nshortest_unique 37 tropical 6 1
+machine in 3 0
+final 2 2.4375
+arc 0 1 1 3.5625 2
+arc 0 1 1 0.6875 1
+arc 0 2 2 3.0625 1
+arc 1 2 2 2.8125 2
+arc 1 2 2 0.9375 2
+arc 1 2 2 3.25 2
+arc 1 1 1 2.25 2
+arc 1 1 1 2.625 2
+arc 1 1 1 3.5625 2
+arc 1 1 1 0.0625 2
+arc 1 1 1 3.125 2
+path 3.1875 -1 1 1
+path 4.0625 -1 1 2
+path 5.5625 -1 2 1
+path 6.0 -1 1
+path 6.4375 -1 2 2
+end
+case nshortest_unique 38 tropical 5 1
+machine in 2 0
+final 1 0.0625
+end
+case nshortest_unique 39 tropical 2 1
+machine in 4 0
+final 0 3.8125
+final 1 1.8125
+final 3 1.5625
+arc 0 1 1 3.625 3
+arc 1 2 2 3.3125 3
+arc 1 2 2 3.75 3
+arc 1 2 2 1.75 3
+arc 1 1 1 0.5625 2
+arc 1 1 1 3.1875 2
+arc 2 1 1 0.0625 3
+arc 2 1 1 3.3125 3
+arc 2 2 2 1.8125 3
+arc 2 2 2 3.4375 3
+arc 2 1 1 3.375 3
+path 3.8125 -1
+path 5.1875 -1 1
+end
+case nshortest_unique 40 tropical 1 1
+machine in 2 0
+final 0 2.25
+final 1 3.1875
+arc 0 2 2 3.3125 1
+arc 0 2 2 0.3125 1
+arc 0 1 1 2.6875 1
+arc 0 1 1 3.3125 1
+arc 0 2 2 2.125 1
+arc 0 1 1 1.375 1
+arc 0 2 2 1.25 1
+arc 0 1 1 1.1875 1
+arc 0 2 2 2.0 1
+arc 0 1 1 3.3125 1
+path 2.25 -1
+end
+case nshortest_unique 41 tropical 3 1
+machine in 6 0
+final 3 3.4375
+final 5 0.75
+arc 0 1 1 1.3125 3
+arc 0 1 1 0.1875 1
+arc 2 1 1 3.25 3
+arc 2 2 2 2.4375 3
+arc 4 1 1 1.1875 5
+path 4.75 -1 1
+end
+case nshortest_unique 42 tropical 1 1
+machine in 5 0
+final 0 1.9375
+final 4 2.8125
+arc 0 2 2 2.3125 1
+arc 0 1 1 3.125 2
+arc 1 2 2 1.8125 3
+arc 1 1 1 0.75 3
+arc 2 1 1 1.375 4
+arc 3 2 2 1.9375 4
+arc 3 1 1 3.9375 4
+path 1.9375 -1
+end
+case nshortest_unique 43 tropical 4 1
+machine in 1 0
+final 0 3.9375
+path 3.9375 -1
+end
+case nshortest_unique 44 tropical 4 1
+machine in 4 0
+final 1 0.5625
+final 3 1.5
+arc 0 2 2 0.6875 2
+arc 0 1 1 0.8125 2
+arc 0 2 2 3.4375 1
+arc 1 1 1 2.875 3
+arc 1 2 2 1.25 2
+arc 2 1 1 2.3125 3
+arc 2 2 2 3.8125 3
+arc 2 2 2 3.9375 3
+path 4.0 -1 2
+path 4.5 -1 2 1
+path 4.625 -1 1 1
+path 6.0 -1 2 2
+end
+case nshortest_unique 45 tropical 2 1
+machine in 4 0
+final 0 4.0
+final 2 0.625
+final 3 0.0625
+arc 0 2 2 2.4375 3
+arc 0 2 2 1.3125 3
+arc 1 1 1 3.1875 2
+arc 1 2 2 3.0 2
+arc 1 1 1 1.75 3
+arc 2 2 2 0.5625 3
+arc 2 1 1 1.0 3
+arc 2 2 2 2.6875 3
+arc 2 2 2 1.375 3
+arc 2 1 1 1.375 3
+path 1.375 -1 2
+path 4.0 -1
+end
+case nshortest_unique 46 tropical 1 1
+machine in 3 0
+final 2 3.125
+arc 0 1 1 2.25 2
+arc 0 2 2 0.6875 1
+arc 0 1 1 0.625 2
+arc 0 1 1 1.0625 2
+arc 1 1 1 1.75 2
+arc 1 2 2 1.5 2
+path 3.75 -1 1
+end
+case nshortest_unique 47 tropical 2 1
+machine in 2 0
+final 1 1.8125
+arc 0 2 2 0.8125 1
+arc 0 2 2 3.4375 1
+arc 0 2 2 2.0625 1
+arc 0 1 1 3.3125 1
+arc 0 1 1 0.8125 1
+arc 0 1 1 3.5625 1
+arc 0 2 2 3.9375 1
+arc 0 2 2 1.9375 1
+path 2.625 -1 1
+path 2.625 -1 2
+end
+case nshortest_unique 48 tropical 2 1
+machine in 4 0
+final 3 3.0
+end
+case nshortest_unique 49 tropical 2 1
+machine in 6 0
+final 2 0.375
+final 5 3.25
+arc 0 1 1 2.25 3
+arc 0 1 1 1.875 2
+arc 0 2 2 2.5625 1
+arc 1 1 1 1.125 5
+arc 1 2 2 0.5 5
+arc 2 1 1 0.3125 5
+arc 2 2 2 0.9375 4
+arc 2 2 2 3.875 4
+arc 4 2 2 0.3125 5
+arc 4 1 1 2.0 5
+path 2.25 -1 1
+path 5.4375 -1 1 1
+end
+case nshortest_unique 50 tropical 5 1
+machine in 2 0
+final 1 0.75
+arc 0 1 1 0.625 1
+arc 0 1 1 3.3125 1
+arc 0 1 1 2.9375 1
+arc 0 1 1 0.125 1
+arc 0 2 2 1.625 1
+arc 0 2 2 2.75 1
+arc 0 2 2 1.0 1
+arc 0 2 2 2.375 1
+arc 0 2 2 0.25 1
+path 0.875 -1 1
+path 1.0 -1 2
+end
+case nshortest_unique 51 tropical 2 1
+machine in 2 0
+final 1 0.3125
+arc 0 1 1 2.5625 1
+arc 0 2 2 2.875 1
+arc 0 2 2 4.0 1
+path 2.875 -1 1
+path 3.1875 -1 2
+end
+case nshortest_unique 52 tropical 5 1
+machine in 3 0
+final 2 3.5
+arc 0 2 2 1.9375 2
+arc 0 1 1 1.875 1
+arc 1 1 1 2.8125 2
+arc 1 2 2 1.375 2
+path 5.4375 -1 2
+path 6.75 -1 1 2
+path 8.1875 -1 1 1
+end
+case nshortest_unique 53 tropical 4 1
+machine in 3 0
+final 1 1.4375
+final 2 1.1875
+arc 0 1 1 2.75 2
+arc 0 2 2 1.4375 2
+arc 0 1 1 3.75 2
+arc 0 2 2 0.25 2
+arc 1 2 2 3.5625 2
+arc 1 1 1 0.9375 2
+arc 1 2 2 2.4375 2
+path 1.4375 -1 2
+path 3.9375 -1 1
+end
+case nshortest_unique 54 tropical 1 1
+machine in 3 0
+final 2 0.1875
+arc 0 1 1 2.75 2
+arc 0 1 1 2.875 1
+arc 0 2 2 2.625 2
+arc 1 1 1 1.375 2
+arc 1 1 1 1.6875 2
+arc 1 1 1 4.0 2
+path 2.8125 -1 2
+end
+case nshortest_unique 55 tropical 5 1
+machine in 3 0
+final 2 0.8125
+end
+case nshortest_unique 56 tropical 4 1
+machine in 5 0
+final 1 2.1875
+final 4 2.3125
+arc 0 1 1 0.6875 2
+arc 0 1 1 3.0625 4
+arc 0 1 1 2.375 1
+arc 1 2 2 0.5625 3
+arc 1 2 2 2.8125 2
+arc 1 1 1 2.125 4
+arc 2 2 2 1.0625 3
+arc 2 1 1 3.75 3
+arc 3 2 2 2.1875 4
+arc 3 2 2 1.0625 4
+arc 3 2 2 3.25 4
+path 4.5625 -1 1
+path 5.125 -1 1 2 2
+path 6.8125 -1 1 1
+path 7.8125 -1 1 1 2
+end
+case nshortest_unique 57 tropical 3 1
+machine in 4 0
+final 0 1.8125
+final 2 1.9375
+final 3 3.25
+arc 0 1 1 1.5625 1
+arc 1 2 2 2.0 3
+arc 1 2 2 1.3125 3
+arc 1 2 2 0.9375 3
+arc 1 1 1 2.25 2
+arc 1 1 1 1.4375 2
+arc 2 1 1 3.8125 3
+arc 2 1 1 3.9375 3
+arc 2 1 1 2.625 3
+arc 2 1 1 0.125 3
+arc 2 2 2 0.75 3
+path 1.8125 -1
+path 4.9375 -1 1 1
+path 5.75 -1 1 2
+end
+case nshortest_unique 58 tropical 6 1
+machine in 3 0
+final 0 2.875
+final 2 0.3125
+arc 0 1 1 2.0625 1
+arc 0 1 1 0.375 1
+arc 1 1 1 3.4375 2
+arc 1 1 1 0.1875 2
+arc 1 2 2 3.1875 2
+path 0.875 -1 1 1
+path 2.875 -1
+path 3.875 -1 1 2
+end
+case nshortest_unique 59 tropical 6 1
+machine in 5 0
+final 0 3.0625
+final 2 3.625
+final 4 3.5625
+arc 0 1 1 1.5625 4
+arc 0 1 1 2.625 4
+arc 2 1 1 2.75 4
+arc 3 1 1 1.0625 4
+path 3.0625 -1
+path 5.125 -1 1
+end
+case nshortest_unique 0 tropical 6 0
+machine in 2 0
+final 1 0.75
+arc 1 1 1 2.75 0
+arc 1 1 1 0.6875 1
+end
+case nshortest_unique 1 tropical 2 0
+machine in 4 0
+final 0 2.8125
+final 3 1.375
+arc 1 1 1 1.25 3
+path 2.8125 -1
+end
+case nshortest_unique 2 tropical 4 0
+machine in 4 0
+final 0 3.9375
+final 3 1.25
+arc 0 2 2 2.5625 0
+arc 1 2 2 3.375 1
+arc 1 1 1 3.8125 1
+arc 1 2 2 2.875 0
+arc 2 2 2 2.75 2
+arc 2 2 2 2.75 3
+arc 3 1 1 0.875 2
+path 3.9375 -1
+path 6.5 -1 2
+path 9.0625 -1 2 2
+path 11.625 -1 2 2 2
+end
+case nshortest_unique 3 tropical 5 0
+machine in 2 0
+final 1 0.3125
+arc 0 1 1 3.75 0
+arc 1 2 2 0.875 1
+arc 1 2 2 2.125 1
+end
+case nshortest_unique 4 tropical 2 0
+machine in 3 0
+final 0 2.25
+final 2 3.6875
+path 2.25 -1
+end
+case nshortest_unique 5 tropical 2 0
+machine in 2 0
+final 1 3.125
+arc 0 2 2 1.0625 1
+arc 1 2 2 0.6875 0
+path 4.1875 -1 2
+path 5.9375 -1 2 2 2
+end
+case nshortest_unique 6 tropical 3 0
+machine in 4 0
+final 1 0.1875
+final 3 2.6875
+end
+case nshortest_unique 7 tropical 3 0
+machine in 4 0
+final 1 0.75
+final 2 2.6875
+final 3 3.3125
+arc 0 2 2 1.125 0
+arc 0 2 2 1.125 2
+arc 1 1 1 2.9375 1
+arc 2 2 2 1.75 2
+arc 3 2 2 0.25 0
+path 3.8125 -1 2
+path 4.9375 -1 2 2
+path 6.0625 -1 2 2 2
+end
+case nshortest_unique 8 tropical 1 0
+machine in 1 0
+final 0 1.5
+path 1.5 -1
+end
+case nshortest_unique 9 tropical 5 0
+machine in 2 0
+final 0 0.5625
+final 1 2.625
+arc 0 2 2 1.4375 1
+arc 0 1 1 1.6875 1
+arc 0 2 2 3.875 0
+arc 0 1 1 0.5 1
+arc 0 1 1 1.4375 0
+arc 1 2 2 2.4375 1
+path 0.5625 -1
+path 2.0 -1 1
+path 3.4375 -1 1 1
+path 4.0625 -1 2
+path 4.875 -1 1 1 1
+end
+case nshortest_unique 10 tropical 4 0
+machine in 2 0
+final 0 1.0
+final 1 3.8125
+arc 0 1 1 0.625 1
+arc 0 1 1 0.5 0
+arc 0 1 1 2.25 1
+arc 1 2 2 0.25 1
+arc 1 1 1 3.375 0
+arc 1 2 2 2.375 1
+arc 1 1 1 2.25 1
+path 1.0 -1
+path 1.5 -1 1
+path 2.0 -1 1 1
+path 2.5 -1 1 1 1
+end
+case nshortest_unique 11 tropical 4 0
+machine in 3 0
+final 0 3.125
+final 2 0.5
+arc 2 2 2 0.8125 0
+arc 2 2 2 2.0625 0
+path 3.125 -1
+end
+case nshortest_unique 12 tropical 2 0
+machine in 2 0
+final 1 0.25
+end
+case nshortest_unique 13 tropical 5 0
+machine in 2 0
+final 0 2.6875
+final 1 3.4375
+arc 0 2 2 3.875 1
+arc 0 1 1 3.125 1
+arc 0 1 1 3.3125 0
+path 2.6875 -1
+path 6.0 -1 1
+path 7.3125 -1 2
+path 9.3125 -1 1 1
+path 10.625 -1 1 2
+end
+case nshortest_unique 14 tropical 2 0
+machine in 4 0
+final 3 2.9375
+arc 3 2 2 2.8125 0
+arc 3 2 2 2.5 1
+arc 3 1 1 0.25 2
+arc 3 2 2 3.8125 1
+arc 3 1 1 1.25 2
+end
+case nshortest_unique 15 tropical 3 0
+machine in 2 0
+final 1 1.375
+arc 0 2 2 2.1875 1
+arc 1 1 1 3.1875 1
+path 3.5625 -1 2
+path 6.75 -1 2 1
+path 9.9375 -1 2 1 1
+end
+case nshortest_unique 16 tropical 3 0
+machine in 1 0
+final 0 0.6875
+arc 0 1 1 2.25 0
+arc 0 1 1 3.1875 0
+arc 0 2 2 2.25 0
+arc 0 1 1 1.1875 0
+arc 0 1 1 1.375 0
+arc 0 2 2 1.6875 0
+path 0.6875 -1
+path 1.875 -1 1
+path 2.375 -1 2
+end
+case nshortest_unique 17 tropical 3 0
+machine in 4 0
+final 2 2.5625
+final 3 2.125
+arc 0 1 1 2.375 0
+arc 0 2 2 3.9375 3
+arc 0 2 2 0.125 2
+arc 2 1 1 2.625 3
+arc 2 2 2 2.9375 1
+path 2.6875 -1 2
+path 4.875 -1 2 1
+path 5.0625 -1 1 2
+end
+case nshortest_unique 18 tropical 3 0
+machine in 1 0
+final 0 3.25
+arc 0 2 2 1.1875 0
+arc 0 2 2 3.9375 0
+arc 0 1 1 2.3125 0
+path 3.25 -1
+path 4.4375 -1 2
+path 5.5625 -1 1
+end
+case nshortest_unique 19 tropical 2 0
+machine in 4 0
+final 1 4.0
+final 3 1.3125
+arc 0 1 1 3.125 1
+arc 0 2 2 3.25 0
+arc 1 2 2 2.6875 3
+arc 2 2 2 0.6875 2
+path 7.125 -1 1
+path 7.125 -1 1 2
+end
+case nshortest_unique 20 tropical 4 0
+machine in 2 0
+final 0 1.5625
+final 1 1.25
+arc 0 1 1 3.3125 0
+arc 1 1 1 2.3125 1
+path 1.5625 -1
+path 4.875 -1 1
+path 8.1875 -1 1 1
+path 11.5 -1 1 1 1
+end
+case nshortest_unique 21 tropical 2 0
+machine in 2 0
+final 1 0.5
+arc 0 2 2 2.0 1
+arc 0 1 1 3.375 1
+arc 0 1 1 1.875 1
+arc 0 1 1 2.8125 1
+arc 1 1 1 2.25 0
+arc 1 1 1 1.4375 1
+path 2.375 -1 1
+path 2.5 -1 2
+end
+case nshortest_unique 22 tropical 2 0
+machine in 1 0
+final 0 2.0
+arc 0 1 1 0.5625 0
+arc 0 1 1 1.4375 0
+arc 0 1 1 0.3125 0
+arc 0 1 1 1.1875 0
+arc 0 1 1 1.1875 0
+arc 0 1 1 1.9375 0
+arc 0 2 2 3.125 0
+path 2.0 -1
+path 2.3125 -1 1
+end
+case nshortest_unique 23 tropical 3 0
+machine in 2 0
+final 0 1.4375
+final 1 3.1875
+arc 1 1 1 2.25 1
+path 1.4375 -1
+end
+case nshortest_unique 24 tropical 2 0
+machine in 3 0
+final 2 3.25
+arc 0 1 1 0.5625 2
+arc 2 1 1 2.5 0
+path 3.8125 -1 1
+path 6.875 -1 1 1 1
+end
+case nshortest_unique 25 tropical 1 0
+machine in 4 0
+final 3 1.1875
+arc 3 2 2 0.4375 1
+end
+case nshortest_unique 26 tropical 2 0
+machine in 1 0
+final 0 3.25
+arc 0 1 1 2.1875 0
+arc 0 1 1 1.875 0
+arc 0 1 1 0.5625 0
+arc 0 1 1 0.9375 0
+arc 0 1 1 2.0 0
+arc 0 2 2 2.625 0
+arc 0 2 2 1.25 0
+arc 0 2 2 1.8125 0
+path 3.25 -1
+path 3.8125 -1 1
+end
+case nshortest_unique 27 tropical 6 0
+machine in 4 0
+final 0 2.5
+final 3 2.375
+path 2.5 -1
+end
+case nshortest_unique 28 tropical 1 0
+machine in 3 0
+final 2 1.0625
+end
+case nshortest_unique 29 tropical 1 0
+machine in 1 0
+final 0 1.8125
+arc 0 1 1 0.375 0
+arc 0 1 1 0.625 0
+arc 0 1 1 1.875 0
+arc 0 2 2 2.6875 0
+arc 0 1 1 3.1875 0
+path 1.8125 -1
+end
+case nshortest_unique 30 tropical 1 0
+machine in 4 0
+final 0 0.875
+final 1 0.5625
+final 3 4.0
+arc 0 1 1 1.25 0
+arc 1 1 1 0.75 2
+arc 2 1 1 0.0625 3
+arc 3 2 2 3.0 1
+path 0.875 -1
+end
+case nshortest_unique 31 tropical 5 0
+machine in 2 0
+final 0 0.625
+final 1 3.4375
+arc 0 1 1 0.75 1
+arc 0 2 2 2.75 1
+arc 0 1 1 1.25 0
+arc 1 2 2 3.375 1
+arc 1 1 1 2.3125 0
+arc 1 1 1 3.8125 1
+arc 1 1 1 0.875 0
+path 0.625 -1
+path 1.875 -1 1
+path 2.25 -1 1 1
+path 3.5 -1 1 1 1
+path 3.875 -1 1 1 1 1
+end
+case nshortest_unique 32 tropical 1 0
+machine in 2 0
+final 1 0.375
+arc 0 1 1 3.75 0
+arc 0 1 1 2.25 1
+arc 1 2 2 2.8125 1
+path 2.625 -1 1
+end
+case nshortest_unique 33 tropical 4 0
+machine in 2 0
+final 1 3.5625
+arc 0 1 1 2.25 1
+arc 0 2 2 2.0625 1
+arc 0 2 2 2.375 0
+arc 1 1 1 1.375 0
+arc 1 2 2 0.75 1
+arc 1 1 1 3.0625 0
+arc 1 1 1 0.5 0
+path 5.625 -1 2
+path 5.8125 -1 1
+path 6.375 -1 2 2
+path 6.5625 -1 1 2
+end
+case nshortest_unique 34 tropical 5 0
+machine in 3 0
+final 2 2.75
+arc 1 2 2 2.875 0
+arc 1 2 2 1.375 1
+arc 2 1 1 2.8125 2
+arc 2 1 1 1.8125 1
+arc 2 1 1 0.4375 1
+end
+case nshortest_unique 35 tropical 5 0
+machine in 4 0
+final 0 0.625
+final 3 2.625
+arc 1 2 2 2.1875 1
+arc 2 2 2 2.375 1
+arc 3 1 1 3.125 1
+path 0.625 -1
+end
+case nshortest_unique 36 tropical 6 0
+machine in 3 0
+final 2 0.125
+arc 0 2 2 1.6875 0
+arc 1 1 1 3.75 2
+arc 1 2 2 0.9375 1
+arc 1 1 1 2.375 1
+arc 2 2 2 0.125 1
+end
+case nshortest_unique 37 tropical 4 0
+machine in 1 0
+final 0 0.625
+path 0.625 -1
+end
+case nshortest_unique 38 tropical 6 0
+machine in 2 0
+final 0 3.8125
+final 1 1.8125
+arc 1 1 1 0.875 1
+arc 1 2 2 0.25 0
+path 3.8125 -1
+end
+case nshortest_unique 39 tropical 1 0
+machine in 3 0
+final 2 1.125
+end
+case nshortest_unique 40 tropical 1 0
+machine in 3 0
+final 0 3.5625
+final 2 0.5
+arc 0 2 2 3.25 0
+arc 0 2 2 3.125 2
+arc 2 1 1 0.625 0
+arc 2 2 2 0.25 1
+path 3.5625 -1
+end
+case nshortest_unique 41 tropical 1 0
+machine in 2 0
+final 1 0.75
+arc 0 1 1 2.75 1
+arc 0 1 1 1.9375 1
+arc 1 1 1 3.5 1
+arc 1 1 1 2.875 1
+path 2.6875 -1 1
+end
+case nshortest_unique 42 tropical 4 0
+machine in 2 0
+final 0 3.0
+final 1 1.0
+arc 0 1 1 3.0 0
+arc 0 1 1 2.6875 0
+arc 1 1 1 1.375 1
+arc 1 2 2 3.75 0
+arc 1 2 2 1.0 0
+arc 1 1 1 0.75 1
+path 3.0 -1
+path 5.6875 -1 1
+path 8.375 -1 1 1
+path 11.0625 -1 1 1 1
+end
+case nshortest_unique 43 tropical 1 0
+machine in 2 0
+final 1 0.9375
+end
+case nshortest_unique 44 tropical 4 0
+machine in 4 0
+final 3 3.6875
+arc 0 2 2 2.1875 2
+arc 0 1 1 1.9375 3
+arc 0 1 1 1.0 0
+arc 2 1 1 1.0 2
+arc 2 1 1 1.125 3
+arc 3 1 1 3.6875 1
+arc 3 1 1 0.625 3
+arc 3 2 2 2.8125 3
+path 5.625 -1 1
+path 6.25 -1 1 1
+path 6.875 -1 1 1 1
+path 7.0 -1 2 1
+end
+case nshortest_unique 45 tropical 6 0
+machine in 2 0
+final 1 0.3125
+arc 0 2 2 0.5625 1
+arc 0 1 1 3.375 1
+arc 0 2 2 1.0 0
+arc 1 1 1 1.0 1
+arc 1 2 2 3.8125 1
+arc 1 2 2 3.75 0
+path 0.875 -1 2
+path 1.875 -1 2 1
+path 1.875 -1 2 2
+path 2.875 -1 2 1 1
+path 2.875 -1 2 2 1
+path 2.875 -1 2 2 2
+end
+case nshortest_unique 46 tropical 1 0
+machine in 1 0
+final 0 0.4375
+arc 0 2 2 2.875 0
+path 0.4375 -1
+end
+case nshortest_unique 47 tropical 3 0
+machine in 3 0
+final 2 1.6875
+arc 0 1 1 0.125 2
+arc 1 1 1 3.3125 0
+arc 1 2 2 4.0 2
+arc 1 2 2 1.1875 1
+arc 1 1 1 3.25 0
+arc 2 2 2 0.3125 1
+arc 2 2 2 2.875 1
+path 1.8125 -1 1
+path 5.5 -1 1 2 1 1
+path 6.125 -1 1 2 2
+end
+case nshortest_unique 48 tropical 5 0
+machine in 3 0
+final 0 0.25
+final 2 1.4375
+path 0.25 -1
+end
+case nshortest_unique 49 tropical 5 0
+machine in 2 0
+final 1 0.9375
+arc 0 1 1 1.625 0
+arc 1 2 2 1.0 1
+end
+case nshortest_unique 50 tropical 5 0
+machine in 4 0
+final 0 0.125
+final 3 2.1875
+arc 0 1 1 0.6875 1
+arc 0 1 1 2.9375 3
+arc 2 2 2 2.4375 2
+arc 2 1 1 2.5625 3
+path 0.125 -1
+path 5.125 -1 1
+end
+case nshortest_unique 51 tropical 6 0
+machine in 4 0
+final 1 3.5625
+final 3 2.125
+arc 0 2 2 3.375 3
+arc 1 1 1 3.5625 2
+arc 1 1 1 0.1875 3
+arc 1 2 2 3.8125 1
+arc 2 2 2 0.625 3
+path 5.5 -1 2
+end
+case nshortest_unique 52 tropical 1 0
+machine in 3 0
+final 2 2.6875
+arc 0 1 1 0.125 2
+arc 1 2 2 1.875 1
+arc 1 2 2 0.125 0
+arc 1 2 2 2.5 0
+arc 2 1 1 1.5625 2
+arc 2 2 2 1.625 2
+arc 2 1 1 3.25 2
+path 2.8125 -1 1
+end
+case nshortest_unique 53 tropical 5 0
+machine in 4 0
+final 1 1.0625
+final 3 0.4375
+arc 2 2 2 0.1875 2
+arc 2 2 2 1.3125 1
+end
+case nshortest_unique 54 tropical 4 0
+machine in 3 0
+final 2 1.4375
+arc 0 1 1 3.5625 2
+arc 0 1 1 3.9375 1
+arc 0 1 1 2.9375 0
+arc 1 1 1 1.25 0
+arc 1 2 2 3.9375 2
+arc 2 1 1 0.75 1
+path 5.0 -1 1
+path 7.9375 -1 1 1
+path 9.3125 -1 1 2
+path 9.6875 -1 1 1 2
+end
+case nshortest_unique 55 tropical 2 0
+machine in 3 0
+final 1 0.3125
+final 2 0.6875
+end
+case nshortest_unique 56 tropical 3 0
+machine in 4 0
+final 1 0.6875
+final 3 1.625
+arc 2 2 2 3.875 3
+arc 3 2 2 0.6875 2
+end
+case nshortest_unique 57 tropical 6 0
+machine in 4 0
+final 1 1.375
+final 2 0.25
+final 3 4.0
+arc 2 1 1 1.6875 0
+end
+case nshortest_unique 58 tropical 6 0
+machine in 4 0
+final 3 4.0
+arc 0 1 1 2.8125 2
+arc 0 1 1 1.1875 3
+arc 1 2 2 2.125 2
+arc 2 2 2 1.125 3
+arc 2 1 1 2.4375 0
+arc 2 2 2 3.0 0
+arc 2 1 1 1.3125 2
+arc 3 2 2 1.75 2
+path 5.1875 -1 1
+path 7.9375 -1 1 2
+path 8.0625 -1 1 2 2
+path 9.25 -1 1 1 2
+path 9.375 -1 1 2 1 2
+path 10.4375 -1 1 1 1
+end
+case nshortest_unique 59 tropical 2 0
+machine in 2 0
+final 0 3.375
+final 1 3.6875
+arc 1 2 2 2.6875 1
+arc 1 2 2 1.6875 1
+path 3.375 -1
+end

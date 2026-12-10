@@ -385,13 +385,15 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 /// n : int, default 1
 ///     The number of paths.
 /// unique : bool, default False
-///     Keep only the best path for each distinct label sequence.
+///     Keep only the best path for each distinct pair of strings (epsilons dropped).
 /// method : {"default", "single"}, default "default"
 ///     ``"single"`` calls ``arcweight::algorithms::shortest_path_single``, the
 ///     single-best-path search (``n=1``).
-/// method : {"default", "single"}, default "default"
-///     ``"single"`` calls ``arcweight::algorithms::shortest_path_single``, the
-///     single-best-path search (``n=1``).
+/// paths : {"all", "simple"}, default "all"
+///     The paths ranked (``PathSet``). ``"all"``: every accepting path, cycles included,
+///     as OpenFst's ``ShortestPath`` counts them, so that going round a cycle once more
+///     gives another path. ``"simple"``: the paths that visit no state twice (Yen's
+///     algorithm). The two differ only where a cycle lies on an accepting path.
 ///
 /// Raises
 /// ------
@@ -400,14 +402,25 @@ pub fn arc_sort(py: Python<'_>, fst: &PyFst, by: &str) -> PyResult<PyFst> {
 ///     min and max; for real, probability and log weights use
 ///     :func:`most_probable_path`).
 #[pyfunction]
-#[pyo3(signature = (fst, n = 1, *, unique = false, method = "default"))]
+#[pyo3(signature = (fst, n = 1, *, unique = false, method = "default", paths = "all"))]
 pub fn shortest_path(
     py: Python<'_>,
     fst: &PyFst,
     n: usize,
     unique: bool,
     method: &str,
+    paths: &str,
 ) -> PyResult<PyFst> {
+    use arcweight::algorithms::PathSet;
+    let paths = match paths {
+        "all" => PathSet::All,
+        "simple" => PathSet::Simple,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "paths must be \"all\" or \"simple\", not {other:?}"
+            )));
+        }
+    };
     match method {
         "default" => {}
         "single" if n == 1 && !unique => {
@@ -430,6 +443,7 @@ pub fn shortest_path(
     let config = ShortestPathConfig {
         nshortest: n,
         unique,
+        paths,
     };
     unary(py, fst, |m| {
         map_machine!(m, f => arcweight::algorithms::shortest_path(f, config.clone()),
@@ -601,7 +615,7 @@ pub fn n_best_strings<'py>(
 pub fn most_probable_path(py: Python<'_>, fst: &PyFst, n: usize) -> PyResult<PyFst> {
     let config = ShortestPathConfig {
         nshortest: n,
-        unique: false,
+        ..ShortestPathConfig::default()
     };
     unary(py, fst, |m| {
         map_machine!(m, f => arcweight::algorithms::most_probable_path(f, config.clone()),

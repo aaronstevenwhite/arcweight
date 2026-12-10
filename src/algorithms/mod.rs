@@ -256,7 +256,7 @@ pub use rmepsilon::{
     EpsilonProvenance, remove_epsilons, remove_epsilons_with, remove_epsilons_with_provenance,
 };
 pub use shortest_path::{
-    ShortestPathConfig, lexicographic_shortest_path, most_probable_path, shortest_path,
+    PathSet, ShortestPathConfig, lexicographic_shortest_path, most_probable_path, shortest_path,
     shortest_path_single,
 };
 pub use state_sort::{StateSortType, state_sort};

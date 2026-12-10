@@ -5,7 +5,7 @@ Python API	`function determinize`	changed	determinize	`determinize(fst)`
 Python API	`function union`	changed	union	`union(a, b)`; with provenance `union_with_provenance`
 Python API	`function concat`	changed	concat	`concat(a, b)`; `concat_with_provenance`
 Python API	`function reverse`	changed	reverse	`reverse(fst)`; `reverse_with_provenance`
-Python API	`function shortest_path`	changed	shortest_path	`shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights; `n_best_strings(fst, n, tape=)` for the n best distinct strings of one tape with their weights (tropical, log, probability)
+Python API	`function shortest_path`	changed	shortest_path	`shortest_path(fst, n, unique=, paths=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings; `paths="all"`, the default, ranks every path with cycles included, as OpenFst, and `paths="simple"` the paths that visit no state twice) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights; `n_best_strings(fst, n, tape=)` for the n best distinct strings of one tape with their weights (tropical, log, probability)
 Python API	`function shortest_path_single`	replaced	shortest_path	`shortest_path(fst, method="single")`
 Python API	`function closure`	changed	closure	`closure(fst)`; `closure_with_provenance`
 Python API	`function closure_plus`	replaced	closure	`closure(fst, plus=True)`

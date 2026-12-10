@@ -186,15 +186,17 @@ lists every renamed or replaced Rust and Python item.
   states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
 - `RankedSemiring`: a total order in which a sum is at least as good as its summands,
   implemented by the tropical, log and probability weights.
-- Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written through
-  pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push` (weights
-  and labels), `remove_epsilons`, `prune`, `connect`, `topsort`, the rational operations,
-  arc sorting, `arc_sum`, `arc_unique`, shortest distances, `synchronize`, `intersect`,
-  `difference`, `reweight` and `encode`, in the tropical and log semirings. Each compares at the
-  strongest level that holds: the same machine; the same machine up to state numbering
-  or arc order, where OpenFst numbers or orders differently; or the same relation, where
-  the constructions differ. Tropical weights compare exactly; log weights within `1e-9`
-  relative, or within OpenFst's quantization of subset weights for `determinize`.
+- Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written
+  through pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push`
+  (weights and labels), `remove_epsilons`, `prune`, `connect`, `topsort`, the rational
+  operations, arc sorting, `arc_sum`, `arc_unique`, shortest distances, `synchronize`,
+  `intersect`, `difference`, `reweight`, `encode`, `shortest_path` over all paths (the n
+  best paths, and on acceptors without epsilons the n best strings) and `prune`'s `npath`,
+  in the tropical and log semirings. Each compares at the strongest level that holds: the
+  same machine; the same machine up to state numbering or arc order, where OpenFst numbers
+  or orders differently; or the same relation, where the constructions differ. Tropical
+  weights compare exactly; log weights within `1e-9` relative, or within OpenFst's
+  quantization of subset weights for `determinize`.
 
 ### Changed
 
@@ -304,9 +306,16 @@ lists every renamed or replaced Rust and Python item.
 - **Breaking**, library: `StringWeight` stores an explicit zero (`None` in its serde form);
   0.3.0 binary files holding string weights encoded zero as `[255]`. Migration: re-save
   such files; read them with 0.3.0 first.
+- **Breaking**, library and Python: `ShortestPathConfig` has a third field, `paths:
+  PathSet`. `PathSet::All`, the default, ranks every accepting path, cycles included, as
+  OpenFst's `ShortestPath` does, so that on a machine with a cycle on an accepting path
+  the n best may go round it; `PathSet::Simple` ranks the paths that visit no state twice
+  (Yen's algorithm), which `shortest_path` with `n > 1` ranked before. Migration: add
+  `..Default::default()` to struct literals, and `paths: PathSet::Simple` (Python
+  `paths="simple"`) to keep the loopless paths.
 - **Behaviour**, library and Python: `shortest_path` with `n > 1` returns exactly the
   paths found, as a tree; parallel arcs are distinct paths; `unique` compares strings
-  (epsilon dropped). Single-best `shortest_path` is correct on cyclic machines with
+  (epsilon dropped, where OpenFst's `unique` reads it as a symbol). Single-best `shortest_path` is correct on cyclic machines with
   negative costs and refuses an improving cycle on an accepting path
   (`Error::Precondition`, Python `InvalidMachineError`). Shortest path over real and
   product weights is refused; use `most_probable_path` or `lexicographic_shortest_path`.
@@ -393,8 +402,11 @@ lists every renamed or replaced Rust and Python item.
   of best measure). Without the flag, pruning was the prefix ceiling (`Prefixes`,
   `Absolute`); with it, the path ceiling intersected with the beam of the same threshold,
   which pruning twice (`Absolute`, then `BestPath`) gives; its state threshold kept the
-  states of best path (`Best`). `npath` is refused with `Error::InvalidOperation` naming
-  the n-best path search it needs, where it kept every accessible state. Python:
+  states of best path (`Best`). `npath` keeps the arcs of the n best paths, cycles
+  included (the paths of `shortest_path` with `PathSet::All`, as OpenFst's
+  `ShortestPath(nshortest)` counts them), the states they visit and the final weights at
+  which they end, and the thresholds then prune what it keeps; it kept every accessible
+  state. Python:
   `prune(fst, threshold=None, *, nstate=None, delta=1/1024, measure="paths",
   reference="best_path", state_order="reached")`.
 

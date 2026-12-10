@@ -11,7 +11,8 @@
 //! | $`k=1`$, acyclic | Topological | $`O(V+E)`$ | $`O(V)`$ |
 //! | $`k=1`$, cyclic, no arc better than one | Dijkstra | $`O((V+E)\log V)`$ | $`O(V)`$ |
 //! | $`k=1`$, cyclic, some arc better than one | Label correcting (FIFO) | $`O(VE)`$ | $`O(V)`$ |
-//! | $`k>1`$ | Yen's | $`O(kV(E+V\log V))`$ | $`O(kV)`$ |
+//! | $`k>1`$, all paths (default) | Mohri–Riley best-first | $`O(kE\log(kE))`$ after the completions | $`O(kE)`$ |
+//! | $`k>1`$, simple paths | Yen's | $`O(kV(E+V\log V))`$ | $`O(kV)`$ |
 //!
 //! # Semiring Requirements
 //!
@@ -47,9 +48,41 @@
 //!   and refuses with [`Error::Precondition`](crate::Error::Precondition).
 //!   Such a cycle off every accepting path does not matter and is ignored.
 //!
-//! ## K-Shortest Paths (Yen's Algorithm)
+//! ## K-Shortest Paths: Two Path Sets
 //!
-//! For $`k>1`$, uses Yen's algorithm (1971):
+//! [`ShortestPathConfig::paths`] chooses which paths are ranked. They differ
+//! only where a cycle lies on an accepting path: such a machine has
+//! infinitely many paths, one for each number of times round the cycle.
+//!
+//! - [`PathSet::All`] (the default) ranks every accepting path, cycles
+//!   included, as OpenFst's `ShortestPath` does: in a machine reading `a` to
+//!   a final state with a `b` arc back, the three best paths read `a`, `aba`
+//!   and `ababa`.
+//! - [`PathSet::Simple`] ranks the paths that visit no state twice
+//!   (loopless paths), of which that machine has one: `a`.
+//!
+//! ## K-Shortest Paths, All Paths (Mohri and Riley)
+//!
+//! For $`k>1`$ over every path, a best-first search over path prefixes
+//! (Mohri and Riley 2002):
+//!
+//! 1. Compute each state's best completion $`d(q)`$: the best weight of a
+//!    path from $`q`$ to a final state, final weight included (Dijkstra's
+//!    algorithm over the reversed arcs, or a label-correcting search when
+//!    some arc is better than one).
+//! 2. Take prefixes from a queue in the order of $`w(p) \otimes d(q)`$, the
+//!    best weight of an accepting path that extends prefix $`p`$ ending at
+//!    $`q`$. Accepting paths leave the queue best first.
+//! 3. Expand each state at most $`k`$ times: a later prefix of the state is
+//!    no better than the $`k`$ before it, each of which completes no worse.
+//!
+//! With `unique`, a prefix is expanded unless an earlier one reached the
+//! same state with the same strings, and the search stops at the $`k`$-th
+//! pair of strings.
+//!
+//! ## K-Shortest Paths, Simple Paths (Yen's Algorithm)
+//!
+//! For $`k>1`$ over the simple paths, Yen's algorithm (1971):
 //!
 //! 1. Find shortest path $`p_1`$ by a label-correcting search
 //! 2. For $`i = 2, \ldots, k`$:
@@ -83,8 +116,16 @@
 //! let shortest: VectorFst<TropicalWeight> = shortest_path_single(&fst)?;
 //!
 //! // Find 3-best paths
-//! let config = ShortestPathConfig { nshortest: 3, unique: false };
+//! let config = ShortestPathConfig { nshortest: 3, ..Default::default() };
 //! let nbest: VectorFst<TropicalWeight> = shortest_path(&fst, config)?;
+//!
+//! // the 3 best paths that visit no state twice
+//! let config = ShortestPathConfig {
+//!     nshortest: 3,
+//!     paths: PathSet::Simple,
+//!     ..Default::default()
+//! };
+//! let simple: VectorFst<TropicalWeight> = shortest_path(&fst, config)?;
 //! # Ok::<(), arcweight::Error>(())
 //! ```
 //!
@@ -140,6 +181,7 @@ use std::collections::BinaryHeap;
 /// let config = ShortestPathConfig {
 ///     nshortest: 5,
 ///     unique: true,
+///     ..Default::default()
 /// };
 /// ```
 #[derive(Debug, Clone)]
@@ -153,8 +195,17 @@ pub struct ShortestPathConfig {
     ///
     /// When `true`, no two paths returned have the same input string and the
     /// same output string (epsilon is the empty string, not a symbol), and
-    /// each path returned is a best path among those with its strings.
+    /// each path returned is a best path among those with its strings. OpenFst's
+    /// `ShortestPath` with `unique` determinizes the machine, which it does for
+    /// acceptors only and in which an epsilon is a symbol: two paths that differ
+    /// only in their epsilons are two strings there and one here.
     pub unique: bool,
+
+    /// Which paths are ranked: every accepting path ([`PathSet::All`], the
+    /// default, as OpenFst's `ShortestPath`), or those that visit no state
+    /// twice ([`PathSet::Simple`]). The two differ only where a cycle lies on
+    /// an accepting path.
+    pub paths: PathSet,
 }
 
 impl Default for ShortestPathConfig {
@@ -162,8 +213,361 @@ impl Default for ShortestPathConfig {
         Self {
             nshortest: 1,
             unique: false,
+            paths: PathSet::All,
         }
     }
+}
+
+/// Which paths [`shortest_path`] ranks.
+///
+/// The two sets differ only on machines with a cycle on an accepting path.
+/// There a path may go round the cycle any number of times, so the machine
+/// has infinitely many paths, of which [`PathSet::Simple`] keeps only those
+/// that visit no state twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathSet {
+    /// Every accepting path, cycles included, as OpenFst's `ShortestPath`
+    /// counts them: the `n` best may go round a cycle, and a path that goes
+    /// round it twice is another path from one that goes round it once. The
+    /// search is that of Mohri and Riley (2002): a best-first search over
+    /// path prefixes, guided by each state's best completion, in which each
+    /// state is expanded at most `n` times. The default.
+    #[default]
+    All,
+    /// The accepting paths that visit no state twice (loopless paths), by
+    /// Yen's algorithm (1971). On an acyclic machine these are all its
+    /// paths.
+    Simple,
+}
+
+/// A path found by [`n_best_paths_all`]: the states it visits, the position
+/// of each arc it takes among the arcs of its source state, and its weight
+/// (final weight included).
+#[derive(Clone, Debug)]
+pub(crate) struct ArcPath<W> {
+    pub(crate) states: Vec<StateId>,
+    pub(crate) positions: Vec<usize>,
+    pub(crate) weight: W,
+}
+
+/// The best weight, in the natural order, of a path from each state to a
+/// final state (final weight included), for the states reached from
+/// `start`; `None` for the other states and for states that reach no final
+/// state.
+///
+/// When no arc between those states is better than one in the natural
+/// order, Dijkstra's algorithm over the reversed arcs settles each state
+/// once; otherwise a label-correcting search relaxes until no weight
+/// improves, and refuses a state queued more than `n` times, which lies
+/// on a cycle whose weight is better than one and from which a final
+/// state is reached: on an accepting path, then, since the state is
+/// reached from the start.
+fn best_completions<W, F>(fst: &F, start: StateId, arcs: &[Vec<Arc<W>>]) -> Result<Vec<Option<W>>>
+where
+    W: NaturallyOrderedSemiring,
+    F: Fst<W>,
+{
+    let n = arcs.len();
+    let mut reached = vec![false; n];
+    reached[start as usize] = true;
+    let mut stack = vec![start];
+    while let Some(q) = stack.pop() {
+        for a in &arcs[q as usize] {
+            if !std::mem::replace(&mut reached[a.nextstate as usize], true) {
+                stack.push(a.nextstate);
+            }
+        }
+    }
+    // the reversed arcs between reached states: (source, arc weight).
+    let mut into: Vec<Vec<(StateId, W)>> = vec![Vec::new(); n];
+    let one = W::one();
+    let mut monotone = true;
+    for q in (0..n).filter(|&q| reached[q]) {
+        for a in &arcs[q] {
+            into[a.nextstate as usize].push((q as StateId, a.weight.clone()));
+            monotone &= !a.weight.natural_less(&one);
+        }
+    }
+    let mut best: Vec<Option<W>> = vec![None; n];
+    for q in (0..n).filter(|&q| reached[q]) {
+        if let Some(rho) = fst.final_weight(q as StateId) {
+            if !Semiring::is_zero(rho) {
+                best[q] = Some(rho.clone());
+            }
+        }
+    }
+    if monotone {
+        let mut settled = vec![false; n];
+        let mut heap: BinaryHeap<PathState<W>> = best
+            .iter()
+            .enumerate()
+            .filter_map(|(q, w)| {
+                w.clone().map(|weight| PathState {
+                    state: q as StateId,
+                    weight,
+                })
+            })
+            .collect();
+        while let Some(PathState { state, weight }) = heap.pop() {
+            if std::mem::replace(&mut settled[state as usize], true) {
+                continue;
+            }
+            for (p, w) in &into[state as usize] {
+                let through = w.times(&weight);
+                if settled[*p as usize] || Semiring::is_zero(&through) {
+                    continue;
+                }
+                if best[*p as usize]
+                    .as_ref()
+                    .is_none_or(|b| through.natural_less(b))
+                {
+                    best[*p as usize] = Some(through.clone());
+                    heap.push(PathState {
+                        state: *p,
+                        weight: through,
+                    });
+                }
+            }
+        }
+    } else {
+        let mut queue: std::collections::VecDeque<StateId> = (0..n as StateId)
+            .filter(|&q| best[q as usize].is_some())
+            .collect();
+        let mut queued = vec![false; n];
+        let mut enqueued = vec![0usize; n];
+        for &q in &queue {
+            queued[q as usize] = true;
+            enqueued[q as usize] = 1;
+        }
+        while let Some(state) = queue.pop_front() {
+            queued[state as usize] = false;
+            let weight = best[state as usize]
+                .clone()
+                .expect("a queued state has a completion");
+            for (p, w) in &into[state as usize] {
+                let through = w.times(&weight);
+                if Semiring::is_zero(&through)
+                    || best[*p as usize]
+                        .as_ref()
+                        .is_some_and(|b| !through.natural_less(b))
+                {
+                    continue;
+                }
+                best[*p as usize] = Some(through);
+                if !queued[*p as usize] {
+                    enqueued[*p as usize] += 1;
+                    if enqueued[*p as usize] > n {
+                        return Err(Error::Precondition {
+                            algorithm: "shortest_path",
+                            message: format!(
+                                "state {p} lies on a cycle whose weight is better than one, \
+                                 on an accepting path, so path weights improve without bound \
+                                 and no best path exists"
+                            ),
+                        });
+                    }
+                    queued[*p as usize] = true;
+                    queue.push_back(*p);
+                }
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// An entry of the search of [`n_best_paths_all`]: a path prefix (`item`),
+/// or with `complete` the accepting path that stops at the prefix's last
+/// state, ranked by `priority`, the best weight of an accepting path that
+/// extends it, then by the prefix's own weight `prefix` (so that of two
+/// prefixes of one state the better leaves first even where a product
+/// does not tell them apart), then in the order the entries entered.
+struct Entry<W> {
+    priority: W,
+    prefix: W,
+    order: usize,
+    item: usize,
+    complete: bool,
+}
+
+impl<W: NaturallyOrderedSemiring> PartialEq for Entry<W> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl<W: NaturallyOrderedSemiring> Eq for Entry<W> {}
+
+impl<W: NaturallyOrderedSemiring> PartialOrd for Entry<W> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<W: NaturallyOrderedSemiring> Ord for Entry<W> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // reversed, for a max-heap that pops the best and then the earliest
+        other
+            .priority
+            .natural_cmp(&self.priority)
+            .then_with(|| other.prefix.natural_cmp(&self.prefix))
+            .then_with(|| other.order.cmp(&self.order))
+    }
+}
+
+/// A path prefix of the search: its last state, its weight, and the prefix
+/// it extends with the arc at the given position of that prefix's last
+/// state.
+struct Prefix<W> {
+    state: StateId,
+    weight: W,
+    parent: Option<(usize, usize)>,
+}
+
+/// The `k` best accepting paths of `fst` among all its paths, cycles
+/// included ([`PathSet::All`]), best first; with `unique`, the best path of
+/// each of the `k` best pairs of strings (epsilons dropped).
+///
+/// A best-first search over path prefixes, ranked by the weight of their
+/// best completion ([`best_completions`]), so that accepting paths leave
+/// the queue best first (Mohri and Riley 2002). Prefixes of one state leave
+/// in the order of their weights, since they share the state's completion.
+/// Without `unique` each state is expanded at most `k` times: a prefix that
+/// reaches a state after `k` others is no better than any of them, and each
+/// of those extends, through the state's best completion, to an accepting
+/// path no worse than any extension of it. With `unique` a prefix is
+/// expanded unless an earlier one reached the same state with the same
+/// strings, since every extension of the later one is matched, string for
+/// string, by the same extension of the earlier one, no worse; the search
+/// stops at the `k`-th pair of strings.
+pub(crate) fn n_best_paths_all<W, F>(
+    fst: &F,
+    start: StateId,
+    k: usize,
+    unique: bool,
+) -> Result<Vec<ArcPath<W>>>
+where
+    W: NaturallyOrderedSemiring,
+    F: Fst<W>,
+{
+    let n = fst.num_states();
+    let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId).map(|q| fst.arcs(q).collect()).collect();
+    let completion = best_completions(fst, start, &arcs)?;
+    let mut found = Vec::new();
+    let Some(best) = completion[start as usize].clone() else {
+        return Ok(found);
+    };
+    if k == 0 {
+        return Ok(found);
+    }
+    let mut prefixes = vec![Prefix {
+        state: start,
+        weight: W::one(),
+        parent: None,
+    }];
+    let mut heap = BinaryHeap::from([Entry {
+        priority: best,
+        prefix: W::one(),
+        order: 0,
+        item: 0,
+        complete: false,
+    }]);
+    let mut order = 1;
+    let mut expanded = vec![0usize; n];
+    let mut seen_prefixes: FxHashSet<(StateId, Vec<Label>, Vec<Label>)> = FxHashSet::default();
+    let mut seen_strings: FxHashSet<(Vec<Label>, Vec<Label>)> = FxHashSet::default();
+    // the states and arc positions of a prefix, from the start.
+    let trace = |prefixes: &[Prefix<W>], mut item: usize| -> (Vec<StateId>, Vec<usize>) {
+        let (mut states, mut positions) = (vec![prefixes[item].state], Vec::new());
+        while let Some((parent, position)) = prefixes[item].parent {
+            states.push(prefixes[parent].state);
+            positions.push(position);
+            item = parent;
+        }
+        states.reverse();
+        positions.reverse();
+        (states, positions)
+    };
+    let strings = |states: &[StateId], positions: &[usize]| {
+        string_pair(
+            positions
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| &arcs[states[i] as usize][p]),
+        )
+    };
+    while let Some(Entry {
+        priority,
+        item,
+        complete,
+        ..
+    }) = heap.pop()
+    {
+        let state = prefixes[item].state;
+        if complete {
+            let (states, positions) = trace(&prefixes, item);
+            if unique && !seen_strings.insert(strings(&states, &positions)) {
+                continue;
+            }
+            found.push(ArcPath {
+                states,
+                positions,
+                weight: priority,
+            });
+            if found.len() == k {
+                break;
+            }
+            continue;
+        }
+        if unique {
+            let (states, positions) = trace(&prefixes, item);
+            let (i, o) = strings(&states, &positions);
+            if !seen_prefixes.insert((state, i, o)) {
+                continue;
+            }
+        } else if expanded[state as usize] == k {
+            continue;
+        } else {
+            expanded[state as usize] += 1;
+        }
+        let weight = prefixes[item].weight.clone();
+        if let Some(rho) = fst.final_weight(state) {
+            let total = weight.times(rho);
+            if !Semiring::is_zero(&total) {
+                heap.push(Entry {
+                    priority: total.clone(),
+                    prefix: total,
+                    order,
+                    item,
+                    complete: true,
+                });
+                order += 1;
+            }
+        }
+        for (position, a) in arcs[state as usize].iter().enumerate() {
+            let Some(rest) = &completion[a.nextstate as usize] else {
+                continue;
+            };
+            let through = weight.times(&a.weight);
+            let priority = through.times(rest);
+            if Semiring::is_zero(&priority) {
+                continue;
+            }
+            prefixes.push(Prefix {
+                state: a.nextstate,
+                weight: through.clone(),
+                parent: Some((item, position)),
+            });
+            heap.push(Entry {
+                priority,
+                prefix: through,
+                order,
+                item: prefixes.len() - 1,
+                complete: false,
+            });
+            order += 1;
+        }
+    }
+    Ok(found)
 }
 
 /// A complete path from start to a final state
@@ -227,29 +631,26 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
     }
 }
 
-/// Find k-shortest paths using Yen's algorithm
+/// Returns a machine whose paths are the `nshortest` best accepting paths
+/// of `fst`, as a prefix tree.
 ///
-/// Computes the k shortest loopless paths from the start state to any final state
-/// in the FST using Yen's algorithm. Returns an FST containing all k paths.
+/// [`ShortestPathConfig::paths`] chooses the paths ranked:
 ///
-/// # Algorithm: Yen's K-Shortest Paths
+/// - [`PathSet::All`] (the default): every accepting path, cycles included,
+///   as OpenFst's `ShortestPath` ranks them. Going round a cycle once more
+///   gives another path, so a cyclic machine has as many paths as are asked
+///   for. Mohri and Riley's best-first search over path prefixes, each state
+///   expanded at most `nshortest` times.
+/// - [`PathSet::Simple`]: the paths that visit no state twice (loopless
+///   paths), by Yen's algorithm, $`O(k |V| (|E| + |V| \log |V|))`$.
 ///
-/// **Algorithm Details:**
-/// - **Base:** Iterative Dijkstra with edge removal
-/// - **Time Complexity:** O(k × |V| × (|E| + |V| log |V|))
-/// - **Space Complexity:** O(k × |V| + |V|²)
-/// - **Path Property:** All returned paths are loopless (no repeated states)
-/// - **Ordering:** Paths returned in strictly increasing weight order
+/// On an acyclic machine the two are the same paths. Paths are returned best
+/// first; paths of equal weight in an order each search fixes. For
+/// `nshortest = 1` without `unique` both take the single-best-path search
+/// described in the module documentation.
 ///
-/// **Algorithm Steps:**
-/// 1. Find the shortest path using Dijkstra
-/// 2. For each subsequent path k = 2..n:
-///    - For each node in path k-1:
-///      - Temporarily remove edges that would duplicate previous paths
-///      - Find shortest path from that node (spur node) to any final state
-///      - Add candidate path to priority queue
-///    - Select best candidate as path k
-/// 3. Build result FST containing all k paths
+/// With `unique`, the result holds the best path of each of the `nshortest`
+/// best pairs of strings (epsilons dropped), among the chosen paths.
 ///
 /// # Semiring Requirements
 ///
@@ -262,6 +663,7 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 ///
 /// - **nshortest:** Number of shortest paths to find (default: 1)
 /// - **unique:** If true, only return paths with unique input/output sequences (default: false)
+/// - **paths:** Which paths are ranked, [`PathSet::All`] (default) or [`PathSet::Simple`]
 ///
 /// # Examples
 ///
@@ -311,6 +713,7 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 /// let config = ShortestPathConfig {
 ///     nshortest: 3,
 ///     unique: false,
+///     ..Default::default()
 /// };
 ///
 /// let k_best: VectorFst<TropicalWeight> = shortest_path(&fst, config)?;
@@ -340,6 +743,7 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 /// let config = ShortestPathConfig {
 ///     nshortest: 5,
 ///     unique: true,  // Filter duplicate input/output sequences
+///     ..Default::default()
 /// };
 ///
 /// let unique_paths: VectorFst<TropicalWeight> = shortest_path(&fst, config)?;
@@ -375,6 +779,7 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 /// let config = ShortestPathConfig {
 ///     nshortest: 10,
 ///     unique: false,
+///     ..Default::default()
 /// };
 ///
 /// let paths: VectorFst<TropicalWeight> = shortest_path(&fst, config)?;
@@ -383,10 +788,13 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 ///
 /// # Performance Characteristics
 ///
-/// - **Time per path:** O(|V| × (|E| + |V| log |V|))
-/// - **Total time:** O(k × |V| × (|E| + |V| log |V|))
-/// - **Memory:** O(k × |V|) for storing k paths + O(|V|²) for edge exclusion tracking
-/// - **Optimality:** Guaranteed to find k shortest loopless paths in order
+/// - **All paths:** the best completions (Dijkstra, $`O((|V| + |E|) \log |V|)`$,
+///   or label correcting, $`O(|V| |E|)`$, when an arc is better than one),
+///   then at most $`k`$ expansions of each state, $`O(k |E| \log (k |E|))`$
+///   and $`O(k |E|)`$ memory. With `unique` the expansions are bounded by
+///   the distinct (state, strings) prefixes no worse than the $`k`$-th string.
+/// - **Simple paths:** $`O(k |V| (|E| + |V| \log |V|))`$ time, $`O(k |V| + |V|^2)`$
+///   memory (Yen's algorithm).
 ///
 /// # Errors
 ///
@@ -409,6 +817,9 @@ impl<W: NaturallyOrderedSemiring> Ord for PathState<W> {
 ///
 /// # See Also
 ///
+/// - [`prune`](crate::algorithms::prune()) with
+///   [`npath`](crate::algorithms::PruneConfig::npath) - keeps the input's arcs of
+///   the `n` best paths (all paths)
 /// - [`shortest_path_single`] - Convenience function for single shortest path
 /// - [`shortest_distance`](crate::algorithms::shortest_distance()) - Compute path weight sums
 /// - [`NaturallyOrderedSemiring`] - Required trait
@@ -444,8 +855,31 @@ where
             }
         }
 
-        // Find k-shortest paths using Yen's algorithm
-        let paths = yen_k_shortest_paths(fst, start, config.nshortest, config.unique)?;
+        let paths = match config.paths {
+            PathSet::Simple => yen_k_shortest_paths(fst, start, config.nshortest, config.unique)?,
+            PathSet::All => n_best_paths_all(fst, start, config.nshortest, config.unique)?
+                .into_iter()
+                .map(|p| {
+                    let arcs = p
+                        .positions
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &position)| {
+                            fst.arcs(p.states[i])
+                                .nth(position)
+                                .expect("a found path takes an arc of its state")
+                        })
+                        .collect();
+                    let final_state = *p.states.last().expect("a path visits its start");
+                    Path {
+                        states: p.states,
+                        arcs,
+                        weight: p.weight,
+                        final_state,
+                    }
+                })
+                .collect(),
+        };
 
         // Build result FST containing all k paths
         build_paths_fst(fst, &paths)
@@ -1338,6 +1772,7 @@ where
                 ShortestPathConfig {
                     nshortest: k,
                     unique: false,
+                    ..ShortestPathConfig::default()
                 },
             )?);
             // the tree lists paths in no particular order: rank them by cost so
@@ -1531,6 +1966,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 3,
             unique: false,
+            ..ShortestPathConfig::default()
         };
         let k_best: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1563,6 +1999,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 2,
             unique: false,
+            ..ShortestPathConfig::default()
         };
         let k_best: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1598,6 +2035,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 5,
             unique: true,
+            ..ShortestPathConfig::default()
         };
         assert_eq!(config.nshortest, 5);
         assert!(config.unique);
@@ -1642,6 +2080,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 0,
             unique: false,
+            ..ShortestPathConfig::default()
         };
         let shortest: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1722,6 +2161,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 5,
             unique: false,
+            paths: PathSet::Simple,
         };
         let k_best: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1751,6 +2191,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 5,
             unique: true,
+            ..ShortestPathConfig::default()
         };
         let unique_result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1775,6 +2216,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 10,
             unique: false,
+            ..ShortestPathConfig::default()
         };
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
 
@@ -1802,6 +2244,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 5,
             unique: false,
+            ..ShortestPathConfig::default()
         };
 
         // Internal algorithm should find them in order: 1.0, 2.0, 3.0, 4.0, 5.0
@@ -1849,6 +2292,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 4,
             unique: false,
+            ..ShortestPathConfig::default()
         };
 
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
@@ -1879,6 +2323,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 2,
             unique: false,
+            ..ShortestPathConfig::default()
         };
 
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
@@ -1908,6 +2353,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 10,
             unique: false,
+            paths: PathSet::Simple,
         };
 
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
@@ -1916,6 +2362,120 @@ mod tests {
         assert!(result.start().is_some());
         // The result should not have exponentially many paths from cycling
         assert!(result.num_states() <= 10, "Should not explode with cycles");
+    }
+
+    /// The labels and costs of the paths of a tree `shortest_path` returns.
+    fn tree_paths(t: &VectorFst<TropicalWeight>) -> Vec<(Vec<Label>, f32)> {
+        let mut out = Vec::new();
+        let mut stack: Vec<(StateId, Vec<Label>, f32)> = t
+            .start()
+            .into_iter()
+            .map(|s| (s, Vec::new(), 0.0))
+            .collect();
+        while let Some((s, labels, w)) = stack.pop() {
+            if let Some(rho) = t.final_weight(s) {
+                out.push((labels.clone(), w + rho.value()));
+            }
+            for a in t.arcs(s) {
+                let mut l = labels.clone();
+                l.push(a.ilabel);
+                stack.push((a.nextstate, l, w + a.weight.value()));
+            }
+        }
+        out.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    /// `a` to a final state, `b` back: every path round the cycle is a path
+    /// of all paths, and none of the simple ones.
+    fn cycle() -> VectorFst<TropicalWeight> {
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let (s0, s1) = (fst.add_state(), fst.add_state());
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s1, Arc::new(2, 2, TropicalWeight::new(1.0), s0));
+        fst
+    }
+
+    #[test]
+    fn test_all_paths_go_round_cycles() {
+        let config = |paths| ShortestPathConfig {
+            nshortest: 3,
+            unique: false,
+            paths,
+        };
+        let all: VectorFst<TropicalWeight> = shortest_path(&cycle(), config(PathSet::All)).unwrap();
+        assert_eq!(
+            tree_paths(&all),
+            vec![
+                (vec![1], 1.0),
+                (vec![1, 2, 1], 3.0),
+                (vec![1, 2, 1, 2, 1], 5.0)
+            ]
+        );
+        let simple: VectorFst<TropicalWeight> =
+            shortest_path(&cycle(), config(PathSet::Simple)).unwrap();
+        assert_eq!(tree_paths(&simple), vec![(vec![1], 1.0)]);
+    }
+
+    #[test]
+    fn test_all_paths_count_paths_that_read_one_string() {
+        // two arcs reading 1 (costs 1 and 2) and an epsilon detour reading 1
+        // at cost 1.5: three paths, one string
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let (s0, s1, s2) = (fst.add_state(), fst.add_state(), fst.add_state());
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(2.0), s1));
+        fst.add_arc(s0, Arc::new(0, 0, TropicalWeight::new(0.5), s2));
+        fst.add_arc(s2, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        let config = |unique| ShortestPathConfig {
+            nshortest: 3,
+            unique,
+            paths: PathSet::All,
+        };
+        let paths: VectorFst<TropicalWeight> = shortest_path(&fst, config(false)).unwrap();
+        assert_eq!(
+            tree_paths(&paths),
+            vec![(vec![1], 1.0), (vec![0, 1], 1.5), (vec![1], 2.0)]
+        );
+        let strings: VectorFst<TropicalWeight> = shortest_path(&fst, config(true)).unwrap();
+        assert_eq!(tree_paths(&strings), vec![(vec![1], 1.0)]);
+    }
+
+    #[test]
+    fn test_unique_all_paths_stop_at_the_strings_there_are() {
+        // an epsilon cycle of cost zero gives infinitely many paths but one
+        // string; asking for three strings returns the one
+        let mut fst = VectorFst::<TropicalWeight>::new();
+        let (s0, s1) = (fst.add_state(), fst.add_state());
+        fst.set_start(s0);
+        fst.set_final(s1, TropicalWeight::one());
+        fst.add_arc(s0, Arc::new(0, 0, TropicalWeight::one(), s0));
+        fst.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+        let config = ShortestPathConfig {
+            nshortest: 3,
+            unique: true,
+            paths: PathSet::All,
+        };
+        let strings: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
+        assert_eq!(tree_paths(&strings), vec![(vec![1], 1.0)]);
+    }
+
+    #[test]
+    fn test_all_paths_refuse_an_improving_cycle_on_an_accepting_path() {
+        let mut fst = cycle();
+        fst.add_arc(1, Arc::new(3, 3, TropicalWeight::new(-1.0), 1));
+        let config = ShortestPathConfig {
+            nshortest: 2,
+            ..ShortestPathConfig::default()
+        };
+        assert!(matches!(
+            shortest_path::<_, _, VectorFst<TropicalWeight>>(&fst, config),
+            Err(Error::Precondition { .. })
+        ));
     }
 
     #[test]
@@ -1939,6 +2499,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 2,
             unique: false,
+            ..ShortestPathConfig::default()
         };
 
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();
@@ -1976,6 +2537,7 @@ mod tests {
         let config_all = ShortestPathConfig {
             nshortest: 5,
             unique: false,
+            ..ShortestPathConfig::default()
         };
         let result_all: VectorFst<TropicalWeight> = shortest_path(&fst, config_all).unwrap();
         let start = result_all.start().unwrap();
@@ -1989,6 +2551,7 @@ mod tests {
         let config_unique = ShortestPathConfig {
             nshortest: 5,
             unique: true,
+            ..ShortestPathConfig::default()
         };
         let result_unique: VectorFst<TropicalWeight> = shortest_path(&fst, config_unique).unwrap();
         let start_unique = result_unique.start().unwrap();
@@ -2020,6 +2583,7 @@ mod tests {
         let config = ShortestPathConfig {
             nshortest: 20,
             unique: false,
+            ..ShortestPathConfig::default()
         };
 
         let result: VectorFst<TropicalWeight> = shortest_path(&fst, config).unwrap();

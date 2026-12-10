@@ -28,18 +28,22 @@ pub enum WeightSource {
 ///   composition);
 /// - for each output arc and each leaf, the list of [`WeightSource`]s from
 ///   that leaf whose product is the arc's weight, and for each output state
-///   and leaf, the list of leaf final weights whose product is the state's
-///   final weight.
+///   and leaf, the leaf arcs and leaf final weights whose product is the
+///   state's final weight. The arcs are those a failure (phi) chain of a
+///   composition passed on its way to a final state; without such a chain
+///   the list of arcs is empty.
 ///
 /// # Laws
 ///
 /// Unless [`Self::is_reweighted`] is true, every output arc weight equals
 /// the product, over leaves in order and sources in list order, of the
 /// listed weights (one when no source is listed), and every output final
-/// weight likewise. Arcs are numbered in state-major order: the arcs of
-/// state 0 in order, then those of state 1, and so on. A composition arc
-/// lists at most one arc per leaf and lists none for a leaf that did not
-/// advance. The kernel test suite checks these laws for every operation
+/// weight is the product, over leaves in order, of the leaf's listed final
+/// arcs in order and then its listed final weights. Arcs are numbered in
+/// state-major order: the arcs of state 0 in order, then those of state 1,
+/// and so on. A composition arc lists no arc for a leaf that did not
+/// advance, and one arc for a leaf that did, except that an arc matched
+/// through a failure chain also lists the failure arcs before it. The kernel test suite checks these laws for every operation
 /// that returns a provenance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {
@@ -52,6 +56,8 @@ pub struct Provenance {
     state_filters: Vec<u32>,
     final_offsets: Vec<usize>,
     final_refs: Vec<StateId>,
+    final_arc_offsets: Vec<usize>,
+    final_arc_refs: Vec<ArcRef>,
     arc_offsets: Vec<usize>,
     arc_refs: Vec<WeightSource>,
 }
@@ -64,6 +70,7 @@ impl Provenance {
             num_leaves,
             num_nodes,
             final_offsets: vec![0],
+            final_arc_offsets: vec![0],
             arc_offsets: vec![0],
             ..Default::default()
         }
@@ -81,6 +88,32 @@ impl Provenance {
         filters: &[u32],
         finals: &mut [(usize, StateId)],
     ) {
+        self.push_state_with_final_arcs(leaves, filters, finals, &mut []);
+    }
+
+    /// Adds one state whose final weight also has leaf arc factors:
+    /// `final_arcs` holds `(leaf, arc)` pairs, kept in order within a leaf.
+    pub(crate) fn push_state_with_final_arcs(
+        &mut self,
+        leaves: &[StateId],
+        filters: &[u32],
+        finals: &mut [(usize, StateId)],
+        final_arcs: &mut [(usize, ArcRef)],
+    ) {
+        if !final_arcs.is_sorted_by_key(|&(leaf, _)| leaf) {
+            final_arcs.sort_by_key(|&(leaf, _)| leaf);
+        }
+        let mut it = final_arcs.iter().peekable();
+        for leaf in 0..self.num_leaves {
+            while let Some(&&(l, r)) = it.peek() {
+                if l != leaf {
+                    break;
+                }
+                self.final_arc_refs.push(r);
+                it.next();
+            }
+            self.final_arc_offsets.push(self.final_arc_refs.len());
+        }
         debug_assert_eq!(leaves.len(), self.num_leaves);
         debug_assert_eq!(filters.len(), self.num_nodes);
         self.state_leaves.extend_from_slice(leaves);
@@ -170,6 +203,14 @@ impl Provenance {
     pub fn final_sources(&self, state: StateId, leaf: usize) -> &[StateId] {
         let i = state as usize * self.num_leaves + leaf;
         &self.final_refs[self.final_offsets[i]..self.final_offsets[i + 1]]
+    }
+
+    /// Returns the arcs of leaf `leaf` whose weights are factors of output
+    /// state `state`'s final weight: the failure arcs passed on the way to a
+    /// final leaf state, empty unless a failure matcher was used.
+    pub fn final_arc_sources(&self, state: StateId, leaf: usize) -> &[ArcRef] {
+        let i = state as usize * self.num_leaves + leaf;
+        &self.final_arc_refs[self.final_arc_offsets[i]..self.final_arc_offsets[i + 1]]
     }
 
     /// Returns the weight factors from leaf `leaf` of output arc `arc`.
@@ -277,10 +318,12 @@ impl Provenance {
         let mut leaves = Vec::with_capacity(num_leaves);
         let mut filters = Vec::with_capacity(num_nodes);
         let mut finals = Vec::new();
+        let mut final_arcs = Vec::new();
         for s in 0..op.num_states as StateId {
             leaves.clear();
             filters.clear();
             finals.clear();
+            final_arcs.clear();
             for (i, p) in inputs.iter().enumerate() {
                 let si = op.leaf_states(s)[i];
                 if si == NO_STATE_ID {
@@ -290,8 +333,22 @@ impl Provenance {
                     leaves.extend_from_slice(p.leaf_states(si));
                     filters.extend_from_slice(p.filter_states(si));
                 }
+                for r in op.final_arc_sources(s, i) {
+                    let k = arc_index(i, r)?;
+                    for l in 0..p.num_leaves {
+                        for f in p.arc_sources(k, l) {
+                            match f {
+                                WeightSource::Arc(a) => final_arcs.push((leaf_base[i] + l, *a)),
+                                WeightSource::Final(u) => finals.push((leaf_base[i] + l, *u)),
+                            }
+                        }
+                    }
+                }
                 for &t in op.final_sources(s, i) {
                     for l in 0..p.num_leaves {
+                        for &r in p.final_arc_sources(t, l) {
+                            final_arcs.push((leaf_base[i] + l, r));
+                        }
                         for &u in p.final_sources(t, l) {
                             finals.push((leaf_base[i] + l, u));
                         }
@@ -299,7 +356,7 @@ impl Provenance {
                 }
             }
             filters.extend_from_slice(op.filter_states(s));
-            out.push_state(&leaves, &filters, &mut finals);
+            out.push_state_with_final_arcs(&leaves, &filters, &mut finals, &mut final_arcs);
         }
         let mut refs = Vec::new();
         for a in 0..op.num_arcs {
@@ -343,16 +400,26 @@ impl Provenance {
         out.reweighted = self.reweighted;
         let mut leaves = Vec::with_capacity(n);
         let mut finals = Vec::new();
+        let mut final_arcs = Vec::new();
         for s in 0..self.num_states as StateId {
             leaves.clear();
             finals.clear();
+            final_arcs.clear();
             for (k, &l) in order.iter().enumerate() {
                 leaves.push(self.leaf_states(s)[l]);
                 for &f in self.final_sources(s, l) {
                     finals.push((k, f));
                 }
+                for &r in self.final_arc_sources(s, l) {
+                    final_arcs.push((k, r));
+                }
             }
-            out.push_state(&leaves, self.filter_states(s), &mut finals);
+            out.push_state_with_final_arcs(
+                &leaves,
+                self.filter_states(s),
+                &mut finals,
+                &mut final_arcs,
+            );
         }
         let mut refs = Vec::new();
         for a in 0..self.num_arcs {
@@ -382,9 +449,11 @@ impl Provenance {
         out.reweighted = self.reweighted;
         let mut leaves = vec![NO_STATE_ID; num];
         let mut finals = Vec::new();
+        let mut final_arcs = Vec::new();
         for s in 0..self.num_states as StateId {
             leaves.iter_mut().for_each(|x| *x = NO_STATE_ID);
             finals.clear();
+            final_arcs.clear();
             for (l, &k) in map.iter().enumerate() {
                 let q = self.leaf_states(s)[l];
                 if q != NO_STATE_ID {
@@ -398,8 +467,16 @@ impl Provenance {
                 for &f in self.final_sources(s, l) {
                     finals.push((k, f));
                 }
+                for &r in self.final_arc_sources(s, l) {
+                    final_arcs.push((k, r));
+                }
             }
-            out.push_state(&leaves, self.filter_states(s), &mut finals);
+            out.push_state_with_final_arcs(
+                &leaves,
+                self.filter_states(s),
+                &mut finals,
+                &mut final_arcs,
+            );
         }
         let mut refs = Vec::new();
         for a in 0..self.num_arcs {
@@ -464,6 +541,14 @@ impl Provenance {
                 }
             }
         }
+        let mut final_arc_indices = Vec::with_capacity(self.final_arc_refs.len());
+        for s in 0..self.num_states as StateId {
+            for leaf in 0..self.num_leaves {
+                for r in self.final_arc_sources(s, leaf) {
+                    final_arc_indices.push(lookup(leaf, r)?);
+                }
+            }
+        }
         let state = |s: &StateId| if *s == NO_STATE_ID { -1 } else { *s as i64 };
         Ok(ProvenanceArrays {
             schema_version: crate::interchange::SCHEMA_VERSION,
@@ -480,6 +565,8 @@ impl Provenance {
                 .collect(),
             final_offsets: self.final_offsets.iter().map(|&o| o as i64).collect(),
             final_states: self.final_refs.iter().map(state).collect(),
+            final_arc_offsets: self.final_arc_offsets.iter().map(|&o| o as i64).collect(),
+            final_arc_indices,
             arc_source_offsets: self.arc_offsets.iter().map(|&o| o as i64).collect(),
             arc_source_kinds: kinds,
             arc_source_indices: indices,
@@ -542,6 +629,8 @@ impl Provenance {
 /// | `state_filters` | `S * m` | filter-state index per composition node, row-major; `-1` when no state of that node is involved |
 /// | `final_offsets` | `S * n + 1` | CSR offsets into `final_states`, row `s * n + l` |
 /// | `final_states` | | leaf states whose final weights multiply into the output final weight |
+/// | `final_arc_offsets` | `S * n + 1` | CSR offsets into `final_arc_indices`, row `s * n + l` |
+/// | `final_arc_indices` | | global leaf arc indices whose weights also multiply into the output final weight (failure arcs; empty without a failure matcher) |
 /// | `arc_source_offsets` | `A * n + 1` | CSR offsets into the two source arrays, row `a * n + l` |
 /// | `arc_source_kinds` | | `0` for a leaf arc, `1` for a leaf final weight |
 /// | `arc_source_indices` | | global leaf arc index (kind 0) or leaf state (kind 1) |
@@ -567,10 +656,96 @@ pub struct ProvenanceArrays {
     pub final_offsets: Vec<i64>,
     /// Leaf states whose final weights are factors of output final weights.
     pub final_states: Vec<i64>,
+    /// CSR offsets of the final-weight arc sources, row `s * n + l`.
+    pub final_arc_offsets: Vec<i64>,
+    /// Global leaf arc indices whose weights are factors of output final
+    /// weights, before the leaf final weights.
+    pub final_arc_indices: Vec<i64>,
     /// CSR offsets of the arc weight sources, row `a * n + l`.
     pub arc_source_offsets: Vec<i64>,
     /// Kind of each arc weight source: `0` leaf arc, `1` leaf final weight.
     pub arc_source_kinds: Vec<u8>,
     /// Index of each arc weight source: global leaf arc index or leaf state.
     pub arc_source_indices: Vec<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(state: StateId, position: u32) -> ArcRef {
+        ArcRef { state, position }
+    }
+
+    /// Two states over two leaves: state 1's final weight has the failure
+    /// arcs (0, 1) and (2, 0) of leaf 1 before leaf 1's final state 3, and
+    /// leaf 0's final state 1.
+    fn with_final_arcs() -> Provenance {
+        let mut p = Provenance::new(2, 1);
+        p.push_state(&[0, 0], &[0], &mut []);
+        p.push_state_with_final_arcs(
+            &[1, 3],
+            &[0],
+            &mut [(1, 3), (0, 1)],
+            &mut [(1, r(0, 1)), (1, r(2, 0))],
+        );
+        p.push_arc(&mut [
+            (0, WeightSource::Arc(r(0, 0))),
+            (1, WeightSource::Arc(r(0, 0))),
+        ]);
+        p
+    }
+
+    #[test]
+    fn final_arc_sources_are_kept_per_state_and_leaf_in_order() {
+        let p = with_final_arcs();
+        assert!(p.final_arc_sources(0, 0).is_empty());
+        assert!(p.final_arc_sources(0, 1).is_empty());
+        assert!(p.final_arc_sources(1, 0).is_empty());
+        assert_eq!(p.final_arc_sources(1, 1), &[r(0, 1), r(2, 0)]);
+        assert_eq!(p.final_sources(1, 0), &[1]);
+        assert_eq!(p.final_sources(1, 1), &[3]);
+    }
+
+    #[test]
+    fn final_arc_sources_become_global_arc_indices() {
+        let p = with_final_arcs();
+        // Leaf 1 has arcs 0..2 at state 0, none at state 1, one at state 2.
+        let a = p.to_arrays(&[&[0, 1, 1, 1], &[0, 2, 2, 3]]).unwrap();
+        assert_eq!(a.final_arc_offsets, vec![0, 0, 0, 0, 2]);
+        assert_eq!(a.final_arc_indices, vec![1, 2]);
+        assert_eq!(a.final_offsets, vec![0, 0, 0, 1, 2]);
+        assert_eq!(a.final_states, vec![1, 3]);
+    }
+
+    #[test]
+    fn permuting_and_merging_leaves_carry_final_arcs() {
+        let p = with_final_arcs();
+        let q = p.permute_leaves(&[1, 0]);
+        assert_eq!(q.final_arc_sources(1, 0), &[r(0, 1), r(2, 0)]);
+        assert!(q.final_arc_sources(1, 1).is_empty());
+        assert_eq!(q.final_sources(1, 0), &[3]);
+        let m = q.permute_leaves(&[1, 0]);
+        assert_eq!(m, p);
+    }
+
+    #[test]
+    fn substitution_expands_final_arcs_through_the_inputs() {
+        // The operation has one leaf whose final arc (0, 0) is, in the
+        // input, an arc with sources: leaf arc (5, 2) and leaf final state 7.
+        // Its final state 4 has, in the input, final arc (6, 1) and final
+        // state 8.
+        let mut op = Provenance::new(1, 0);
+        op.push_state_with_final_arcs(&[0], &[], &mut [(0, 4)], &mut [(0, r(0, 0))]);
+        let mut input = Provenance::new(1, 0);
+        input.push_state(&[5], &[], &mut []);
+        input.push_arc(&mut [(0, WeightSource::Arc(r(5, 2))), (0, WeightSource::Final(7))]);
+        for _ in 1..4 {
+            input.push_state(&[NO_STATE_ID], &[], &mut []);
+        }
+        input.push_state_with_final_arcs(&[9], &[], &mut [(0, 8)], &mut [(0, r(6, 1))]);
+        let out = Provenance::substitute(&op, &[&input], &[&[0, 1, 1, 1, 1, 1]]).unwrap();
+        assert_eq!(out.final_arc_sources(0, 0), &[r(5, 2), r(6, 1)]);
+        assert_eq!(out.final_sources(0, 0), &[7, 8]);
+    }
 }

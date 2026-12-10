@@ -340,6 +340,9 @@ fn plan_rel<W: Bridge>(
         if let Some(fw) = m.final_weight(q) {
             let mut w = 1.0;
             for l in 0..prov.num_leaves() {
+                for r in prov.final_arc_sources(q, l) {
+                    w *= leaf_arc(l, r);
+                }
                 for &s in prov.final_sources(q, l) {
                     w *= leaf_final(l, s);
                 }

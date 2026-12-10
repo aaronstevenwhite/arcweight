@@ -15,6 +15,11 @@
 //! of lookahead weights that telescope along every accepting path, so path
 //! weights are unchanged while weight moves toward the start state.
 //!
+//! [`PushLabelsFilter`] adds label pushing: when the left machine must
+//! output one label next and one right arc reads it, the right arc is
+//! followed early, so its output label and weight appear on the composed
+//! path before the left machine outputs the label.
+//!
 //! The label sets are computed exactly, as sorted label vectors, over the
 //! reachable states of each operand when composition starts
 //! ([`ComposeFilter::prepare`]). OpenFst stores the same sets as label
@@ -31,6 +36,7 @@
 use super::filter::{ComposeFilter, Move, StateView};
 use super::source::{ArcSource, reachable_states};
 use crate::Result;
+use crate::arc::Arc;
 use crate::fst::{Label, StateId};
 use crate::semiring::{DivisibleSemiring, Semiring};
 use rustc_hash::FxHashMap;
@@ -160,8 +166,10 @@ impl Tables {
 
 fn targets<W: Semiring>(mv: &Move<'_, W>, view: (StateId, StateId)) -> (StateId, StateId) {
     match mv {
-        Move::Match { left, right } => (left.nextstate, right.nextstate),
-        Move::Left(a) => (a.nextstate, view.1),
+        Move::Match { left, right } | Move::Push { left, right } => {
+            (left.nextstate, right.nextstate)
+        }
+        Move::Left(a) | Move::Release(a) => (a.nextstate, view.1),
         Move::Right(a) => (view.0, a.nextstate),
     }
 }
@@ -172,6 +180,12 @@ fn targets<W: Semiring>(mv: &Move<'_, W>, view: (StateId, StateId)) -> (StateId,
 /// cannot start an accepting path, by the first-symbol test in the module
 /// documentation. The composed relation is the inner filter's; only states
 /// that cannot reach a final state are left out.
+///
+/// Around a label-pushing filter ([`PushLabelsFilter`]) the test is not
+/// applied to [`Move::Push`] or to moves from a state that owes a pushed
+/// label, because the right machine has already read a label the left
+/// machine has yet to output; it applies again from the state the
+/// [`Move::Release`] reaches.
 ///
 /// # Complexity
 ///
@@ -221,9 +235,12 @@ impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for LookaheadFilter<F> {
     }
 
     fn filter_move(&mut self, mv: &Move<'_, W>, weight: &mut W) -> Option<F::State> {
-        let (q1, q2) = targets(mv, self.current);
-        if !self.tables.viable(q1, q2) {
-            return None;
+        let owes = self.inner.pending_label().is_some() || matches!(mv, Move::Push { .. });
+        if !owes {
+            let (q1, q2) = targets(mv, self.current);
+            if !self.tables.viable(q1, q2) {
+                return None;
+            }
         }
         self.inner.filter_move(mv, weight)
     }
@@ -234,6 +251,18 @@ impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for LookaheadFilter<F> {
 
     fn reweights(&self) -> bool {
         ComposeFilter::<W>::reweights(&self.inner)
+    }
+
+    fn push_label(&self, left: &Arc<W>) -> Option<Label> {
+        self.inner.push_label(left)
+    }
+
+    fn pending_label(&self) -> Option<Label> {
+        self.inner.pending_label()
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        false
     }
 }
 
@@ -359,5 +388,206 @@ where
 
     fn reweights(&self) -> bool {
         true
+    }
+
+    fn push_label(&self, left: &Arc<W>) -> Option<Label> {
+        self.inner.push_label(left)
+    }
+
+    fn pending_label(&self) -> Option<Label> {
+        self.inner.pending_label()
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        self.inner.admits_special_matching()
+    }
+}
+
+/// The arcs and final weight of a right state from which labels are pushed.
+#[derive(Debug, Clone)]
+struct SavedState<W: Semiring> {
+    arcs: Vec<Arc<W>>,
+    final_weight: Option<W>,
+}
+
+/// A label-pushing filter around an inner filter.
+///
+/// From composed state $`(q_1, q_2)`$, a left move along an arc $`a`$ with
+/// output epsilon is *pushed* when every accepting continuation of the left
+/// machine from $`a`$'s target outputs the same label $`\ell`$ next (its
+/// first-symbol set, in the sense of [`LookaheadFilter`], is $`\{\ell\}`$
+/// and it cannot finish through epsilons), and $`q_2`$ has no input-epsilon
+/// arc and exactly one arc $`b`$ with input label $`\ell`$. The move is then
+/// replaced by [`Move::Push`]: the left machine follows $`a`$ and the right
+/// machine follows $`b`$ at once, so the composed arc carries $`b`$'s output
+/// label and weight early. The composed state owes $`\ell`$ until the left
+/// machine follows an arc with output $`\ell`$, which composition offers as
+/// [`Move::Release`] (output epsilon, right machine staying); meanwhile only
+/// left epsilon moves are admitted. Such a state is never final, because its
+/// left state cannot finish without outputting $`\ell`$.
+///
+/// The inner filter sees the moves of the unpushed composition: the push as
+/// [`Move::Left`] with $`a`$, the left moves in between from the state
+/// $`(q, q_2)`$ with $`q_2`$'s arcs and final weight, and the release as
+/// [`Move::Match`] with $`b`$. Each pair of paths the inner filter admits
+/// thus has exactly one composed path here, with the same weight, and the
+/// composed relation is the inner filter's: only where output labels appear
+/// on a path changes. This is the label pushing of Allauzen, Riley, and
+/// Schalkwyk (2009), on the left machine's output tape; like OpenFst's
+/// `PushLabelsComposeFilter`, it pushes only when one right arc matches.
+///
+/// # Complexity
+///
+/// Preparation computes the left machine's first-symbol sets as
+/// [`LookaheadFilter`] does and copies the arcs and final weight of every
+/// reachable right state without input epsilons, $`O(|Q_2| + |E_2|)`$
+/// space. A left epsilon move then costs a lookup of its target's set and a
+/// scan of $`q_2`$'s arcs.
+#[derive(Debug, Clone)]
+pub struct PushLabelsFilter<W: Semiring, F> {
+    inner: F,
+    left: Reach,
+    right: FxHashMap<StateId, SavedState<W>>,
+    current_right: StateId,
+    owed: Option<(Label, StateId)>,
+}
+
+impl<W: Semiring, F> PushLabelsFilter<W, F> {
+    /// Wraps `inner` with label pushing.
+    pub fn new(inner: F) -> Self {
+        PushLabelsFilter {
+            inner,
+            left: Reach::default(),
+            right: FxHashMap::default(),
+            current_right: 0,
+            owed: None,
+        }
+    }
+
+    /// Returns the label every accepting continuation of the left machine
+    /// from `q1` outputs first, if there is one and `q1` cannot finish
+    /// through epsilons.
+    fn prefix(&self, q1: StateId) -> Option<Label> {
+        match self.left.labels(q1) {
+            [l] if !self.left.eps_final(q1) => Some(*l),
+            _ => None,
+        }
+    }
+
+    /// Returns the label the left move along `a` pushes from the current
+    /// state, if any.
+    fn pushed(&self, a: &Arc<W>) -> Option<Label> {
+        if self.owed.is_some() || a.olabel != 0 {
+            return None;
+        }
+        let label = self.prefix(a.nextstate)?;
+        let saved = self.right.get(&self.current_right)?;
+        (saved.arcs.iter().filter(|b| b.ilabel == label).count() == 1).then_some(label)
+    }
+}
+
+impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for PushLabelsFilter<W, F> {
+    type State = (F::State, Option<(Label, StateId)>);
+
+    fn prepare<A: ArcSource<W>, B: ArcSource<W>>(&mut self, left: &A, right: &B) -> Result<()> {
+        self.inner.prepare(left, right)?;
+        self.left = Reach::compute(left, true)?;
+        self.right.clear();
+        for s in reachable_states(right)? {
+            let arcs = right.arcs(s)?;
+            if arcs.iter().all(|b| b.ilabel != 0) {
+                self.right.insert(
+                    s,
+                    SavedState {
+                        arcs: arcs.to_vec(),
+                        final_weight: right.final_weight(s)?,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&self) -> Self::State {
+        (self.inner.start(), None)
+    }
+
+    fn set_state(&mut self, view: &StateView<'_, W>, state: &Self::State) {
+        self.current_right = view.right_state;
+        self.owed = state.1;
+        match state.1 {
+            None => self.inner.set_state(view, &state.0),
+            Some((_, q2)) => {
+                let saved = self
+                    .right
+                    .get(&q2)
+                    .expect("a label is pushed only from a saved right state");
+                let unpushed = StateView {
+                    left_state: view.left_state,
+                    right_state: q2,
+                    left_arcs: view.left_arcs,
+                    right_arcs: &saved.arcs,
+                    left_final: view.left_final,
+                    right_final: saved.final_weight.as_ref(),
+                };
+                self.inner.set_state(&unpushed, &state.0);
+            }
+        }
+    }
+
+    fn filter_move(&mut self, mv: &Move<'_, W>, weight: &mut W) -> Option<Self::State> {
+        match (self.owed, mv) {
+            (None, Move::Left(a)) if self.pushed(a).is_some() => None,
+            (None, Move::Push { left, right }) => {
+                let label = self.pushed(left)?;
+                if right.ilabel != label {
+                    return None;
+                }
+                let next = self.inner.filter_move(&Move::Left(left), weight)?;
+                Some((next, Some((label, self.current_right))))
+            }
+            (None, Move::Release(_)) => None,
+            (None, other) => Some((self.inner.filter_move(other, weight)?, None)),
+            (Some(owed), Move::Left(_)) => Some((self.inner.filter_move(mv, weight)?, Some(owed))),
+            (Some((label, q2)), Move::Release(c)) if c.olabel == label => {
+                let saved = self
+                    .right
+                    .get(&q2)
+                    .expect("a label is pushed only from a saved right state");
+                let b = saved
+                    .arcs
+                    .iter()
+                    .find(|b| b.ilabel == label)
+                    .expect("a label is pushed only when one right arc reads it");
+                let next = self
+                    .inner
+                    .filter_move(&Move::Match { left: c, right: b }, weight)?;
+                Some((next, None))
+            }
+            (Some(_), _) => None,
+        }
+    }
+
+    /// A state that owes a label is never final, so only the inner filter
+    /// rewrites final weights: its left state is reached by epsilon moves
+    /// from a state that cannot finish without outputting the label.
+    fn filter_final(&self, weight: &mut W) {
+        self.inner.filter_final(weight);
+    }
+
+    fn reweights(&self) -> bool {
+        self.inner.reweights()
+    }
+
+    fn push_label(&self, left: &Arc<W>) -> Option<Label> {
+        self.pushed(left)
+    }
+
+    fn pending_label(&self) -> Option<Label> {
+        self.owed.map(|(label, _)| label)
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        false
     }
 }

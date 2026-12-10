@@ -1213,6 +1213,15 @@ impl<W: Semiring> crate::algorithms::compose::ArcSource<W> for LazyReplace<'_, W
         Ok(())
     }
 
+    fn final_arc_leaves(
+        &self,
+        _state: StateId,
+        _visit: &mut dyn FnMut(usize, crate::algorithms::compose::ArcRef),
+    ) -> Result<()> {
+        // The expansion is its own single leaf, so its final weights are its own.
+        Ok(())
+    }
+
     fn arc_leaves(
         &self,
         state: StateId,

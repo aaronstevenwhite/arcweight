@@ -13,6 +13,13 @@
 //! - [`Move::Right`]: the right machine follows an arc whose input label is
 //!   epsilon while the left machine stays.
 //!
+//! A label-pushing filter ([`PushLabelsFilter`](super::lookahead::PushLabelsFilter))
+//! adds two more: [`Move::Push`], a left epsilon move that reads the right
+//! machine's next arc early, and [`Move::Release`], the later left arc whose
+//! output label that read consumed. Composition offers them only to a filter
+//! that asks for them through [`ComposeFilter::push_label`] and
+//! [`ComposeFilter::pending_label`].
+//!
 //! Without a filter, a pair of paths whose shared-tape epsilons are
 //! interleaved in several ways yields several composed paths, which
 //! multiplies path sums in a semiring that is not idempotent. A filter that
@@ -28,7 +35,8 @@
 //! | [`TrivialFilter`] | every move (exact only without shared epsilons on one side) | 1 |
 //! | [`NullFilter`] | matches only: epsilon is an ordinary symbol | 1 |
 //!
-//! The lookahead filters in [`super::lookahead`] wrap any of these.
+//! The lookahead, weight-pushing and label-pushing filters in
+//! [`super::lookahead`] wrap any of these.
 //!
 //! # References
 //!
@@ -43,7 +51,7 @@
 
 use super::source::ArcSource;
 use crate::arc::Arc;
-use crate::fst::StateId;
+use crate::fst::{Label, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 use std::fmt::Debug;
@@ -63,6 +71,19 @@ pub enum Move<'a, W: Semiring> {
     Left(&'a Arc<W>),
     /// The right machine follows an input-epsilon arc; the left stays.
     Right(&'a Arc<W>),
+    /// The left machine follows an output-epsilon arc and the right machine
+    /// follows an arc whose input label is the label the left machine must
+    /// output next, read ahead of time. The composed arc has the left arc's
+    /// input label and the right arc's output label.
+    Push {
+        /// The left machine's arc, with output epsilon.
+        left: &'a Arc<W>,
+        /// The right machine's arc, whose input label is pushed.
+        right: &'a Arc<W>,
+    },
+    /// The left machine follows the arc whose output label was pushed and
+    /// read earlier; the right stays. The composed arc has output epsilon.
+    Release(&'a Arc<W>),
 }
 
 /// What a filter may know about the composed state being expanded.
@@ -88,7 +109,10 @@ pub struct StateView<'a, W: Semiring> {
 /// then, for each composed state, [`set_state`](Self::set_state) followed by
 /// [`filter_move`](Self::filter_move) for every candidate move and
 /// [`filter_final`](Self::filter_final) when both component states are
-/// final.
+/// final. [`Move::Push`] and [`Move::Release`] are offered only after
+/// [`push_label`](Self::push_label) or [`pending_label`](Self::pending_label)
+/// returns a label for the current state; a filter that keeps the defaults
+/// never sees them.
 ///
 /// # Laws
 ///
@@ -137,6 +161,33 @@ pub trait ComposeFilter<W: Semiring> {
     /// is no longer the product of the operand weights it combines.
     fn reweights(&self) -> bool {
         false
+    }
+
+    /// Returns the label pushed by the left move along `left`, an arc of the
+    /// current left state with output epsilon, if the filter pushes one.
+    /// Composition then also offers [`Move::Push`] with every right arc of
+    /// the current state whose input label is that label. The default
+    /// pushes nothing.
+    fn push_label(&self, left: &Arc<W>) -> Option<Label> {
+        let _ = left;
+        None
+    }
+
+    /// Returns the label the current composed state owes: pushed and read
+    /// by the right machine, not yet output by the left one. Composition
+    /// then also offers [`Move::Release`] for every left arc with that
+    /// output label. The default owes nothing.
+    fn pending_label(&self) -> Option<Label> {
+        None
+    }
+
+    /// Returns whether the filter stays exact when one operand carries
+    /// special (sigma, rho, or phi) arcs, whose labels stand for other
+    /// labels. A filter that reads the operands' labels ahead of the
+    /// matcher returns `false`, and composition with a special label then
+    /// refuses it. The default is `true`.
+    fn admits_special_matching(&self) -> bool {
+        true
     }
 }
 
@@ -197,6 +248,7 @@ impl<W: Semiring> ComposeFilter<W> for SequenceFilter {
             }
             Move::Left(_) => (self.state == 0).then_some(0),
             Move::Match { left, .. } => (left.olabel != 0).then_some(0),
+            Move::Push { .. } | Move::Release(_) => None,
         }
     }
 }
@@ -237,6 +289,7 @@ impl<W: Semiring> ComposeFilter<W> for AltSequenceFilter {
             }
             Move::Right(_) => (self.state == 0).then_some(0),
             Move::Match { left, .. } => (left.olabel != 0).then_some(0),
+            Move::Push { .. } | Move::Release(_) => None,
         }
     }
 }
@@ -299,11 +352,13 @@ impl<W: Semiring> ComposeFilter<W> for MatchFilter {
                     Some(0)
                 }
             }
+            Move::Push { .. } | Move::Release(_) => None,
         }
     }
 }
 
-/// The trivial filter: admits every move.
+/// The trivial filter: admits every move except [`Move::Push`] and
+/// [`Move::Release`], which only a label-pushing filter is offered.
 ///
 /// It is exact only when the left machine has no output epsilons or the
 /// right machine has no input epsilons, because then no two moves can be
@@ -344,8 +399,8 @@ impl<W: Semiring> ComposeFilter<W> for TrivialFilter {
 
     fn set_state(&mut self, _view: &StateView<'_, W>, _state: &()) {}
 
-    fn filter_move(&mut self, _mv: &Move<'_, W>, _weight: &mut W) -> Option<()> {
-        Some(())
+    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<()> {
+        (!matches!(mv, Move::Push { .. } | Move::Release(_))).then_some(())
     }
 }
 
@@ -376,8 +431,7 @@ impl<W: Semiring> ComposeFilter<W> for NullFilter {
 /// caller-given predicate accepts it.
 ///
 /// This is the extension point for restricting composition by a test on
-/// arc pairs (the role of `MatcherLookaheadFilter` in earlier releases):
-/// the predicate sees every [`Move`] the inner filter admits. A predicate
+/// arc pairs: the predicate sees every [`Move`] the inner filter admits. A predicate
 /// that rejects moves changes the composed relation; that is its purpose.
 /// To write a filter with its own state, implement [`ComposeFilter`]
 /// directly.
@@ -457,5 +511,17 @@ where
 
     fn reweights(&self) -> bool {
         self.inner.reweights()
+    }
+
+    fn push_label(&self, left: &Arc<W>) -> Option<Label> {
+        self.inner.push_label(left)
+    }
+
+    fn pending_label(&self) -> Option<Label> {
+        self.inner.pending_label()
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        self.inner.admits_special_matching()
     }
 }

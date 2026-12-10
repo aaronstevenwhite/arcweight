@@ -62,6 +62,12 @@ pub trait ArcSource<W: Semiring> {
     /// a factor of `state`'s final weight; nothing when `state` is not final.
     fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()>;
 
+    /// Calls `visit(leaf, arc)` for every leaf arc whose weight is a factor
+    /// of `state`'s final weight: the failure arcs a composition with a phi
+    /// label followed to a final state. Nothing when `state` is not final,
+    /// and nothing for a source with no such composition inside it.
+    fn final_arc_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, ArcRef)) -> Result<()>;
+
     /// Calls `visit(leaf, arc)` for every leaf arc that the arc at
     /// `position` of `state` consumed. A leaf that did not advance is not
     /// visited.
@@ -140,6 +146,15 @@ impl<W: Semiring, F: Fst<W>> ArcSource<W> for Leaf<'_, F> {
         Ok(())
     }
 
+    fn final_arc_leaves(
+        &self,
+        _state: StateId,
+        _visit: &mut dyn FnMut(usize, ArcRef),
+    ) -> Result<()> {
+        // A leaf's final weight is its own.
+        Ok(())
+    }
+
     fn arc_leaves(
         &self,
         state: StateId,
@@ -210,6 +225,10 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
         (**self).final_leaves(state, visit)
     }
 
+    fn final_arc_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, ArcRef)) -> Result<()> {
+        (**self).final_arc_leaves(state, visit)
+    }
+
     fn arc_leaves(
         &self,
         state: StateId,
@@ -260,6 +279,10 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for &S {
 
     fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
         (**self).final_leaves(state, visit)
+    }
+
+    fn final_arc_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, ArcRef)) -> Result<()> {
+        (**self).final_arc_leaves(state, visit)
     }
 
     fn arc_leaves(

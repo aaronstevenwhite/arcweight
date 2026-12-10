@@ -19,6 +19,7 @@ mod golden;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod interchange;
+mod lookahead;
 mod multitape;
 mod observed;
 mod parallel;
@@ -26,5 +27,6 @@ mod plan;
 mod search;
 mod semiring_laws;
 mod simd;
+mod special;
 mod structure;
 mod symbols;

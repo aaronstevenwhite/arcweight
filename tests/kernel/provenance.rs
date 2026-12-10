@@ -47,6 +47,10 @@ pub fn check_laws<W: Bridge, F: ExpandedFst<W>, M: Fst<W>>(
         let mut fw = W::one();
         let mut any_final = false;
         for l in 0..leaves.len() {
+            for &r in prov.final_arc_sources(s, l) {
+                any_final = true;
+                fw = fw.times(&factor(l, &WeightSource::Arc(r))?);
+            }
             for &q in prov.final_sources(s, l) {
                 any_final = true;
                 fw = fw.times(&factor(l, &WeightSource::Final(q))?);

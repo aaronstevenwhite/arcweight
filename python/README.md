@@ -217,7 +217,7 @@ with the GIL released once.
 | task | functions |
 |---|---|
 | rational operations | `union`, `concat`, `closure`, `compose`, `intersect`, `difference` |
-| special labels in composition | `SpecialMatcher` (sigma, rho and phi arcs), the `special=` keyword of `compose`, `compose_with_provenance`, `compose_with_provenance_stats`, `compose_chain` and `LazyComposition` |
+| composition options | `method=` of `compose` and `compose_with_provenance` (the filters `"default"`, `"alt_sequence"`, `"match"`, `"trivial"`, `"null"`, `"lookahead"`, `"push_weights"`, `"push_labels"`; `"parallel"` for `compose`); `matcher="auto"` or `"sorted"` and `special=` (`SpecialMatcher`: sigma, rho and phi arcs) of `compose`, `compose_with_provenance`, `compose_with_provenance_stats`, `compose_chain` and `LazyComposition` |
 | optimization | `determinize`, `minimize`, `remove_epsilons`, `push_weights`, `connect`, `prune` |
 | structure | `reverse`, `project`, `arc_sort`, `topsort`, `synchronize`, `isomorphic` |
 | search | `shortest_distance` (generic, acyclic, auto, parallel; forward or reverse), `shortest_distance_f64`, `shortest_path`, `most_probable_path`, `randgen` |

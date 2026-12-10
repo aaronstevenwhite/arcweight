@@ -490,13 +490,23 @@ def refused(call) -> None:
 
 
 def test_special_labels_refuse_what_they_cannot_compose():
-    """Each refusal of the core crate that the bindings can reach. The bindings expose
-    neither the push-labels filter nor the sorted matcher, the core crate's other two."""
+    """Each refusal of the core crate's ``special_labels_refuse_what_they_cannot_compose``,
+    and the push-weights filter, which the core crate refuses for the same reason."""
     lm = backoff()
     phi = aw.SpecialMatcher.phi(SPECIAL)
-    # the label-lookahead filter
-    refused(lambda: aw.compose(word([1]), lm, method="lookahead", special=phi))
-    refused(lambda: aw.compose_with_provenance(word([1]), lm, method="lookahead", special=phi))
+    # filters that look ahead by label
+    lookahead: list[Literal["lookahead", "push_weights", "push_labels"]] = ["lookahead", "push_weights", "push_labels"]
+    for method in lookahead:
+        with pytest.raises(aw.InvalidMachineError):
+            aw.compose(word([1]), lm, method=method, special=phi)
+        with pytest.raises(aw.InvalidMachineError):
+            aw.compose_with_provenance(word([1]), lm, method=method, special=phi)
+    # the filters that read no label ahead are admitted
+    plain: list[Literal["alt_sequence", "match"]] = ["alt_sequence", "match"]
+    for method in plain:
+        assert relation(aw.compose(word([1]), lm, method=method, special=phi)) == relation(
+            aw.compose(word([1]), lm, special=phi)
+        )
     # sigma and rho on epsilon, also when a lazy composition is built
     for sp in (aw.SpecialMatcher.sigma(0), aw.SpecialMatcher.rho(0)):
         refused(lambda sp=sp: aw.compose(word([1]), lm, special=sp))
@@ -513,6 +523,14 @@ def test_special_labels_refuse_what_they_cannot_compose():
     refused(lambda: aw.compose(word([3]), cycle, special=phi))
     refused(lambda: aw.compose(word([3]), cycle, method="parallel", special=phi))
     refused(lambda: aw.LazyComposition(word([3]), cycle, special=phi).expand())
+    # an unsorted state under the sorted matcher
+    unsorted = aw.Fst()
+    unsorted.add_states(1)
+    unsorted.start = 0
+    unsorted.add_arc(0, 2, 2, 0.0, 0)
+    unsorted.add_arc(0, 1, 1, 0.0, 0)
+    refused(lambda: aw.compose(word([1]), unsorted, special=phi, matcher="sorted"))
+    aw.compose(word([1]), unsorted, special=phi)
 
 
 # --- the matcher ----------------------------------------------------------------------

@@ -4,7 +4,7 @@ use std::sync::Arc as Shared;
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::ReplaceFst;
-use arcweight::algorithms::compose::{SequenceFilter, SpecialMatcher};
+use arcweight::algorithms::compose::{MatcherKind, SequenceFilter, SpecialMatcher};
 use arcweight::prelude::*;
 use pyo3::prelude::*;
 
@@ -109,6 +109,8 @@ operand_enums!(
 ///     expansion read every arc reachable in the operand with the special arcs, to decide
 ///     whether it is an acceptor, so a :class:`LazyReplace` operand there is expanded as
 ///     far as its own ``max_states`` allows; ``"always"`` and ``"never"`` read nothing.
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label (see :func:`compose`).
 ///
 /// Examples
 /// --------
@@ -133,6 +135,8 @@ struct Matching {
     check_symbols: bool,
     /// The special label (`ComposeOptions::special`).
     special: Option<SpecialMatcher>,
+    /// The matcher kind (`ComposeOptions::matcher`).
+    matcher: MatcherKind,
 }
 
 /// The state and work budgets of an expansion.
@@ -171,7 +175,7 @@ fn options(budget: Budget, matching: Matching) -> ComposeOptions {
         max_work: budget.1,
         check_symbols: matching.check_symbols,
         special: matching.special,
-        ..ComposeOptions::default()
+        matcher: matching.matcher,
     }
 }
 
@@ -207,17 +211,19 @@ impl PyLazyComposition {
 #[pymethods]
 impl PyLazyComposition {
     #[new]
-    #[pyo3(signature = (a, b, *, check_symbols = true, special = None))]
+    #[pyo3(signature = (a, b, *, check_symbols = true, special = None, matcher = "auto"))]
     fn new(
         py: Python<'_>,
         a: &Bound<'_, PyAny>,
         b: &Bound<'_, PyAny>,
         check_symbols: bool,
         special: Option<&PySpecialMatcher>,
+        matcher: &str,
     ) -> PyResult<Self> {
         let matching = Matching {
             check_symbols,
             special: crate::special::core(special),
+            matcher: crate::special::matcher_kind(matcher)?,
         };
         let operand = |x: &Bound<'_, PyAny>| -> PyResult<AnyOperand> {
             if let Ok(f) = x.cast::<PyFst>() {
@@ -289,14 +295,7 @@ impl PyLazyComposition {
                 };
                 let pair = (a.clone(), b.clone());
                 let (f, prov) = py
-                    .detach(|| {
-                        lm(
-                            &pair,
-                            (max_states, max_work),
-                            self.matching.check_symbols,
-                            self.matching.special,
-                        )
-                    })
+                    .detach(|| lm(&pair, &options((max_states, max_work), self.matching)))
                     .map_err(crate::errors::to_py_err)?;
                 let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
                 (Machine::$v(f), arrays)

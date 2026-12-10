@@ -313,7 +313,7 @@ also marked in `CHANGELOG.md`.
 
 ### Python API
 
-- `function compose`: `compose(a, b)` (method "default": exact epsilon-sequencing filter).
+- `function compose`: `compose(a, b)` (method "default": exact epsilon-sequencing filter; `method=` takes every filter of the core crate, "alt_sequence", "match", "trivial", "null", "lookahead", "push_weights" and "push_labels", on `compose` and `compose_with_provenance`; `matcher="auto"` or `"sorted"` and `special=SpecialMatcher` (sigma, rho, phi) on every function with `ComposeOptions`).
 - `function minimize`: `minimize(fst)`.
 - `function determinize`: `determinize(fst)`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.

@@ -7,9 +7,9 @@
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::compose::{
-    ComposeStats, Leaf, LookaheadFilter, Provenance, SequenceFilter, SpecialMatcher,
-    compose_chain_materialize, compose_with_provenance as core_compose,
-    compose_with_provenance_stats as core_compose_stats,
+    AltSequenceFilter, ComposeStats, Leaf, LookaheadFilter, MatchFilter, NullFilter, Provenance,
+    PushLabelsFilter, PushWeightsFilter, SequenceFilter, TrivialFilter, compose_chain_materialize,
+    compose_with_provenance as core_compose, compose_with_provenance_stats as core_compose_stats,
 };
 use arcweight::algorithms::rational::{self, ProjectTape};
 use arcweight::algorithms::structure::{self, EpsilonTapes, StateMap};
@@ -22,7 +22,7 @@ use crate::errors::{SemiringError, to_py_err};
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::provenance::{PyComponents, PyProvenanceArrays, PyStateMap};
-use crate::special::{PySpecialMatcher, core as special_core};
+use crate::special::{PySpecialMatcher, core as special_core, matcher_kind};
 
 type WithProv<W> = (VectorFst<W>, Provenance);
 
@@ -52,6 +52,38 @@ macro_rules! unary_prov {
 }
 
 macro_rules! binary_prov {
+    ($py:expr, $a:expr, $b:expr, $op:literal, $f:ident, $g:ident => $call:expr, [$($v:ident),+], $req:expr) => {{
+        let py = $py;
+        let (a, b): (&PyFst, &PyFst) = ($a, $b);
+        macro_rules! arm {
+            ($variant:ident, $x:expr, $y:expr) => {{
+                let ($f, $g) = ($x, $y);
+                let (out, prov): WithProv<_> = py.detach(|| $call).map_err(to_py_err)?;
+                let arrays = PyProvenanceArrays::build(py, &prov, &[$f, $g])?;
+                (Machine::$variant(out), arrays)
+            }};
+        }
+        use Machine as M;
+        match (&a.machine, &b.machine) {
+            $((M::$v(x), M::$v(y)) => arm!($v, x, y),)+
+            (x, y) if x.kind() != y.kind() => {
+                return Err(SemiringError::new_err(format!(
+                    "{} needs operands over one semiring, got {} and {}",
+                    $op,
+                    x.kind().name(),
+                    y.kind().name()
+                )));
+            }
+            (x, _) => {
+                return Err(SemiringError::new_err(format!(
+                    "{} is not defined for the {} semiring: it requires {}",
+                    $op,
+                    x.kind().name(),
+                    $req
+                )));
+            }
+        }
+    }};
     ($py:expr, $a:expr, $b:expr, $op:literal, $f:ident, $g:ident => $call:expr) => {{
         let py = $py;
         let (a, b): (&PyFst, &PyFst) = ($a, $b);
@@ -90,9 +122,10 @@ macro_rules! binary_prov {
 /// Parameters
 /// ----------
 /// a, b : Fst
-/// method : {"default", "lookahead"}, default "default"
-///     The composition filter: epsilon sequencing, or epsilon sequencing with label
-///     lookahead (see :func:`compose`).
+/// method : str, default "default"
+///     The composition filter, one of the filters of :func:`compose`: ``"default"``,
+///     ``"alt_sequence"``, ``"match"``, ``"trivial"``, ``"null"``, ``"lookahead"``,
+///     ``"push_weights"`` (whose provenance is ``reweighted``) or ``"push_labels"``.
 /// max_states : int, optional
 ///     A state budget (:class:`BudgetExceededError` when exceeded).
 /// max_work : int, optional
@@ -106,6 +139,8 @@ macro_rules! binary_prov {
 ///     A special label on one operand (see :class:`SpecialMatcher`). An output final
 ///     weight reached through failure arcs lists them in ``final_arc_offsets`` and
 ///     ``final_arc_indices``.
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label (see :func:`compose`).
 ///
 /// Returns
 /// -------
@@ -132,7 +167,7 @@ macro_rules! binary_prov {
 /// >>> prov.arc_source_indices.tolist(), prov.arc_source_kinds.tolist()
 /// ([0, 0], [0, 0])
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None, matcher = "auto"))]
 #[allow(clippy::too_many_arguments)]
 pub fn compose_with_provenance(
     py: Python<'_>,
@@ -143,27 +178,43 @@ pub fn compose_with_provenance(
     max_work: Option<usize>,
     check_symbols: bool,
     special: Option<&PySpecialMatcher>,
+    matcher: &str,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
         special: special_core(special),
-        ..ComposeOptions::default()
+        matcher: matcher_kind(matcher)?,
     };
     let seq = SequenceFilter::default();
+    let op = "compose_with_provenance";
     let (machine, arrays) = match method {
         "default" => {
             binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, seq, &options))
         }
+        "alt_sequence" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, AltSequenceFilter::default(), &options))
+        }
+        "match" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, MatchFilter::default(), &options))
+        }
+        "trivial" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, TrivialFilter, &options))
+        }
+        "null" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, NullFilter, &options))
+        }
         "lookahead" => {
             binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, LookaheadFilter::new(seq), &options))
         }
-        other => {
-            return Err(PyValueError::new_err(format!(
-                "unknown composition method {other:?}"
-            )));
+        "push_weights" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, PushWeightsFilter::new(seq), &options), [Tropical, Log, Probability, Real], crate::algorithms::PUSH_WEIGHTS_REQUIREMENT)
         }
+        "push_labels" => {
+            binary_prov!(py, a, b, "compose_with_provenance", x, y => core_compose(x, y, PushLabelsFilter::new(seq), &options))
+        }
+        other => return Err(crate::algorithms::unknown_filter(op, other, false)),
     };
     let out = PyFst::wrap(machine);
     Ok((out, arrays))
@@ -222,6 +273,8 @@ impl PyComposeStats {
 ///     :func:`compose`).
 /// special : SpecialMatcher, optional
 ///     A special label on one operand (see :class:`SpecialMatcher`).
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label (see :func:`compose`).
 ///
 /// Returns
 /// -------
@@ -243,7 +296,7 @@ impl PyComposeStats {
 /// >>> stats
 /// ComposeStats(visited_states=2, examined_arcs=1)
 #[pyfunction]
-#[pyo3(signature = (a, b, *, max_states = None, max_work = None, check_symbols = true, special = None))]
+#[pyo3(signature = (a, b, *, max_states = None, max_work = None, check_symbols = true, special = None, matcher = "auto"))]
 pub fn compose_with_provenance_stats(
     py: Python<'_>,
     a: &PyFst,
@@ -252,13 +305,14 @@ pub fn compose_with_provenance_stats(
     max_work: Option<usize>,
     check_symbols: bool,
     special: Option<&PySpecialMatcher>,
+    matcher: &str,
 ) -> PyResult<(PyFst, PyProvenanceArrays, PyComposeStats)> {
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
         special: special_core(special),
-        ..ComposeOptions::default()
+        matcher: matcher_kind(matcher)?,
     };
     let mut stats = ComposeStats::default();
     let (machine, arrays) = binary_prov!(py, a, b, "compose_with_provenance_stats", x, y => {
@@ -308,13 +362,15 @@ macro_rules! chain_arm {
 ///     :func:`compose`).
 /// special : SpecialMatcher, optional
 ///     A special label, applied at every composition node (see :class:`SpecialMatcher`).
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label at every node (see :func:`compose`).
 ///
 /// Notes
 /// -----
 /// Calls ``arcweight::algorithms::compose::compose_chain_materialize`` (nested on-demand
 /// expansion).
 #[pyfunction]
-#[pyo3(signature = (machines, *, max_states = None, max_work = None, check_symbols = true, special = None))]
+#[pyo3(signature = (machines, *, max_states = None, max_work = None, check_symbols = true, special = None, matcher = "auto"))]
 pub fn compose_chain(
     py: Python<'_>,
     machines: Vec<PyRef<'_, PyFst>>,
@@ -322,6 +378,7 @@ pub fn compose_chain(
     max_work: Option<usize>,
     check_symbols: bool,
     special: Option<&PySpecialMatcher>,
+    matcher: &str,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let Some(first) = machines.first() else {
         return Err(PyValueError::new_err(
@@ -333,7 +390,7 @@ pub fn compose_chain(
         max_work,
         check_symbols,
         special: special_core(special),
-        ..ComposeOptions::default()
+        matcher: matcher_kind(matcher)?,
     };
     use crate::weights::SemiringKind as K;
     let (machine, arrays) = match first.machine.kind() {
@@ -559,23 +616,14 @@ pub fn topological_order<'py>(py: Python<'py>, fst: &PyFst) -> PyResult<Bound<'p
 /// Expands a lazy composition with provenance (used by `LazyComposition`).
 pub fn lazy_materialize<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
-    (max_states, max_work): (Option<usize>, Option<usize>),
-    check_symbols: bool,
-    special: Option<SpecialMatcher>,
+    options: &ComposeOptions,
 ) -> Result<WithProv<W>> {
     use arcweight::algorithms::compose::LazyCompose;
-    let options = ComposeOptions {
-        max_states,
-        max_work,
-        check_symbols,
-        special,
-        ..ComposeOptions::default()
-    };
     let lazy = LazyCompose::new(
         Leaf(&pair.0),
         Leaf(&pair.1),
         SequenceFilter::default(),
-        &options,
+        options,
     )?;
     lazy.materialize::<VectorFst<W>>()
 }

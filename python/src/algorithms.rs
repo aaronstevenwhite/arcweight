@@ -41,12 +41,26 @@ fn unary(
 /// ----------
 /// a, b : Fst
 ///     Machines over one semiring.
-/// method : {"default", "lookahead", "parallel"}, default "default"
-///     ``"default"`` calls ``arcweight::algorithms::compose_with`` with the
-///     epsilon-sequencing filter; ``"lookahead"`` wraps that filter in the label-lookahead
-///     filter (``compose::LookaheadFilter``), which prunes states that cannot reach a
-///     match; ``"parallel"`` calls ``compose_parallel`` (frontier-parallel expansion with
-///     Rayon; the result equals the serial one).
+/// method : str, default "default"
+///     The composition filter; every method but ``"parallel"`` calls
+///     ``arcweight::algorithms::compose_with`` with it. ``"default"``: epsilon sequencing
+///     (``compose::SequenceFilter``), the left operand's epsilon moves first.
+///     ``"alt_sequence"``: epsilon sequencing with the right operand's epsilon moves first
+///     (``AltSequenceFilter``). ``"match"``: epsilon matching, preferring a move of both
+///     operands on shared-tape epsilons (``MatchFilter``, OpenFst's
+///     ``MatchComposeFilter``). ``"trivial"``: every move (``TrivialFilter``), exact only
+///     when ``a`` has no output epsilons or ``b`` no input epsilons, and refused otherwise.
+///     ``"null"``: matches only (``NullFilter``), with shared-tape epsilon read as an
+///     ordinary letter, which differs from the composition of the relations whenever the
+///     shared tape carries epsilons. ``"lookahead"``: epsilon sequencing in the
+///     label-lookahead filter (``LookaheadFilter``), which prunes states that cannot reach
+///     a match. ``"push_weights"``: lookahead that also pushes weights toward the start
+///     state (``PushWeightsFilter``); path weights equal the unpushed ones up to rounding,
+///     in the tropical, log, probability and real semirings. ``"push_labels"``: epsilon
+///     sequencing with the left operand's output labels pushed toward the start state
+///     (``PushLabelsFilter``); the relation is unchanged. ``"parallel"``: epsilon
+///     sequencing through ``compose_parallel`` (frontier-parallel expansion with Rayon; the
+///     result equals the serial one).
 /// max_states : int, optional
 ///     A state budget: :class:`BudgetExceededError` when the result would have more
 ///     states (``ComposeOptions.max_states``).
@@ -63,6 +77,13 @@ fn unary(
 ///     A special label on one operand: sigma, rho or phi (failure) arcs
 ///     (``ComposeOptions.special``); see :class:`SpecialMatcher`. The other composition
 ///     functions and :class:`LazyComposition` take the same keyword.
+/// matcher : {"auto", "sorted"}, default "auto"
+///     How a state's arcs are looked up by label (``ComposeOptions.matcher``):
+///     ``"auto"`` searches a state whose arcs are sorted by input label and builds a
+///     sorted index for any other state on its first visit; ``"sorted"`` only searches,
+///     and refuses a visited state of ``b`` whose arcs are not sorted by input label (see
+///     :func:`arc_sort`). The other composition functions and :class:`LazyComposition`
+///     take the same keyword.
 ///
 /// Returns
 /// -------
@@ -72,7 +93,8 @@ fn unary(
 /// Raises
 /// ------
 /// SemiringError
-///     If the semirings differ.
+///     If the semirings differ, or ``method="push_weights"`` and the semiring is not
+///     tropical, log, probability or real.
 /// IncompatibleSymbolsError
 ///     If ``check_symbols`` and ``a.output_symbols`` and ``b.input_symbols`` are both set
 ///     and differ (a :class:`SymbolTableError`).
@@ -80,9 +102,11 @@ fn unary(
 ///     If ``max_states`` is given and exceeded.
 /// InvalidMachineError
 ///     If ``special`` is given and the operands or the method are ones it refuses (see
-///     :class:`SpecialMatcher`).
+///     :class:`SpecialMatcher`), if ``method="trivial"`` and both operands have
+///     epsilons on the shared tape, or if ``matcher="sorted"`` and a visited state of
+///     ``b`` is not sorted by input label.
 /// ValueError
-///     If ``method`` is unknown.
+///     If ``method`` or ``matcher`` is unknown.
 ///
 /// Examples
 /// --------
@@ -96,7 +120,7 @@ fn unary(
 /// >>> compose(a, b).arcs(0)
 /// [Arc(ilabel=1, olabel=3, weight=0.75, nextstate=1)]
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None, matcher = "auto"))]
 #[allow(clippy::too_many_arguments)]
 pub fn compose(
     py: Python<'_>,
@@ -107,31 +131,60 @@ pub fn compose(
     max_work: Option<usize>,
     check_symbols: bool,
     special: Option<&PySpecialMatcher>,
+    matcher: &str,
 ) -> PyResult<PyFst> {
-    use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
+    use arcweight::algorithms::compose::{
+        AltSequenceFilter, LookaheadFilter, MatchFilter, NullFilter, PushLabelsFilter,
+        PushWeightsFilter, SequenceFilter, TrivialFilter,
+    };
     use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
         special: crate::special::core(special),
-        ..ComposeOptions::default()
+        matcher: crate::special::matcher_kind(matcher)?,
     };
     let (ma, mb) = (&a.machine, &b.machine);
     let all = "a semiring";
     let seq = SequenceFilter::default();
+    macro_rules! with_filter {
+        ($filter:expr) => {
+            map_machine2!(ma, mb, x, y => compose_with(x, y, $filter, &options),
+                [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all)
+        };
+    }
     let result = py.detach(|| match method {
-        "default" => map_machine2!(ma, mb, x, y => compose_with(x, y, seq, &options),
-            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        "lookahead" => map_machine2!(ma, mb, x, y => compose_with(x, y, LookaheadFilter::new(seq), &options),
-            [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
+        "default" => with_filter!(seq),
+        "alt_sequence" => with_filter!(AltSequenceFilter::default()),
+        "match" => with_filter!(MatchFilter::default()),
+        "trivial" => with_filter!(TrivialFilter),
+        "null" => with_filter!(NullFilter),
+        "lookahead" => with_filter!(LookaheadFilter::new(seq)),
+        "push_weights" => {
+            map_machine2!(ma, mb, x, y => compose_with(x, y, PushWeightsFilter::new(seq), &options),
+            [Tropical, Log, Probability, Real], "compose", PUSH_WEIGHTS_REQUIREMENT)
+        }
+        "push_labels" => with_filter!(PushLabelsFilter::new(seq)),
         "parallel" => map_machine2!(ma, mb, x, y => compose_parallel(x, y, seq, &options),
             [Tropical, Log, Probability, Real, Boolean, Integer, Min, Max], "compose", all),
-        other => Err(PyValueError::new_err(format!(
-            "unknown composition method {other:?}; expected \"default\", \"lookahead\" or \"parallel\""
-        ))),
+        other => Err(unknown_filter("compose", other, true)),
     })?;
     Ok(PyFst::wrap(result))
+}
+
+/// What the weight-pushing filter needs of a semiring.
+pub const PUSH_WEIGHTS_REQUIREMENT: &str =
+    "a weakly divisible semiring with hashable weights (tropical, log, probability or real)";
+
+/// The error for an unknown composition method; `parallel` says whether the function
+/// also takes ``"parallel"``.
+pub fn unknown_filter(op: &str, name: &str, parallel: bool) -> PyErr {
+    let also = if parallel { ", \"parallel\"" } else { "" };
+    PyValueError::new_err(format!(
+        "unknown {op} method {name:?}; expected \"default\", \"alt_sequence\", \"match\", \
+         \"trivial\", \"null\", \"lookahead\", \"push_weights\" or \"push_labels\"{also}"
+    ))
 }
 
 macro_rules! binary_same_tapes {

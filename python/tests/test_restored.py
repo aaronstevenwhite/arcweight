@@ -14,6 +14,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import arcweight as aw
+from laws import check_factors
 from oracle import SEMIRINGS as OPS
 from oracle import assert_same_relation, close, compose_relations, relation, total_weight
 from strategies import SEMIRINGS, machines
@@ -34,7 +35,17 @@ def chain(semiring="tropical", labels=(1, 2), weights=(0.5, 1.5), final=0.0):
 # --- composition variants -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("method", ["lookahead", "parallel"])
+#: the filters that compose every pair exactly, with the semirings each takes
+EXACT_FILTERS = {
+    "alt_sequence": SEMIRINGS,
+    "match": SEMIRINGS,
+    "lookahead": SEMIRINGS,
+    "push_labels": SEMIRINGS,
+    "push_weights": ["tropical", "log", "probability", "real"],
+}
+
+
+@pytest.mark.parametrize("method", ["lookahead", "parallel", "alt_sequence", "match", "trivial", "null", "push_labels"])
 @settings(max_examples=100)
 @given(data=st.data())
 def test_compose_methods_match_the_definition(method, data):
@@ -43,6 +54,116 @@ def test_compose_methods_match_the_definition(method, data):
     b = data.draw(machines(s, epsilons=False))
     expected = compose_relations(s, relation(a), relation(b))
     assert_same_relation(s, relation(aw.compose(a, b, method=method), 24), expected)
+
+
+@pytest.mark.parametrize("method", sorted(EXACT_FILTERS))
+@settings(max_examples=100)
+@given(data=st.data())
+def test_exact_filters_compose_with_epsilons(method, data):
+    s = data.draw(st.sampled_from(EXACT_FILTERS[method]))
+    a = data.draw(machines(s))
+    b = data.draw(machines(s))
+    expected = compose_relations(s, relation(a), relation(b))
+    out, prov = aw.compose_with_provenance(a, b, method=method)
+    assert_same_relation(s, relation(out, 24), expected)
+    assert_same_relation(s, relation(aw.compose(a, b, method=method), 24), expected)
+    if method != "push_weights":
+        assert not prov.reweighted
+    check_factors(out, prov, [a, b])
+
+
+def _pair(out_label: int, in_label: int) -> tuple[aw.Fst, aw.Fst]:
+    """``a`` maps 1 to ``out_label`` and ``b`` maps ``in_label`` to 2, one arc each."""
+    a, b = aw.Fst(), aw.Fst()
+    for m, (i, o) in ((a, (1, out_label)), (b, (in_label, 2))):
+        m.add_states(2)
+        m.start = 0
+        m.add_arc(0, i, o, 1.0, 1)
+        m.set_final(1)
+    return a, b
+
+
+def test_trivial_filter_refuses_epsilons_on_both_sides():
+    a, b = _pair(0, 0)
+    with pytest.raises(aw.InvalidMachineError):
+        aw.compose(a, b, method="trivial")
+    # exact with epsilons on one side only
+    a, b = _pair(0, 3)
+    assert relation(aw.compose(a, b, method="trivial")) == relation(aw.compose(a, b)) == {}
+    a.add_arc(1, 0, 3, 0.0, 1)
+    assert relation(aw.compose(a, b, method="trivial")) == relation(aw.compose(a, b))
+
+
+def test_null_filter_reads_epsilon_as_a_letter():
+    # a: 1:eps then 2:3; b: 3:4. The relations compose to 1 2 -> 4, but the null filter
+    # pairs a's output epsilon only with an input epsilon of b, which has none.
+    a, b = aw.Fst(), aw.Fst()
+    a.add_states(3)
+    a.start = 0
+    a.add_arc(0, 1, 0, 0.0, 1)
+    a.add_arc(1, 2, 3, 0.0, 2)
+    a.set_final(2)
+    b.add_states(2)
+    b.start = 0
+    b.add_arc(0, 3, 4, 0.0, 1)
+    b.set_final(1)
+    assert relation(aw.compose(a, b)) == {((1, 2), (4,)): 0.0}
+    assert relation(aw.compose(a, b, method="null")) == {}
+
+
+def test_push_weights_moves_weight_and_says_so():
+    a, b = _pair(2, 2)
+    out, prov = aw.compose_with_provenance(a, b, method="push_weights")
+    assert relation(out) == relation(aw.compose(a, b))
+    assert prov.reweighted
+    with pytest.raises(aw.SemiringError, match="weakly divisible"):
+        aw.compose(aw.Fst("integer"), aw.Fst("integer"), method="push_weights")
+
+
+def test_unknown_method_and_matcher_are_refused():
+    a, b = _pair(2, 2)
+    with pytest.raises(ValueError, match="push_labels"):
+        aw.compose(a, b, method="nearest")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match="parallel"):
+        aw.compose(a, b, method="nearest")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match="unknown matcher"):
+        aw.compose(a, b, matcher="hashed")  # pyright: ignore[reportArgumentType]
+
+
+def _unsorted() -> aw.Fst:
+    """A one-state acceptor of 1 and 2 whose arcs are not sorted by input label."""
+    m = aw.Fst()
+    m.add_states(1)
+    m.start = 0
+    m.set_final(0)
+    m.add_arc(0, 2, 2, 1.0, 0)
+    m.add_arc(0, 1, 1, 2.0, 0)
+    return m
+
+
+def test_sorted_matcher_needs_sorted_arcs():
+    w = aw.Fst()
+    w.add_states(3)
+    w.start = 0
+    w.add_arc(0, 1, 1, 0.0, 1)
+    w.add_arc(1, 2, 2, 0.0, 2)
+    w.set_final(2)
+    m = _unsorted()
+    expected = relation(aw.compose(w, m))
+    assert relation(aw.compose(w, aw.arc_sort(m), matcher="sorted")) == expected
+    assert relation(aw.compose_chain([w, aw.arc_sort(m)], matcher="sorted")[0]) == expected
+    refusals = [
+        lambda: aw.compose(w, m, matcher="sorted"),
+        lambda: aw.compose(w, m, method="parallel", matcher="sorted"),
+        lambda: aw.compose_with_provenance(w, m, matcher="sorted"),
+        lambda: aw.compose_with_provenance_stats(w, m, matcher="sorted"),
+        lambda: aw.compose_chain([w, m], matcher="sorted"),
+        lambda: aw.LazyComposition(w, m, matcher="sorted").expand(),
+        lambda: aw.LazyComposition(w, m, matcher="sorted").expand_with_provenance(),
+    ]
+    for call in refusals:
+        with pytest.raises(aw.InvalidMachineError):
+            call()
 
 
 @settings(max_examples=100)
@@ -65,7 +186,7 @@ def test_compose_option_errors():
     with pytest.raises(aw.BudgetExceededError):
         aw.compose(a, a, method="parallel", max_states=1)
     with pytest.raises(ValueError, match="unknown"):
-        aw.compose(a, a, method="fastest")
+        aw.compose(a, a, method="fastest")  # pyright: ignore[reportArgumentType]
 
 
 # --- determinization and minimization variants -------------------------------------------
@@ -488,7 +609,9 @@ def test_weight_convert_between_conventions():
     assert log.semiring == "log"
     assert [a.weight for q in log.states() for a in log.arcs(q)] == pytest.approx([math.log(2), math.log(4)])
     # the path sum is preserved under the change of convention
-    assert math.exp(-total_weight(log)) == pytest.approx(total_weight(fst))
+    log_total, total = total_weight(log), total_weight(fst)
+    assert isinstance(log_total, float) and isinstance(total, float)
+    assert math.exp(-log_total) == pytest.approx(total)
     doubled = aw.weight_convert(chain(), lambda w: 2 * w)
     assert [a.weight for q in doubled.states() for a in doubled.arcs(q)] == [1.0, 3.0]
 
@@ -544,7 +667,10 @@ def _accepting_strings(fst, max_arcs):
     """The string pairs of accepting paths of at most ``max_arcs`` arcs, whatever their
     weights (paths whose weights cancel in the relation are still paths)."""
     zero = OPS[fst.semiring].zero
-    out, stack = set(), [(fst.start, (), (), 0)] if fst.start is not None else []
+    out: set[tuple[tuple[int, ...], tuple[int, ...]]] = set()
+    stack: list[tuple[int, tuple[int, ...], tuple[int, ...], int]] = (
+        [(fst.start, (), (), 0)] if fst.start is not None else []
+    )
     while stack:
         q, i, o, d = stack.pop()
         if fst.final_weight(q) != zero:

@@ -1,6 +1,9 @@
-//! Special labels in composition: sigma, rho and phi (failure) arcs.
+//! Matching in composition: the matcher kind, and special labels (sigma, rho and phi
+//! arcs).
 
-use arcweight::algorithms::compose::{MatchSide, RewriteMode, SpecialKind, SpecialMatcher};
+use arcweight::algorithms::compose::{
+    MatchSide, MatcherKind, RewriteMode, SpecialKind, SpecialMatcher,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -70,6 +73,20 @@ use pyo3::prelude::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PySpecialMatcher {
     pub matcher: SpecialMatcher,
+}
+
+/// The matcher kind named by the ``matcher`` keyword of the composition functions:
+/// ``"auto"`` (binary search on a state whose arcs are sorted by input label, otherwise a
+/// sorted index built on the state's first visit) or ``"sorted"`` (binary search only;
+/// composition refuses a visited right state whose arcs are not sorted by input label).
+pub fn matcher_kind(name: &str) -> PyResult<MatcherKind> {
+    match name {
+        "auto" => Ok(MatcherKind::Auto),
+        "sorted" => Ok(MatcherKind::Sorted),
+        other => Err(PyValueError::new_err(format!(
+            "unknown matcher {other:?}; expected \"auto\" or \"sorted\""
+        ))),
+    }
 }
 
 /// The core matcher of an optional Python one.

@@ -53,6 +53,11 @@ lists every renamed or replaced Rust and Python item.
   `compose_with_provenance`, `compose_with_provenance_stats`, `compose_chain` and
   `LazyComposition`. `ProvenanceArrays.final_arc_offsets` and `final_arc_indices` list
   the failure arcs whose weights multiply into an output final weight.
+- Python: every composition filter of the core crate as a `method=` of `compose` and
+  `compose_with_provenance` (`"alt_sequence"`, `"match"`, `"trivial"`, `"null"`,
+  `"push_weights"`, `"push_labels"`, beside `"default"` and `"lookahead"`), and
+  `matcher="auto" | "sorted"` (`ComposeOptions::matcher`) on every function that takes
+  `special=`.
 - Python: provenance and index maps as NumPy arrays: `compose_with_provenance`,
   `compose_chain` (n-way composition), `LazyComposition` with `expand_with_provenance`,
   `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`,

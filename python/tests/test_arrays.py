@@ -1,4 +1,4 @@
-"""NumPy import and export through the core crate's interchange schema (version 1)."""
+"""NumPy import and export through the core crate's interchange schema (version 2)."""
 
 from __future__ import annotations
 
@@ -18,8 +18,10 @@ ENCODING = {
 }
 
 
-def arrays_for(encoding="tropical", **overrides):
-    fields = dict(
+def arrays_for(encoding: str = "tropical", **overrides: object) -> aw.MachineArrays:
+    """Arrays of a two-state machine with one arc, with ``overrides`` in place of its
+    fields; the refusal tests override fields with values of the wrong type."""
+    fields: dict[str, object] = dict(
         start=0,
         final_weights=np.array([math.inf, 0.0]),
         arc_offsets=np.array([0, 1, 1], dtype=np.int64),
@@ -28,7 +30,7 @@ def arrays_for(encoding="tropical", **overrides):
         arc_weights=np.array([0.5]),
     )
     fields.update(overrides)
-    return aw.MachineArrays.from_numpy(encoding, **fields)
+    return aw.MachineArrays.from_numpy(encoding, **fields)  # pyright: ignore[reportArgumentType]
 
 
 @settings(max_examples=60)
@@ -53,7 +55,18 @@ def test_export_dtypes(semiring):
     assert a.arc_labels.shape == (2, 0)
     assert a.arc_offsets.tolist() == [0, 0, 0, 0]
     assert a.start == 1
-    assert aw.MachineArrays.schema_version == aw.ARRAY_SCHEMA_VERSION == 1
+    assert aw.MachineArrays.schema_version == aw.ARRAY_SCHEMA_VERSION == 2
+
+
+def test_the_current_schema_version_is_read():
+    stored = arrays_for(schema_version=aw.ARRAY_SCHEMA_VERSION)
+    assert aw.Fst.from_arrays(stored) == aw.Fst.from_arrays(arrays_for())
+
+
+@pytest.mark.parametrize("version", [0, 1, 3])
+def test_another_schema_version_is_refused_by_name(version):
+    with pytest.raises(aw.InvalidMachineError, match=rf"schema version {version} \(this library reads 2\)"):
+        arrays_for(schema_version=version)
 
 
 def test_export_layout_matches_the_schema():

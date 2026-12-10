@@ -44,7 +44,15 @@ lists every renamed or replaced Rust and Python item.
   semiring's value convention documented on `arcweight.Semiring`.
 - Python: NumPy interchange in the core crate's versioned schema (`MachineArrays`,
   `Fst.to_arrays`, `Fst.from_arrays`, `MultiTapeFst.to_arrays`/`from_arrays`), one
-  `SymbolTable` per tape carried by machines and arrays.
+  `SymbolTable` per tape carried by machines and arrays. `MachineArrays.from_numpy` takes
+  the `schema_version` the arrays were written in and refuses any version but
+  `ARRAY_SCHEMA_VERSION` (2), naming it.
+- Python: sigma, rho and phi (failure) matching in composition: `SpecialMatcher`
+  (`sigma`, `rho`, `phi(label, self_loops=)`, `on("left" | "right")`,
+  `with_rewrite("auto" | "always" | "never")`) as the `special=` keyword of `compose`,
+  `compose_with_provenance`, `compose_with_provenance_stats`, `compose_chain` and
+  `LazyComposition`. `ProvenanceArrays.final_arc_offsets` and `final_arc_indices` list
+  the failure arcs whose weights multiply into an output final weight.
 - Python: provenance and index maps as NumPy arrays: `compose_with_provenance`,
   `compose_chain` (n-way composition), `LazyComposition` with `expand_with_provenance`,
   `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`,

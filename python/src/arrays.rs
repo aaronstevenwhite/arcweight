@@ -1,5 +1,5 @@
 //! NumPy import and export of machines and provenance, through the core crate's
-//! versioned interchange schema (`arcweight::interchange`, `SCHEMA_VERSION` 1).
+//! versioned interchange schema (`arcweight::interchange`, `SCHEMA_VERSION` 2).
 //!
 //! # Copies
 //!
@@ -85,7 +85,7 @@ pub fn kind_of(e: WeightEncoding) -> PyResult<SemiringKind> {
 // a python docstring: the brackets of its doctests are python lists, not rustdoc links
 #[allow(rustdoc::broken_intra_doc_links)]
 /// A machine as flat NumPy arrays, in the interchange schema of the core crate
-/// (``arcweight::interchange``, schema version 1).
+/// (``arcweight::interchange``, schema version 2).
 ///
 /// A machine with ``S`` states, ``A`` arcs and ``T`` tapes is:
 ///
@@ -187,6 +187,18 @@ impl PyMachineArrays {
         py: Python<'_>,
         f: impl FnOnce(MachineArraysRef<'_>) -> PyResult<R>,
     ) -> PyResult<R> {
+        self.with_view_at(py, SCHEMA_VERSION, f)
+    }
+
+    /// Calls `f` with a borrowed view of the arrays declared to be in schema version
+    /// `schema_version`, validated by the core crate (which refuses every version but its
+    /// own).
+    fn with_view_at<R>(
+        &self,
+        py: Python<'_>,
+        schema_version: u32,
+        f: impl FnOnce(MachineArraysRef<'_>) -> PyResult<R>,
+    ) -> PyResult<R> {
         let labels: PyReadonlyArray2<'_, i64> =
             self.arc_labels.bind(py).extract().map_err(|_| {
                 PyTypeError::new_err("arc_labels must be a two-dimensional int64 array")
@@ -207,7 +219,7 @@ impl PyMachineArrays {
         );
         let symbols: Vec<Option<SymbolTable>> = crate::symbols::owned(&self.symbols);
         let view = MachineArraysRef {
-            schema_version: SCHEMA_VERSION,
+            schema_version,
             encoding: self.encoding,
             num_tapes: self.num_tapes,
             start: self.start,
@@ -291,15 +303,20 @@ impl PyMachineArrays {
     /// arc_labels : array_like of int64, shape (T, A)
     /// symbols : sequence of SymbolTable or None, optional
     ///     One per tape; all ``None`` when omitted.
+    /// schema_version : int, default ARRAY_SCHEMA_VERSION
+    ///     The schema version the arrays were written in, for arrays read back from
+    ///     storage with their version. Only :data:`ARRAY_SCHEMA_VERSION` is read.
     ///
     /// Raises
     /// ------
     /// TypeError
     ///     If an array has the wrong dtype or number of dimensions (no conversion is made).
     /// InvalidMachineError
-    ///     If the arrays violate the schema (lengths, offsets, targets, start state).
+    ///     If the arrays violate the schema (lengths, offsets, targets, start state), or
+    ///     ``schema_version`` is not :data:`ARRAY_SCHEMA_VERSION` (the message names the
+    ///     version).
     #[staticmethod]
-    #[pyo3(signature = (encoding, *, start, final_weights, arc_offsets, arc_targets, arc_labels, arc_weights, symbols = None))]
+    #[pyo3(signature = (encoding, *, start, final_weights, arc_offsets, arc_targets, arc_labels, arc_weights, symbols = None, schema_version = SCHEMA_VERSION))]
     #[allow(clippy::too_many_arguments)]
     fn from_numpy(
         py: Python<'_>,
@@ -311,6 +328,7 @@ impl PyMachineArrays {
         arc_labels: &Bound<'_, PyAny>,
         arc_weights: &Bound<'_, PyAny>,
         symbols: Option<Vec<Option<Bound<'_, PySymbolTable>>>>,
+        schema_version: u32,
     ) -> PyResult<Self> {
         let encoding = if encoding == "log" {
             WeightEncoding::NegativeLog
@@ -339,11 +357,11 @@ impl PyMachineArrays {
             arc_weights: arc_weights.clone().unbind(),
             symbols,
         };
-        arrays.with_view(py, |_| Ok(()))?;
+        arrays.with_view_at(py, schema_version, |_| Ok(()))?;
         Ok(arrays)
     }
 
-    /// The interchange schema version (1).
+    /// The interchange schema version (2).
     #[classattr]
     fn schema_version() -> u32 {
         SCHEMA_VERSION

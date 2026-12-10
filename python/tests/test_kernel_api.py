@@ -1,11 +1,15 @@
 """Provenance, structure passes, n-way and lazy composition, and multi-tape machines.
 
 The provenance checks rebuild every output weight from the factors the provenance lists
-(leaf arc weights and leaf final weights, read from the leaves' own arrays) and compare it
-with the output machine; the relation checks use the enumeration oracle.
+(leaf arc weights and leaf final weights, and for a final weight the leaf arcs listed
+before them, read from the leaves' own arrays) and compare it with the output machine; the
+relation checks use the enumeration oracle.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal
 
 import numpy as np
 import pytest
@@ -13,45 +17,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import arcweight as aw
-from oracle import SEMIRINGS as OPS
-from oracle import assert_same_relation, close, compose_relations, relation
+from laws import check_factors
+from oracle import assert_same_relation, compose_relations, relation
 from strategies import SEMIRINGS, machines
 
 ALL = st.sampled_from(SEMIRINGS)
-
-
-def _value(semiring, x):
-    return bool(x) if semiring == "boolean" else int(x) if semiring == "integer" else float(x)
-
-
-def check_factors(out, prov, leaves):
-    """Every output arc weight and final weight is the product of its listed factors."""
-    s = out.semiring
-    ops = OPS[s]
-    if prov.reweighted:
-        return
-    n = prov.num_leaves
-    assert n == len(leaves)
-    leaf_arrays = [leaf.to_arrays() for leaf in leaves]
-    oa = out.to_arrays()
-    offs, kinds, idx = prov.arc_source_offsets, prov.arc_source_kinds, prov.arc_source_indices
-    for a in range(oa.num_arcs):
-        w = ops.one
-        for l in range(n):
-            for k in range(offs[a * n + l], offs[a * n + l + 1]):
-                arrays = leaf_arrays[l]
-                factor = arrays.arc_weights[idx[k]] if kinds[k] == 0 else arrays.final_weights[idx[k]]
-                w = ops.times(w, _value(s, factor))
-        assert close(s, w, _value(s, oa.arc_weights[a])), f"arc {a}"
-    final_offs, fs = prov.final_offsets, prov.final_states
-    for q in range(oa.num_states):
-        if not out.is_final(q):
-            continue
-        w = ops.one
-        for l in range(n):
-            for k in range(final_offs[q * n + l], final_offs[q * n + l + 1]):
-                w = ops.times(w, _value(s, leaf_arrays[l].final_weights[fs[k]]))
-        assert close(s, w, out.final_weight(q)), f"final {q}"
 
 
 # --- composition --------------------------------------------------------------------------
@@ -81,6 +51,9 @@ def test_compose_provenance_on_a_hand_built_pair():
     assert prov.arc_source_offsets.tolist() == [0, 1, 2]
     assert prov.arc_source_indices.tolist() == [0, 0]
     assert prov.final_states.tolist() == [1, 1]
+    # no phi matcher, so no final weight lists a leaf arc
+    assert prov.final_arc_offsets.tolist() == [0, 0, 0, 0, 0]
+    assert prov.final_arc_indices.tolist() == []
 
 
 @settings(max_examples=100)
@@ -247,11 +220,12 @@ def test_components_partition_and_order(fst):
 @settings(max_examples=100)
 @given(machines("tropical", acyclic=False))
 def test_epsilon_components(fst):
-    for tapes, keep in (
+    cases: tuple[tuple[Literal["input", "output", "both"], Callable[[aw.Arc], bool]], ...] = (
         ("input", lambda a: a.ilabel == 0),
         ("output", lambda a: a.olabel == 0),
         ("both", lambda a: a.ilabel == 0 and a.olabel == 0),
-    ):
+    )
+    for tapes, keep in cases:
         c, loops = aw.epsilon_components(fst, tapes)
         assert _same_partition(c.component.tolist(), _tarjan(fst, keep), list(fst.states()))
         assert loops.dtype == np.bool_ and loops.shape == (c.num_components,)

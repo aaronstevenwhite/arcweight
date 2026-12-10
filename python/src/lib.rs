@@ -46,6 +46,7 @@ pub mod paths;
 pub mod plan;
 pub mod properties;
 pub mod provenance;
+pub mod special;
 pub mod structure;
 pub mod symbols;
 pub mod weight_classes;
@@ -74,6 +75,7 @@ fn _arcweight(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<const_fst::PyConstFst>()?;
     m.add_class::<provenance::PyProvenanceArrays>()?;
     m.add_class::<provenance::PyStateMap>()?;
+    m.add_class::<special::PySpecialMatcher>()?;
     m.add_class::<structure::PyComposeStats>()?;
     m.add_class::<plan::PyRecipe>()?;
     m.add_class::<plan::PyPlan>()?;

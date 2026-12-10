@@ -7,8 +7,9 @@
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::compose::{
-    ComposeStats, Leaf, LookaheadFilter, Provenance, SequenceFilter, compose_chain_materialize,
-    compose_with_provenance as core_compose, compose_with_provenance_stats as core_compose_stats,
+    ComposeStats, Leaf, LookaheadFilter, Provenance, SequenceFilter, SpecialMatcher,
+    compose_chain_materialize, compose_with_provenance as core_compose,
+    compose_with_provenance_stats as core_compose_stats,
 };
 use arcweight::algorithms::rational::{self, ProjectTape};
 use arcweight::algorithms::structure::{self, EpsilonTapes, StateMap};
@@ -21,6 +22,7 @@ use crate::errors::{SemiringError, to_py_err};
 use crate::fst::PyFst;
 use crate::machine::Machine;
 use crate::provenance::{PyComponents, PyProvenanceArrays, PyStateMap};
+use crate::special::{PySpecialMatcher, core as special_core};
 
 type WithProv<W> = (VectorFst<W>, Provenance);
 
@@ -97,6 +99,13 @@ macro_rules! binary_prov {
 ///     A work budget: :class:`WorkBudgetExceededError` when the composition would examine
 ///     more moves (matching arc pairs and single-sided epsilon moves offered to the
 ///     filter; ``ComposeOptions.max_work``).
+/// check_symbols : bool, default True
+///     Whether to refuse incompatible tables on the identified tapes (see
+///     :func:`compose`).
+/// special : SpecialMatcher, optional
+///     A special label on one operand (see :class:`SpecialMatcher`). An output final
+///     weight reached through failure arcs lists them in ``final_arc_offsets`` and
+///     ``final_arc_indices``.
 ///
 /// Returns
 /// -------
@@ -123,7 +132,8 @@ macro_rules! binary_prov {
 /// >>> prov.arc_source_indices.tolist(), prov.arc_source_kinds.tolist()
 /// ([0, 0], [0, 0])
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None))]
+#[allow(clippy::too_many_arguments)]
 pub fn compose_with_provenance(
     py: Python<'_>,
     a: &PyFst,
@@ -132,11 +142,13 @@ pub fn compose_with_provenance(
     max_states: Option<usize>,
     max_work: Option<usize>,
     check_symbols: bool,
+    special: Option<&PySpecialMatcher>,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
+        special: special_core(special),
         ..ComposeOptions::default()
     };
     let seq = SequenceFilter::default();
@@ -205,6 +217,11 @@ impl PyComposeStats {
 ///     Machines over one semiring.
 /// max_states, max_work : int, optional
 ///     The state and work budgets (see :func:`compose`).
+/// check_symbols : bool, default True
+///     Whether to refuse incompatible tables on the identified tapes (see
+///     :func:`compose`).
+/// special : SpecialMatcher, optional
+///     A special label on one operand (see :class:`SpecialMatcher`).
 ///
 /// Returns
 /// -------
@@ -226,7 +243,7 @@ impl PyComposeStats {
 /// >>> stats
 /// ComposeStats(visited_states=2, examined_arcs=1)
 #[pyfunction]
-#[pyo3(signature = (a, b, *, max_states = None, max_work = None, check_symbols = true))]
+#[pyo3(signature = (a, b, *, max_states = None, max_work = None, check_symbols = true, special = None))]
 pub fn compose_with_provenance_stats(
     py: Python<'_>,
     a: &PyFst,
@@ -234,11 +251,13 @@ pub fn compose_with_provenance_stats(
     max_states: Option<usize>,
     max_work: Option<usize>,
     check_symbols: bool,
+    special: Option<&PySpecialMatcher>,
 ) -> PyResult<(PyFst, PyProvenanceArrays, PyComposeStats)> {
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
+        special: special_core(special),
         ..ComposeOptions::default()
     };
     let mut stats = ComposeStats::default();
@@ -284,19 +303,25 @@ macro_rules! chain_arm {
 ///     A state budget for the result.
 /// max_work : int, optional
 ///     A work budget for each composition node (:class:`WorkBudgetExceededError`).
+/// check_symbols : bool, default True
+///     Whether to refuse incompatible tables on the identified tapes (see
+///     :func:`compose`).
+/// special : SpecialMatcher, optional
+///     A special label, applied at every composition node (see :class:`SpecialMatcher`).
 ///
 /// Notes
 /// -----
 /// Calls ``arcweight::algorithms::compose::compose_chain_materialize`` (nested on-demand
 /// expansion).
 #[pyfunction]
-#[pyo3(signature = (machines, *, max_states = None, max_work = None, check_symbols = true))]
+#[pyo3(signature = (machines, *, max_states = None, max_work = None, check_symbols = true, special = None))]
 pub fn compose_chain(
     py: Python<'_>,
     machines: Vec<PyRef<'_, PyFst>>,
     max_states: Option<usize>,
     max_work: Option<usize>,
     check_symbols: bool,
+    special: Option<&PySpecialMatcher>,
 ) -> PyResult<(PyFst, PyProvenanceArrays)> {
     let Some(first) = machines.first() else {
         return Err(PyValueError::new_err(
@@ -307,6 +332,7 @@ pub fn compose_chain(
         max_states,
         max_work,
         check_symbols,
+        special: special_core(special),
         ..ComposeOptions::default()
     };
     use crate::weights::SemiringKind as K;
@@ -535,12 +561,14 @@ pub fn lazy_materialize<W: Semiring>(
     pair: &(VectorFst<W>, VectorFst<W>),
     (max_states, max_work): (Option<usize>, Option<usize>),
     check_symbols: bool,
+    special: Option<SpecialMatcher>,
 ) -> Result<WithProv<W>> {
     use arcweight::algorithms::compose::LazyCompose;
     let options = ComposeOptions {
         max_states,
         max_work,
         check_symbols,
+        special,
         ..ComposeOptions::default()
     };
     let lazy = LazyCompose::new(

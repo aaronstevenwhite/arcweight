@@ -15,6 +15,7 @@ use pyo3::prelude::*;
 use crate::errors::to_py_err;
 use crate::fst::PyFst;
 use crate::machine::Machine;
+use crate::special::PySpecialMatcher;
 use crate::weights::PyWeight;
 use crate::{map_machine, map_machine2, with_machine};
 
@@ -58,6 +59,10 @@ fn unary(
 ///     and map some label to different symbols; ``False`` composes anyway
 ///     (``ComposeOptions.check_symbols``). The other composition functions and
 ///     :class:`LazyComposition` take the same keyword.
+/// special : SpecialMatcher, optional
+///     A special label on one operand: sigma, rho or phi (failure) arcs
+///     (``ComposeOptions.special``); see :class:`SpecialMatcher`. The other composition
+///     functions and :class:`LazyComposition` take the same keyword.
 ///
 /// Returns
 /// -------
@@ -73,6 +78,9 @@ fn unary(
 ///     and differ (a :class:`SymbolTableError`).
 /// BudgetExceededError
 ///     If ``max_states`` is given and exceeded.
+/// InvalidMachineError
+///     If ``special`` is given and the operands or the method are ones it refuses (see
+///     :class:`SpecialMatcher`).
 /// ValueError
 ///     If ``method`` is unknown.
 ///
@@ -88,7 +96,8 @@ fn unary(
 /// >>> compose(a, b).arcs(0)
 /// [Arc(ilabel=1, olabel=3, weight=0.75, nextstate=1)]
 #[pyfunction]
-#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true))]
+#[pyo3(signature = (a, b, *, method = "default", max_states = None, max_work = None, check_symbols = true, special = None))]
+#[allow(clippy::too_many_arguments)]
 pub fn compose(
     py: Python<'_>,
     a: &PyFst,
@@ -97,6 +106,7 @@ pub fn compose(
     max_states: Option<usize>,
     max_work: Option<usize>,
     check_symbols: bool,
+    special: Option<&PySpecialMatcher>,
 ) -> PyResult<PyFst> {
     use arcweight::algorithms::compose::{LookaheadFilter, SequenceFilter};
     use arcweight::algorithms::{ComposeOptions, compose_parallel, compose_with};
@@ -104,6 +114,7 @@ pub fn compose(
         max_states,
         max_work,
         check_symbols,
+        special: crate::special::core(special),
         ..ComposeOptions::default()
     };
     let (ma, mb) = (&a.machine, &b.machine);
@@ -775,15 +786,18 @@ pub fn determinize(py: Python<'_>, fst: &PyFst, parallel: bool) -> PyResult<PyFs
 /// ----------
 /// fst : Fst
 /// method : {"default", "hopcroft"}, default "default"
-///     ``"default"`` calls ``arcweight::algorithms::minimize`` (weight pushing, then
-///     partition refinement); ``"hopcroft"`` calls ``minimize_hopcroft``, Hopcroft's
-///     O(n log n) refinement treating weights as part of the labels.
+///     ``"default"`` calls ``arcweight::algorithms::minimize``, Brzozowski's construction:
+///     reverse, remove epsilons and determinize, twice, then connect. ``"hopcroft"`` calls
+///     ``minimize_hopcroft``, Hopcroft's O(n log n) partition refinement treating weights
+///     as part of the labels.
 /// parallel : bool, default False
 ///     With ``method="hopcroft"``, call ``arcweight::algorithms::parallel::minimize_parallel``,
 ///     the same refinement with each round in parallel: it reaches the partition
-///     ``minimize_hopcroft`` reaches and does not push weights, so on a weighted machine
-///     it can return more states than ``method="default"``. ``"default"`` has no parallel
-///     form.
+///     ``minimize_hopcroft`` reaches, so on a weighted machine it can return more states
+///     than ``method="default"``. With ``method="default"`` it is refused: the parallel
+///     form of Brzozowski's construction, which runs both determinizations as
+///     ``determinize_parallel``, is the core crate's ``MinimizeOptions { parallel }``,
+///     which the core crate does not have yet.
 ///
 /// Raises
 /// ------
@@ -802,8 +816,8 @@ pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> Py
             |m| map_machine!(m, f => arcweight::algorithms::minimize(f), [Tropical, Log, Real], "minimize", req),
         ),
         ("default", true) => Err(PyValueError::new_err(
-            "method=\"default\" (weight pushing, then refinement) has no parallel form; \
-             parallel=True runs Hopcroft's refinement in parallel: use method=\"hopcroft\"",
+            "method=\"default\" (Brzozowski's construction) has no parallel form yet; \
+             parallel=True runs Hopcroft's refinement in parallel with method=\"hopcroft\"",
         )),
         ("hopcroft", false) => unary(
             py,

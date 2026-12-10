@@ -4,7 +4,7 @@ use std::sync::Arc as Shared;
 
 use arcweight::algorithms::ComposeOptions;
 use arcweight::algorithms::ReplaceFst;
-use arcweight::algorithms::compose::SequenceFilter;
+use arcweight::algorithms::compose::{SequenceFilter, SpecialMatcher};
 use arcweight::prelude::*;
 use pyo3::prelude::*;
 
@@ -12,6 +12,7 @@ use crate::errors::SemiringError;
 use crate::fst::PyFst;
 use crate::lazy_replace::{Grammar, PyLazyReplace};
 use crate::machine::Machine;
+use crate::special::PySpecialMatcher;
 
 /// One operand of a lazy composition: a machine, or a grammar expanded on demand by
 /// ``arcweight::algorithms::LazyReplace`` with its own state budget.
@@ -61,8 +62,8 @@ macro_rules! operand_enums {
             };
         }
 
-        fn check_all(ops: &Operands, check_symbols: bool) -> Result<()> {
-            match ops { $(Operands::$v(p) => check_typed(p, check_symbols)),* }
+        fn check_all(ops: &Operands, matching: Matching) -> Result<()> {
+            match ops { $(Operands::$v(p) => check_typed(p, matching)),* }
         }
     };
 }
@@ -99,6 +100,15 @@ operand_enums!(
 ///     tape. A :class:`LazyReplace` operand is expanded only as far as the composition
 ///     reads it, within its own ``max_states``, so a grammar whose machine is infinite
 ///     composes with a machine that restricts it to a finite part.
+/// check_symbols : bool, default True
+///     Whether to refuse incompatible tables on the identified tapes (see
+///     :func:`compose`).
+/// special : SpecialMatcher, optional
+///     A special label on one operand (see :class:`SpecialMatcher`). Construction refuses
+///     a sigma or rho label of 0. With the ``"auto"`` rewrite mode, construction and each
+///     expansion read every arc reachable in the operand with the special arcs, to decide
+///     whether it is an acceptor, so a :class:`LazyReplace` operand there is expanded as
+///     far as its own ``max_states`` allows; ``"always"`` and ``"never"`` read nothing.
 ///
 /// Examples
 /// --------
@@ -112,8 +122,17 @@ operand_enums!(
 #[derive(Debug)]
 pub struct PyLazyComposition {
     operands: Operands,
+    /// The table check and the special label of every expansion.
+    matching: Matching,
+}
+
+/// The composition options a [`PyLazyComposition`] keeps between expansions.
+#[derive(Debug, Clone, Copy)]
+struct Matching {
     /// Whether the identified tapes' tables are checked (`ComposeOptions::check_symbols`).
     check_symbols: bool,
+    /// The special label (`ComposeOptions::special`).
+    special: Option<SpecialMatcher>,
 }
 
 /// The state and work budgets of an expansion.
@@ -146,11 +165,12 @@ macro_rules! on_lazy {
     }};
 }
 
-fn options(budget: Budget, check_symbols: bool) -> ComposeOptions {
+fn options(budget: Budget, matching: Matching) -> ComposeOptions {
     ComposeOptions {
         max_states: budget.0,
         max_work: budget.1,
-        check_symbols,
+        check_symbols: matching.check_symbols,
+        special: matching.special,
         ..ComposeOptions::default()
     }
 }
@@ -158,16 +178,16 @@ fn options(budget: Budget, check_symbols: bool) -> ComposeOptions {
 fn expand_typed<W: Semiring>(
     pair: &(Operand<W>, Operand<W>),
     budget: Budget,
-    check_symbols: bool,
+    matching: Matching,
 ) -> Result<VectorFst<W>> {
-    let options = options(budget, check_symbols);
+    let options = options(budget, matching);
     on_lazy!(pair, &options, lazy => lazy.materialize::<VectorFst<W>>().map(|(f, _)| f))
 }
 
 /// The constructor's check: builds the core crate's `LazyCompose` (which checks the
 /// tables of the identified tapes and the semiring) and expands nothing.
-fn check_typed<W: Semiring>(pair: &(Operand<W>, Operand<W>), check_symbols: bool) -> Result<()> {
-    let options = options((None, None), check_symbols);
+fn check_typed<W: Semiring>(pair: &(Operand<W>, Operand<W>), matching: Matching) -> Result<()> {
+    let options = options((None, None), matching);
     on_lazy!(pair, &options, lazy => {
         drop(lazy);
         Ok(())
@@ -178,7 +198,7 @@ impl PyLazyComposition {
     fn expand_machine(&self, py: Python<'_>, budget: Budget) -> PyResult<PyFst> {
         let ops = &self.operands;
         let machine = py
-            .detach(|| expand_all!(ops, budget, self.check_symbols))
+            .detach(|| expand_all!(ops, budget, self.matching))
             .map_err(crate::errors::to_py_err)?;
         Ok(PyFst::wrap(machine))
     }
@@ -187,13 +207,18 @@ impl PyLazyComposition {
 #[pymethods]
 impl PyLazyComposition {
     #[new]
-    #[pyo3(signature = (a, b, *, check_symbols = true))]
+    #[pyo3(signature = (a, b, *, check_symbols = true, special = None))]
     fn new(
         py: Python<'_>,
         a: &Bound<'_, PyAny>,
         b: &Bound<'_, PyAny>,
         check_symbols: bool,
+        special: Option<&PySpecialMatcher>,
     ) -> PyResult<Self> {
+        let matching = Matching {
+            check_symbols,
+            special: crate::special::core(special),
+        };
         let operand = |x: &Bound<'_, PyAny>| -> PyResult<AnyOperand> {
             if let Ok(f) = x.cast::<PyFst>() {
                 Ok(machine_operand(&f.try_borrow()?.machine))
@@ -206,12 +231,9 @@ impl PyLazyComposition {
             }
         };
         let operands = pair(operand(a)?, operand(b)?)?;
-        py.detach(|| check_all(&operands, check_symbols))
+        py.detach(|| check_all(&operands, matching))
             .map_err(crate::errors::to_py_err)?;
-        Ok(PyLazyComposition {
-            operands,
-            check_symbols,
-        })
+        Ok(PyLazyComposition { operands, matching })
     }
 
     /// Expands the reachable part of the composition into an :class:`Fst`.
@@ -267,7 +289,14 @@ impl PyLazyComposition {
                 };
                 let pair = (a.clone(), b.clone());
                 let (f, prov) = py
-                    .detach(|| lm(&pair, (max_states, max_work), self.check_symbols))
+                    .detach(|| {
+                        lm(
+                            &pair,
+                            (max_states, max_work),
+                            self.matching.check_symbols,
+                            self.matching.special,
+                        )
+                    })
                     .map_err(crate::errors::to_py_err)?;
                 let arrays = P::build(py, &prov, &[&pair.0, &pair.1])?;
                 (Machine::$v(f), arrays)

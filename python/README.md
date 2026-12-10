@@ -107,7 +107,7 @@ machine's table returns the attached object while it is unchanged.
 ## NumPy arrays
 
 `Fst.to_arrays` and `Fst.from_arrays` convert a machine to and from flat arrays in
-compressed sparse row form, in the core crate's interchange schema (version 1, documented
+compressed sparse row form, in the core crate's interchange schema (version 2, documented
 on `MachineArrays`): `int64` offsets, targets and labels (one row per tape), `float64`
 weights in the encoding the arrays name (`"negative_log"` for the log semiring), and one
 symbol table per tape. Export moves the core crate's buffers into NumPy without a copy.
@@ -150,6 +150,23 @@ Row `a * n + l` of the CSR arrays lists the factors leaf `l` contributes to outp
 ([0, 1, 2], [0, 0])
 >>> c.arcs(c.start)[0].weight
 0.2
+
+```
+
+A composition can also match sigma, rho or phi (failure) arcs of one operand
+(`special=aw.SpecialMatcher.sigma(label)`, `.rho(label)` or `.phi(label)`). A final weight
+reached through failure arcs lists them per leaf in `final_arc_offsets` and
+`final_arc_indices`, and is their product followed by the listed leaf final weights. Below,
+model state 1 is not final and falls back to state 0 with weight 0.5:
+
+```python
+>>> lm = aw.Fst(); _ = lm.add_states(2); lm.start = 1; lm.set_final(0, 0.25)
+>>> lm.add_arc(1, 1, 1, 1.0, 1); lm.add_arc(1, 9, 0, 0.5, 0)
+>>> w = aw.Fst(); _ = w.add_states(2); w.start = 0; w.set_final(1)
+>>> w.add_arc(0, 1, 1, 0.0, 1)
+>>> c, prov = aw.compose_with_provenance(w, lm, special=aw.SpecialMatcher.phi(9))
+>>> c.final_weight(1), prov.final_arc_indices.tolist(), prov.final_states.tolist()
+(0.75, [1], [1, 0])
 
 ```
 
@@ -200,6 +217,7 @@ with the GIL released once.
 | task | functions |
 |---|---|
 | rational operations | `union`, `concat`, `closure`, `compose`, `intersect`, `difference` |
+| special labels in composition | `SpecialMatcher` (sigma, rho and phi arcs), the `special=` keyword of `compose`, `compose_with_provenance`, `compose_with_provenance_stats`, `compose_chain` and `LazyComposition` |
 | optimization | `determinize`, `minimize`, `remove_epsilons`, `push_weights`, `connect`, `prune` |
 | structure | `reverse`, `project`, `arc_sort`, `topsort`, `synchronize`, `isomorphic` |
 | search | `shortest_distance` (generic, acyclic, auto, parallel; forward or reverse), `shortest_distance_f64`, `shortest_path`, `most_probable_path`, `randgen` |

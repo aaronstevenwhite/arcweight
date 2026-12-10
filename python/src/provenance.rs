@@ -10,7 +10,7 @@ use crate::errors::to_py_err;
 
 /// The provenance of a machine computed from ``n`` leaf machines through ``m``
 /// composition nodes, as NumPy arrays (``arcweight::algorithms::compose::ProvenanceArrays``,
-/// interchange schema version 1).
+/// interchange schema version 2).
 ///
 /// With ``S`` output states and ``A`` output arcs:
 ///
@@ -22,12 +22,19 @@ use crate::errors::to_py_err;
 /// - ``final_offsets`` (``(S * n + 1,)``) and ``final_states``: CSR lists; row
 ///   ``s * n + l`` lists the states of leaf ``l`` whose final weights are factors of the
 ///   final weight of output state ``s``.
+/// - ``final_arc_offsets`` (``(S * n + 1,)``) and ``final_arc_indices``: CSR lists; row
+///   ``s * n + l`` lists the arcs of leaf ``l`` (by global arc index) whose weights are
+///   factors of the final weight of output state ``s``, before the leaf final weights of
+///   that row. These are the failure arcs a phi matcher followed to a final state (see
+///   :class:`SpecialMatcher`); every row is empty for a composition without one.
 /// - ``arc_source_offsets`` (``(A * n + 1,)``), ``arc_source_kinds`` (``uint8``) and
 ///   ``arc_source_indices``: CSR lists; row ``a * n + l`` lists the factors leaf ``l``
 ///   contributes to the weight of output arc ``a``: kind 0 is a leaf arc (by global arc
 ///   index, ``arc_offsets[state] + position``), kind 1 a leaf final weight (by state).
 /// - ``reweighted``: whether a filter moved weight (weight pushing); when false, every
-///   output weight is the product of its listed factors in order.
+///   output weight is the product of its listed factors in order: an arc weight the
+///   product over leaves of the row's sources, and a final weight the product over
+///   leaves of the row's final arcs and then the row's final weights.
 ///
 /// The arrays are moved from the core crate into NumPy without a copy.
 #[pyclass(module = "arcweight", name = "ProvenanceArrays", frozen)]
@@ -51,6 +58,10 @@ pub struct PyProvenanceArrays {
     final_offsets: Py<PyAny>,
     #[pyo3(get)]
     final_states: Py<PyAny>,
+    #[pyo3(get)]
+    final_arc_offsets: Py<PyAny>,
+    #[pyo3(get)]
+    final_arc_indices: Py<PyAny>,
     #[pyo3(get)]
     arc_source_offsets: Py<PyAny>,
     #[pyo3(get)]
@@ -82,6 +93,12 @@ impl PyProvenanceArrays {
                 .unbind(),
             final_offsets: PyArray1::from_vec(py, p.final_offsets).into_any().unbind(),
             final_states: PyArray1::from_vec(py, p.final_states).into_any().unbind(),
+            final_arc_offsets: PyArray1::from_vec(py, p.final_arc_offsets)
+                .into_any()
+                .unbind(),
+            final_arc_indices: PyArray1::from_vec(py, p.final_arc_indices)
+                .into_any()
+                .unbind(),
             arc_source_offsets: PyArray1::from_vec(py, p.arc_source_offsets)
                 .into_any()
                 .unbind(),
@@ -114,7 +131,7 @@ impl PyProvenanceArrays {
 
 #[pymethods]
 impl PyProvenanceArrays {
-    /// The interchange schema version (1).
+    /// The interchange schema version (2).
     #[classattr]
     fn schema_version() -> u32 {
         arcweight::interchange::SCHEMA_VERSION

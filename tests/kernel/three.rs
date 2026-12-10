@@ -8,8 +8,8 @@ use crate::provenance::check_laws;
 use crate::special::{kind_strategy, matched_spec, swap};
 use arcweight::algorithms::compose::{
     AltSequenceFilter, ArcSource, ComposeFilter, ComposeOptions, EpsilonFilter, LazyCompose, Leaf,
-    MatchFilter, MatchSide, MatcherKind, Provenance, RewriteMode, SequenceFilter,
-    SpecialMatcher, ThreeWayCompose, compose_chain_materialize, compose_three,
+    MatchFilter, MatchSide, MatcherKind, Provenance, RewriteMode, SequenceFilter, SpecialMatcher,
+    ThreeWayCompose, compose_chain_materialize, compose_three,
 };
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -632,6 +632,72 @@ fn special_case()
         })
 }
 
+/// A weighted copy of the labels of `t` on one tape (`output` or input):
+/// one final state with a loop `l:l` for each label, each with its own
+/// weight.
+fn copy(t: &VectorFst<LogWeight>, output: bool) -> VectorFst<LogWeight> {
+    let mut labels: Vec<u32> = (0..t.num_states() as StateId)
+        .flat_map(|q| t.arcs(q).map(|a| if output { a.olabel } else { a.ilabel }))
+        .filter(|&l| l != 0)
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    let mut c = VectorFst::new();
+    let q = c.add_state();
+    c.set_start(q);
+    c.set_final(q, LogWeight::new(0.0371));
+    for (k, l) in labels.into_iter().enumerate() {
+        c.add_arc(
+            q,
+            Arc::new(l, l, LogWeight::new(0.0729 * (k + 1) as f64), q),
+        );
+    }
+    c
+}
+
+/// As [`special_against_nested`] with each operand composed with a
+/// weighted copy of its shared tape: `t0 ∘ c0`, `t1 ∘ c1`, and `c2 ∘ t2`,
+/// so that the operands' weights are products over two leaves.
+fn special_composed_against_nested(
+    t: [&VectorFst<LogWeight>; 3],
+    inner: Option<SpecialMatcher>,
+    outer: Option<SpecialMatcher>,
+) -> std::result::Result<bool, String> {
+    let o = ComposeOptions::default();
+    let seq = SequenceFilter::default;
+    let c = [copy(t[0], true), copy(t[1], true), copy(t[2], false)];
+    let operands = || -> arcweight::Result<_> {
+        Ok((
+            LazyCompose::new(Leaf(t[0]), Leaf(&c[0]), seq(), &o)?,
+            LazyCompose::new(Leaf(t[1]), Leaf(&c[1]), seq(), &o)?,
+            LazyCompose::new(Leaf(&c[2]), Leaf(t[2]), seq(), &o)?,
+        ))
+    };
+    let options = |special| ComposeOptions {
+        special,
+        ..ComposeOptions::default()
+    };
+    let nested = operands()
+        .and_then(|(a, b, d)| {
+            let i = LazyCompose::new(a, b, seq(), &options(inner))?;
+            LazyCompose::new(i, d, seq(), &options(outer))
+        })
+        .and_then(|n| n.materialize::<VectorFst<LogWeight>>());
+    let three = operands()
+        .and_then(|(a, b, d)| ThreeWayCompose::new(a, b, d, seq(), seq(), &o))
+        .and_then(|c| c.with_specials(inner, outer))
+        .and_then(|c| c.materialize::<VectorFst<LogWeight>>());
+    let name = format!("composed {inner:?} {outer:?}");
+    match (nested, three) {
+        (Ok((want, want_prov)), Ok((got, got_prov))) => difference(&want, &got)
+            .or_else(|| provenance_difference(&want_prov, &got_prov))
+            .map_or(Ok(true), |d| Err(format!("{name}: {d}"))),
+        (Err(_), Err(_)) => Ok(false),
+        (Ok(_), Err(e)) => Err(format!("{name}: three-way refuses ({e}), nested composes")),
+        (Err(e), Ok(_)) => Err(format!("{name}: nested refuses ({e}), three-way composes")),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
@@ -648,6 +714,8 @@ proptest! {
             .map_err(TestCaseError::fail)?;
         let l: Vec<VectorFst<LogWeight>> = specs.iter().map(spread_weights).collect();
         special_every_filter_pair([&l[0], &l[1], &l[2]], inner, outer)
+            .map_err(TestCaseError::fail)?;
+        special_composed_against_nested([&l[0], &l[1], &l[2]], inner, outer)
             .map_err(TestCaseError::fail)?;
     }
 }
@@ -725,17 +793,14 @@ fn rho_on_the_middle_output_matches_laterally() {
     let sp = SpecialMatcher::rho(rho)
         .on(MatchSide::Left)
         .with_rewrite(RewriteMode::Never);
-    for (inner, outer) in [(None, Some(sp))] {
-        let t = special_against_nested(
-            [&x, &m, &y],
-            SequenceFilter::default(),
-            SequenceFilter::default(),
-            inner,
-            outer,
-        )
-        .unwrap();
-        assert!(t);
-    }
+    let composed = special_against_nested(
+        [&x, &m, &y],
+        SequenceFilter::default(),
+        SequenceFilter::default(),
+        None,
+        Some(sp),
+    );
+    assert_eq!(composed, Ok(true));
     let three = ThreeWayCompose::new(
         Leaf(&x),
         Leaf(&m),
@@ -833,4 +898,57 @@ fn options_set_the_special_label_of_both_nodes() {
     assert_eq!(difference(&chain, &three), None);
     assert_eq!(provenance_difference(&chain_prov, &three_prov), None);
     assert_eq!(three.num_states(), 4);
+}
+
+/// A failure arc on the output of a left operand that is itself a
+/// composition, followed to a final state: the final weight of the pair is
+/// the product of the failure arc and the final weight, each a product over
+/// the two leaves, and nested composition multiplies the factors leaf by
+/// leaf. The weights are chosen so that this grouping and the product of
+/// the composed weights differ in the last bit.
+#[test]
+fn failure_final_weight_of_a_composed_operand_is_grouped_by_leaf() {
+    let phi = 9;
+    let w = LogWeight::new;
+    let mut t0 = VectorFst::<LogWeight>::new();
+    let (p, q) = (t0.add_state(), t0.add_state());
+    t0.set_start(p);
+    t0.set_final(q, w(0.1));
+    t0.add_arc(p, Arc::new(1, phi, w(0.13), q));
+    let mut c0 = VectorFst::<LogWeight>::new();
+    let r = c0.add_state();
+    c0.set_start(r);
+    c0.set_final(r, w(0.1));
+    c0.add_arc(r, Arc::new(phi, phi, w(0.13), r));
+    let mut t1 = VectorFst::<LogWeight>::new();
+    let s = t1.add_state();
+    t1.set_start(s);
+    t1.set_final(s, LogWeight::one());
+    t1.add_arc(s, Arc::new(5, 5, LogWeight::one(), s));
+    let t2 = t1.clone();
+    let o = ComposeOptions::default();
+    let seq = SequenceFilter::default;
+    let inner = SpecialMatcher::phi(phi).on(MatchSide::Left);
+    let left = || LazyCompose::new(Leaf(&t0), Leaf(&c0), seq(), &o).unwrap();
+    let with_phi = ComposeOptions {
+        special: Some(inner),
+        ..ComposeOptions::default()
+    };
+    let nested = LazyCompose::new(left(), Leaf(&t1), seq(), &with_phi).unwrap();
+    let nested = LazyCompose::new(nested, Leaf(&t2), seq(), &o).unwrap();
+    let (want, want_prov): (VectorFst<LogWeight>, _) = nested.materialize().unwrap();
+    let three = ThreeWayCompose::new(left(), Leaf(&t1), Leaf(&t2), seq(), seq(), &o)
+        .unwrap()
+        .with_specials(Some(inner), None)
+        .unwrap();
+    let (got, got_prov): (VectorFst<LogWeight>, _) = three.materialize().unwrap();
+    assert_eq!(difference(&want, &got), None);
+    assert_eq!(provenance_difference(&want_prov, &got_prov), None);
+    let start = got.start().expect("a start state");
+    // leaf by leaf, each leaf's arc then its final weight, against the
+    // composed arc then the composed final weight
+    let by_leaf: f64 = ((0.13 + 0.1) + 0.13) + 0.1;
+    let by_arc: f64 = (0.13 + 0.13) + (0.1 + 0.1);
+    assert_ne!(by_leaf, by_arc);
+    assert_eq!(got.final_weight(start), Some(&w(by_leaf)));
 }

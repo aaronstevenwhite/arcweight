@@ -45,7 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   forms no arc or state of the left pair's composition that the right machine cannot read.
   The result is the nested composition under the same two filters, with the same states,
   arcs, weights to the last bit, and provenance. Operands may be compositions, and any
-  epsilon filter can serve at either node.
+  epsilon filter can serve at either node. Sigma, rho, and phi labels are matched at either
+  node and on either side (`ComposeOptions::special` for both nodes,
+  `ThreeWayCompose::with_specials` for each), with the nested composition's results and
+  refusals. A special label on the middle machine's output is matched laterally: the composed
+  arcs of the left and middle machines are formed by the labels the right machine reads, and
+  a right machine state whose special and failure arcs read finitely many labels is matched
+  on those alone.
 - `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
   `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
   shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.

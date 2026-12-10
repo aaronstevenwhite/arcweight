@@ -67,6 +67,40 @@ const ALGORITHM: &str = "three-way composition";
 /// Leaves are numbered left to right through the three operands, so an
 /// operand may itself be a composition.
 ///
+/// # Special labels
+///
+/// Each node may match a sigma, rho, or phi label (see
+/// [`special`](super::special)) on either side:
+/// [`ComposeOptions::special`] sets the same matcher at both nodes, as
+/// [`compose_chain`](super::compose_chain) does, and
+/// [`ThreeWayCompose::with_specials`] sets each. The result and the
+/// refusals are those of the nested composition with the same matchers.
+///
+/// - On the left machine's output, the left arcs a middle arc matches are
+///   looked up by the label it reads, as in pairwise composition.
+/// - On the middle machine's input, a special arc stands for labels of the
+///   left machine, so the arcs it contributes are formed for every label
+///   the left state writes and then selected by their output label.
+/// - On the right machine's input, the labels a right state reads through
+///   its explicit arcs and the states its failure arcs reach are finite
+///   unless a sigma, rho, or phi self-loop arc reads every label. When
+///   finite, the composed arcs of the left and middle machines are formed
+///   for those labels alone; otherwise for every label the middle state
+///   writes.
+/// - On the middle machine's output, the composition of the left and
+///   middle machines carries the special arcs, and its arcs are looked up
+///   by label without forming the others (a lateral matcher): the arcs
+///   writing a label the right machine reads, its special arcs, and,
+///   through a failure arc, those of the composed state it reaches. Under
+///   [`MatcherKind::Sorted`] every arc of the composed state is formed, to
+///   refuse a state that is not sorted by output label as nested
+///   composition does.
+///
+/// In the first two cases the special arcs' matches are computed for every
+/// label the other operand offers, as nested composition computes them, so
+/// that the same operands are refused; the explicit arcs are still formed
+/// only for what the right machine reads.
+///
 /// # Semiring requirements
 ///
 /// Commutative.
@@ -87,13 +121,17 @@ const ALGORITHM: &str = "three-way composition";
 /// ([`Error::SemiringRequirement`]), incompatible symbol tables between
 /// the left and middle or the middle and right operands
 /// ([`Error::IncompatibleSymbols`], unless
-/// [`ComposeOptions::check_symbols`] is `false`), a special label
-/// ([`Error::Precondition`]: sigma, rho, and phi matching is done by
-/// nested composition), and a zero state budget. Expansion fails with
-/// [`Error::BudgetExceeded`] or [`Error::WorkBudgetExceeded`] when a
-/// budget of [`ComposeOptions`] is exceeded, and with
+/// [`ComposeOptions::check_symbols`] is `false`), a sigma or rho label of
+/// epsilon ([`Error::Precondition`]), and a zero state budget. Expansion
+/// fails with [`Error::BudgetExceeded`] or [`Error::WorkBudgetExceeded`]
+/// when a budget of [`ComposeOptions`] is exceeded; with
 /// [`Error::Precondition`] under [`MatcherKind::Sorted`] when a state of
-/// the middle or right machine is not sorted by input label.
+/// the middle or right machine is not sorted by input label (at a node
+/// without a special label) or a state of the operand with the special
+/// arcs is not sorted by its shared-tape label; and with
+/// [`Error::Precondition`] where nested composition refuses a special
+/// label: the other operand carrying it, a state with two failure arcs, a
+/// cycle of failure arcs, and an undetermined automatic rewrite.
 ///
 /// # Examples
 ///
@@ -197,7 +235,7 @@ struct Expansion<W: Semiring> {
     /// When the final weight followed failure arcs: the operand arcs and
     /// final arcs it multiplies, in provenance order, and the operand
     /// states whose final weights it multiplies.
-    final_refs: Option<Box<(Vec<FinalItem>, [StateId; 3])>>,
+    final_refs: FinalRefs,
 }
 
 /// A factor of a final weight's provenance: an operand arc, or the final
@@ -210,6 +248,14 @@ enum FinalItem {
 
 /// An index cache: label-ordered permutations of unsorted operand states.
 type Perms = FxHashMap<StateId, Shared<[u32]>>;
+
+/// The provenance of a final weight of three-way composition: the factors
+/// and the state of each machine whose final weight it multiplies.
+type FinalRefs = Option<Box<(Vec<FinalItem>, [StateId; 3])>>;
+
+/// The failure arcs of $`T_1 \circ T_2`$ to a final pair, and that pair's
+/// index.
+type FailureChain<W, S> = (Vec<InnerArc<W, S>>, usize);
 
 /// The construction: the operands, the two filters, the special matchers,
 /// and the state tables.
@@ -1194,8 +1240,7 @@ where
         let refs_of = |au: &InnerArc<W, F::State>, r3: Refs3<'_>, refs: &mut Vec<(u8, ArcRef)>| {
             refs_of(au, r3, [q1, q2, q3], refs)
         };
-        let final_weight: Option<(W, Option<Box<(Vec<FinalItem>, [StateId; 3])>>)>;
-        match *outer_sp {
+        let final_weight: Option<(W, FinalRefs)> = match *outer_sp {
             None => {
                 if *matcher == MatcherKind::Sorted
                     && !arcs3.windows(2).all(|p| p[0].ilabel <= p[1].ilabel)
@@ -1274,7 +1319,7 @@ where
                         });
                     }
                 }
-                final_weight = match (&pairs[0].fin, &fin3) {
+                match (&pairs[0].fin, &fin3) {
                     (Some(pf), Some(w3)) => {
                         let w = if right.num_leaves() == 1 {
                             pf.weight.times(w3)
@@ -1285,7 +1330,7 @@ where
                         (!Semiring::is_zero(&w)).then(|| (w, final_refs(pf, &[], q3)))
                     }
                     _ => None,
-                };
+                }
             }
             Some(sp) if sp.side == MatchSide::Right => {
                 let lookup3 = Lookup::new(right, q3, &sp, *matcher, SPECIAL)?;
@@ -1426,14 +1471,14 @@ where
                         }
                     }
                 }
-                final_weight = match (&pairs[0].fin, matched_final) {
+                match (&pairs[0].fin, matched_final) {
                     (Some(pf), Some((_, chain, end))) => {
                         let w = times_part(right, Some(pf.weight.clone()), &chain, Some(end))?
                             .expect("the left factor is present");
                         (!Semiring::is_zero(&w)).then(|| (w, final_refs(pf, &chain, end)))
                     }
                     _ => None,
-                };
+                }
             }
             Some(sp) => {
                 // T1 ∘ T2 carries the special arcs: matched by label, laterally.
@@ -1531,9 +1576,8 @@ where
                     if l == 0 {
                         continue;
                     }
-                    if !hits_memo.contains_key(&l) {
-                        let h = cx.lateral_hits(&mut pairs, &sp, l, !explicit.is_empty())?;
-                        hits_memo.insert(l, h);
+                    if let std::collections::hash_map::Entry::Vacant(e) = hits_memo.entry(l) {
+                        e.insert(cx.lateral_hits(&mut pairs, &sp, l, !explicit.is_empty())?);
                     }
                     for h in &hits_memo[&l] {
                         *cx.examined += 1;
@@ -1567,7 +1611,7 @@ where
                         });
                     }
                 }
-                final_weight = match (matched_final, &fin3) {
+                match (matched_final, &fin3) {
                     (Some((chain, end)), Some(w3)) => {
                         let pf = pairs[end]
                             .fin
@@ -1598,9 +1642,9 @@ where
                         })
                     }
                     _ => None,
-                };
+                }
             }
-        }
+        };
         drop(pairs);
         pending.sort_unstable_by_key(|p| p.key);
         self.table.charge(examined)?;
@@ -1680,11 +1724,7 @@ impl Refs3<'_> {
 
 /// The final weight's provenance of a state whose pair has final weight
 /// `pf`, through right failure arcs `chain` to right state `end`.
-fn final_refs<W>(
-    pf: &PairFinal<W>,
-    chain: &[ArcRef],
-    end: StateId,
-) -> Option<Box<(Vec<FinalItem>, [StateId; 3])>> {
+fn final_refs<W>(pf: &PairFinal<W>, chain: &[ArcRef], end: StateId) -> FinalRefs {
     let plain = chain.is_empty()
         && matches!(
             pf.items.as_slice(),
@@ -1851,7 +1891,7 @@ where
         &mut self,
         pairs: &mut Vec<Pair<'a, W, F::State>>,
         sp: &Special,
-    ) -> Result<Option<(Vec<InnerArc<W, F::State>>, usize)>> {
+    ) -> Result<Option<FailureChain<W, F::State>>> {
         if pairs[0].fin.is_some() {
             return Ok(Some((Vec::new(), 0)));
         }

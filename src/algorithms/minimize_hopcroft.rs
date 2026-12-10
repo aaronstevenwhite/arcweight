@@ -491,6 +491,10 @@ where
                 end[b] = start[b] + m;
                 r
             };
+            debug_assert!(
+                range.len() <= size / 2,
+                "the new block takes the smaller partition"
+            );
             start.push(range.start);
             end.push(range.end);
             marked.push(0);

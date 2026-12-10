@@ -134,6 +134,11 @@ also marked in `CHANGELOG.md`.
 - `fn write_openfst`: same name; real OpenFst `vector` format, generic over `io::OpenFstWeight` (breaking turbofish), plus `write_openfst_with_symbols`; writes the machine's own symbol tables.
 - `fn read_openfst`: same name; real OpenFst `vector` format with validation, plus `read_openfst_with_symbols`; reads `const` and aligned files and gives the machine the file's tables.
 
+### src/io/rkyv_format.rs
+
+- `fn open`: `MmapTropicalFst::open` reads an owned archive snapshot; `open_mapped` maps an unchanged file directly.
+- `fn open`: `MmapLogFst::open` reads an owned archive snapshot; `open_mapped` maps an unchanged file directly.
+
 ### src/algorithms/closure.rs
 
 - `fn closure`: same name, `algorithms::rational::closure` (StarSemiring bound dropped).

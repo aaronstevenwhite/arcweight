@@ -1,46 +1,20 @@
-//! Zero-copy serialization using rkyv for ultra-fast FST loading.
+//! Validated rkyv archives for weighted FSTs.
 //!
-//! This module provides extremely fast serialization and deserialization of FSTs
-//! using the [rkyv](https://rkyv.org/) library, which enables zero-copy access to
-//! archived data structures. This is the fastest serialization format available
-//! in ArcWeight.
-//!
-//! # Performance Benefits
-//!
-//! | Metric | Traditional Deserialize | rkyv Zero-Copy |
-//! |--------|-------------------------|----------------|
-//! | Load time | O(n) parsing | O(1) validation |
-//! | Memory allocation | Full FST copy | None (mmap) |
-//! | First access | After full load | Immediate |
-//! | Typical speedup | Baseline | 10-100x faster |
-//!
-//! # When to Use rkyv
-//!
-//! **Best for:**
-//! - Large FSTs (millions of states)
-//! - Latency-critical applications (real-time speech recognition)
-//! - Frequent model loading (serverless functions)
-//! - Memory-constrained environments (only accessed pages loaded)
-//!
-//! **Consider alternatives when:**
-//! - Interoperability with OpenFST tools is required
-//! - File size is critical (rkyv files are slightly larger)
-//! - Cross-language compatibility is needed
+//! Validate an archive to traverse its states and arcs in place, or
+//! deserialize it to construct a mutable FST. Validation visits the archived
+//! states and arcs. For a file, [`MmapTropicalFst::open`] and
+//! [`MmapLogFst::open`] read an owned snapshot and validate it once. The
+//! corresponding `open_mapped` constructors validate a file-backed mapping
+//! when the caller can keep the file immutable.
 //!
 //! # Feature Gate
 //!
-//! This module requires the `zero-copy` feature:
+//! Enable the `zero-copy` feature for serialization, archived access, and
+//! memory-mapped files.
 //!
 //! ```toml
 //! [dependencies]
-//! arcweight = { version = "0.3", features = ["zero-copy"] }
-//! ```
-//!
-//! For memory-mapped file support, also enable `memmap2`:
-//!
-//! ```toml
-//! [dependencies]
-//! arcweight = { version = "0.3", features = ["zero-copy", "memmap2"] }
+//! arcweight = { version = "0.4", features = ["zero-copy"] }
 //! ```
 //!
 //! # Supported Weight Types
@@ -109,7 +83,7 @@
 //! # }
 //! ```
 //!
-//! ## Memory-Mapped Files
+//! ## Opening an Archive File
 //!
 //! ```no_run
 //! # #[cfg(feature = "zero-copy")]
@@ -118,11 +92,10 @@
 //! use arcweight::io::rkyv_format::MmapTropicalFst;
 //! use std::path::Path;
 //!
-//! // Memory-map an FST file for instant access
-//! // Only pages accessed are loaded into memory
+//! // Read and validate an owned snapshot of the file
 //! let mmap_fst = MmapTropicalFst::open(Path::new("large_model.fst.rkyv"))?;
 //!
-//! // Access data with zero loading time
+//! // Read metadata from the validated archive
 //! println!("States: {}", mmap_fst.num_states());
 //! if let Some(start) = mmap_fst.start() {
 //!     println!("Start state: {}", start);
@@ -151,12 +124,12 @@
 //! +----------------------------------+
 //! ```
 //!
-//! # Safety Considerations
+//! # File-Backed Mappings
 //!
-//! When using memory-mapped files:
-//! - The file must not be modified while the mapping is active
-//! - The file must contain valid rkyv-serialized data
-//! - The mapping is validated on open to ensure safety
+//! The caller of [`MmapTropicalFst::open_mapped`] or
+//! [`MmapLogFst::open_mapped`] must prevent changes to the mapped file
+//! for the lifetime of the archive. For a file that can change, use
+//! [`MmapTropicalFst::open`] or [`MmapLogFst::open`] to obtain an owned snapshot.
 //!
 //! # References
 //!
@@ -276,7 +249,7 @@ pub struct RkyvFstF64 {
 ///
 /// Produces a compact binary representation optimized for zero-copy access.
 /// The resulting bytes can be written to a file, stored in memory, or
-/// memory-mapped for instant access to large FSTs.
+/// memory-mapped for in-place access to large FSTs.
 ///
 /// # Type Parameters
 ///
@@ -424,10 +397,8 @@ fn with_archive_alignment<T>(
 /// [`MmapTropicalFst`] for a file (a mapping is page-aligned), or use
 /// [`deserialize_tropical_fst`], which accepts any address.
 ///
-/// # Complexity
-///
-/// - **Time:** O(1) for validation
-/// - **Space:** O(1) - no allocation
+/// Validation visits the archived states and arcs. The returned reference
+/// borrows the validated bytes.
 ///
 /// # Examples
 ///
@@ -904,98 +875,77 @@ pub fn read_tropical64_rkyv(
 mod mmap_support {
     use super::*;
     use memmap2::Mmap;
+    use rkyv::util::AlignedVec;
     use std::fs::File;
     use std::path::Path;
 
-    /// Memory-mapped [`TropicalWeight`] FST for instant zero-copy access.
+    enum ArchiveBacking {
+        Snapshot(AlignedVec<16>),
+        Mapping(Mmap),
+    }
+
+    impl ArchiveBacking {
+        fn read(path: &Path) -> Result<Self> {
+            let mut bytes = AlignedVec::new();
+            std::io::copy(&mut File::open(path)?, &mut bytes)?;
+            Ok(Self::Snapshot(bytes))
+        }
+
+        unsafe fn map(path: &Path) -> Result<Self> {
+            let file = File::open(path)?;
+            // SAFETY: the caller keeps the entire file unchanged from before
+            // the mapping is created until the mapping is dropped.
+            Ok(Self::Mapping(unsafe { Mmap::map(&file) }?))
+        }
+
+        fn as_bytes(&self) -> &[u8] {
+            match self {
+                Self::Snapshot(bytes) => bytes,
+                Self::Mapping(bytes) => bytes,
+            }
+        }
+    }
+
+    /// A validated archive containing [`TropicalWeight`] costs.
     ///
-    /// `MmapTropicalFst` uses memory mapping to provide instant access to FST data
-    /// stored in files. The operating system pages in data on demand, making this
-    /// ideal for large FSTs that may not fit entirely in memory.
-    ///
-    /// # Performance Characteristics
-    ///
-    /// | Operation | Complexity | Notes |
-    /// |-----------|------------|-------|
-    /// | Open | O(1) | Just sets up memory mapping |
-    /// | num_states | O(1) | Direct archived access |
-    /// | start | O(1) | Direct archived access |
-    /// | to_vector_fst | O(\|V\| + \|E\|) | Materializes full FST |
-    ///
-    /// # Memory Behavior
-    ///
-    /// - Only pages accessed are loaded into physical memory
-    /// - Pages may be evicted under memory pressure
-    /// - Total virtual address space = file size
-    /// - Ideal for large FSTs with sparse access patterns
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # #[cfg(feature = "zero-copy")]
-    /// # fn example() -> arcweight::Result<()> {
-    /// use arcweight::io::rkyv_format::MmapTropicalFst;
-    /// use std::path::Path;
-    ///
-    /// // Instant loading regardless of FST size
-    /// let fst = MmapTropicalFst::open(Path::new("huge_model.fst.rkyv"))?;
-    ///
-    /// // Access metadata without loading full FST
-    /// println!("States: {}", fst.num_states());
-    ///
-    /// // Convert to VectorFst when needed (loads all data)
-    /// let vector_fst = fst.to_vector_fst()?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// [`open`](Self::open) creates an owned archive snapshot.
+    /// [`open_mapped`](Self::open_mapped) uses a file-backed mapping.
+    /// Both validate the archived states and arcs once. Metadata such as the
+    /// start state and state count is then available in constant time.
     pub struct MmapTropicalFst {
-        mmap: Mmap,
+        bytes: ArchiveBacking,
     }
 
     impl MmapTropicalFst {
-        /// Opens a memory-mapped FST file.
+        /// Reads the file into an owned, aligned snapshot and validates it.
         ///
-        /// Creates a memory mapping for the file and validates that it contains
-        /// valid rkyv-serialized FST data.
-        ///
-        /// # Arguments
-        ///
-        /// * `path` - Path to the rkyv-format FST file
-        ///
-        /// # Returns
-        ///
-        /// Returns a `MmapTropicalFst` on success.
-        ///
-        /// # Errors
-        ///
-        /// Returns an error if:
-        /// - The file cannot be opened
-        /// - Memory mapping fails
-        /// - The file does not contain valid rkyv FST data
+        /// Returns an error if the file cannot be read or its bytes do not
+        /// form a valid tropical FST archive.
+        pub fn open(path: &Path) -> Result<Self> {
+            Self::validate(ArchiveBacking::read(path)?)
+        }
+
+        /// Maps a file directly and validates its tropical FST archive.
         ///
         /// # Safety
         ///
-        /// The file must contain valid rkyv-serialized FST data. The file should
-        /// not be modified while the `MmapTropicalFst` is in use. This function
-        /// uses `unsafe` internally to create the memory mapping.
-        pub fn open(path: &Path) -> Result<Self> {
-            let file = File::open(path)?;
-            let mmap = unsafe { Mmap::map(&file) }.map_err(Error::Io)?;
-
-            // Validate the archive
-            let _ = access_archived_tropical_fst(&mmap)?;
-
-            Ok(Self { mmap })
+        /// The caller must prevent writes and truncation by any handle or
+        /// process from before this call until the returned archive is dropped.
+        pub unsafe fn open_mapped(path: &Path) -> Result<Self> {
+            // SAFETY: the caller keeps the file unchanged for this mapping.
+            Self::validate(unsafe { ArchiveBacking::map(path) }?)
         }
 
-        /// Returns a reference to the archived FST data.
-        ///
-        /// Provides direct access to the archived data structure for advanced
-        /// use cases. The returned reference can be used to traverse the FST
-        /// structure without materialization.
+        fn validate(bytes: ArchiveBacking) -> Result<Self> {
+            access_archived_tropical_fst(bytes.as_bytes())?;
+            Ok(Self { bytes })
+        }
+
+        /// Returns a reference to the validated archive for in-place traversal.
         pub fn archived(&self) -> &ArchivedRkyvFstF32 {
-            rkyv::access::<ArchivedRkyvFstF32, rancor::Error>(&self.mmap)
-                .expect("Archive was validated during open")
+            // SAFETY: construction validated the aligned bytes. The owned
+            // snapshot is private and the mapping contract keeps it immutable.
+            unsafe { rkyv::access_unchecked(self.bytes.as_bytes()) }
         }
 
         /// Returns the number of states in the FST.
@@ -1012,11 +962,9 @@ mod mmap_support {
             }
         }
 
-        /// Returns the raw bytes of the memory mapping.
-        ///
-        /// Useful for passing to other functions that accept byte slices.
+        /// Returns the bytes of the validated archive.
         pub fn as_bytes(&self) -> &[u8] {
-            &self.mmap
+            self.bytes.as_bytes()
         }
 
         /// Converts to a full [`VectorFst`](crate::fst::VectorFst), materializing the archived data.
@@ -1047,31 +995,43 @@ mod mmap_support {
         }
     }
 
-    /// Memory-mapped [`LogWeight`] FST for instant zero-copy access.
+    /// A validated archive containing [`LogWeight`] costs.
     ///
-    /// This is the f64-weight variant of [`MmapTropicalFst`] for log semiring FSTs.
-    /// See [`MmapTropicalFst`] for detailed documentation on memory-mapped FST usage.
+    /// See [`MmapTropicalFst`] for the backing options and access costs.
     pub struct MmapLogFst {
-        mmap: Mmap,
+        bytes: ArchiveBacking,
     }
 
     impl MmapLogFst {
-        /// Opens a memory-mapped FST file.
+        /// Reads the file into an owned, aligned snapshot and validates it.
         ///
-        /// See [`MmapTropicalFst::open`] for detailed documentation.
+        /// Returns an error if the file cannot be read or its bytes do not
+        /// form a valid log FST archive.
         pub fn open(path: &Path) -> Result<Self> {
-            let file = File::open(path)?;
-            let mmap = unsafe { Mmap::map(&file) }.map_err(Error::Io)?;
-
-            let _ = access_archived_log_fst(&mmap)?;
-
-            Ok(Self { mmap })
+            Self::validate(ArchiveBacking::read(path)?)
         }
 
-        /// Returns a reference to the archived FST data.
+        /// Maps a file directly and validates its log FST archive.
+        ///
+        /// # Safety
+        ///
+        /// The caller must prevent writes and truncation by any handle or
+        /// process from before this call until the returned archive is dropped.
+        pub unsafe fn open_mapped(path: &Path) -> Result<Self> {
+            // SAFETY: the caller keeps the file unchanged for this mapping.
+            Self::validate(unsafe { ArchiveBacking::map(path) }?)
+        }
+
+        fn validate(bytes: ArchiveBacking) -> Result<Self> {
+            access_archived_log_fst(bytes.as_bytes())?;
+            Ok(Self { bytes })
+        }
+
+        /// Returns a reference to the validated archive for in-place traversal.
         pub fn archived(&self) -> &ArchivedRkyvFstF64 {
-            rkyv::access::<ArchivedRkyvFstF64, rancor::Error>(&self.mmap)
-                .expect("Archive was validated during open")
+            // SAFETY: construction validated the aligned bytes. The owned
+            // snapshot is private and the mapping contract keeps it immutable.
+            unsafe { rkyv::access_unchecked(self.bytes.as_bytes()) }
         }
 
         /// Returns the number of states in the FST.

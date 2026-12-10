@@ -528,6 +528,10 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- `MmapTropicalFst::open` and `MmapLogFst::open` read and validate an
+  owned archive snapshot. Use `open_mapped` to map a file directly when
+  you can keep it immutable for the archive's lifetime. Both routes
+  validate the archive once before lending references into it.
 - `ConcurrentFst` keeps its arc counts consistent through concurrent edits.
   Snapshots and clones capture the graph while shared mutations wait. State
   lookups pin a directory that epoch reclamation keeps live through the lookup.

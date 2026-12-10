@@ -359,14 +359,14 @@ src/io/rkyv_format.rs	`fn read_tropical_rkyv`	unchanged	read_tropical_rkyv	same 
 src/io/rkyv_format.rs	`fn write_log_rkyv`	unchanged	write_log_rkyv	same name
 src/io/rkyv_format.rs	`fn read_log_rkyv`	unchanged	read_log_rkyv	same name
 src/io/rkyv_format.rs	`struct MmapTropicalFst`	unchanged	MmapTropicalFst	same name
-src/io/rkyv_format.rs	`fn open`	unchanged	open	same name
+src/io/rkyv_format.rs	`fn open`	changed	open	`MmapTropicalFst::open` reads an owned archive snapshot; `open_mapped` maps an unchanged file directly
 src/io/rkyv_format.rs	`fn archived`	unchanged	archived	same name
 src/io/rkyv_format.rs	`fn num_states`	unchanged	num_states	same name
 src/io/rkyv_format.rs	`fn start`	unchanged	start	same name
 src/io/rkyv_format.rs	`fn as_bytes`	unchanged	as_bytes	same name
 src/io/rkyv_format.rs	`fn to_vector_fst`	unchanged	to_vector_fst	same name
 src/io/rkyv_format.rs	`struct MmapLogFst`	unchanged	MmapLogFst	same name
-src/io/rkyv_format.rs	`fn open`	unchanged	open	same name
+src/io/rkyv_format.rs	`fn open`	changed	open	`MmapLogFst::open` reads an owned archive snapshot; `open_mapped` maps an unchanged file directly
 src/io/rkyv_format.rs	`fn archived`	unchanged	archived	same name
 src/io/rkyv_format.rs	`fn num_states`	unchanged	num_states	same name
 src/io/rkyv_format.rs	`fn start`	unchanged	start	same name

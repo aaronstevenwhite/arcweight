@@ -535,6 +535,62 @@ fn map_weights<W: Semiring<Value = f64>>(
 }
 
 #[cfg(feature = "zero-copy")]
+#[test]
+fn rkyv_file_readers_validate_snapshots_and_direct_mappings() {
+    use arcweight::io::rkyv_format::{
+        MmapLogFst, MmapTropicalFst, write_log_rkyv, write_tropical_rkyv,
+    };
+
+    fn machine<W: Semiring>() -> VectorFst<W> {
+        let mut fst = VectorFst::new();
+        let start = fst.add_state();
+        let end = fst.add_state();
+        fst.set_start(start);
+        fst.set_final(end, W::one());
+        fst.add_arc(start, Arc::new(3, 4, W::one(), end));
+        fst
+    }
+
+    let dir = temp_dir("rkyv-file-readers");
+    let tropical_path = dir.join("tropical.rkyv");
+    let log_path = dir.join("log.rkyv");
+    let tropical = machine::<TropicalWeight>();
+    let log = machine::<LogWeight>();
+    write_tropical_rkyv(&tropical, &tropical_path).unwrap();
+    write_log_rkyv(&log, &log_path).unwrap();
+
+    let tropical_snapshot = MmapTropicalFst::open(&tropical_path).unwrap();
+    let log_snapshot = MmapLogFst::open(&log_path).unwrap();
+    {
+        // SAFETY: both files are private to this test, and the mappings are
+        // dropped before either file is written again.
+        let tropical_map = unsafe { MmapTropicalFst::open_mapped(&tropical_path) }.unwrap();
+        // SAFETY: as above, the log file is unchanged for this scope.
+        let log_map = unsafe { MmapLogFst::open_mapped(&log_path) }.unwrap();
+        assert_eq!(tropical_map.start(), Some(0));
+        assert_eq!(log_map.num_states(), 2);
+        identical(&tropical, &tropical_map.to_vector_fst().unwrap()).unwrap();
+        identical(&log, &log_map.to_vector_fst().unwrap()).unwrap();
+    }
+
+    std::fs::write(&tropical_path, b"invalid archive").unwrap();
+    std::fs::write(&log_path, b"invalid archive").unwrap();
+    identical(&tropical, &tropical_snapshot.to_vector_fst().unwrap()).unwrap();
+    identical(&log, &log_snapshot.to_vector_fst().unwrap()).unwrap();
+    assert!(MmapTropicalFst::open(&tropical_path).is_err());
+    assert!(MmapLogFst::open(&log_path).is_err());
+    // SAFETY: neither file will change during these attempted mappings.
+    unsafe {
+        assert!(MmapTropicalFst::open_mapped(&tropical_path).is_err());
+        assert!(MmapLogFst::open_mapped(&log_path).is_err());
+    }
+
+    std::fs::remove_file(tropical_path).unwrap();
+    std::fs::remove_file(log_path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(feature = "zero-copy")]
 proptest! {
     #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
 
@@ -1812,7 +1868,7 @@ proptest! {
     }
 }
 
-#[cfg(feature = "serde")]
+#[cfg(any(feature = "serde", feature = "zero-copy"))]
 fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("arcweight-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

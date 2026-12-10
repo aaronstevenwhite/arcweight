@@ -186,6 +186,12 @@ lists every renamed or replaced Rust and Python item.
   states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
 - `RankedSemiring`: a total order in which a sum is at least as good as its summands,
   implemented by the tropical, log and probability weights.
+- `MinimalAcyclicBuilder` and `minimal_acyclic_acceptor`: the minimal acyclic acceptor of
+  words given in lexicographic order, built incrementally (Daciuk, Mihov, Watson and Watson,
+  Computational Linguistics 2000) without holding more than the minimal acceptor and the
+  last word's path. A word out of order, or containing epsilon, is refused with
+  `Error::Precondition` and leaves the builder unchanged. The result is the machine
+  `determinize` then `minimize` give for the union of the words, up to state numbering.
 - Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written
   through pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push`
   (weights and labels), `remove_epsilons`, `prune`, `connect`, `topsort`, the rational

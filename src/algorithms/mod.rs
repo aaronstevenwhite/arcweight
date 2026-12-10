@@ -17,7 +17,7 @@
 //! | Path Finding | [`shortest_path()`], [`shortest_distance()`] | Decoding, scoring |
 //! | Best strings | [`n_best_strings`] | N-best lists of words by best path or total mass |
 //! | Transformation | [`reverse()`], [`project()`], [`invert()`] | FST manipulation |
-//! | Construction | [`union()`], [`concat()`], [`closure()`] | Building FSTs |
+//! | Construction | [`union()`], [`concat()`], [`closure()`], [`minimal_acyclic_acceptor`] | Building FSTs |
 //!
 //! # Complexity Summary
 //!
@@ -191,6 +191,7 @@
 //!     Application of Automata (CIAA 2007)*, 11-23.
 //!     DOI: <https://doi.org/10.1007/978-3-540-76336-9_3>
 
+mod acyclic_builder;
 mod arc_sort;
 mod arc_sum;
 mod arc_unique;
@@ -220,6 +221,7 @@ pub mod structure;
 mod synchronize;
 mod weight_convert;
 
+pub use acyclic_builder::{MinimalAcyclicBuilder, minimal_acyclic_acceptor};
 pub use arc_sort::{ArcSortType, arc_sort};
 pub use arc_sum::arc_sum;
 pub use arc_unique::arc_unique;

@@ -8,6 +8,7 @@ mod machines;
 mod oracle;
 mod provenance;
 
+mod acyclic;
 mod chain;
 mod compose;
 mod defects;

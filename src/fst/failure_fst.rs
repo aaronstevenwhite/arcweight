@@ -58,7 +58,7 @@
 //! - Mohri, M. (1997). Finite-State Transducers in Language and Speech Processing.
 //!   *Computational Linguistics*, 23(2), 269-311.
 //!
-//! - Allauzen, C., & Mohri, M. (2006). Efficient Algorithms for Testing the Twins
+//! - Allauzen, C., & Mohri, M. (2003). Efficient Algorithms for Testing the Twins
 //!   Property. *Journal of Automata, Languages and Combinatorics*, 8(2), 117-144.
 
 use crate::arc::{Arc, ArcIterator};

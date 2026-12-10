@@ -68,13 +68,15 @@ Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
      version, and the changelog has a section for that version. It runs
      `cargo semver-checks` against the newest crates.io release, the full test suite
      and doctests, and `cargo package` to build the crate from its packaged sources.
-   - `wheels` (seven jobs) and `sdist`: per platform, an abi3 wheel for CPython 3.11 and
+   - `wheels` (fourteen jobs) and `sdist`: per platform, an abi3 wheel for CPython 3.11 and
      later (3.14 included) and a `cp314t` wheel for free-threaded CPython 3.14, on Linux
      manylinux 2.28 and musllinux 1.2 (x86_64, aarch64), macOS (arm64, x86_64), Windows
-     (x86_64); each native wheel is installed in a fresh environment and smoke-tested
-     (`ci/smoke_test_wheel.py`) on CPython 3.11, 3.14t and 3.14, and the full Python suite
-     runs on 3.14; musllinux abi3 wheels are tested in an Alpine container; the sdist is
-     built into a wheel from source and smoke-tested.
+     (x86_64). The workflow installs each wheel in a fresh environment and smoke-tests
+     it with `ci/smoke_test_wheel.py`. The non-musllinux abi3 wheels run on CPython 3.11
+     and 3.14, with the full Python suite on 3.14. The musllinux wheels run in an Alpine
+     container. The workflow also installs and smoke-tests the sdist.
+   - `verify-distributions` checks that all fourteen wheels and the sdist are present
+     before either registry can publish.
    - `publish-crate` (environment `crates-io`): `cargo publish`. A failure fails the
      release; PyPI is not touched.
    - `publish-pypi` (environment `pypi`), only after the crate is published: uploads the
@@ -89,8 +91,10 @@ Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
 7. Check <https://crates.io/crates/arcweight>, <https://pypi.org/project/arcweight/> and
    <https://docs.rs/arcweight>.
 
-To rehearse without publishing, run the workflow by hand (**Actions, Release, Run
-workflow**): `verify`, `wheels` and `sdist` run, the publishing jobs are skipped.
+Once the release commit is on `main`, rehearse without publishing through **Actions,
+Release, Run workflow** on `main`. Check that the run uses the release commit and that
+`verify`, `wheels`, `sdist` and `verify-distributions` all pass.
+Pull requests that change the release workflow also run these checks.
 
 ## When a step fails
 
@@ -106,7 +110,6 @@ workflow**): `verify`, `wheels` and `sdist` run, the publishing jobs are skipped
 
 ## What only a real release verifies
 
-The workflows are linted with `actionlint`. The trusted-publisher exchanges, the
-environments' protection rules, the musllinux and macOS x86_64 wheel builds, and the
-uploads themselves can only be verified by a release (or, for everything before
-publishing, a manual run of the workflow).
+The workflows are linted with `actionlint`. A rehearsal verifies the builds and the
+distribution set. Proof of the trusted-publisher exchanges, deployment tag policies,
+and registry uploads comes from the release run.

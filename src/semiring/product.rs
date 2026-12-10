@@ -653,6 +653,10 @@ where
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
         self.w1.approx_eq(&other.w1, epsilon) && self.w2.approx_eq(&other.w2, epsilon)
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self::new(self.w1.quantize(delta), self.w2.quantize(delta))
+    }
 }
 
 impl<W1, W2> DivisibleSemiring for ProductWeight<W1, W2>

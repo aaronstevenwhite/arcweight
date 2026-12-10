@@ -148,6 +148,10 @@ macro_rules! float_tropical {
                     (self.0 - other.0).abs() < epsilon as $float
                 }
             }
+
+            fn quantize(&self, delta: f64) -> Self {
+                Self(OrderedFloat(super::quantize_value(f64::from(self.0.0), delta) as $float))
+            }
         }
 
         impl NaturallyOrderedSemiring for $name {

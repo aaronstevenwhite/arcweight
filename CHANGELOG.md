@@ -62,11 +62,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
 - `RankedSemiring`: a total order in which a sum is at least as good as its summands,
   implemented by the tropical, log and probability weights.
+- `merge_equivalent_states` and `parallel::merge_equivalent_states_parallel`: the
+  coarsest partition refinement of a machine with its weights as they stand, for every
+  semiring with `Eq + Hash`. The result is minimal on deterministic machines whose weights
+  are already pushed.
+- `Semiring::quantize`, rounding real-valued weights to a grid as OpenFst's `Quantize`
+  does (tropical, log, probability, real and product weights; the default returns the
+  weight unchanged).
+- `BooleanWeight` implements `DivisibleSemiring`: `a / true = a`, and division by `false`
+  is undefined.
 - `isomorphic_with` and `IsomorphicOptions`: isomorphism with a work budget
   (`max_work`), exceeded with `Error::WorkBudgetExceeded`.
 
 ### Changed
 
+- **Breaking** `minimize_hopcroft` and `parallel::minimize_parallel` require a
+  `DivisibleSemiring` (with `Eq + Hash`). They trim the machine and push its weights toward
+  the start state before the refinement, then compare weights quantized to a grid of step `1e-6`
+  (OpenFst's `kShortestDelta`, as its `Minimize` uses it). On deterministic weighted
+  acceptors they return as many states as `minimize`. For semirings without division
+  (integer, min-max and string weights), use `merge_equivalent_states`, the refinement
+  without pushing.
 - **Breaking** The interchange schema is version 2 (`SCHEMA_VERSION`).
   `ProvenanceArrays` gains `final_arc_offsets` (CSR rows by state and leaf) and
   `final_arc_indices`. An output final weight is the product, leaf by leaf, of the leaf's

@@ -143,9 +143,10 @@ pub use crate::{
         StateSortType, arc_sort, arc_sum, arc_unique, closure, closure_plus, compose, compose_with,
         concat, connect, decode, decode_linear_fst, decode_linear_fst_input,
         decode_linear_fst_output, determinize, encode, intersect, invert, isomorphic,
-        lexicographic_shortest_path, minimize, minimize_hopcroft, most_probable_path, partition,
-        project, prune, remove_epsilons, reverse, reweight, shortest_distance, shortest_path,
-        shortest_path_single, state_sort, topsort, union, weight_convert,
+        lexicographic_shortest_path, merge_equivalent_states, minimize, minimize_hopcroft,
+        most_probable_path, partition, project, prune, remove_epsilons, reverse, reweight,
+        shortest_distance, shortest_path, shortest_path_single, state_sort, topsort, union,
+        weight_convert,
     },
 
     // core types

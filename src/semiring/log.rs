@@ -392,6 +392,10 @@ impl Semiring for LogWeight {
             (self.0 - other.0).abs() < epsilon
         }
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self(OrderedFloat(super::quantize_value(self.0.0, delta)))
+    }
 }
 
 /// By value: a smaller negated logarithm is more mass.

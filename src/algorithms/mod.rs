@@ -26,7 +26,8 @@
 //! | [`compose`](crate::algorithms::compose()) | $`O(V_1 V_2 E_1 E_2)`$ | $`O(V_1 V_2)`$ | — |
 //! | [`determinize`](crate::algorithms::determinize()) | $`O(2^V)`$ worst | $`O(2^V)`$ | [`DivisibleSemiring`] |
 //! | [`minimize`](crate::algorithms::minimize()) | $`O(2^V)`$ worst | $`O(2^V)`$ | [`DivisibleSemiring`] |
-//! | [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft()) | $`O(V \log V)`$ | $`O(V + E)`$ | Deterministic input |
+//! | [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft()) | $`O(V \log V)`$ | $`O(V + E)`$ | Deterministic input, [`DivisibleSemiring`] (pushes weights) |
+//! | [`merge_equivalent_states`](crate::algorithms::merge_equivalent_states()) | $`O(V \log V)`$ | $`O(V + E)`$ | Any `Eq + Hash` semiring; minimal on pushed deterministic input |
 //! | [`shortest_path`](crate::algorithms::shortest_path()) | $`O(k V (E + V \log V))`$ | $`O(k V)`$ | [`NaturallyOrderedSemiring`] |
 //! | [`shortest_distance`](crate::algorithms::shortest_distance()) | $`O(V + E)`$ acyclic | $`O(V)`$ | — |
 //! | [`n_best_strings`] | output-sensitive (see its docs) | subsets reached | [`RankedSemiring`], [`DivisibleSemiring`] |
@@ -55,6 +56,7 @@
 //! - [`minimize()`] - State minimization using Brzozowski's algorithm; [`minimize_with`]
 //!   runs its determinizations in parallel
 //! - [`minimize_hopcroft()`] - $`O(n \log n)`$ minimization via partition refinement
+//! - [`merge_equivalent_states()`] - partition refinement with the weights as they stand
 //! - [`remove_epsilons()`] - Eliminate epsilon transitions
 //! - [`connect()`] - Remove non-accessible and non-coaccessible states
 //! - [`prune()`] - Weight-based arc and state pruning
@@ -233,7 +235,7 @@ pub use difference::difference;
 pub use encode::{EncodeTable, decode, encode};
 pub use isomorphic::{IsomorphicOptions, isomorphic, isomorphic_with};
 pub use minimize::{MinimizeOptions, minimize, minimize_with};
-pub use minimize_hopcroft::minimize_hopcroft;
+pub use minimize_hopcroft::{merge_equivalent_states, minimize_hopcroft};
 pub use nbest::{NBestOptions, n_best_strings};
 pub use rational::{ProjectTape, closure, closure_plus, concat, invert, project, reverse, union};
 pub use structure::{condense, connect, topological_order, topsort};

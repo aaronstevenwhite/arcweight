@@ -1405,14 +1405,17 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     // the parallel partition refinement agrees with the sequential one
-    // (state count) and keeps the relation, with and without the feature.
+    // (state count) and keeps the relation, with and without the feature;
+    // without weight pushing both are the coarsest Moore partition of the
+    // machine as it stands, and the minimizations, which push first, have
+    // as many states as Brzozowski's.
     #[test]
     fn minimize_parallel_equals_partition_refinement(spec in acyclic_spec(GenParams::default())) {
-        use arcweight::algorithms::parallel::minimize_parallel;
+        use arcweight::algorithms::parallel::{merge_equivalent_states_parallel, minimize_parallel};
         let f = machines::build::<TropicalWeight>(&spec.acceptor());
         let d: VectorFst<TropicalWeight> = determinize(&f).unwrap();
-        let p: VectorFst<TropicalWeight> = minimize_parallel(&d).unwrap();
-        let h: VectorFst<TropicalWeight> = minimize_hopcroft(&d).unwrap();
+        let p: VectorFst<TropicalWeight> = merge_equivalent_states_parallel(&d).unwrap();
+        let h: VectorFst<TropicalWeight> = merge_equivalent_states(&d).unwrap();
         // the coarsest partition by Moore refinement over accessible states:
         // states agree on final weight and on the set of (labels, weight,
         // target block) of their arcs.
@@ -1432,12 +1435,26 @@ proptest! {
             if stable { break; }
         }
         let coarsest = block.iter().collect::<std::collections::BTreeSet<_>>().len();
-        prop_assert_eq!(h.num_states(), coarsest, "hopcroft");
-        prop_assert_eq!(p.num_states(), coarsest, "parallel");
-        same::<oracle::MinPlus>("minimize_hopcroft", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
-            &rel::<TropicalWeight, _>(&h).map_err(|e| TestCaseError::fail(format!("hopcroft: {e}")))?).map_err(TestCaseError::fail)?;
-        same::<oracle::MinPlus>("minimize_parallel", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
+        prop_assert_eq!(h.num_states(), coarsest, "merge_equivalent_states");
+        prop_assert_eq!(p.num_states(), coarsest, "merge_equivalent_states_parallel");
+        same::<oracle::MinPlus>("merge_equivalent_states", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
+            &rel::<TropicalWeight, _>(&h).map_err(|e| TestCaseError::fail(format!("merge: {e}")))?).map_err(TestCaseError::fail)?;
+        same::<oracle::MinPlus>("merge_equivalent_states_parallel", &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
             &rel::<TropicalWeight, _>(&p).map_err(|e| TestCaseError::fail(format!("parallel: {e} {d:?} {p:?}")))?).map_err(TestCaseError::fail)?;
+        // Brzozowski's construction removes epsilons, which the partition
+        // refinement reads as a label: the sizes agree on epsilon-free input
+        let epsilon_free = d.states().all(|q| d.arcs(q).all(|a| a.ilabel != 0));
+        let brzozowski: VectorFst<TropicalWeight> = minimize(&d).unwrap();
+        for (what, m) in [
+            ("minimize_hopcroft", minimize_hopcroft::<_, _, VectorFst<TropicalWeight>>(&d).unwrap()),
+            ("minimize_parallel", minimize_parallel::<_, _, VectorFst<TropicalWeight>>(&d).unwrap()),
+        ] {
+            if epsilon_free {
+                prop_assert_eq!(m.num_states(), brzozowski.num_states(), "{}", what);
+            }
+            same::<oracle::MinPlus>(what, &rel::<TropicalWeight, _>(&d).map_err(TestCaseError::fail)?,
+                &rel::<TropicalWeight, _>(&m).map_err(|e| TestCaseError::fail(format!("{what}: {e}")))?).map_err(TestCaseError::fail)?;
+        }
     }
 }
 

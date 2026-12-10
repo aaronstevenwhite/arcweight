@@ -26,12 +26,14 @@ compared by cost only, since which of them a library's machine lists first is ar
 A failed check is reported in the table and makes the command exit with status 1 after
 writing every output, because a faster wrong answer is not a result.
 
-``crossover`` runs the harness's ``--crossover`` mode (``src/main.rs``, "Crossover") and
-reports, for each ``*_parallel`` function, the median times of both forms at each size,
-their ratio, and the crossover: the smallest size from which the parallel form's median
-is below the sequential form's at every larger size measured. Results of the two forms
-that differ, or an input either form refuses, are reported and make the command exit
-with status 1.
+``crossover`` runs the binary ``arcweight-bench-crossover``
+(``src/bin/arcweight-bench-crossover.rs``) and reports, for each parallel entry point, the
+median times at each size of the entry point run in parallel, the same entry point run on
+one thread, and the library's sequential form, their ratios, and the crossover: the
+smallest size (in the entry point's size measure) from which the parallel run's median is
+below the one-thread run's at every larger size measured. Parallel and one-thread results
+that are not identical, a sequential form whose result differs, or an input a call
+refuses, are reported and make the command exit with status 1.
 
 ``build`` builds the harness of this checkout against the ArcWeight source in another
 directory (another commit, for the before/after comparison) and copies the binary to
@@ -478,57 +480,82 @@ def crossover(args: argparse.Namespace) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     started = machine()
-    run = subprocess.run([args.binary, "--crossover", str(args.rounds)], capture_output=True, text=True, check=True)
+    run = subprocess.run([args.binary, str(args.rounds)], capture_output=True, text=True, check=True)
     records = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
     ladders: dict[str, dict] = {}
     for r in records:
         if "ladder" in r:
-            ladders[r["ladder"]] = {"against": r["sequential_form"], "sizes": {}, "refused": None}
+            ladders[r["ladder"]] = {
+                "against": r["sequential_form"],
+                "size_measure": r["size_measure"],
+                "default_threshold": r["default_threshold"],
+                "sizes": {},
+                "refused": None,
+            }
             continue
         if "refused" in r:
             ladders[r["function"]]["refused"] = {"n": r["n"], "error": r["refused"]}
             continue
-        size = ladders[r["function"]]["sizes"].setdefault(r["n"], {"sequential": [], "parallel": [], "agree": r["agree"]})
-        size["sequential"].append(r["sequential"])
-        size["parallel"].append(r["parallel"])
+        size = ladders[r["function"]]["sizes"].setdefault(
+            r["n"],
+            {
+                "size": r["size"],
+                "sequential": [],
+                "one_thread": [],
+                "parallel": [],
+                "agree": r["agree"],
+                "agree_sequential": r["agree_sequential"],
+            },
+        )
+        for form in ("sequential", "one_thread", "parallel"):
+            size[form].append(r[form])
     lines = [
         "### Parallel crossover",
         "",
         machine_markdown(started),
         f"- Rayon threads: {os.environ.get('RAYON_NUM_THREADS') or 'the default (one per logical core)'}",
         "",
-        f"Median time per call of each form over {args.rounds} alternating rounds. The crossover is"
-        " the smallest size from which the parallel form's median is below the sequential form's"
-        " at every larger size measured on this runner.",
+        f"Median time per call over {args.rounds} rounds (the order of the three calls rotating) of"
+        " each entry point run in parallel (threshold 0), the same entry point run on one thread"
+        " (threshold `usize::MAX`, what it runs below its threshold), and the library's"
+        " sequential form of the operation. The crossover is the smallest size, in the entry"
+        " point's size measure, from which the parallel run's median is below the one-thread"
+        " run's at every larger size measured on this runner; it is the threshold this runner's"
+        " measurement supports.",
         "",
     ]
     failed = False
     for function, ladder in ladders.items():
-        sizes = sorted(ladder["sizes"])
-        if not sizes:
+        ns = sorted(ladder["sizes"])
+        if not ns:
             lines += [f"#### `{function}`", "", f"Refused at the first size: {ladder['refused']}", ""]
             failed = True
             continue
-        faster = {n: statistics.median(ladder["sizes"][n]["parallel"]) < statistics.median(ladder["sizes"][n]["sequential"]) for n in sizes}
-        point = next((n for i, n in enumerate(sizes) if all(faster[m] for m in sizes[i:])), None)
+        rows = ladder["sizes"]
+        faster = {n: statistics.median(rows[n]["parallel"]) < statistics.median(rows[n]["one_thread"]) for n in ns}
+        point = next((rows[n]["size"] for i, n in enumerate(ns) if all(faster[m] for m in ns[i:])), None)
         ladder["crossover"] = point
+        largest = rows[ns[-1]]["size"]
         lines += [
             f"#### `{function}`",
             "",
-            f"Against {ladder['against']}. Crossover: "
-            + (f"n = {point}." if point is not None else f"none up to n = {sizes[-1]}."),
+            f"Against {ladder['against']}. Size: {ladder['size_measure']}. Default threshold:"
+            f" {ladder['default_threshold']}. Crossover: "
+            + (f"size {point}." if point is not None else f"none up to size {largest}."),
             "",
-            "| n | sequential | parallel | parallel / sequential | same result |",
-            "|---:|---:|---:|---:|---|",
+            "| n | size | sequential form | one thread | parallel | parallel / one thread |"
+            " parallel / sequential form | same result | sequential form agrees |",
+            "|---:|---:|---:|---:|---:|---:|---:|---|---|",
         ]
-        for n in sizes:
-            s = spread(ladder["sizes"][n]["sequential"])
-            p = spread(ladder["sizes"][n]["parallel"])
-            agree = ladder["sizes"][n]["agree"]
-            failed |= not agree
+        for n in ns:
+            row = rows[n]
+            s, o, p = (spread(row[form]) for form in ("sequential", "one_thread", "parallel"))
+            failed |= not row["agree"] or not row["agree_sequential"]
             lines.append(
-                f"| {n} | {duration(s['median'])} (±{s['mad_share']:.0%}) | {duration(p['median'])} (±{p['mad_share']:.0%})"
-                f" | {p['median'] / s['median']:.2f} | {'yes' if agree else 'NO'} |"
+                f"| {n} | {row['size']} | {duration(s['median'])} (±{s['mad_share']:.0%})"
+                f" | {duration(o['median'])} (±{o['mad_share']:.0%}) | {duration(p['median'])} (±{p['mad_share']:.0%})"
+                f" | {p['median'] / o['median']:.2f} | {p['median'] / s['median']:.2f}"
+                f" | {'yes' if row['agree'] else 'NO'} | {'yes' if row['agree_sequential'] else 'NO'} |"
             )
         if ladder["refused"] is not None:
             failed = True

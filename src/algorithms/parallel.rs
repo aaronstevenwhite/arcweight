@@ -87,6 +87,9 @@ pub use crate::algorithms::compose::compose_parallel;
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
+mod threshold;
+pub use threshold::ParallelFunction;
+
 #[cfg(feature = "parallel")]
 use crate::Error;
 use crate::Result;
@@ -98,6 +101,35 @@ use crate::semiring::Semiring;
 use rustc_hash::FxHashMap;
 #[cfg(feature = "parallel")]
 use std::sync::Mutex;
+
+/// `f` of each item in order, on the rayon pool when `parallel` and on the
+/// calling thread otherwise; the result is the same either way.
+#[cfg(feature = "parallel")]
+pub(crate) fn map_in_order<T, R>(
+    items: &[T],
+    parallel: bool,
+    f: impl Fn(&T) -> R + Sync + Send,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    if parallel {
+        items.par_iter().map(f).collect()
+    } else {
+        items.iter().map(f).collect()
+    }
+}
+
+/// `f` of each state `0..n` in order, as [`map_in_order`] does.
+#[cfg(feature = "parallel")]
+fn map_states<R: Send>(n: usize, parallel: bool, f: impl Fn(StateId) -> R + Sync + Send) -> Vec<R> {
+    if parallel {
+        (0..n as StateId).into_par_iter().map(f).collect()
+    } else {
+        (0..n as StateId).map(f).collect()
+    }
+}
 
 /// Parallel weight mapping across all arcs
 ///
@@ -139,19 +171,17 @@ where
     )]
     let result = (|| -> Result<M> {
         let num_states = fst.num_states();
+        let parallel = ParallelFunction::MapWeights.runs_in_parallel(num_states);
 
-        // Collect all state data in parallel
-        let state_data: Vec<_> = (0..num_states as StateId)
-            .into_par_iter()
-            .map(|state| {
-                let final_weight = fst.final_weight(state).map(&map_fn);
-                let arcs: Vec<_> = fst
-                    .arcs(state)
-                    .map(|arc| Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate))
-                    .collect();
-                (final_weight, arcs)
-            })
-            .collect();
+        // the mapped final weight and arcs of each state
+        let state_data: Vec<_> = map_states(num_states, parallel, |state| {
+            let final_weight = fst.final_weight(state).map(&map_fn);
+            let arcs: Vec<_> = fst
+                .arcs(state)
+                .map(|arc| Arc::new(arc.ilabel, arc.olabel, map_fn(&arc.weight), arc.nextstate))
+                .collect();
+            (final_weight, arcs)
+        });
 
         // Build result FST
         let mut result = M::default();
@@ -244,11 +274,8 @@ where
     ProcessFn: Fn(StateId, &F) -> R + Send + Sync,
 {
     let num_states = fst.num_states();
-
-    (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| process(state, fst))
-        .collect()
+    let parallel = ParallelFunction::StateMap.runs_in_parallel(num_states);
+    map_states(num_states, parallel, |state| process(state, fst))
 }
 
 /// Non-parallel fallback
@@ -276,14 +303,11 @@ where
     F: Fst<W> + Sync,
 {
     let num_states = fst.num_states();
-
-    (0..num_states as StateId)
-        .into_par_iter()
-        .map(|state| {
-            let arcs: Vec<_> = fst.arcs(state).collect();
-            (state, arcs)
-        })
-        .collect()
+    let parallel = ParallelFunction::CollectArcs.runs_in_parallel(num_states);
+    map_states(num_states, parallel, |state| {
+        let arcs: Vec<_> = fst.arcs(state).collect();
+        (state, arcs)
+    })
 }
 
 /// Non-parallel fallback
@@ -323,6 +347,20 @@ pub fn parallel_relax_arcs<W>(distances: &[W], arcs_by_state: &[(StateId, Vec<Ar
 where
     W: Semiring + Send + Sync,
 {
+    if !ParallelFunction::RelaxArcs.runs_in_parallel(arcs_by_state.len()) {
+        let mut result = distances.to_vec();
+        for (state, arcs) in arcs_by_state {
+            let state_dist = &distances[*state as usize];
+            if !<W as num_traits::Zero>::is_zero(state_dist) {
+                for arc in arcs {
+                    let next_weight = state_dist.times(&arc.weight);
+                    let target = &mut result[arc.nextstate as usize];
+                    *target = target.plus(&next_weight);
+                }
+            }
+        }
+        return result;
+    }
     let result: Vec<Mutex<W>> = distances.iter().map(|w| Mutex::new(w.clone())).collect();
 
     arcs_by_state.par_iter().for_each(|(state, arcs)| {
@@ -454,57 +492,55 @@ where
         by_layer[l].push(c);
     }
 
+    let parallel = ParallelFunction::ShortestDistance.runs_in_parallel(n);
     let mut dist = vec![W::zero(); n];
     for comps_here in &by_layer {
-        let results: Vec<Result<Vec<(StateId, W)>>> = comps_here
-            .par_iter()
-            .map(|&c| {
-                let states = &members[c];
-                let inside = |q: StateId| comps.component[q as usize] as usize == c;
-                let mut acc: Vec<W> = Vec::with_capacity(states.len());
-                let mut cyclic = false;
-                for &q in states {
-                    let mut sum = if q == start { W::one() } else { W::zero() };
-                    for (src, w) in &incoming[q as usize] {
-                        if inside(*src) {
-                            cyclic = true;
-                        } else if !Semiring::is_zero(&dist[*src as usize]) {
-                            sum = sum.plus(&dist[*src as usize].times(w));
-                        }
-                    }
-                    acc.push(sum);
-                }
-                if !cyclic {
-                    return Ok(states.iter().copied().zip(acc).collect());
-                }
-                // the component alone, entered from a new start state
-                let mut local = vec![StateId::MAX; n];
-                let mut sub = VectorFst::<W>::new();
-                for (i, &q) in states.iter().enumerate() {
-                    local[q as usize] = i as StateId;
-                    sub.add_state();
-                }
-                let s = sub.add_state();
-                sub.set_start(s);
-                for (i, w) in acc.iter().enumerate() {
-                    if !Semiring::is_zero(w) {
-                        sub.add_arc(s, Arc::new(0, 0, w.clone(), i as StateId));
+        let results: Vec<Result<Vec<(StateId, W)>>> = map_in_order(comps_here, parallel, |&c| {
+            let states = &members[c];
+            let inside = |q: StateId| comps.component[q as usize] as usize == c;
+            let mut acc: Vec<W> = Vec::with_capacity(states.len());
+            let mut cyclic = false;
+            for &q in states {
+                let mut sum = if q == start { W::one() } else { W::zero() };
+                for (src, w) in &incoming[q as usize] {
+                    if inside(*src) {
+                        cyclic = true;
+                    } else if !Semiring::is_zero(&dist[*src as usize]) {
+                        sum = sum.plus(&dist[*src as usize].times(w));
                     }
                 }
-                for &q in states {
-                    for a in fst.arcs(q) {
-                        if inside(a.nextstate) {
-                            sub.add_arc(
-                                local[q as usize],
-                                Arc::new(0, 0, a.weight.clone(), local[a.nextstate as usize]),
-                            );
-                        }
+                acc.push(sum);
+            }
+            if !cyclic {
+                return Ok(states.iter().copied().zip(acc).collect());
+            }
+            // the component alone, entered from a new start state
+            let mut local = vec![StateId::MAX; n];
+            let mut sub = VectorFst::<W>::new();
+            for (i, &q) in states.iter().enumerate() {
+                local[q as usize] = i as StateId;
+                sub.add_state();
+            }
+            let s = sub.add_state();
+            sub.set_start(s);
+            for (i, w) in acc.iter().enumerate() {
+                if !Semiring::is_zero(w) {
+                    sub.add_arc(s, Arc::new(0, 0, w.clone(), i as StateId));
+                }
+            }
+            for &q in states {
+                for a in fst.arcs(q) {
+                    if inside(a.nextstate) {
+                        sub.add_arc(
+                            local[q as usize],
+                            Arc::new(0, 0, a.weight.clone(), local[a.nextstate as usize]),
+                        );
                     }
                 }
-                let d = shortest_distance_with(&sub, &ShortestDistanceOptions::default())?;
-                Ok(states.iter().copied().zip(d).collect())
-            })
-            .collect();
+            }
+            let d = shortest_distance_with(&sub, &ShortestDistanceOptions::default())?;
+            Ok(states.iter().copied().zip(d).collect())
+        });
         for r in results {
             for (q, w) in r? {
                 dist[q as usize] = w;
@@ -637,6 +673,21 @@ where
     }
     let bucket_of = |w: &W| -> u64 { (value(w) / delta).floor() as u64 };
 
+    let parallel = ParallelFunction::DeltaStepping.runs_in_parallel(n);
+    // the relaxation requests along `edges` from each state of `from`, in order
+    let requests =
+        |from: &[StateId], edges: &[Vec<(StateId, W)>], dist: &[W]| -> Vec<(StateId, W)> {
+            map_in_order(from, parallel, |&u| {
+                let du = dist[u as usize].clone();
+                edges[u as usize]
+                    .iter()
+                    .map(|(v, w)| (*v, du.times(w)))
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
+        };
     let mut dist = vec![W::zero(); n];
     let mut buckets: BTreeMap<u64, BTreeSet<StateId>> = BTreeMap::new();
     dist[start as usize] = W::one();
@@ -671,34 +722,14 @@ where
         while let Some(current) = buckets.remove(&i) {
             let current: Vec<StateId> = current.into_iter().collect();
             settled.extend(&current);
-            let requests: Vec<(StateId, W)> = current
-                .par_iter()
-                .flat_map_iter(|&u| {
-                    let du = dist[u as usize].clone();
-                    light[u as usize]
-                        .iter()
-                        .map(move |(v, w)| (*v, du.times(w)))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            for (v, d) in requests {
+            for (v, d) in requests(&current, &light, &dist) {
                 relax(&mut dist, &mut buckets, v, d);
             }
         }
         // heavy phase from every state settled in this bucket
         settled.sort_unstable();
         settled.dedup();
-        let requests: Vec<(StateId, W)> = settled
-            .par_iter()
-            .flat_map_iter(|&u| {
-                let du = dist[u as usize].clone();
-                heavy[u as usize]
-                    .iter()
-                    .map(move |(v, w)| (*v, du.times(w)))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        for (v, d) in requests {
+        for (v, d) in requests(&settled, &heavy, &dist) {
             relax(&mut dist, &mut buckets, v, d);
         }
     }
@@ -825,13 +856,14 @@ where
     ids.insert(key(&start_subset), start_new);
     let mut frontier = vec![(start_subset, start_new)];
 
+    let parallel = ParallelFunction::Determinize.runs_in_parallel(fst.num_states());
     while !frontier.is_empty() {
-        // the expansions are pure: compute the level in parallel, then
-        // number the new subsets in level order on this thread.
-        let expansions: Vec<_> = frontier
-            .par_iter()
-            .map(|(subset, _)| expand_subset(fst, subset))
-            .collect();
+        // the expansions are pure: compute the level (in parallel from the
+        // threshold on), then number the new subsets in level order on this
+        // thread.
+        let expansions: Vec<_> = map_in_order(&frontier, parallel, |(subset, _)| {
+            expand_subset(fst, subset)
+        });
         let mut next = Vec::new();
         for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
             if let Some(w) = final_weight {
@@ -929,7 +961,8 @@ where
             return Ok(M::default());
         };
         let delta = crate::algorithms::minimize_hopcroft::MINIMIZE_DELTA;
-        let mut result: M = refine_parallel(&pushed, |w: &W| w.quantize(delta));
+        let parallel = ParallelFunction::Minimize.runs_in_parallel(pushed.num_states());
+        let mut result: M = refine_parallel(&pushed, |w: &W| w.quantize(delta), parallel);
         crate::algorithms::minimize_hopcroft::put_initial_weight(&mut result, total);
         Ok(result)
     })();
@@ -967,7 +1000,8 @@ where
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    crate::utils::with_symbols(fst, Ok(refine_parallel(fst, W::clone)))
+    let parallel = ParallelFunction::MergeEquivalentStates.runs_in_parallel(fst.num_states());
+    crate::utils::with_symbols(fst, Ok(refine_parallel(fst, W::clone, parallel)))
 }
 
 /// Moore's partition refinement in parallel rounds: two states stay in one
@@ -979,7 +1013,7 @@ where
 /// one, as Hopcroft's algorithm finds. The result has one state per block,
 /// with a representative's final weight and arcs.
 #[cfg(feature = "parallel")]
-fn refine_parallel<W, F, M>(fst: &F, key: impl Fn(&W) -> W + Sync) -> M
+fn refine_parallel<W, F, M>(fst: &F, key: impl Fn(&W) -> W + Sync, parallel: bool) -> M
 where
     W: Semiring + std::hash::Hash + Eq + Send + Sync,
     F: Fst<W> + Sync,
@@ -997,16 +1031,12 @@ where
         w.hash(&mut h);
         h.finish()
     };
-    let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
-        .into_par_iter()
-        .map(|q| fst.arcs(q).collect())
-        .collect();
+    let arcs: Vec<Vec<Arc<W>>> = map_states(n, parallel, |q| fst.arcs(q).collect());
 
     // the weights as compared: `key` of each arc's and final weight
-    let keys: Vec<Vec<W>> = arcs
-        .par_iter()
-        .map(|a| a.iter().map(|a| key(&a.weight)).collect())
-        .collect();
+    let keys: Vec<Vec<W>> = map_in_order(&arcs, parallel, |a| {
+        a.iter().map(|a| key(&a.weight)).collect()
+    });
     let finals: Vec<Option<W>> = (0..n as StateId)
         .map(|q| fst.final_weight(q).map(&key))
         .collect();
@@ -1023,26 +1053,24 @@ where
     let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
     loop {
         type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
-        let sigs: Vec<Sig<'_, W>> = (0..n)
-            .into_par_iter()
-            .map(|q| {
-                let mut v: Vec<_> = arcs[q]
-                    .iter()
-                    .zip(&keys[q])
-                    .map(|(a, k)| {
-                        (
-                            a.ilabel,
-                            a.olabel,
-                            hash_of(k),
-                            block[a.nextstate as usize],
-                            k,
-                        )
-                    })
-                    .collect();
-                v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
-                (block[q], v)
-            })
-            .collect();
+        let sigs: Vec<Sig<'_, W>> = map_states(n, parallel, |q| {
+            let q = q as usize;
+            let mut v: Vec<_> = arcs[q]
+                .iter()
+                .zip(&keys[q])
+                .map(|(a, k)| {
+                    (
+                        a.ilabel,
+                        a.olabel,
+                        hash_of(k),
+                        block[a.nextstate as usize],
+                        k,
+                    )
+                })
+                .collect();
+            v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
+            (block[q], v)
+        });
         let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
         let next: Vec<usize> = sigs
             .iter()

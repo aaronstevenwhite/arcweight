@@ -15,8 +15,9 @@
 #   before the push and after it; on dispatch, the `before` and `after` given. A before
 #   commit against which the current harness does not compile fails the job, naming the
 #   API it misses.
-# - `crossover`: where each `*_parallel` function overtakes its sequential form, on the
-#   same three runners.
+# - `crossover`: for each parallel entry point, the size from which running it in parallel
+#   overtakes running it on one thread (with the library's sequential form for reference),
+#   on the same three runners; the measurement behind the entry points' size thresholds.
 #
 # On a pull request labelled `benchmark`, `compare` and `crossover` run with the
 # dispatch's default rounds when the label is added and on every push while it is there,
@@ -295,7 +296,7 @@ jobs:
           ROUNDS: ${{ inputs.rounds || 9 }}
         run: |
           python bench-compare/compare.py crossover \
-            --binary bench-compare/target/release/arcweight-bench-compare \
+            --binary bench-compare/target/release/arcweight-bench-crossover \
             --rounds "$ROUNDS" --out results
       - name: Summary
         if: always()

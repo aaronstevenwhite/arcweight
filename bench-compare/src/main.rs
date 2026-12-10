@@ -1,11 +1,12 @@
 //! Times ArcWeight and rustfst on the seeded inputs of the benchmark suite, for the
-//! interleaved comparison that `compare.py` drives, and measures where each `*_parallel`
-//! function overtakes its sequential form.
+//! interleaved comparison that `compare.py` drives.
 //!
 //! ```text
 //! arcweight-bench-compare --worker arcweight|rustfst
-//! arcweight-bench-compare --crossover [ROUNDS]
 //! ```
+//!
+//! The crossover of the parallel entry points is measured by the binary
+//! `arcweight-bench-crossover` (`src/bin/arcweight-bench-crossover.rs`).
 //!
 //! # Worker
 //!
@@ -23,17 +24,6 @@
 //!   timed calls. Only the call is timed: preparing inputs, copying an input that the
 //!   library changes in place, and dropping the previous result are not.
 //! - `quit`.
-//!
-//! # Crossover
-//!
-//! For each `*_parallel` function and its sequential form, on inputs of doubling size, the
-//! two are timed alternately (`ROUNDS` rounds, at least 7, default 7), and each round is
-//! written as one JSON object per line: `function`, `n`, `rep`, `inner` (calls per sample),
-//! `sequential` and `parallel` (seconds per call), `agree` (the two results are the same).
-//! A ladder stops once the sequential form takes longer than `BUDGET` per call, or at the
-//! first size whose input either form refuses, written as `{"function", "n", "refused"}`
-//! with the error.
-//! `compare.py crossover` turns the lines into a table.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -42,7 +32,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use arcweight::Semiring as _;
-use arcweight::algorithms::parallel as par;
 use arcweight::prelude as aw;
 use arcweight::prelude::Fst as _;
 use rustfst::Semiring as _;
@@ -75,9 +64,6 @@ const TASKS: &[(&str, &str)] = &[
     ("shortest_distance/random/5000", "distances"),
     ("shortest_path/random/5000", "best"),
 ];
-
-/// Longest sequential call a crossover ladder measures, per call.
-const BUDGET: Duration = Duration::from_millis(250);
 
 fn trop(w: f32) -> aw::TropicalWeight {
     aw::TropicalWeight::new(w)
@@ -360,258 +346,6 @@ fn worker(library: &str) {
 }
 
 /// The number of calls that makes one sample last at least 2 ms.
-fn calibrate(call: &mut dyn FnMut() -> Duration) -> u32 {
-    let mut k = 1u32;
-    loop {
-        let total: Duration = (0..k).map(|_| call()).sum();
-        if total >= Duration::from_millis(2) || k >= 1 << 20 {
-            return k;
-        }
-        k *= 2;
-    }
-}
-
-fn clock<R>(call: impl FnOnce() -> R) -> Duration {
-    let t0 = Instant::now();
-    std::hint::black_box(call());
-    t0.elapsed()
-}
-
-type Call = Box<dyn FnMut() -> Duration>;
-
-/// One rung of a crossover ladder: the timed sequential and parallel calls on one input,
-/// and whether their results are the same.
-struct Rung {
-    sequential: Call,
-    parallel: Call,
-    agree: bool,
-}
-
-/// A crossover ladder: the parallel function, its sequential form and input, the input
-/// sizes, and how to build a rung (or the library's error when it refuses the input).
-struct Ladder {
-    function: &'static str,
-    against: &'static str,
-    sizes: Vec<usize>,
-    rung: Box<dyn Fn(usize) -> Result<Rung, String>>,
-}
-
-fn size(f: &AwFst) -> (usize, usize) {
-    (f.num_states(), f.num_arcs_total())
-}
-
-fn doubling(from: usize, to: usize) -> Vec<usize> {
-    std::iter::successors(Some(from), |n| Some(n * 2))
-        .take_while(|n| *n <= to)
-        .collect()
-}
-
-/// The error of a call, as text, for a ladder that the library refuses to climb.
-fn refused<T>(result: arcweight::Result<T>) -> Result<T, String> {
-    result.map_err(|e| e.to_string())
-}
-
-fn ladders() -> Vec<Ladder> {
-    use arcweight::algorithms as aa;
-    let twice = |w: &aw::TropicalWeight| w.times(&trop(2.0));
-    vec![
-        Ladder {
-            function: "compose_parallel",
-            against: "compose_with with the same filter (SequenceFilter) and options; two random transducers with 20% epsilons, n states each",
-            sizes: doubling(8, 1 << 14),
-            rung: Box::new(|n| {
-                let a = Rc::new(inputs::random(n, 3, 10, 200, false, 21, trop));
-                let mut b = inputs::random(n, 3, 10, 200, false, 22, trop);
-                refused(aw::arc_sort(&mut b, aw::ArcSortType::ByInput))?;
-                let b = Rc::new(b);
-                let seq = |a: &AwFst, b: &AwFst| -> arcweight::Result<AwFst> {
-                    aa::compose_with(
-                        a,
-                        b,
-                        aa::compose::SequenceFilter::default(),
-                        &aa::ComposeOptions::default(),
-                    )
-                };
-                let parl = |a: &AwFst, b: &AwFst| -> arcweight::Result<AwFst> {
-                    par::compose_parallel(
-                        a,
-                        b,
-                        aa::compose::SequenceFilter::default(),
-                        &aa::ComposeOptions::default(),
-                    )
-                };
-                let agree = size(&refused(seq(&a, &b))?) == size(&refused(parl(&a, &b))?);
-                let (a2, b2) = (a.clone(), b.clone());
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| seq(&a, &b).unwrap())),
-                    parallel: Box::new(move || clock(|| parl(&a2, &b2).unwrap())),
-                    agree,
-                })
-            }),
-        },
-        Ladder {
-            function: "map_weights_parallel",
-            against: "weight_convert with the same map (times 2); a random transducer, n states, 4 arcs each",
-            sizes: doubling(64, 1 << 20),
-            rung: Box::new(move |n| {
-                let f = Rc::new(inputs::random(n, 4, 20, 0, false, 1, trop));
-                let seq =
-                    move |f: &AwFst| -> arcweight::Result<AwFst> { aa::weight_convert(f, twice) };
-                let parl = move |f: &AwFst| -> arcweight::Result<AwFst> {
-                    par::map_weights_parallel(f, twice)
-                };
-                let agree = dump_aw(&refused(seq(&f))?) == dump_aw(&refused(parl(&f))?);
-                let f2 = f.clone();
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| seq(&f).unwrap())),
-                    parallel: Box::new(move || clock(|| parl(&f2).unwrap())),
-                    agree,
-                })
-            }),
-        },
-        Ladder {
-            function: "collect_arcs_parallel",
-            against: "collecting every state's arcs in a loop; a random transducer, n states, 4 arcs each",
-            sizes: doubling(64, 1 << 20),
-            rung: Box::new(|n| {
-                let f = Rc::new(inputs::random(n, 4, 20, 0, false, 1, trop));
-                let seq = |f: &AwFst| -> Vec<(u32, Vec<aw::Arc<aw::TropicalWeight>>)> {
-                    f.states().map(|s| (s, f.arcs(s).collect())).collect()
-                };
-                let agree = seq(&f) == par::collect_arcs_parallel(&*f);
-                let f2 = f.clone();
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| seq(&f))),
-                    parallel: Box::new(move || clock(|| par::collect_arcs_parallel(&*f2))),
-                    agree,
-                })
-            }),
-        },
-        Ladder {
-            function: "shortest_distance_parallel",
-            against: "shortest_distance; a random cyclic tropical acceptor, n states, 4 arcs each",
-            sizes: doubling(64, 1 << 18),
-            rung: Box::new(|n| {
-                let f = Rc::new(inputs::random(n, 4, 20, 0, true, 8, trop));
-                let s = refused(aa::shortest_distance(&*f))?;
-                let p = refused(par::shortest_distance_parallel(&*f))?;
-                let agree = s.len() == p.len()
-                    && s.iter()
-                        .zip(&p)
-                        .all(|(x, y)| x == y || (*x.value() - *y.value()).abs() <= 1e-3);
-                let f2 = f.clone();
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| aa::shortest_distance(&*f).unwrap())),
-                    parallel: Box::new(move || {
-                        clock(|| par::shortest_distance_parallel(&*f2).unwrap())
-                    }),
-                    agree,
-                })
-            }),
-        },
-        Ladder {
-            function: "determinize_parallel",
-            against: "determinize; a lexicon trie of n words",
-            sizes: doubling(16, 1 << 17),
-            rung: Box::new(|n| {
-                let f = Rc::new(lexicon(n));
-                let seq = |f: &AwFst| -> arcweight::Result<AwFst> { aa::determinize(f) };
-                let parl = |f: &AwFst| -> arcweight::Result<AwFst> { par::determinize_parallel(f) };
-                let agree = size(&refused(seq(&f))?) == size(&refused(parl(&f))?);
-                let f2 = f.clone();
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| seq(&f).unwrap())),
-                    parallel: Box::new(move || clock(|| parl(&f2).unwrap())),
-                    agree,
-                })
-            }),
-        },
-        Ladder {
-            function: "minimize_parallel",
-            // the parallel form is Moore's refinement without weight pushing, so its
-            // sequential form is the partition refinement minimize_hopcroft, which reaches
-            // the same coarsest partition; minimize pushes weights first
-            against: "minimize_hopcroft; the determinized lexicon trie of n words",
-            sizes: doubling(16, 1 << 17),
-            rung: Box::new(|n| {
-                let f: AwFst = refused(aa::determinize(&lexicon(n)))?;
-                let f = Rc::new(f);
-                let seq = |f: &AwFst| -> arcweight::Result<AwFst> { aa::minimize_hopcroft(f) };
-                let parl = |f: &AwFst| -> arcweight::Result<AwFst> { par::minimize_parallel(f) };
-                let agree = size(&refused(seq(&f))?) == size(&refused(parl(&f))?);
-                let f2 = f.clone();
-                Ok(Rung {
-                    sequential: Box::new(move || clock(|| seq(&f).unwrap())),
-                    parallel: Box::new(move || clock(|| parl(&f2).unwrap())),
-                    agree,
-                })
-            }),
-        },
-    ]
-}
-
-fn json_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn crossover(rounds: usize) {
-    let mut out = std::io::stdout().lock();
-    for ladder in ladders() {
-        writeln!(
-            out,
-            "{{\"ladder\": {}, \"sequential_form\": {}}}",
-            json_string(ladder.function),
-            json_string(ladder.against)
-        )
-        .unwrap();
-        for n in ladder.sizes {
-            let mut rung = match (ladder.rung)(n) {
-                Ok(rung) => rung,
-                Err(error) => {
-                    // the ladder ends where the library refuses its input; the driver
-                    // reports the refusal
-                    writeln!(
-                        out,
-                        "{{\"function\": {}, \"n\": {n}, \"refused\": {}}}",
-                        json_string(ladder.function),
-                        json_string(&error)
-                    )
-                    .unwrap();
-                    break;
-                }
-            };
-            let inner = calibrate(&mut rung.sequential);
-            let mut slowest = Duration::ZERO;
-            for rep in 0..rounds {
-                let sample = |call: &mut Call| -> Duration {
-                    (0..inner).map(|_| call()).sum::<Duration>() / inner
-                };
-                // alternate which form goes first, so that neither always follows the other
-                let (s, p) = if rep % 2 == 0 {
-                    let s = sample(&mut rung.sequential);
-                    (s, sample(&mut rung.parallel))
-                } else {
-                    let p = sample(&mut rung.parallel);
-                    (sample(&mut rung.sequential), p)
-                };
-                slowest = slowest.max(s);
-                writeln!(
-                    out,
-                    "{{\"function\": {}, \"n\": {n}, \"rep\": {rep}, \"inner\": {inner}, \"sequential\": {}, \"parallel\": {}, \"agree\": {}}}",
-                    json_string(ladder.function),
-                    s.as_secs_f64(),
-                    p.as_secs_f64(),
-                    rung.agree
-                )
-                .unwrap();
-            }
-            out.flush().unwrap();
-            if slowest > BUDGET {
-                break;
-            }
-        }
-    }
-}
 
 fn main() {
     inputs::check_generator();
@@ -623,16 +357,8 @@ fn main() {
         .as_slice()
     {
         [_, "--worker", library] => worker(library),
-        [_, "--crossover"] => crossover(7),
-        [_, "--crossover", rounds] => {
-            let rounds: usize = rounds.parse().expect("a number of rounds");
-            assert!(rounds >= 7, "the crossover needs at least 7 rounds");
-            crossover(rounds)
-        }
         _ => {
-            eprintln!(
-                "usage: arcweight-bench-compare --worker arcweight|rustfst | --crossover [ROUNDS]"
-            );
+            eprintln!("usage: arcweight-bench-compare --worker arcweight|rustfst");
             std::process::exit(2);
         }
     }

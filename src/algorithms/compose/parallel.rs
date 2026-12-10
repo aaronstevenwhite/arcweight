@@ -19,7 +19,10 @@ use crate::semiring::Semiring;
 /// are then numbered sequentially in state and arc order, which is the
 /// serial numbering.
 ///
-/// Without the `parallel` feature this function runs the serial expansion.
+/// Without the `parallel` feature, and below the size threshold of
+/// [`ParallelFunction::Compose`](crate::algorithms::parallel::ParallelFunction::Compose)
+/// (the sum of the operands' numbers of states), this function runs the
+/// same expansion on the calling thread.
 ///
 /// # Semiring requirements
 ///
@@ -92,12 +95,14 @@ where
     let Some(start) = engine.start() else {
         return Ok(out);
     };
+    let parallel = crate::algorithms::parallel::ParallelFunction::Compose
+        .runs_in_parallel(left.num_states() + right.num_states());
     let mut next = 0usize;
     while next < engine.num_states() {
         let end = engine.num_states();
         let tuples: Vec<(StateId, StateId, F::State)> =
             (next..end).map(|s| engine.tuple(s as StateId)).collect();
-        let results = frontier_moves(&engine, &tuples);
+        let results = frontier_moves(&engine, &tuples, parallel);
         for (i, moves) in results.into_iter().enumerate() {
             let s = (next + i) as StateId;
             let e = engine.intern(moves?)?;
@@ -120,33 +125,14 @@ where
 
 type FrontierMoves<W, FS> = Vec<Result<Moves<W, FS>>>;
 
-#[cfg(feature = "parallel")]
+/// The admitted moves of each composed state of a frontier, in order: on
+/// the rayon pool (each worker with its own copy of the filter) when
+/// `parallel`, otherwise on the calling thread with one copy. The moves are
+/// the same either way.
 fn frontier_moves<W, F1, F2, F>(
     engine: &Engine<W, Leaf<'_, F1>, Leaf<'_, F2>, F>,
     tuples: &[(StateId, StateId, F::State)],
-) -> FrontierMoves<W, F::State>
-where
-    W: Semiring,
-    F1: Fst<W>,
-    F2: Fst<W>,
-    F: ComposeFilter<W> + Clone + Send + Sync,
-    F::State: Send + Sync,
-{
-    use rayon::prelude::*;
-    let (l, r, f, mk) = engine.parts();
-    tuples
-        .par_iter()
-        .map_init(
-            || f.clone(),
-            |filter, (s1, s2, fs)| compute_moves(l, r, filter, mk, None, (*s1, *s2), fs),
-        )
-        .collect()
-}
-
-#[cfg(not(feature = "parallel"))]
-fn frontier_moves<W, F1, F2, F>(
-    engine: &Engine<W, Leaf<'_, F1>, Leaf<'_, F2>, F>,
-    tuples: &[(StateId, StateId, F::State)],
+    parallel: bool,
 ) -> FrontierMoves<W, F::State>
 where
     W: Semiring,
@@ -156,6 +142,19 @@ where
     F::State: Send + Sync,
 {
     let (l, r, f, mk) = engine.parts();
+    #[cfg(feature = "parallel")]
+    if parallel {
+        use rayon::prelude::*;
+        return tuples
+            .par_iter()
+            .map_init(
+                || f.clone(),
+                |filter, (s1, s2, fs)| compute_moves(l, r, filter, mk, None, (*s1, *s2), fs),
+            )
+            .collect();
+    }
+    #[cfg(not(feature = "parallel"))]
+    let _ = parallel;
     let mut filter = f.clone();
     tuples
         .iter()

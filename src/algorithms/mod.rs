@@ -27,7 +27,7 @@
 //! | [`determinize`](crate::algorithms::determinize()) | $`O(2^V)`$ worst | $`O(2^V)`$ | [`DivisibleSemiring`] |
 //! | [`minimize`](crate::algorithms::minimize()) | $`O(2^V)`$ worst | $`O(2^V)`$ | [`DivisibleSemiring`] |
 //! | [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft()) | $`O(V \log V)`$ | $`O(V + E)`$ | Deterministic input |
-//! | [`shortest_path`](crate::algorithms::shortest_path()) | $`O(k V (E + V \log V))`$ | $`O(k V)`$ | [`NaturallyOrderedSemiring`] |
+//! | [`shortest_path`](crate::algorithms::shortest_path()) | $`O(k E \log (k E))`$ all paths, $`O(k V (E + V \log V))`$ simple paths | $`O(k E)`$ all, $`O(k V)`$ simple | [`NaturallyOrderedSemiring`] |
 //! | [`shortest_distance`](crate::algorithms::shortest_distance()) | $`O(V + E)`$ acyclic | $`O(V)`$ | — |
 //! | [`n_best_strings`] | output-sensitive (see its docs) | subsets reached | [`RankedSemiring`], [`DivisibleSemiring`] |
 //! | [`remove_epsilons`](crate::algorithms::remove_epsilons()) | $`O(V^2 + V E)`$ | $`O(V^2)`$ | [`StarSemiring`] |

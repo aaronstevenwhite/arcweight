@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `PushLabelsFilter`: a composition filter that reads the right machine's arc for a label
+  the left machine must output next as early as the left epsilon move before it
+  (OpenFst's label pushing), with the composed relation unchanged under every inner filter.
+- Sigma, rho and phi (failure) matching in composition, on either operand:
+  `ComposeOptions::special` takes a `SpecialMatcher` (`sigma`, `rho`, `phi`, `on`,
+  `with_rewrite`) with `SpecialKind` (`Sigma`, `Rho`, `Phi { self_loops }`), `MatchSide`
+  and `RewriteMode` (`Auto`, `Always`, `Never`), following OpenFst's `SigmaMatcher`,
+  `RhoMatcher` and `PhiMatcher`. It works in eager, on-demand, parallel and chained
+  composition, and its provenance lists the failure arcs a composed arc or final weight
+  followed. A phi label of 0 makes epsilon arcs failure arcs. Unlike OpenFst's sequence
+  filter, which can lose paths there, composition keeps every path. Refused with
+  `Error::Precondition`: a cycle of failure arcs, two failure arcs at one state, the other
+  operand writing the special label, sigma or rho on label 0, a filter that cannot follow
+  special matching (`ComposeFilter::admits_special_matching`, false for the lookahead,
+  push-weights and push-labels filters), and an unsorted state under the sorted matcher.
+- `Provenance::final_arc_sources` and `ArcSource::final_arc_leaves`: the leaf arcs whose
+  weights multiply into an output final weight. Composition follows these arcs when a phi
+  chain leads to a final state. `ArcSource::leaf_arc_weight` and
+  `ArcSource::leaf_final_weight` return the weight of a leaf factor.
+- `MinimizeOptions` and `minimize_with`. With `parallel`, the two determinizations of
+  Brzozowski's minimization run as `determinize_parallel`. The result is the machine
+  `minimize` returns for any number of threads.
+
+### Changed
+
+- **Breaking** The interchange schema is version 2 (`SCHEMA_VERSION`).
+  `ProvenanceArrays` gains `final_arc_offsets` (CSR rows by state and leaf) and
+  `final_arc_indices`. An output final weight is the product, leaf by leaf, of the leaf's
+  listed final arcs and then its listed final weights. Arrays of version 1 are refused.
+- **Breaking** `ArcSource` gains the required method `final_arc_leaves`. An implementation
+  outside the crate adds it (a source with no failure-arc compositions inside visits
+  nothing).
+- `determinize_parallel` numbers its states as `determinize` does, so the two return the
+  same machine state for state, for any number of threads. Before, the two machines were
+  equal only up to renumbering.
+- `shortest_distance` with `DistanceMethod::Auto` closes a large component where
+  shortest-first order applies (nonnegative tropical costs, for instance) by first-in
+  first-out relaxation for up to four passes over its arcs, then continues in
+  shortest-first order from the states still queued. The distances are unchanged, bit for
+  bit. The strongly connected components and the propagation graph are built in flat
+  arrays, with no allocation per state.
+
+### Fixed
+
+- Composition multiplies every composed weight in the canonical order of its provenance:
+  leaf by leaf from left to right, within a leaf its arcs in path order, then its final
+  arcs, then its final weight, each factor times the product of those before it. This
+  order holds through failure chains and through an operand that is itself a composition.
+  The provenance law now holds exactly in floating point. Composed weights change in their
+  last bits where an operand on the right is a composition, or a phi chain is followed on
+  the right.
+
 ## [0.3.0] - 2026-01-31
 
 Performance optimization release focused on speed improvements across the library.

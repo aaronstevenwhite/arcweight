@@ -324,7 +324,7 @@ also marked in `CHANGELOG.md`.
 - `function union`: `union(a, b)`; with provenance `union_with_provenance`.
 - `function concat`: `concat(a, b)`; `concat_with_provenance`.
 - `function reverse`: `reverse(fst)`; `reverse_with_provenance`.
-- `function shortest_path`: `shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights.
+- `function shortest_path`: `shortest_path(fst, n, unique=)` (n-best returns exactly the paths found, as a tree; `unique` means distinct strings) for naturally ordered semirings (tropical, boolean, min, max; 0.3.0 machines were all tropical); `most_probable_path(fst, n)` for real, probability and log weights; `n_best_strings(fst, n, tape=)` for the n best distinct strings of one tape with their weights (tropical, log, probability).
 - `function shortest_path_single`: `shortest_path(fst, method="single")`.
 - `function closure`: `closure(fst)`; `closure_with_provenance`.
 - `function closure_plus`: `closure(fst, plus=True)`.

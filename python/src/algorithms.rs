@@ -437,6 +437,134 @@ pub fn shortest_path(
     })
 }
 
+/// The strings of `n_best_strings` with their weights as Python values.
+type RankedStrings<'py> = Vec<(Vec<u32>, Bound<'py, PyAny>)>;
+
+fn ranked_strings<'py, W>(
+    py: Python<'py>,
+    f: &VectorFst<W>,
+    options: &arcweight::algorithms::NBestOptions,
+) -> PyResult<RankedStrings<'py>>
+where
+    W: PyWeight
+        + arcweight::semiring::RankedSemiring
+        + arcweight::semiring::DivisibleSemiring
+        + std::hash::Hash
+        + Eq
+        + Ord
+        + Send
+        + Sync,
+{
+    let best = py
+        .detach(|| arcweight::algorithms::n_best_strings(f, options))
+        .map_err(to_py_err)?;
+    best.into_iter()
+        .map(|(labels, w)| Ok((labels, w.to_py(py)?)))
+        .collect()
+}
+
+// a python docstring: the brackets of its doctests are python lists, not rustdoc links
+#[allow(rustdoc::broken_intra_doc_links)]
+/// Returns the ``n`` best distinct strings of one tape, best first, each with its weight.
+///
+/// The weight of a string is the ⊕-sum over every path that reads it on the chosen tape,
+/// epsilons dropped: its best path in the tropical semiring, its total mass in the log and
+/// probability semirings. Cyclic machines and epsilons are allowed. Unlike
+/// :func:`shortest_path`, which counts paths, two paths that read one string give one entry.
+///
+/// Parameters
+/// ----------
+/// fst : Fst
+///     A tropical, log or probability machine.
+/// n : int, default 1
+///     The number of strings; fewer are returned when the tape has fewer.
+/// tape : {"input", "output"}, default "input"
+///     The tape whose strings are ranked.
+/// max_work : int or None, default None
+///     The largest number of search entries to take, or ``None`` for no limit.
+/// closure, queue, delta, max_relaxations, exact_threshold
+///     How the distances that bound the search, and the epsilon closures, are computed:
+///     the options of :func:`shortest_distance`. The default ``closure="exact"`` makes the
+///     ranking exact; ``"iterative"`` closes large cycles to within ``delta``, and may then
+///     rank strings whose weights differ by less than that in either order.
+///
+/// Returns
+/// -------
+/// list of tuple of (list of int, weight)
+///     The labels of each string (epsilons dropped) and its weight.
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the semiring has no ranking order (real, integer, boolean, min, max).
+/// ValueError
+///     If an option is unknown.
+/// InvalidMachineError
+///     If a cyclic component diverges.
+/// WorkBudgetExceededError
+///     If the search takes more than ``max_work`` entries.
+///
+/// Notes
+/// -----
+/// Calls ``arcweight::algorithms::n_best_strings`` (Mohri and Riley 2002).
+///
+/// Examples
+/// --------
+/// >>> import arcweight as aw
+/// >>> fst = aw.Fst(); _ = fst.add_states(2); fst.start = 0; fst.set_final(1)
+/// >>> fst.add_arc(0, 1, 1, 1.0, 1); fst.add_arc(0, 1, 1, 0.5, 1); fst.add_arc(0, 2, 2, 2.0, 1)
+/// >>> aw.n_best_strings(fst, 3)
+/// [([1], 0.5), ([2], 2.0)]
+#[pyfunction]
+#[pyo3(signature = (fst, n = 1, *, tape = "input", max_work = None, closure = "exact",
+    queue = "fifo", delta = 1e-6, max_relaxations = None, exact_threshold = 64))]
+#[allow(clippy::too_many_arguments)]
+pub fn n_best_strings<'py>(
+    py: Python<'py>,
+    fst: &PyFst,
+    n: usize,
+    tape: &str,
+    max_work: Option<usize>,
+    closure: &str,
+    queue: &str,
+    delta: f64,
+    max_relaxations: Option<usize>,
+    exact_threshold: usize,
+) -> PyResult<RankedStrings<'py>> {
+    use arcweight::algorithms::{NBestOptions, ProjectTape};
+    let options = NBestOptions {
+        n,
+        tape: match tape {
+            "input" => ProjectTape::Input,
+            "output" => ProjectTape::Output,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "tape must be \"input\" or \"output\", not {other:?}"
+                )));
+            }
+        },
+        distance: distance_options(
+            false,
+            closure,
+            queue,
+            delta,
+            max_relaxations,
+            exact_threshold,
+        )?,
+        max_work,
+    };
+    match &fst.machine {
+        Machine::Tropical(f) => ranked_strings(py, f, &options),
+        Machine::Log(f) => ranked_strings(py, f, &options),
+        Machine::Probability(f) => ranked_strings(py, f, &options),
+        other => Err(crate::errors::SemiringError::new_err(format!(
+            "n_best_strings is not defined for the {} semiring: it requires a ranked \
+             semiring (tropical, log or probability)",
+            other.kind().name()
+        ))),
+    }
+}
+
 // a python docstring: the brackets of its doctests are python lists, not rustdoc links
 #[allow(rustdoc::broken_intra_doc_links)]
 /// Returns the ``n`` most probable paths of a machine whose weights are probabilities or

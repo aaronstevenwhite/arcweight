@@ -265,6 +265,91 @@ def test_shortest_path_refuses_semirings_without_a_natural_order(semiring):
         aw.shortest_path(aw.Fst(semiring))
 
 
+
+def strings_by_enumeration(fst, tape):
+    """The weight of every string of one tape of an acyclic machine: the plus-sum over
+    its paths, read from every path."""
+    ops = OPS[fst.semiring]
+    out = {}
+    for (i, o), w in relation(fst).items():
+        key = i if tape == "input" else o
+        out[key] = ops.plus(out[key], w) if key in out else w
+    return {k: v for k, v in out.items() if v != ops.zero}
+
+
+def strictly_better(semiring, a, b):
+    """Whether weight ``a`` ranks before ``b`` by more than the semiring's tolerance."""
+    if close(semiring, a, b):
+        return False
+    return a > b if semiring == "probability" else a < b
+
+
+@settings(max_examples=150)
+@given(
+    data=st.data(),
+    semiring=st.sampled_from(["tropical", "log", "probability"]),
+    n=st.integers(1, 6),
+    tape=st.sampled_from(["input", "output"]),
+)
+def test_n_best_strings_are_the_best_strings_by_enumeration(data, semiring, n, tape):
+    fst = data.draw(machines(semiring))
+    strings = strings_by_enumeration(fst, tape)
+    best = aw.n_best_strings(fst, n, tape=tape)
+    got = [tuple(x) for x, _ in best]
+    assert len(got) == min(n, len(strings))
+    assert len(set(got)) == len(got)
+    for x, w in zip(got, (w for _, w in best)):
+        assert x in strings and close(semiring, w, strings[x]), (x, w, strings.get(x))
+    for (_, a), (_, b) in zip(best, best[1:]):
+        assert not strictly_better(semiring, b, a), (a, b)
+    if got:
+        last = best[-1][1]
+        for x, w in strings.items():
+            assert x in got or not strictly_better(semiring, w, last), (x, w, last)
+
+
+def test_n_best_strings_counts_strings_not_paths():
+    # the string 1 is read by two paths (costs 1 and 2); 2 by one path of cost 1.5
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.set_final(1)
+    for label, cost in ((1, 1.0), (1, 2.0), (2, 1.5)):
+        fst.add_arc(0, label, label, cost, 1)
+    assert aw.n_best_strings(fst, 2) == [([1], 1.0), ([2], 1.5)]
+    log = aw.Fst("log")
+    log.add_states(2)
+    log.start = 0
+    log.set_final(1)
+    for label, cost in ((1, 1.0), (1, 1.0), (2, 0.5)):
+        log.add_arc(0, label, label, cost, 1)
+    (first, w1), (second, w2) = aw.n_best_strings(log, 2)
+    assert (first, second) == ([1], [2])
+    assert math.isclose(w1, 1.0 - math.log(2.0)) and w2 == 0.5
+
+
+@pytest.mark.parametrize("semiring", ["real", "integer", "boolean", "min", "max"])
+def test_n_best_strings_refuses_semirings_without_a_ranking(semiring):
+    with pytest.raises(aw.SemiringError, match="ranked"):
+        aw.n_best_strings(aw.Fst(semiring))
+
+
+def test_n_best_strings_refuses_unknown_options_and_honours_its_budget():
+    fst = aw.Fst()
+    fst.add_states(2)
+    fst.start = 0
+    fst.set_final(1)
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(1, 2, 2, 1.0, 1)
+    with pytest.raises(ValueError, match="tape"):
+        aw.n_best_strings(fst, tape="both")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match="closure"):
+        aw.n_best_strings(fst, closure="none")  # pyright: ignore[reportArgumentType]
+    assert len(aw.n_best_strings(fst, 5)) == 5
+    with pytest.raises(aw.WorkBudgetExceededError):
+        aw.n_best_strings(fst, 5, max_work=2)
+
+
 # --- optimization ---------------------------------------------------------------------
 
 

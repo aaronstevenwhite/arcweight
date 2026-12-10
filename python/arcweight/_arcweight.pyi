@@ -457,6 +457,18 @@ def shortest_path(
     fst: Fst, n: int = 1, *, unique: bool = False, method: Literal["default", "single"] = "default"
 ) -> Fst: ...
 def most_probable_path(fst: Fst, n: int = 1) -> Fst: ...
+def n_best_strings(
+    fst: Fst,
+    n: int = 1,
+    *,
+    tape: Literal["input", "output"] = "input",
+    max_work: int | None = None,
+    closure: Literal["auto", "exact", "iterative", "shortest_first"] = "exact",
+    queue: Literal["fifo", "lifo", "state"] = "fifo",
+    delta: float = 1e-06,
+    max_relaxations: int | None = None,
+    exact_threshold: int = 64,
+) -> list[tuple[list[int], Weight]]: ...
 def shortest_distance(
     fst: Fst,
     *,

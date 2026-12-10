@@ -678,7 +678,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fst::{EvictionPolicy, LazyStreamingConfig, VarIntCompactor};
+    use crate::fst::{EvictionPolicy, VarIntCompactor};
     use crate::prelude::*;
 
     fn create_test_fst() -> VectorFst<TropicalWeight> {
@@ -746,9 +746,8 @@ mod tests {
             max_cached_states: 1000,
             memory_limit: Some(10_000_000),
             eviction_policy: EvictionPolicy::LRU,
-            enable_memory_mapping: false,
             enable_prefetching: false,
-            streaming_config: LazyStreamingConfig::default(),
+            enable_state_compression: false,
         };
         let converted = convert_to_evicting_cache(original.clone(), cache_config);
 

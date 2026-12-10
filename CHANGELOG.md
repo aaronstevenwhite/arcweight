@@ -15,6 +15,15 @@ lists every renamed or replaced Rust and Python item.
 
 ### Added
 
+- The lazy machines (`LazyFstImpl`, `StreamingLazyFst`, `EvictingCacheFst`) store the
+  states that leave their cache to a `MemoryMappedProvider` given by
+  `with_memory_provider`, and load them back before computing them; write their cache to
+  a checkpoint file (`enable_checkpointing`, `checkpoint`, format in the `LazyFstImpl`
+  docs) and read it back (`restore_checkpoint`), also in another machine; prefetch the
+  targets of a computed state's arcs (`CacheConfig::enable_prefetching`); store cached
+  arcs packed (`CacheConfig::enable_state_compression`); and report hits, misses, hit
+  rate, prefetches, provider loads and evictions (`cache_stats`, `performance_stats`).
+  `flush` reports a failure of work done during reads.
 - `SetGallic`, OpenFst's union Gallic weight (`GALLIC`): a set of (string, weight) pairs
   whose sum keeps every string; `UnionGallicWeight<W>` is `GallicWeight<W, SetGallic>`,
   built with `singleton` / `from_pairs` and read with `pairs()` / `num_pairs()`;
@@ -238,6 +247,29 @@ lists every renamed or replaced Rust and Python item.
 
 ### Changed
 
+- **Breaking**: the lazy machines' configuration holds only what each type reads.
+  `CacheConfig` (read by `LazyFstImpl`, `StreamingLazyFst` and `EvictingCacheFst`) keeps
+  `max_cached_states`, `memory_limit`, `eviction_policy` and `enable_prefetching`, and
+  gains `enable_state_compression`, moved from `LazyStreamingConfig` (default `false`).
+  `CacheConfig::streaming_config` moves to the argument of `LazyFstImpl::enable_streaming`
+  and `StreamingLazyFst::new`, which already took one; `CacheConfig::enable_memory_mapping`
+  becomes `with_memory_provider(provider)` on each type, so mapping without a provider
+  cannot be expressed. `LazyStreamingConfig` keeps `stream_buffer_size`,
+  `checkpoint_interval` and `memory_checkpoint_threshold`;
+  `LazyStreamingConfig::enable_streaming` becomes `LazyFstImpl::enable_streaming` and
+  `disable_streaming` (a `StreamingLazyFst` always streams). To migrate: move
+  `enable_state_compression` into the `CacheConfig`, drop `streaming_config`,
+  `enable_memory_mapping` and `enable_streaming`, call `with_memory_provider` where
+  mapping was enabled, and `enable_streaming` on a `LazyFstImpl` that streamed.
+  `CacheStats` gains `provider_states`, and `CachePerformanceStats` gains `prefetches`
+  and `provider_loads`.
+- **Breaking**: `LazyFstImpl::checkpoint` returns `Result<usize>`, the states written,
+  and refuses with `Error::InvalidOperation` unless `enable_checkpointing` named a file
+  (it emptied the cache of a streaming machine and did nothing otherwise).
+- **Behaviour**: `LazyFstImpl::enable_streaming` leaves the cache configuration as it is
+  (it set `max_cached_states` to `stream_buffer_size` and turned memory mapping on); while
+  streaming, the cache holds at most the smaller of the two, and is checkpointed every
+  `checkpoint_interval` computed states and past `memory_checkpoint_threshold` bytes.
 - **Behaviour**: the parallel entry points run on the calling thread on inputs below their
   size threshold (`ParallelFunction`), and `parallel_relax_arcs`,
   `shortest_distance_parallel` and `merge_equivalent_states_parallel` at every size unless
@@ -504,6 +536,16 @@ lists every renamed or replaced Rust and Python item.
 - `ConcurrentFst`, `LazyFstImpl` and `StreamingLazyFst` report their final weights through
   `Fst::final_weight` (they reported none, so algorithms saw no final states).
 - `LazyFstImpl` evicts by its configured policy, never the state just computed.
+- `StreamingLazyFst` reads every state in any order (a state beyond the batch after the
+  last one generated read as absent), its generation buffer holds the last batch (it
+  grew without bound), and its cache keeps to the `CacheConfig`'s limits and eviction
+  policy (they were not read).
+- `CacheFst` caches final weights (it read them through every time).
+- `EvictingCacheFst` keeps the final weights it read within its limits (they were kept
+  outside them, without bound, for states read only for their final weight), evicts
+  until its cache is within its limits (it evicted one state per read), and never the
+  state just read.
+- `LazyFstImpl::cache_stats` reports the hit rate (it reported 0).
 - `deserialize_tropical_fst`, `deserialize_log_fst` and the `read_*_rkyv` functions accept
   bytes at any address; zero-copy access documents the alignment it needs.
 - The documentation builds without broken links under every feature set, so `cargo doc`

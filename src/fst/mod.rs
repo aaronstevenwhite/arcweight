@@ -152,6 +152,7 @@ mod csr_fst;
 mod failure_fst;
 mod held;
 mod lazy_fst;
+mod state_store;
 mod traits;
 mod vector_fst;
 

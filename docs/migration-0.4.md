@@ -86,10 +86,17 @@ also marked in `CHANGELOG.md`.
 
 ### src/fst/lazy_fst.rs
 
-- `struct LazyFstImpl`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights.
+- `struct LazyFstImpl`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights; stores evicted states to a memory provider (`with_memory_provider`), writes and reads checkpoints (`enable_checkpointing`, `checkpoint`, `restore_checkpoint`), prefetches and packs arcs as its `CacheConfig` says; new `performance_stats`, `disable_streaming`, `flush`.
+- `struct CacheConfig`: same name; `enable_state_compression` moved in from `LazyStreamingConfig`; `streaming_config` moved to the argument of `LazyFstImpl::enable_streaming` and `StreamingLazyFst::new`; `enable_memory_mapping` replaced by `with_memory_provider` on each lazy machine.
+- `struct LazyStreamingConfig`: same name; `enable_streaming` replaced by `LazyFstImpl::enable_streaming` and `disable_streaming` (a `StreamingLazyFst` always streams); `enable_state_compression` moved to `CacheConfig`.
+- `trait MemoryMappedProvider`: same name; given to `with_memory_provider` of `LazyFstImpl`, `StreamingLazyFst` and `EvictingCacheFst`, it receives the states that leave the cache.
+- `fn enable_streaming`: same name; leaves the cache configuration as it is, and the cache holds at most the smaller of `max_cached_states` and `stream_buffer_size`.
+- `fn checkpoint`: same name; writes the cache to the file named by `enable_checkpointing` and returns `Result<usize>`, the states written.
+- `struct CacheStats`: same name; `hit_rate` is tracked; gains `provider_states`.
 - `struct LazyArcIterator`: same name, now re-exported at `fst::LazyArcIterator`.
-- `struct StreamingLazyFst`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights.
-- `struct CachePerformanceStats`: same name, now re-exported at `fst::CachePerformanceStats`.
+- `struct StreamingLazyFst`: same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights; reads states in any order; memory provider, checkpoints, `cache_stats`, `performance_stats`.
+- `struct EvictingCacheFst`: same name; memory provider (`with_memory_provider`), checkpoints, prefetching and packed arcs as its `CacheConfig` says.
+- `struct CachePerformanceStats`: same name, now re-exported at `fst::CachePerformanceStats`; gains `prefetches` and `provider_loads`.
 - `struct EvictingCacheArcIterator`: same name, now re-exported at `fst::EvictingCacheArcIterator`.
 
 ### src/fst/traits.rs

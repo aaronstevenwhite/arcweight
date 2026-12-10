@@ -207,12 +207,12 @@ src/fst/lazy_compose_fst.rs	`fn num_cached_states`	replaced	num_discovered	redun
 src/fst/lazy_compose_fst.rs	`fn state_pair`	replaced	leaf_states	redundant with `ArcSource::leaf_states` on `LazyCompose`
 src/fst/lazy_compose_fst.rs	`fn clear_arc_cache`	unchanged	clear_arc_cache	same name
 src/fst/lazy_compose_fst.rs	`struct LazyComposeArcIterator`	replaced	arcs	redundant with `ArcSource::arcs` (returns a borrowed slice)
-src/fst/lazy_fst.rs	`struct LazyFstImpl`	changed	LazyFstImpl	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights
-src/fst/lazy_fst.rs	`struct CacheConfig`	unchanged	CacheConfig	same name
+src/fst/lazy_fst.rs	`struct LazyFstImpl`	changed	LazyFstImpl	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights; stores evicted states to a memory provider (`with_memory_provider`), writes and reads checkpoints (`enable_checkpointing`, `checkpoint`, `restore_checkpoint`), prefetches and packs arcs as its `CacheConfig` says; new `performance_stats`, `disable_streaming`, `flush`
+src/fst/lazy_fst.rs	`struct CacheConfig`	changed	CacheConfig	same name; `enable_state_compression` moved in from `LazyStreamingConfig`; `streaming_config` moved to the argument of `LazyFstImpl::enable_streaming` and `StreamingLazyFst::new`; `enable_memory_mapping` replaced by `with_memory_provider` on each lazy machine
 src/fst/lazy_fst.rs	`enum EvictionPolicy`	unchanged	EvictionPolicy	same name
-src/fst/lazy_fst.rs	`struct LazyStreamingConfig`	unchanged	LazyStreamingConfig	same name
+src/fst/lazy_fst.rs	`struct LazyStreamingConfig`	changed	LazyStreamingConfig	same name; `enable_streaming` replaced by `LazyFstImpl::enable_streaming` and `disable_streaming` (a `StreamingLazyFst` always streams); `enable_state_compression` moved to `CacheConfig`
 src/fst/lazy_fst.rs	`trait StateGenerator`	unchanged	StateGenerator	same name
-src/fst/lazy_fst.rs	`trait MemoryMappedProvider`	unchanged	MemoryMappedProvider	same name
+src/fst/lazy_fst.rs	`trait MemoryMappedProvider`	changed	MemoryMappedProvider	same name; given to `with_memory_provider` of `LazyFstImpl`, `StreamingLazyFst` and `EvictingCacheFst`, it receives the states that leave the cache
 src/fst/lazy_fst.rs	`struct LazyState`	unchanged	LazyState	same name
 src/fst/lazy_fst.rs	`fn new_with_config`	unchanged	new_with_config	same name
 src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
@@ -222,20 +222,20 @@ src/fst/lazy_fst.rs	`fn update_cache_config`	unchanged	update_cache_config	same 
 src/fst/lazy_fst.rs	`fn cache_stats`	unchanged	cache_stats	same name
 src/fst/lazy_fst.rs	`fn clear_cache`	unchanged	clear_cache	same name
 src/fst/lazy_fst.rs	`fn set_start_state`	unchanged	set_start_state	same name
-src/fst/lazy_fst.rs	`fn enable_streaming`	unchanged	enable_streaming	same name
+src/fst/lazy_fst.rs	`fn enable_streaming`	changed	enable_streaming	same name; leaves the cache configuration as it is, and the cache holds at most the smaller of `max_cached_states` and `stream_buffer_size`
 src/fst/lazy_fst.rs	`fn new_streaming`	unchanged	new_streaming	same name
-src/fst/lazy_fst.rs	`fn checkpoint`	unchanged	checkpoint	same name
+src/fst/lazy_fst.rs	`fn checkpoint`	changed	checkpoint	same name; writes the cache to the file named by `enable_checkpointing` and returns `Result<usize>`, the states written
 src/fst/lazy_fst.rs	`fn estimated_memory_usage`	unchanged	estimated_memory_usage	same name
 src/fst/lazy_fst.rs	`fn needs_checkpoint`	unchanged	needs_checkpoint	same name
-src/fst/lazy_fst.rs	`struct CacheStats`	unchanged	CacheStats	same name
+src/fst/lazy_fst.rs	`struct CacheStats`	changed	CacheStats	same name; `hit_rate` is tracked; gains `provider_states`
 src/fst/lazy_fst.rs	`struct LazyArcIterator`	changed	LazyArcIterator	same name, now re-exported at `fst::LazyArcIterator`
-src/fst/lazy_fst.rs	`struct StreamingLazyFst`	changed	StreamingLazyFst	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights
+src/fst/lazy_fst.rs	`struct StreamingLazyFst`	changed	StreamingLazyFst	same name; carries symbol tables; new `with_symbols`; `Fst::final_weight` reports its final weights; reads states in any order; memory provider, checkpoints, `cache_stats`, `performance_stats`
 src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
 src/fst/lazy_fst.rs	`fn reset_streaming`	unchanged	reset_streaming	same name
 src/fst/lazy_fst.rs	`fn streaming_stats`	unchanged	streaming_stats	same name
 src/fst/lazy_fst.rs	`struct StreamingStats`	unchanged	StreamingStats	same name
-src/fst/lazy_fst.rs	`struct EvictingCacheFst`	unchanged	EvictingCacheFst	same name
-src/fst/lazy_fst.rs	`struct CachePerformanceStats`	changed	CachePerformanceStats	same name, now re-exported at `fst::CachePerformanceStats`
+src/fst/lazy_fst.rs	`struct EvictingCacheFst`	changed	EvictingCacheFst	same name; memory provider (`with_memory_provider`), checkpoints, prefetching and packed arcs as its `CacheConfig` says
+src/fst/lazy_fst.rs	`struct CachePerformanceStats`	changed	CachePerformanceStats	same name, now re-exported at `fst::CachePerformanceStats`; gains `prefetches` and `provider_loads`
 src/fst/lazy_fst.rs	`fn new`	unchanged	new	same name
 src/fst/lazy_fst.rs	`fn with_default_config`	unchanged	with_default_config	same name
 src/fst/lazy_fst.rs	`fn cache_stats`	unchanged	cache_stats	same name

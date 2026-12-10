@@ -233,35 +233,23 @@ use std::sync::{Arc as SyncArc, RwLock};
 /// }
 /// ```
 ///
-/// # Performance Optimization Guidelines
+/// # What it caches
 ///
-/// ## When to Use CacheFst
-/// - ✅ Expensive underlying FST operations (lazy evaluation, composition results)
-/// - ✅ Repeated access to same states/arcs in algorithms
-/// - ✅ Search-heavy workloads with predictable access patterns
-/// - ✅ Multi-threaded scenarios with concurrent read access
-/// - ✅ Temporary performance boost during intensive operations
-///
-/// ## When NOT to Use CacheFst
-/// - ❌ Single-pass traversals with no repetition
-/// - ❌ Memory-constrained environments
-/// - ❌ FSTs with uniform access patterns (all states accessed once)
-/// - ❌ Very small FSTs where caching overhead exceeds benefits
-/// - ❌ Write-heavy scenarios (CacheFst is read-only)
-///
-/// ## Memory Considerations
-/// 1. **Cache Growth:** Memory usage grows with accessed state count
-/// 2. **State Diversity:** More unique states accessed = more memory used
-/// 3. **Arc Density:** States with many arcs consume more cache memory
-/// 4. **Lifetime Management:** Clear cache when access patterns change
+/// The arcs of a state are read through once, on the first
+/// [`arcs`](Fst::arcs) of the state, and its final weight once, on the
+/// first [`final_weight`](Fst::final_weight); both stay cached until
+/// [`clear_cache`](CacheFst::clear_cache). [`num_arcs`](Fst::num_arcs) answers
+/// from the cache when the arcs are cached and reads through otherwise,
+/// without caching. Nothing is evicted, so the cache grows with the states
+/// read; [`EvictingCacheFst`] bounds its cache. Final weights are lent from
+/// copies held for as long as the machine is borrowed.
 ///
 /// # Thread Safety
 ///
-/// `CacheFst` is fully thread-safe and designed for concurrent access:
-/// - **Read-Write Locks:** Multiple concurrent readers, exclusive writers
-/// - **Lock Granularity:** Separate locks for arc cache and weight cache
-/// - **Deadlock Prevention:** Consistent lock ordering throughout implementation
-/// - **Cache Coherency:** All threads see consistent cached data
+/// The arc cache and the final-weight cache each sit behind a reader-writer
+/// lock, never both held at once, so the machine can be read from several
+/// threads; two threads that read the same uncached state may both read it
+/// through.
 ///
 /// ```rust
 /// use std::sync::Arc;
@@ -288,57 +276,6 @@ use std::sync::{Arc as SyncArc, RwLock};
 ///     }
 /// }
 /// ```
-///
-/// # Implementation Details
-///
-/// ## Cache Strategy
-/// - **Lazy Loading:** Data cached only when first accessed
-/// - **Full State Caching:** All arcs from a state cached together
-/// - **Persistent Cache:** Data remains cached until explicitly cleared
-/// - **Copy-on-Access:** Cached data cloned for thread safety
-///
-/// ## Memory Layout
-/// ```text
-/// CacheFst Structure:
-/// ┌─────────────────┐
-/// │ Wrapped FST     │ ← Arc<F>: Shared reference to underlying FST
-/// └─────────────────┘
-/// ┌─────────────────┐
-/// │ Arc Cache       │ ← RwLock<HashMap<StateId, Vec<Arc<W>>>>
-/// │ - Thread-safe   │   Concurrent access with reader-writer locks
-/// │ - HashMap-based │   O(1) average lookup time
-/// └─────────────────┘
-/// ┌─────────────────┐
-/// │ Weight Cache    │ ← RwLock<HashMap<StateId, Option<W>>>
-/// │ - Final weights │   Caches final state weights
-/// │ - Optional vals │   None for non-final states
-/// └─────────────────┘
-/// ```
-///
-/// # Algorithm Integration
-///
-/// CacheFst integrates with all FST algorithms:
-/// - **Composition:** Cache intermediate results during multi-stage composition
-/// - **Search Algorithms:** Accelerate repeated state visits in search trees
-/// - **Path Finding:** Cache explored paths for backtracking algorithms
-/// - **Analysis:** Speed up property computation with repeated traversals
-///
-/// # Limitations and Trade-offs
-///
-/// ## Memory Usage
-/// - Cache grows monotonically until explicitly cleared
-/// - Memory usage proportional to accessed state diversity
-/// - No automatic eviction policies (LRU, etc.)
-///
-/// ## Performance Trade-offs
-/// - First access slower due to caching overhead
-/// - Lock contention possible under heavy concurrent access
-/// - Additional memory allocation for cache storage
-///
-/// ## Design Constraints
-/// - Read-only wrapper (no modification of underlying FST)
-/// - Cache invalidation requires manual intervention
-/// - Lock-based synchronization (not lock-free)
 ///
 /// # References
 ///

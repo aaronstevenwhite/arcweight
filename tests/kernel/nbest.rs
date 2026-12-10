@@ -158,6 +158,7 @@ where
 {
     let e = |e: Error| e.to_string();
     let got = ranked(fst, n, ProjectTape::Input)?;
+    let longest_returned = got.iter().map(|(word, _)| word.len()).max().unwrap_or(0);
     let p: VectorFst<W> = project(fst, ProjectTape::Input).map_err(e)?;
     let a: VectorFst<W> = remove_epsilons(&p).map_err(e)?;
     let Some(start) = a.start() else {
@@ -181,7 +182,7 @@ where
     let mut layer: Vec<(Vec<u32>, BTreeMap<StateId, W>)> =
         vec![(Vec::new(), BTreeMap::from([(start, W::one())]))];
     let mut all: BTreeMap<Vec<u32>, W::O> = BTreeMap::new();
-    for _ in 0..60 {
+    for length in 0..60 {
         for (x, reach) in &layer {
             let mut v = W::zero();
             for (q, w) in reach {
@@ -216,13 +217,15 @@ where
                 rest.plus_assign(&w.times(&reverse[*q as usize]));
             }
         }
-        // when n strings were returned, every longer string must be worse
-        // than the last; when fewer, there must be no longer string
+        // The bound certifies the rank after we have enumerated every length
+        // the search reported. Independent sums of a tied weight can round
+        // to either side of a strict comparison.
+        let exhausted = Semiring::is_zero(&rest);
         let bounded = match got.last() {
-            Some((_, last)) if got.len() == n => {
-                Semiring::is_zero(&rest) || rest.to_oracle().key() > last.key()
+            Some((_, last)) if got.len() == n && length >= longest_returned => {
+                exhausted || rest.to_oracle().key() > last.key()
             }
-            _ => Semiring::is_zero(&rest),
+            _ => exhausted,
         };
         if bounded {
             return check_ranked(&got, &all, n);
@@ -266,6 +269,16 @@ proptest! {
         let l = cyclic_machine::<LogWeight>(&spec, LogWeight::new(-(0.02f64.ln())));
         check_cyclic(&l, n).map_err(TestCaseError::fail)?;
     }
+}
+
+#[test]
+fn suffix_bound_waits_for_reported_words() {
+    let spec = Spec::new(
+        5,
+        &[(2, 1), (4, 2)],
+        &[(3, 1, 0, 1, 2), (0, 2, 0, 2, 3), (0, 2, 0, 1, 4)],
+    );
+    check_cyclic(&machines::build::<LogWeight>(&spec), 2).unwrap();
 }
 
 fn line<W: Semiring>(paths: &[(&[u32], W)]) -> VectorFst<W> {

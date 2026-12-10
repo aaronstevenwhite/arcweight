@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weights multiply into an output final weight. Composition follows these arcs when a phi
   chain leads to a final state. `ArcSource::leaf_arc_weight` and
   `ArcSource::leaf_final_weight` return the weight of a leaf factor.
+- `ArcSource::known_acceptor`: whether a source is an acceptor, when that is known without
+  expanding on-demand states. A `Leaf` answers from its machine's properties, a
+  `LazyCompose` when both operands are acceptors, and a `LazyReplace` when every rule is.
+  `RewriteMode::Auto` decides from it, as OpenFst's matchers decide from
+  `Properties(kAcceptor)`. It reads nothing of an on-demand operand, so an infinite one
+  stays on demand. Where acceptance is unknown, composition refuses with
+  `Error::Precondition` at the first matched special arc whose other label is also the
+  special label (an acceptor reads such an arc as x:x, a transducer as x:special) and
+  composes everywhere else. `RewriteMode::Always` or `Never` states the choice.
 - `MinimizeOptions` and `minimize_with`. With `parallel`, the two determinizations of
   Brzozowski's minimization run as `determinize_parallel`. The result is the machine
   `minimize` returns for any number of threads.

@@ -78,6 +78,23 @@ pub trait ArcSource<W: Semiring> {
         visit: &mut dyn FnMut(usize, ArcRef),
     ) -> Result<()>;
 
+    /// Returns whether this source is an acceptor (every arc has equal input
+    /// and output labels), when that is known without expanding on-demand
+    /// states; `None` when it is not.
+    ///
+    /// The default is `None`. A [`Leaf`] answers from its machine's
+    /// properties ([`Fst::properties`]), which a stored machine computes
+    /// and an on-demand machine declares, and a composition from its
+    /// operands. [`RewriteMode::Auto`](super::RewriteMode::Auto) decides
+    /// from this answer.
+    ///
+    /// # Errors
+    ///
+    /// None for the sources of this crate.
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        Ok(None)
+    }
+
     /// Returns the weight of arc `r` of leaf `leaf`: a factor
     /// [`arc_leaves`](Self::arc_leaves) or
     /// [`final_arc_leaves`](Self::final_arc_leaves) reported.
@@ -183,6 +200,12 @@ impl<W: Semiring, F: Fst<W>> ArcSource<W> for Leaf<'_, F> {
         1
     }
 
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        let p = self.0.properties();
+        let flag = crate::properties::PropertyFlags::ACCEPTOR;
+        Ok(p.known.contains(flag).then(|| p.properties.contains(flag)))
+    }
+
     fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
         out.push(state);
         Ok(())
@@ -266,6 +289,10 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for Box<S> {
         (**self).num_leaves()
     }
 
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        (**self).known_acceptor()
+    }
+
     fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
         (**self).leaf_states(state, out)
     }
@@ -328,6 +355,10 @@ impl<W: Semiring, S: ArcSource<W> + ?Sized> ArcSource<W> for &S {
 
     fn num_leaves(&self) -> usize {
         (**self).num_leaves()
+    }
+
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        (**self).known_acceptor()
     }
 
     fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {

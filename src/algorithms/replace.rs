@@ -1197,6 +1197,18 @@ impl<W: Semiring> crate::algorithms::compose::ArcSource<W> for LazyReplace<'_, W
         1
     }
 
+    /// An acceptor when every rule is a known acceptor: the expansion's
+    /// arcs are rule arcs, call arcs with a rule arc's labels or `0:0`, and
+    /// return arcs `0:0`. Otherwise unknown without expansion.
+    fn known_acceptor(&self) -> Result<Option<bool>> {
+        let flag = crate::properties::PropertyFlags::ACCEPTOR;
+        let all = self.rules.iter().all(|r| {
+            let p = r.properties();
+            p.known.contains(flag) && p.properties.contains(flag)
+        });
+        Ok(all.then_some(true))
+    }
+
     fn leaf_states(&self, state: StateId, out: &mut Vec<StateId>) -> Result<()> {
         out.push(state);
         Ok(())

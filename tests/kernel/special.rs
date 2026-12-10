@@ -38,38 +38,16 @@ fn invert<W: Clone>(m: &OMachine<W>) -> OMachine<W> {
     r
 }
 
-fn reachable<W>(m: &OMachine<W>) -> Vec<bool> {
-    let mut seen = vec![false; m.num_states];
-    let Some(s) = m.start else {
-        return seen;
-    };
-    let mut stack = vec![s];
-    seen[s] = true;
-    while let Some(q) = stack.pop() {
-        for a in m.arcs.iter().filter(|a| a.src == q) {
-            if !seen[a.dst] {
-                seen[a.dst] = true;
-                stack.push(a.dst);
-            }
-        }
-    }
-    seen
-}
-
 /// Expands the special arcs of `m` (reading the shared tape on its input
 /// for the right operand, on its output for the left one).
 fn expand<W: OSemiring>(m: &OMachine<W>, sp: &SpecialMatcher) -> OMachine<W> {
     let left = sp.side == MatchSide::Left;
     let m = if left { invert(m) } else { m.clone() };
-    let seen = reachable(&m);
     let rewrite_both = match sp.rewrite {
         RewriteMode::Always => true,
         RewriteMode::Never => false,
-        RewriteMode::Auto => m
-            .arcs
-            .iter()
-            .filter(|a| seen[a.src])
-            .all(|a| a.ilabel == a.olabel),
+        // an acceptor: every arc, reachable or not, as OpenFst decides it
+        RewriteMode::Auto => m.arcs.iter().all(|a| a.ilabel == a.olabel),
     };
     let rw = |o: u32, l: u32| if rewrite_both && o == sp.label { l } else { o };
     let special = |a: &OArc<W>| a.ilabel == sp.label;
@@ -418,23 +396,47 @@ fn nested_case<W: Bridge>(other: &Spec, matched: &Spec, sp: SpecialMatcher) -> T
             expected::<W>(other, matched, &sp),
         ),
     };
-    let (m, p): (VectorFst<W>, _) = match sp.side {
-        MatchSide::Left => {
-            let inner = LazyCompose::new(Leaf(&a), Leaf(&b), SequenceFilter::default(), &plain)
-                .map_err(|e| e.to_string())?;
-            LazyCompose::new(&inner, Leaf(&c), SequenceFilter::default(), &options(sp))
-                .map_err(|e| e.to_string())?
-                .materialize()
-                .map_err(|e| e.to_string())?
+    let run = || -> arcweight::Result<(VectorFst<W>, _)> {
+        match sp.side {
+            MatchSide::Left => {
+                let inner =
+                    LazyCompose::new(Leaf(&a), Leaf(&b), SequenceFilter::default(), &plain)?;
+                LazyCompose::new(&inner, Leaf(&c), SequenceFilter::default(), &options(sp))?
+                    .materialize()
+            }
+            MatchSide::Right => {
+                let inner =
+                    LazyCompose::new(Leaf(&b), Leaf(&c), SequenceFilter::default(), &plain)?;
+                LazyCompose::new(Leaf(&a), &inner, SequenceFilter::default(), &options(sp))?
+                    .materialize()
+            }
         }
-        MatchSide::Right => {
-            let inner = LazyCompose::new(Leaf(&b), Leaf(&c), SequenceFilter::default(), &plain)
-                .map_err(|e| e.to_string())?;
-            LazyCompose::new(Leaf(&a), &inner, SequenceFilter::default(), &options(sp))
-                .map_err(|e| e.to_string())?
-                .materialize()
-                .map_err(|e| e.to_string())?
+    };
+    let (m, p) = match run() {
+        Ok(r) => r,
+        // The inner composition is an acceptor only when `matched` is, and
+        // otherwise its acceptance is unknown without expansion, so the
+        // automatic rewrite mode is undetermined: composition refuses where
+        // it matches an arc with the special label on both tapes, and the
+        // two stated choices compose.
+        Err(arcweight::Error::Precondition { message, .. })
+            if sp.rewrite == RewriteMode::Auto && message.contains("automatic rewrite mode") =>
+        {
+            if !matched
+                .arcs
+                .iter()
+                .any(|x| x.1 == sp.label && x.2 == sp.label)
+            {
+                return Err(format!(
+                    "nested {sp:?}: refused with no arc carrying the special label on both tapes"
+                ));
+            }
+            for rewrite in [RewriteMode::Always, RewriteMode::Never] {
+                nested_case::<W>(other, matched, sp.with_rewrite(rewrite))?;
+            }
+            return Ok(());
         }
+        Err(e) => return Err(format!("nested {sp:?}: {e}")),
     };
     check_laws::<W, _, _>(&[&a, &b, &c], &m, &p).map_err(|e| format!("nested {sp:?}: {e}"))?;
     if let Some(d) = diff_relations(&want, &relation_of::<W, _>(&m)) {
@@ -1069,4 +1071,117 @@ fn phi_chain_weights_multiply_in_provenance_order() {
     }
     check_laws::<LogWeight, _, _>(&[&other, &matched], &c, &prov).unwrap();
     check_laws::<LogWeight, _, _>(&[&other, &matched], &m, &p).unwrap();
+}
+
+/// The grammar S -> 1 S 2 | x, where x is a rho arc carrying the special
+/// label on both tapes, and, for a transducer, also S -> 6:7. Its on-demand
+/// expansion is infinite (one call frame per 1 read).
+fn rho_grammar(transducer: bool) -> arcweight::algorithms::ReplaceFst<TropicalWeight> {
+    let mut s = VectorFst::<TropicalWeight>::new();
+    let q: Vec<_> = (0..4).map(|_| s.add_state()).collect();
+    s.set_start(q[0]);
+    s.set_final(q[3], TropicalWeight::one());
+    s.add_arc(q[0], Arc::new(1, 1, TropicalWeight::one(), q[1]));
+    s.add_arc(q[1], Arc::new(100, 100, TropicalWeight::one(), q[2]));
+    s.add_arc(q[2], Arc::new(2, 2, TropicalWeight::one(), q[3]));
+    s.add_arc(
+        q[0],
+        Arc::new(SPECIAL, SPECIAL, TropicalWeight::one(), q[3]),
+    );
+    if transducer {
+        s.add_arc(q[0], Arc::new(6, 7, TropicalWeight::one(), q[3]));
+    }
+    arcweight::algorithms::ReplaceFst::new(100, std::collections::HashMap::from([(100, s)]))
+}
+
+/// Composes `word` with the on-demand expansion of `grammar` under a rho
+/// matcher in mode `rewrite`, and returns the relation's pairs and the
+/// number of grammar states expanded, or the error.
+fn compose_with_grammar(
+    word_labels: &[u32],
+    grammar: &arcweight::algorithms::ReplaceFst<TropicalWeight>,
+    rewrite: RewriteMode,
+) -> arcweight::Result<(Vec<(Vec<u32>, Vec<u32>)>, usize)> {
+    let lazy = arcweight::algorithms::LazyReplace::new(grammar, 1_000_000)?;
+    let o = options(SpecialMatcher::rho(SPECIAL).with_rewrite(rewrite));
+    let w = word(word_labels);
+    let c = LazyCompose::new(Leaf(&w), &lazy, SequenceFilter::default(), &o)?;
+    let (m, _): (VectorFst<TropicalWeight>, _) = c.materialize()?;
+    let pairs = relation_of::<TropicalWeight, _>(&m).into_keys().collect();
+    Ok((pairs, lazy.num_expanded()))
+}
+
+/// The automatic rewrite mode reads nothing of an on-demand operand: an
+/// infinite grammar is expanded only as far as composition reads it. Its
+/// acceptance comes from its rules. For an acceptor grammar Auto rewrites
+/// both labels. For a transducer grammar it is undetermined, so
+/// composition refuses where a rho arc with the special label on both tapes
+/// is matched, and only there, while `Always` and `Never` compose the same
+/// input.
+#[test]
+fn automatic_rewrite_keeps_an_infinite_operand_on_demand() {
+    let input = [1, 1, 5, 2, 2];
+    // an acceptor grammar: both labels rewritten
+    let (pairs, expanded) =
+        compose_with_grammar(&input, &rho_grammar(false), RewriteMode::Auto).unwrap();
+    assert_eq!(pairs, vec![(input.to_vec(), input.to_vec())]);
+    assert!(expanded < 50, "{expanded} grammar states expanded");
+    // a transducer grammar: no rho match, no refusal
+    let (pairs, expanded) =
+        compose_with_grammar(&[1, 6, 2], &rho_grammar(true), RewriteMode::Auto).unwrap();
+    assert_eq!(pairs, vec![(vec![1, 6, 2], vec![1, 7, 2])]);
+    assert!(expanded < 50, "{expanded} grammar states expanded");
+    // a rho match with the special label on both tapes: undetermined
+    let r = compose_with_grammar(&input, &rho_grammar(true), RewriteMode::Auto);
+    match r {
+        Err(arcweight::Error::Precondition { message, .. }) => {
+            assert!(
+                message.contains("Always") && message.contains("Never"),
+                "{message}"
+            );
+            assert!(message.contains("acceptor"), "{message}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // the same composition with the choice stated
+    let (pairs, expanded) =
+        compose_with_grammar(&input, &rho_grammar(true), RewriteMode::Always).unwrap();
+    assert_eq!(pairs, vec![(input.to_vec(), input.to_vec())]);
+    assert!(expanded < 50, "{expanded} grammar states expanded");
+    let (pairs, _) = compose_with_grammar(&input, &rho_grammar(true), RewriteMode::Never).unwrap();
+    assert_eq!(pairs, vec![(input.to_vec(), vec![1, 1, SPECIAL, 2, 2])]);
+}
+
+/// What each source knows of its acceptance without expansion.
+#[test]
+fn sources_know_their_acceptance_without_expansion() {
+    use arcweight::algorithms::compose::ArcSource;
+    let acceptor = word(&[1, 2]);
+    let mut transducer = word(&[1]);
+    transducer.add_arc(0, Arc::new(3, 4, TropicalWeight::one(), 1));
+    assert_eq!(Leaf(&acceptor).known_acceptor().unwrap(), Some(true));
+    assert_eq!(Leaf(&transducer).known_acceptor().unwrap(), Some(false));
+    let o = ComposeOptions::default();
+    let both = LazyCompose::new(
+        Leaf(&acceptor),
+        Leaf(&acceptor),
+        SequenceFilter::default(),
+        &o,
+    )
+    .unwrap();
+    assert_eq!(both.known_acceptor().unwrap(), Some(true));
+    let mixed = LazyCompose::new(
+        Leaf(&transducer),
+        Leaf(&acceptor),
+        SequenceFilter::default(),
+        &o,
+    )
+    .unwrap();
+    assert_eq!(mixed.known_acceptor().unwrap(), None);
+    let g = rho_grammar(false);
+    let lazy = arcweight::algorithms::LazyReplace::new(&g, 1000).unwrap();
+    assert_eq!(lazy.known_acceptor().unwrap(), Some(true));
+    let g = rho_grammar(true);
+    let lazy = arcweight::algorithms::LazyReplace::new(&g, 1000).unwrap();
+    assert_eq!(lazy.known_acceptor().unwrap(), None);
 }

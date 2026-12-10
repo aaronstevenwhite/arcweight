@@ -52,8 +52,11 @@ use pyo3::prelude::*;
 ///     Which labels of a matched special arc are rewritten to the matched label:
 ///     ``"always"`` both (each one that is the special label), ``"never"`` the shared-tape
 ///     label only, and ``"auto"`` (the default) both when the operand with the special
-///     arcs is an acceptor on the arcs reachable from its start state, otherwise the
-///     shared-tape label only.
+///     arcs is an acceptor (every arc has equal labels, OpenFst's
+///     ``Properties(kAcceptor)``), otherwise the shared-tape label only. ``"auto"``
+///     decides from what the operand knows without expansion, which a
+///     :class:`LazyReplace` operand with a transducer rule does not (see
+///     :class:`LazyComposition`).
 ///
 /// Examples
 /// --------

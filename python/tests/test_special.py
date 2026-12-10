@@ -556,3 +556,65 @@ def test_matcher_refuses_unknown_settings():
         sp.with_rewrite("sometimes")  # pyright: ignore[reportArgumentType]
     with pytest.raises(OverflowError):
         aw.SpecialMatcher.sigma(-1)
+
+
+def rho_grammar(transducer: bool) -> aw.LazyReplace:
+    """The infinite grammar S -> 1 S 2 | ρ:ρ (and 6:7 when ``transducer``), the core crate's
+    ``rho_grammar``, on demand with a budget no full expansion fits in."""
+    s = aw.Fst()
+    q = s.add_states(4)
+    s.start = q[0]
+    s.set_final(q[3])
+    s.add_arc(q[0], 1, 1, 0.0, q[1])
+    s.add_arc(q[1], 100, 100, 0.0, q[2])
+    s.add_arc(q[2], 2, 2, 0.0, q[3])
+    s.add_arc(q[0], SPECIAL, SPECIAL, 0.0, q[3])
+    if transducer:
+        s.add_arc(q[0], 6, 7, 0.0, q[3])
+    return aw.LazyReplace(100, {100: s}, max_states=1000)
+
+
+def rho_pairs(labels: list[int], grammar: aw.LazyReplace, rewrite: Rewrite) -> set[tuple[tuple[int, ...], tuple[int, ...]]]:
+    """The pairs of ``word(labels)`` composed on demand with ``grammar`` under a rho
+    matcher in mode ``rewrite``."""
+    rho = aw.SpecialMatcher.rho(SPECIAL).with_rewrite(rewrite)
+    out = aw.LazyComposition(word(labels), grammar, special=rho).expand(max_states=1000)
+    return set(relation(out, 24))
+
+
+def test_automatic_rewrite_keeps_an_infinite_operand_on_demand():
+    """The core crate's ``automatic_rewrite_keeps_an_infinite_operand_on_demand``: the
+    grammar's machine is infinite, so composition succeeds only if ``"auto"`` expands
+    nothing ahead of it. An acceptor grammar is known to be one, and both labels are
+    rewritten. A transducer grammar's acceptance is unknown: composition refuses where a
+    rho arc with the special label on both tapes is matched, and only there."""
+    w = [1, 1, 5, 2, 2]
+    t = tuple(w)
+    assert rho_pairs(w, rho_grammar(False), "auto") == {(t, t)}
+    assert rho_pairs([1, 6, 2], rho_grammar(True), "auto") == {((1, 6, 2), (1, 7, 2))}
+    with pytest.raises(aw.InvalidMachineError, match="not known without expanding"):
+        rho_pairs(w, rho_grammar(True), "auto")
+    # the same composition with the choice stated
+    assert rho_pairs(w, rho_grammar(True), "always") == {(t, t)}
+    assert rho_pairs(w, rho_grammar(True), "never") == {(t, (1, 1, SPECIAL, 2, 2))}
+
+
+def test_automatic_rewrite_decides_on_a_stored_transducer():
+    """A stored machine knows its acceptance (every arc, OpenFst's definition), so
+    ``"auto"`` never refuses there: a transducer operand rewrites the shared tape only,
+    as ``"never"`` does, and an acceptor operand rewrites both, as ``"always"`` does."""
+    acceptor = aw.Fst()
+    q = acceptor.add_states(2)
+    acceptor.start = q[0]
+    acceptor.set_final(q[1])
+    acceptor.add_arc(q[0], SPECIAL, SPECIAL, 0.0, q[1])
+    # the transducer arc is not reachable: acceptance counts every arc
+    transducer = acceptor.copy()
+    island = transducer.add_state()
+    transducer.add_arc(island, 6, 7, 0.0, q[1])
+    rho = aw.SpecialMatcher.rho(SPECIAL)
+    for operand, written in ((acceptor, 5), (transducer, SPECIAL)):
+        for lazy in (False, True):
+            out = (aw.LazyComposition(word([5]), operand, special=rho).expand(max_states=10)
+                   if lazy else aw.compose(word([5]), operand, special=rho))
+            assert set(relation(out)) == {((5,), (written,))}

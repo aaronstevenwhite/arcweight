@@ -105,12 +105,30 @@ operand_enums!(
 ///     :func:`compose`).
 /// special : SpecialMatcher, optional
 ///     A special label on one operand (see :class:`SpecialMatcher`). Construction refuses
-///     a sigma or rho label of 0. With the ``"auto"`` rewrite mode, construction and each
-///     expansion read every arc reachable in the operand with the special arcs, to decide
-///     whether it is an acceptor, so a :class:`LazyReplace` operand there is expanded as
-///     far as its own ``max_states`` allows; ``"always"`` and ``"never"`` read nothing.
+///     a sigma or rho label of 0. No rewrite mode expands an operand ahead of composition:
+///     ``"auto"`` decides from what the operand with the special arcs knows of its
+///     acceptance without expansion. An :class:`Fst` always knows. A
+///     :class:`LazyReplace` operand is known to be an acceptor when every rule is one;
+///     otherwise its acceptance is unknown, and composition proceeds on demand and raises
+///     :class:`InvalidMachineError` only when it matches a special arc whose other label
+///     is also the special label, the one case where the choice changes the result (an
+///     acceptor's arc writes the matched label there, a transducer's the special label).
+///     ``with_rewrite("always")`` or ``with_rewrite("never")`` states the choice.
 /// matcher : {"auto", "sorted"}, default "auto"
 ///     How a state's arcs are looked up by label (see :func:`compose`).
+///
+/// Raises
+/// ------
+/// SemiringError
+///     If the operands' semirings differ.
+/// IncompatibleSymbolsError
+///     If ``check_symbols`` is true and the identified tapes' tables are incompatible.
+/// InvalidMachineError
+///     If ``special`` is a sigma or rho matcher on label 0.
+/// ValueError
+///     If ``matcher`` is unknown.
+/// TypeError
+///     If an operand is neither an :class:`Fst` nor a :class:`LazyReplace`.
 ///
 /// Examples
 /// --------

@@ -58,6 +58,13 @@ lists every renamed or replaced Rust and Python item.
   `"push_weights"`, `"push_labels"`, beside `"default"` and `"lookahead"`), and
   `matcher="auto" | "sorted"` (`ComposeOptions::matcher`) on every function that takes
   `special=`.
+- Python: `minimize(fst, parallel=True)` runs both determinizations of Brzozowski's
+  construction in parallel (`minimize_with`) and returns the machine `minimize(fst)`
+  returns.
+- Python: `with_rewrite("auto")` decides from what the operand with the special arcs
+  knows without expansion, so a `LazyReplace` operand of `LazyComposition` stays on
+  demand; when a grammar's acceptance is unknown, expansion raises `InvalidMachineError`
+  at a matched special arc with the special label on both tapes.
 - Python: provenance and index maps as NumPy arrays: `compose_with_provenance`,
   `compose_chain` (n-way composition), `LazyComposition` with `expand_with_provenance`,
   `union_with_provenance`, `concat_with_provenance`, `closure_with_provenance`,

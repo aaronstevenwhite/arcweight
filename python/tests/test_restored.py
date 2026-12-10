@@ -200,6 +200,7 @@ def test_parallel_determinize_preserves_the_relation(fst):
 
 
 @pytest.mark.parametrize("kwargs", [
+    {"parallel": True},
     {"method": "hopcroft"},
     {"method": "hopcroft", "parallel": True},
 ])
@@ -225,9 +226,47 @@ def test_parallel_minimization_is_hopcrofts_refinement(data):
     assert parallel.num_arcs == sequential.num_arcs
 
 
-def test_default_minimization_has_no_parallel_form():
-    with pytest.raises(ValueError, match="hopcroft"):
-        aw.minimize(aw.Fst("tropical"), parallel=True)
+def _minimized(fst: aw.Fst, parallel: bool) -> aw.Fst | str:
+    """Returns the default minimization of ``fst``, or the refusal's type and message."""
+    try:
+        return aw.minimize(fst, parallel=parallel)
+    except aw.ArcWeightError as e:
+        return f"{type(e).__name__}: {e}"
+
+
+@settings(max_examples=200)
+@given(data=st.data())
+def test_parallel_default_minimization_is_the_sequential_machine(data):
+    # both determinizations run in parallel, and the result is the sequential machine
+    # state for state, arc for arc, weight for weight (or the same refusal)
+    semiring = data.draw(st.sampled_from(["tropical", "log", "real"]))
+    fst = data.draw(machines(semiring, max_states=7, max_arcs=14))
+    sequential = _minimized(fst, parallel=False)
+    parallel = _minimized(fst, parallel=True)
+    assert parallel == sequential
+    if isinstance(sequential, aw.Fst):
+        assert_same_relation(semiring, relation(sequential, 24), relation(fst))
+
+
+def test_parallel_default_minimization_of_a_lexicon():
+    # a 300-word weighted trie gives breadth-first levels wide enough to split across
+    # threads; minimization merges its shared suffixes
+    rng = np.random.default_rng(20261210)
+    fst = aw.Fst("tropical")
+    root = fst.add_state()
+    fst.start = root
+    for _ in range(300):
+        state = root
+        for label in rng.integers(1, 6, size=int(rng.integers(2, 8))):
+            nxt = fst.add_state()
+            fst.add_arc(state, int(label), int(label), float(rng.integers(0, 4)), nxt)
+            state = nxt
+        fst.set_final(state, float(rng.integers(0, 4)))
+    sequential = aw.minimize(fst)
+    parallel = aw.minimize(fst, parallel=True)
+    assert parallel == sequential
+    assert parallel.num_states < fst.num_states
+    assert_same_relation("tropical", relation(parallel, 400), relation(fst, 400))
 
 
 def test_minimize_hopcroft_merges_equivalent_states():

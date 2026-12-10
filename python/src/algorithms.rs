@@ -844,34 +844,34 @@ pub fn determinize(py: Python<'_>, fst: &PyFst, parallel: bool) -> PyResult<PyFs
 ///     ``minimize_hopcroft``, Hopcroft's O(n log n) partition refinement treating weights
 ///     as part of the labels.
 /// parallel : bool, default False
-///     With ``method="hopcroft"``, call ``arcweight::algorithms::parallel::minimize_parallel``,
-///     the same refinement with each round in parallel: it reaches the partition
-///     ``minimize_hopcroft`` reaches, so on a weighted machine it can return more states
-///     than ``method="default"``. With ``method="default"`` it is refused: the parallel
-///     form of Brzozowski's construction, which runs both determinizations as
-///     ``determinize_parallel``, is the core crate's ``MinimizeOptions { parallel }``,
-///     which the core crate does not have yet.
+///     With ``method="default"``, call ``arcweight::algorithms::minimize_with`` with
+///     ``MinimizeOptions { parallel: true }``: both determinizations run as
+///     ``determinize_parallel`` (reversal, epsilon removal and connection stay on the
+///     calling thread), and the result is the machine the sequential form returns, state
+///     for state. With ``method="hopcroft"``, call
+///     ``arcweight::algorithms::parallel::minimize_parallel``, the same refinement with
+///     each round in parallel: it reaches the partition ``minimize_hopcroft`` reaches, so
+///     on a weighted machine it can return more states than ``method="default"``.
 ///
 /// Raises
 /// ------
 /// SemiringError
 ///     If the semiring is not supported by the chosen method.
 /// ValueError
-///     If ``method`` is unknown, or ``"default"`` is combined with ``parallel``.
+///     If ``method`` is unknown.
 #[pyfunction]
 #[pyo3(signature = (fst, *, method = "default", parallel = false))]
 pub fn minimize(py: Python<'_>, fst: &PyFst, method: &str, parallel: bool) -> PyResult<PyFst> {
     let req = "a weakly left divisible semiring with a total order on weights";
     match (method, parallel) {
-        ("default", false) => unary(
-            py,
-            fst,
-            |m| map_machine!(m, f => arcweight::algorithms::minimize(f), [Tropical, Log, Real], "minimize", req),
-        ),
-        ("default", true) => Err(PyValueError::new_err(
-            "method=\"default\" (Brzozowski's construction) has no parallel form yet; \
-             parallel=True runs Hopcroft's refinement in parallel with method=\"hopcroft\"",
-        )),
+        ("default", parallel) => {
+            let options = arcweight::algorithms::MinimizeOptions { parallel };
+            unary(
+                py,
+                fst,
+                |m| map_machine!(m, f => arcweight::algorithms::minimize_with(f, &options), [Tropical, Log, Real], "minimize", req),
+            )
+        }
         ("hopcroft", false) => unary(
             py,
             fst,

@@ -1,6 +1,6 @@
 section	item	status	form	note
-Python API	`function compose`	changed	compose	`compose(a, b)` (method "default": exact epsilon-sequencing filter; `method=` takes every filter of the core crate, "alt_sequence", "match", "trivial", "null", "lookahead", "push_weights" and "push_labels", on `compose` and `compose_with_provenance`; `matcher="auto"` or `"sorted"` and `special=SpecialMatcher` (sigma, rho, phi) on every function with `ComposeOptions`)
-Python API	`function minimize`	changed	minimize	`minimize(fst)`
+Python API	`function compose`	changed	compose	`compose(a, b)` (method "default": exact epsilon-sequencing filter; `method=` takes every filter of the core crate, "alt_sequence", "match", "trivial", "null", "lookahead", "push_weights" and "push_labels", on `compose` and `compose_with_provenance`; `matcher="auto"` or `"sorted"` and `special=SpecialMatcher` (sigma, rho, phi) on every function with `ComposeOptions`; the core crate's `ArcSource` trait, with `known_acceptor`, `leaf_arc_weight`, `leaf_final_weight` and `final_arc_leaves`, is not exposed, because the bindings build composition sources inside `compose`, `compose_chain` and `LazyComposition`, where `"auto"` rewriting reads `known_acceptor` and provenance reads the final-arc leaves)
+Python API	`function minimize`	changed	minimize	`minimize(fst)`; `minimize(fst, parallel=True)` runs both determinizations in parallel (`minimize_with` with `MinimizeOptions { parallel: true }`) and returns the same machine
 Python API	`function determinize`	changed	determinize	`determinize(fst)`
 Python API	`function union`	changed	union	`union(a, b)`; with provenance `union_with_provenance`
 Python API	`function concat`	changed	concat	`concat(a, b)`; `concat_with_provenance`

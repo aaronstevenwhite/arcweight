@@ -1,13 +1,18 @@
 """Provenance laws: every output weight is the product of the factors its provenance lists.
 
 The check reads the factors from the leaves' own arrays and multiplies them with the
-oracle's semiring operations, which are defined independently of the library.
+oracle's semiring operations, which are defined independently of the library, in the
+canonical order of the core crate's ``Provenance``: leaf by leaf from left to right, and
+within a leaf in the order the row lists them (an arc's sources in path order; a final
+weight's final arcs, then its final weights), each factor times the product of those
+before it. Composition multiplies in the same order, so the law holds exactly; the tests'
+weights are small integers and powers of two, whose products every semiring's dtype holds
+exactly.
 """
 
 from __future__ import annotations
 
 from oracle import SEMIRINGS as OPS
-from oracle import close
 
 
 def _value(semiring: str, x: float) -> float | int | bool:
@@ -16,7 +21,8 @@ def _value(semiring: str, x: float) -> float | int | bool:
 
 
 def check_factors(out, prov, leaves):
-    """Asserts that every output arc weight and final weight is the product of its factors.
+    """Asserts that every output arc weight and final weight equals the product of its
+    factors, multiplied in the canonical order (a left fold from the semiring's one).
 
     An arc's factors are the leaf arc and final weights its rows list, leaf by leaf; a
     final weight's are, leaf by leaf, the leaf arcs its final-arc row lists (the failure
@@ -54,7 +60,7 @@ def check_factors(out, prov, leaves):
                 arrays = leaf_arrays[leaf]
                 factor = arrays.arc_weights[idx[k]] if kinds[k] == 0 else arrays.final_weights[idx[k]]
                 w = ops.times(w, _value(s, factor))
-        assert close(s, w, _value(s, oa.arc_weights[a])), f"arc {a}"
+        assert w == _value(s, oa.arc_weights[a]), f"arc {a}: {w} != {oa.arc_weights[a]}"
     final_offs, fs = prov.final_offsets, prov.final_states
     arc_offs, fa = prov.final_arc_offsets, prov.final_arc_indices
     assert len(final_offs) == len(arc_offs) == oa.num_states * n + 1
@@ -68,4 +74,4 @@ def check_factors(out, prov, leaves):
                 w = ops.times(w, _value(s, leaf_arrays[leaf].arc_weights[fa[k]]))
             for k in range(final_offs[q * n + leaf], final_offs[q * n + leaf + 1]):
                 w = ops.times(w, _value(s, leaf_arrays[leaf].final_weights[fs[k]]))
-        assert close(s, w, out.final_weight(q)), f"final {q}"
+        assert w == out.final_weight(q), f"final {q}: {w} != {out.final_weight(q)}"

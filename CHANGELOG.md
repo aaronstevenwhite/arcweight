@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
 - `RankedSemiring`: a total order in which a sum is at least as good as its summands,
   implemented by the tropical, log and probability weights.
+- `isomorphic_with` and `IsomorphicOptions`: isomorphism with a work budget
+  (`max_work`), exceeded with `Error::WorkBudgetExceeded`.
 
 ### Changed
 
@@ -91,6 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The provenance law now holds exactly in floating point. Composed weights change in their
   last bits where an operand on the right is a composition, or a phi chain is followed on
   the right.
+- `isomorphic` compares the parts of the two machines reached from their start states, as
+  OpenFst's `Isomorphic` does, so a machine with unreached states is isomorphic to itself.
+  Arcs that share labels and weight are paired by a search over their targets' images, and
+  the state map is a bijection, so isomorphic machines with such arcs are recognized under
+  any numbering and a map that merges two states is not accepted. A machine whose arcs
+  leaving each state differ in labels or weight is decided without backtracking.
 
 ## [0.3.0] - 2026-01-31
 

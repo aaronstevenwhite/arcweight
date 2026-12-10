@@ -138,6 +138,9 @@ pub mod utils;
 
 pub mod prelude;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 // Re-export key items at crate root
 pub use arc::{Arc, ArcIterator};
 pub use fst::{ExpandedFst, Fst, MutableFst, VectorFst};

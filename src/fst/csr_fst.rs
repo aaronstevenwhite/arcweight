@@ -1145,7 +1145,7 @@ mod tests {
         use proptest::prelude::*;
 
         proptest! {
-            #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
+            #![proptest_config(crate::test_support::proptest_config(1024))]
 
             #[test]
             fn first_min_gives_the_semiring_sum(costs in cost_rows()) {
@@ -1227,7 +1227,7 @@ mod tests {
         }
 
         proptest! {
-            #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
+            #![proptest_config(crate::test_support::proptest_config(2048))]
 
             #[test]
             fn avx2_search_matches_the_scalar_search(

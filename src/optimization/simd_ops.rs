@@ -2110,7 +2110,7 @@ mod tropical64_simd {
         }
 
         proptest! {
-            #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+            #![proptest_config(crate::test_support::proptest_config(512))]
 
             #[test]
             fn every_level_computes_the_semiring_operations((l, r) in weights()) {

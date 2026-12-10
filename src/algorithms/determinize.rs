@@ -134,6 +134,12 @@ impl<W: Semiring> WeightedSubset<W> {
         }
     }
 
+    /// Returns the states of the subset with their residual weights, in
+    /// state order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (StateId, &W)> {
+        self.states.iter().map(|(&q, w)| (q, w))
+    }
+
     fn insert(&mut self, state: StateId, weight: W) {
         self.states
             .entry(state)

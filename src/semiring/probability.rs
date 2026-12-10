@@ -376,6 +376,13 @@ impl Semiring for ProbabilityWeight {
     }
 }
 
+/// By value, larger first.
+impl RankedSemiring for ProbabilityWeight {
+    fn rank_cmp(&self, other: &Self) -> core::cmp::Ordering {
+        other.0.cmp(&self.0)
+    }
+}
+
 impl DivisibleSemiring for ProbabilityWeight {
     fn divide(&self, other: &Self) -> Option<Self> {
         if <Self as num_traits::Zero>::is_zero(other) {

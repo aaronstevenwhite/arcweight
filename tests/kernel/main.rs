@@ -21,6 +21,7 @@ mod gpu;
 mod interchange;
 mod lookahead;
 mod multitape;
+mod nbest;
 mod observed;
 mod openfst_algorithms;
 mod parallel;

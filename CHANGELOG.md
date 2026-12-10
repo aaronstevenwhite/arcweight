@@ -176,11 +176,18 @@ lists every renamed or replaced Rust and Python item.
 - `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
   `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
   shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.
+- `n_best_strings` and `NBestOptions`: the n best distinct strings of either tape, cyclic
+  machines and epsilons included, each with the ⊕ of its paths, so by best path in the
+  tropical semiring and by total mass in the log and probability semirings. The machine is
+  determinized on demand under a best-first search bounded by distances to the final
+  states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
+- `RankedSemiring`: a total order in which a sum is at least as good as its summands,
+  implemented by the tropical, log and probability weights.
 - Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written through
-  pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push` (weights and labels),
-  `remove_epsilons`, `prune`, `connect`, `topsort`, the rational operations, arc sorting,
-  `arc_sum`, `arc_unique`, shortest distances, `synchronize`, `intersect`, `difference`,
-  `reweight` and `encode`, in the tropical and log semirings. Each compares at the
+  pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push` (weights
+  and labels), `remove_epsilons`, `prune`, `connect`, `topsort`, the rational operations,
+  arc sorting, `arc_sum`, `arc_unique`, shortest distances, `synchronize`, `intersect`,
+  `difference`, `reweight` and `encode`, in the tropical and log semirings. Each compares at the
   strongest level that holds: the same machine; the same machine up to state numbering
   or arc order, where OpenFst numbers or orders differently; or the same relation, where
   the constructions differ. Tropical weights compare exactly; log weights within `1e-9`

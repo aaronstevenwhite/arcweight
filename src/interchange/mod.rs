@@ -78,7 +78,7 @@ use crate::utils::SymbolTable;
 use crate::{Error, Result};
 
 /// The version of the array schema this library reads and writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The convention by which an `f64` value represents a weight.
 ///

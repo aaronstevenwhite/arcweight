@@ -430,6 +430,11 @@ impl ObservedEvaluator {
             if m.final_weight(q as StateId).is_some() {
                 is_final[q] = true;
                 for leaf in 0..p.num_leaves() {
+                    for &r in p.final_arc_sources(q as StateId, leaf) {
+                        if let Some(s) = leaf_slot(leaf, &WeightSource::Arc(r))? {
+                            final_slots.push(s);
+                        }
+                    }
                     for &fq in p.final_sources(q as StateId, leaf) {
                         if let Some(s) = leaf_slot(leaf, &WeightSource::Final(fq))? {
                             final_slots.push(s);

@@ -1254,6 +1254,7 @@ fn observe<W: Semiring>(
     let mut head = 0;
     let mut combo: Key = SmallVec::from_elem(0, k);
     let mut fin: Vec<(usize, StateId)> = Vec::new();
+    let mut fin_arcs: Vec<(usize, ArcRef)> = Vec::new();
     while head < queue.len() {
         let q = queue[head].0;
         let pos = std::mem::take(&mut queue[head].1);
@@ -1274,11 +1275,15 @@ fn observe<W: Semiring>(
             leaf_states[nl + i] = pos[i];
         }
         fin.clear();
+        fin_arcs.clear();
         let complete = (0..k).all(|i| pos[i] as usize == words[i].len());
         if complete {
             if let Some(w) = m.final_weight(q) {
                 out.set_final(s, w.clone());
                 for l in 0..nl {
+                    for &r in c.p.final_arc_sources(q, l) {
+                        fin_arcs.push((l, r));
+                    }
                     for &f in c.p.final_sources(q, l) {
                         fin.push((l, f));
                     }
@@ -1288,7 +1293,7 @@ fn observe<W: Semiring>(
                 }
             }
         }
-        op.push_state(&leaf_states, c.p.filter_states(q), &mut fin);
+        op.push_state_with_final_arcs(&leaf_states, c.p.filter_states(q), &mut fin, &mut fin_arcs);
         if packed {
             index[q as usize].get_or_insert_with(|| {
                 let mut h: FxHashMap<u128, Vec<u32>> = FxHashMap::default();

@@ -32,7 +32,14 @@
 //! as arcs that lead to a label, not as epsilon moves, so the other
 //! operand's epsilon moves are kept at a state whose only arcs are failure
 //! arcs; OpenFst's sequence filter counts them as epsilon moves of the left
-//! operand and can lose those paths.
+//! operand and can lose those paths. For instance, with phi label 0 on the
+//! left operand, the left machine `0 -0:0/0.5-> 1 -1:1/1-> 2` (state 2
+//! final) composed with the right machine `0 -0:5/2-> 1 -1:1/4-> 2` (state
+//! 2 final), in the tropical semiring, relates `1` to `5 1` with weight
+//! 7.5 here, while OpenFst's `PhiMatcher` under the sequence filter returns
+//! the empty machine (the case of the kernel test
+//! `special::failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter`,
+//! run through OpenFst with `tests/golden/openfst_special.cc`).
 //!
 //! # References
 //!

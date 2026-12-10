@@ -528,6 +528,8 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- `ConcurrentFst` keeps its arc counts consistent through concurrent edits.
+  Snapshots and clones capture the graph while shared mutations wait.
 - `FailureFst::arcs_matching` yields every matching arc at the first fallback
   state with a match. Full arc traversal visits each state in a failure cycle once.
 - `StreamingShortestPath` settles each reachable state once and keeps its

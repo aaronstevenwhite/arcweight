@@ -25,7 +25,8 @@
 //! +--------------------+  +------------------+
 //! | epoch: EpochGuard  |  | final_weight     | RwLock
 //! +--------------------+  | arcs: RwLock     | Fine-grained
-//!                         | arc_count: Atomic|
+//!                         +------------------+
+//! | mutations: RwLock |  Exclusive for snapshot, clone, or compact
 //!                         +------------------+
 //! ```
 //!
@@ -149,8 +150,6 @@ struct ConcurrentState<W: Semiring> {
     final_version: AtomicU64,
     /// Outgoing arcs (protected by RwLock for concurrent access)
     arcs: RwLock<Vec<Arc<W>>>,
-    /// Arc count (cached for fast access)
-    arc_count: AtomicUsize,
 }
 
 impl<W: Semiring> ConcurrentState<W> {
@@ -159,7 +158,6 @@ impl<W: Semiring> ConcurrentState<W> {
             final_weight: RwLock::new(None),
             final_version: AtomicU64::new(0),
             arcs: RwLock::new(Vec::new()),
-            arc_count: AtomicUsize::new(0),
         }
     }
 
@@ -168,7 +166,6 @@ impl<W: Semiring> ConcurrentState<W> {
             final_weight: RwLock::new(None),
             final_version: AtomicU64::new(0),
             arcs: RwLock::new(Vec::with_capacity(arc_capacity)),
-            arc_count: AtomicUsize::new(0),
         }
     }
 
@@ -205,11 +202,10 @@ impl<W: Semiring> ConcurrentState<W> {
     fn add_arc(&self, arc: Arc<W>) {
         let mut arcs = self.arcs.write().unwrap();
         arcs.push(arc);
-        self.arc_count.fetch_add(1, Ordering::Release);
     }
 
     fn num_arcs(&self) -> usize {
-        self.arc_count.load(Ordering::Acquire)
+        self.arcs.read().unwrap().len()
     }
 
     fn get_arcs(&self) -> Vec<Arc<W>> {
@@ -217,10 +213,17 @@ impl<W: Semiring> ConcurrentState<W> {
         arcs.clone()
     }
 
-    fn clear_arcs(&self) {
+    /// Edits a published state's arcs and its contribution to the total.
+    fn edit_arcs(&self, total: &AtomicUsize, edit: impl FnOnce(&mut Vec<Arc<W>>)) {
         let mut arcs = self.arcs.write().unwrap();
-        arcs.clear();
-        self.arc_count.store(0, Ordering::Release);
+        let before = arcs.len();
+        edit(&mut arcs);
+        let after = arcs.len();
+        if after >= before {
+            total.fetch_add(after - before, Ordering::Release);
+        } else {
+            total.fetch_sub(before - after, Ordering::Release);
+        }
     }
 }
 
@@ -230,7 +233,6 @@ impl<W: Semiring> Clone for ConcurrentState<W> {
             final_weight: RwLock::new(self.final_weight.read().unwrap().clone()),
             final_version: AtomicU64::new(self.final_version.load(Ordering::Acquire)),
             arcs: RwLock::new(self.arcs.read().unwrap().clone()),
-            arc_count: AtomicUsize::new(self.arc_count.load(Ordering::Acquire)),
         }
     }
 }
@@ -269,6 +271,9 @@ impl<W: Semiring> Clone for ConcurrentState<W> {
 pub struct ConcurrentFst<W: Semiring> {
     /// Start state (NO_STATE_ID if not set)
     start: AtomicU32,
+    /// Ordinary mutations share the gate; graph-wide copies and compaction
+    /// hold it exclusively. Always acquired before the state directory.
+    mutations: RwLock<()>,
     /// State storage
     states: RwLock<Vec<Box<ConcurrentState<W>>>>,
     /// State count (cached)
@@ -293,6 +298,7 @@ impl<W: Semiring> ConcurrentFst<W> {
     pub fn new() -> Self {
         Self {
             start: AtomicU32::new(NO_STATE_ID),
+            mutations: RwLock::new(()),
             states: RwLock::new(Vec::new()),
             num_states: AtomicUsize::new(0),
             total_arcs: AtomicUsize::new(0),
@@ -308,6 +314,7 @@ impl<W: Semiring> ConcurrentFst<W> {
     pub fn with_capacity(state_capacity: usize) -> Self {
         Self {
             start: AtomicU32::new(NO_STATE_ID),
+            mutations: RwLock::new(()),
             states: RwLock::new(Vec::with_capacity(state_capacity)),
             num_states: AtomicUsize::new(0),
             total_arcs: AtomicUsize::new(0),
@@ -346,6 +353,7 @@ impl<W: Semiring> ConcurrentFst<W> {
 
         Ok(Self {
             start: AtomicU32::new(fst.start().unwrap_or(NO_STATE_ID)),
+            mutations: RwLock::new(()),
             states: RwLock::new(states),
             num_states: AtomicUsize::new(num_states),
             total_arcs: AtomicUsize::new(total_arcs),
@@ -359,6 +367,10 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Add a new state and return its ID (thread-safe)
     pub fn add_state(&self) -> StateId {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut states = self.states.write().unwrap();
         let state_id = states.len() as StateId;
         states.push(Box::new(ConcurrentState::new()));
@@ -368,6 +380,10 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Add multiple states at once (more efficient for batch operations)
     pub fn add_states(&self, count: usize) -> Vec<StateId> {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut states = self.states.write().unwrap();
         let start_id = states.len() as StateId;
 
@@ -381,11 +397,19 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Set the start state (thread-safe)
     pub fn set_start(&self, state: StateId) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.start.store(state, Ordering::Release);
     }
 
     /// Set the final weight for a state (thread-safe)
     pub fn set_final(&self, state: StateId, weight: W) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
             s.set_final(weight, self.final_versions.fetch_add(1, Ordering::AcqRel));
@@ -394,6 +418,10 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Delete the final weight for a state (thread-safe)
     pub fn delete_final(&self, state: StateId) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
             s.delete_final();
@@ -402,32 +430,37 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Add an arc to a state (thread-safe)
     pub fn add_arc(&self, state: StateId, arc: Arc<W>) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
-            s.add_arc(arc);
-            self.total_arcs.fetch_add(1, Ordering::Release);
+            s.edit_arcs(&self.total_arcs, |arcs| arcs.push(arc));
         }
     }
 
     /// Add multiple arcs at once (more efficient for batch operations)
     pub fn add_arcs(&self, state: StateId, arcs: Vec<Arc<W>>) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
-            let count = arcs.len();
-            for arc in arcs {
-                s.add_arc(arc);
-            }
-            self.total_arcs.fetch_add(count, Ordering::Release);
+            s.edit_arcs(&self.total_arcs, |state_arcs| state_arcs.extend(arcs));
         }
     }
 
     /// Clear all arcs from a state (thread-safe)
     pub fn clear_arcs(&self, state: StateId) {
+        let _mutation = self
+            .mutations
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
-            let old_count = s.num_arcs();
-            s.clear_arcs();
-            self.total_arcs.fetch_sub(old_count, Ordering::Release);
+            s.edit_arcs(&self.total_arcs, Vec::clear);
         }
     }
 
@@ -483,9 +516,13 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Create a snapshot of the FST for consistent iteration
     ///
-    /// This creates a copy of the FST at a point in time, useful when
-    /// you need consistent iteration while other threads may be modifying.
+    /// This creates a copy of the FST at a point in time. Mutations wait
+    /// while the copy is made, and other readers can still access the FST.
     pub fn snapshot(&self) -> ConcurrentFstSnapshot<W> {
+        let _snapshot = self
+            .mutations
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _pin = self.epoch.pin();
         let states = self.states.read().unwrap();
 
@@ -507,7 +544,10 @@ impl<W: Semiring> ConcurrentFst<W> {
     ///
     /// Note: This operation temporarily blocks all writers.
     pub fn compact(&self) {
-        // Get exclusive access
+        let _mutation = self
+            .mutations
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut states = self.states.write().unwrap();
         let start = self.start.load(Ordering::Acquire);
 
@@ -587,12 +627,17 @@ impl<W: Semiring> Default for ConcurrentFst<W> {
 
 impl<W: Semiring> Clone for ConcurrentFst<W> {
     fn clone(&self) -> Self {
+        let _snapshot = self
+            .mutations
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let states = self.states.read().unwrap();
         let cloned_states: Vec<Box<ConcurrentState<W>>> =
             states.iter().map(|s| Box::new((**s).clone())).collect();
 
         Self {
             start: AtomicU32::new(self.start.load(Ordering::Acquire)),
+            mutations: RwLock::new(()),
             states: RwLock::new(cloned_states),
             num_states: AtomicUsize::new(self.num_states.load(Ordering::Acquire)),
             total_arcs: AtomicUsize::new(self.total_arcs.load(Ordering::Acquire)),
@@ -739,12 +784,11 @@ impl<W: Semiring> MutableFst<W> for ConcurrentFst<W> {
     fn delete_arc(&mut self, state: StateId, arc_idx: usize) {
         let states = self.states.read().unwrap();
         if let Some(s) = states.get(state as usize) {
-            let mut arcs = s.arcs.write().unwrap();
-            if arc_idx < arcs.len() {
-                arcs.remove(arc_idx);
-                s.arc_count.fetch_sub(1, Ordering::Release);
-                self.total_arcs.fetch_sub(1, Ordering::Release);
-            }
+            s.edit_arcs(&self.total_arcs, |arcs| {
+                if arc_idx < arcs.len() {
+                    arcs.remove(arc_idx);
+                }
+            });
         }
     }
 
@@ -971,6 +1015,110 @@ mod tests {
 
         assert_eq!(cfst.num_arcs(s0), 0);
         assert_eq!(cfst.total_arcs(), 0);
+    }
+
+    #[test]
+    fn clearing_the_same_state_concurrently_counts_each_arc_once() {
+        use std::sync::Barrier;
+
+        use crate::semiring::GallicWeight;
+
+        let fst = ConcurrentFst::<GallicWeight<TropicalWeight>>::new();
+        let state = fst.add_state();
+        let weight = GallicWeight::new(vec![1; 32], TropicalWeight::one());
+        let rounds = if cfg!(miri) { 4 } else { 64 };
+        let batch = if cfg!(miri) { 8 } else { 1024 };
+        let ready = Barrier::new(3);
+        let done = Barrier::new(3);
+        let mut wrong_total = None;
+        thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    for _ in 0..rounds {
+                        ready.wait();
+                        fst.clear_arcs(state);
+                        done.wait();
+                    }
+                });
+            }
+
+            for _ in 0..rounds {
+                // heap-owning weights widen the window while the first
+                // writer drops this batch under the state's arc lock
+                let arcs = (0..batch)
+                    .map(|_| Arc::new(1, 1, weight.clone(), state))
+                    .collect();
+                fst.add_arcs(state, arcs);
+                ready.wait();
+                done.wait();
+                let total = fst.total_arcs();
+                if total != 0 {
+                    wrong_total.get_or_insert(total);
+                }
+            }
+        });
+        assert_eq!(wrong_total, None);
+        assert_eq!(fst.num_arcs(state), 0);
+    }
+
+    #[test]
+    fn snapshots_observe_cross_state_updates_in_order() {
+        use std::sync::Barrier;
+
+        let fst = ConcurrentFst::<TropicalWeight>::new();
+        let left = fst.add_state();
+        // give the writer time to advance between the two states if a
+        // snapshot reads them without excluding mutations
+        fst.add_states(if cfg!(miri) { 8 } else { 128 });
+        let right = fst.add_state();
+        fst.set_final(left, TropicalWeight::new(0.0));
+        fst.set_final(right, TropicalWeight::new(0.0));
+        let start = Barrier::new(2);
+        let rounds = if cfg!(miri) { 16 } else { 256 };
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                for generation in 1..rounds {
+                    let weight = TropicalWeight::new(generation as f32);
+                    fst.set_final(left, weight);
+                    fst.set_final(right, weight);
+                    thread::yield_now();
+                }
+            });
+            start.wait();
+            for _ in 0..rounds {
+                let snapshot = fst.snapshot();
+                // the writer always advances left before right
+                assert!(
+                    snapshot.final_weight(left).unwrap().value()
+                        >= snapshot.final_weight(right).unwrap().value()
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_concurrent_compaction_preserves_previously_borrowed_weights() {
+        let fst = ConcurrentFst::<TropicalWeight>::new();
+        let unused = fst.add_state();
+        let start = fst.add_state();
+        fst.set_start(start);
+        fst.set_final(unused, TropicalWeight::new(9.0));
+        fst.set_final(start, TropicalWeight::new(5.0));
+
+        let before_unused = Fst::final_weight(&fst, unused).unwrap();
+        let before_start = Fst::final_weight(&fst, start).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                fst.set_final(start, TropicalWeight::new(7.0));
+                fst.compact();
+            });
+        });
+
+        assert_eq!(*before_unused, TropicalWeight::new(9.0));
+        assert_eq!(*before_start, TropicalWeight::new(5.0));
+        assert_eq!(fst.start(), Some(0));
+        assert_eq!(Fst::final_weight(&fst, 0), Some(&TropicalWeight::new(7.0)));
     }
 
     #[test]

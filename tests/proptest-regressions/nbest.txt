@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc fe5fec00ad472c3f037ae4eb397a99f756088cba66b74722f45e36735e59b153 # shrinks to spec = Spec { num_states: 1, start: 0, finals: [Some(1)], arcs: [(0, 2, 0, 1, 0), (0, 2, 0, 1, 0), (0, 1, 0, 1, 0), (0, 3, 0, 1, 0), (0, 2, 0, 1, 0), (0, 2, 0, 1, 0), (0, 3, 0, 1, 0)] }, n = 9
+cc dd0ca7b9660dfb7e75956a98b5c6fd2d4f5e35107a9ffb4e6d58b329162825a3 # shrinks to the two accepted words in suffix_bound_waits_for_reported_words

@@ -52,7 +52,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/fst/concurrent_fst.rs
 
-- `struct ConcurrentFst`: same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights.
+- `struct ConcurrentFst`: same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights; state lookups pin an epoch-protected directory and snapshots exclude shared edits.
 
 ### src/fst/const_fst.rs
 

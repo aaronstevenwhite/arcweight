@@ -77,13 +77,10 @@
 //!
 //! ## [`ConcurrentFst`] - Thread-Safe Mutable FST
 //!
-//! Lock-free concurrent FST implementation for multi-threaded construction
-//! and traversal. Uses epoch-based memory reclamation.
-//!
-//! - **Use case:** Parallel FST construction and concurrent access
-//! - **Performance:** Near-linear scaling for read operations
-//! - **Memory:** Higher overhead due to synchronization primitives
-//! - **Best for:** Server applications, parallel algorithms
+//! A mutable FST for parallel construction and traversal. State lookups
+//! pin an epoch-protected directory. Each state has its own locks for arcs
+//! and final weights. A [`snapshot()`](ConcurrentFst::snapshot) captures a
+//! graph version for traversal during concurrent edits.
 //!
 //! ## [`CsrFst`] - Cache-Optimized CSR Format
 //!

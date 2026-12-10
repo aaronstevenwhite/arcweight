@@ -93,6 +93,7 @@ rand = "0.9.5"
 # VectorFst state record has one size on every target
 smallvec = { version = "1.16", features = ["union"] }
 rustc-hash = "2.1.4"
+sdd = "4.10.4"
 mimalloc = { version = "0.1.52", default-features = false, optional = true }
 
 # zero-copy serialization

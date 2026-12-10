@@ -138,7 +138,7 @@ src/fst/compact_fst.rs	`struct StreamingConfig`	unchanged	StreamingConfig	same n
 src/fst/compact_fst.rs	`enum CompressionStrategy`	unchanged	CompressionStrategy	same name
 src/fst/compact_fst.rs	`struct CompressionAnalysis`	changed	CompressionAnalysis	same name, now re-exported
 src/fst/compact_fst.rs	`struct DataCharacteristics`	unchanged	DataCharacteristics	same name
-src/fst/concurrent_fst.rs	`struct ConcurrentFst`	changed	ConcurrentFst	same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights
+src/fst/concurrent_fst.rs	`struct ConcurrentFst`	changed	ConcurrentFst	same name; stores symbol tables (`from_fst`, `clone`, `set_*_symbols`); `Fst::final_weight` reports its final weights; state lookups pin an epoch-protected directory and snapshots exclude shared edits
 src/fst/concurrent_fst.rs	`fn new`	unchanged	new	same name
 src/fst/concurrent_fst.rs	`fn with_capacity`	unchanged	with_capacity	same name
 src/fst/concurrent_fst.rs	`fn from_fst`	unchanged	from_fst	same name

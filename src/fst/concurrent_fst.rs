@@ -1,34 +1,15 @@
-//! Lock-free concurrent FST implementation for multi-threaded access.
+//! Shared construction and traversal with an epoch-protected state directory.
 //!
-//! This module provides [`ConcurrentFst`], a thread-safe FST implementation designed for
-//! high-performance concurrent read access with support for concurrent modifications.
-//! The implementation uses a combination of atomic operations and fine-grained locking
-//! to maximize parallelism while ensuring correctness.
+//! Readers pin an epoch while looking up a state, and read its arcs or final
+//! weight under that state's lock. Growing the directory preserves state IDs
+//! and amortized constant-time append. A replaced directory can be reclaimed
+//! once readers that can see it unpin. Ordinary mutations can edit separate
+//! states concurrently. Snapshot, clone, and compaction exclude mutations
+//! while they copy or replace the graph.
 //!
-//! # Thread Safety Model
-//!
-//! - **Read operations**: Lock-free for state counts and start state, fine-grained
-//!   read locks for arc access
-//! - **Write operations**: Atomic updates for scalars, write locks for collections
-//! - **Memory reclamation**: Epoch-based pattern for safe deferred cleanup
-//!
-//! # Architecture
-//!
-//! ```text
-//! ConcurrentFst<W>
-//! +--------------------+
-//! | start: AtomicU32   |  Lock-free start state access
-//! | num_states: Atomic |  Lock-free state count
-//! +--------------------+
-//! | states: RwLock     |  Coarse lock for state list
-//! |   [0..n] --------> |  ConcurrentState<W>
-//! +--------------------+  +------------------+
-//! | epoch: EpochGuard  |  | final_weight     | RwLock
-//! +--------------------+  | arcs: RwLock     | Fine-grained
-//!                         +------------------+
-//! | mutations: RwLock |  Exclusive for snapshot, clone, or compact
-//!                         +------------------+
-//! ```
+//! A final weight lent by [`Fst::final_weight`] is kept separately, for the
+//! lifetime of the machine's borrow. [`ConcurrentFst::get_final_weight`]
+//! reads an owned value when the caller does not need a lasting borrow.
 //!
 //! # Use Cases
 //!
@@ -86,59 +67,12 @@ use crate::arc::{Arc, ArcIterator};
 use crate::fst::{Fst, MutableFst, NO_STATE_ID, StateId};
 use crate::semiring::Semiring;
 
+mod directory;
+
 use super::held::HeldWeights;
+use directory::StateTable;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-
-/// Epoch-based memory reclamation for lock-free data structures
-///
-/// This provides safe memory reclamation for concurrent access patterns
-/// using a simplified epoch-based approach.
-#[derive(Debug)]
-struct EpochGuard {
-    /// Global epoch counter
-    global_epoch: AtomicU64,
-    /// Per-thread epoch tracking (simplified version)
-    active_threads: AtomicUsize,
-}
-
-impl EpochGuard {
-    fn new() -> Self {
-        Self {
-            global_epoch: AtomicU64::new(0),
-            active_threads: AtomicUsize::new(0),
-        }
-    }
-
-    /// Enter a critical section for reading
-    fn pin(&self) -> EpochPin<'_> {
-        self.active_threads.fetch_add(1, Ordering::SeqCst);
-        EpochPin { guard: self }
-    }
-
-    /// Advance the global epoch (called periodically)
-    fn advance(&self) {
-        self.global_epoch.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Check if it's safe to reclaim memory from a given epoch
-    #[allow(dead_code)]
-    fn is_safe_to_reclaim(&self, _epoch: u64) -> bool {
-        // Simplified: safe when no threads are active
-        self.active_threads.load(Ordering::SeqCst) == 0
-    }
-}
-
-/// RAII guard for epoch-based critical section
-struct EpochPin<'a> {
-    guard: &'a EpochGuard,
-}
-
-impl Drop for EpochPin<'_> {
-    fn drop(&mut self) {
-        self.guard.active_threads.fetch_sub(1, Ordering::SeqCst);
-    }
-}
 
 /// Thread-safe state for concurrent FST
 struct ConcurrentState<W: Semiring> {
@@ -237,32 +171,25 @@ impl<W: Semiring> Clone for ConcurrentState<W> {
     }
 }
 
-/// Lock-free concurrent FST implementation for multi-threaded access.
+/// A weighted finite-state transducer with shared construction methods.
 ///
-/// This FST supports concurrent read and write operations from multiple threads,
-/// using a combination of atomic operations and fine-grained reader-writer locks
-/// to maximize parallelism while maintaining correctness and linearizability.
+/// A lookup pins the current state directory. Epoch reclamation keeps
+/// replaced directories live while readers use them. The arcs and final weight
+/// of an individual state are protected by reader-writer locks. Use
+/// [`snapshot()`](Self::snapshot) to read across states in one graph version
+/// during concurrent edits.
 ///
 /// # Type Parameters
-///
-/// - `W`: The semiring weight type. Must be `Send + Sync` for thread safety.
-///
+/// - `W`: The weight of an arc or final state.
 /// # Complexity
 ///
-/// | Operation | Time Complexity | Contention |
-/// |-----------|----------------|------------|
-/// | `start()` | $`O(1)`$ | Lock-free |
-/// | `num_states()` | $`O(1)`$ | Lock-free |
-/// | `add_state()` | $`O(1)`$ amortized | Write lock |
-/// | `add_arc(s, arc)` | $`O(1)`$ | Read + state lock |
-/// | `arcs(s)` | $`O(k)`$ | Read locks |
-///
-/// # Thread Safety Guarantees
-///
-/// - **Linearizability**: All operations appear atomic and ordered
-/// - **Non-blocking reads**: Read operations never block other reads
-/// - **Isolation**: Writes to different states don't block each other
-/// - **Consistency**: Single method calls see consistent state views
+/// | Operation | Time | Synchronization |
+/// | --- | --- | --- |
+/// | `start()` | $`O(1)`$ | Atomic load |
+/// | `num_states()` | $`O(1)`$ | Pinned directory lookup |
+/// | `add_state()` | $`O(1)`$ amortized | Serialized append |
+/// | `add_arc(s, arc)` | $`O(1)`$ amortized | Shared mutation gate and state write lock |
+/// | `arcs(s)` | $`O(k)`$ for $`k`$ arcs | State read lock and copy |
 ///
 /// # References
 ///
@@ -275,13 +202,9 @@ pub struct ConcurrentFst<W: Semiring> {
     /// hold it exclusively. Always acquired before the state directory.
     mutations: RwLock<()>,
     /// State storage
-    states: RwLock<Vec<Box<ConcurrentState<W>>>>,
-    /// State count (cached)
-    num_states: AtomicUsize,
+    states: StateTable<ConcurrentState<W>>,
     /// Total arc count (cached)
     total_arcs: AtomicUsize,
-    /// Epoch guard for memory safety
-    epoch: EpochGuard,
     /// Properties cache
     properties: RwLock<crate::properties::FstProperties>,
     /// input and output symbol tables
@@ -299,10 +222,8 @@ impl<W: Semiring> ConcurrentFst<W> {
         Self {
             start: AtomicU32::new(NO_STATE_ID),
             mutations: RwLock::new(()),
-            states: RwLock::new(Vec::new()),
-            num_states: AtomicUsize::new(0),
+            states: StateTable::new(0),
             total_arcs: AtomicUsize::new(0),
-            epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
             symbols: [None, None],
             final_versions: AtomicU64::new(1),
@@ -315,10 +236,8 @@ impl<W: Semiring> ConcurrentFst<W> {
         Self {
             start: AtomicU32::new(NO_STATE_ID),
             mutations: RwLock::new(()),
-            states: RwLock::new(Vec::with_capacity(state_capacity)),
-            num_states: AtomicUsize::new(0),
+            states: StateTable::new(state_capacity),
             total_arcs: AtomicUsize::new(0),
-            epoch: EpochGuard::new(),
             properties: RwLock::new(crate::properties::FstProperties::default()),
             symbols: [None, None],
             final_versions: AtomicU64::new(1),
@@ -346,7 +265,7 @@ impl<W: Semiring> ConcurrentFst<W> {
                 state.add_arc(arc.clone());
             }
 
-            states.push(Box::new(state));
+            states.push(state);
         }
 
         let total_arcs: usize = states.iter().map(|s| s.num_arcs()).sum();
@@ -354,10 +273,8 @@ impl<W: Semiring> ConcurrentFst<W> {
         Ok(Self {
             start: AtomicU32::new(fst.start().unwrap_or(NO_STATE_ID)),
             mutations: RwLock::new(()),
-            states: RwLock::new(states),
-            num_states: AtomicUsize::new(num_states),
+            states: StateTable::with_states(states.into_iter()),
             total_arcs: AtomicUsize::new(total_arcs),
-            epoch: EpochGuard::new(),
             properties: RwLock::new(fst.properties()),
             symbols: [fst.input_symbols().cloned(), fst.output_symbols().cloned()],
             final_versions: AtomicU64::new(num_states as u64 + 1),
@@ -371,11 +288,9 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut states = self.states.write().unwrap();
-        let state_id = states.len() as StateId;
-        states.push(Box::new(ConcurrentState::new()));
-        self.num_states.fetch_add(1, Ordering::Release);
-        state_id
+        self.states
+            .push(std::iter::once(ConcurrentState::new()))
+            .start as StateId
     }
 
     /// Add multiple states at once (more efficient for batch operations)
@@ -384,15 +299,10 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut states = self.states.write().unwrap();
-        let start_id = states.len() as StateId;
-
-        for _ in 0..count {
-            states.push(Box::new(ConcurrentState::new()));
-        }
-
-        self.num_states.fetch_add(count, Ordering::Release);
-        (start_id..start_id + count as StateId).collect()
+        self.states
+            .push((0..count).map(|_| ConcurrentState::new()))
+            .map(|id| id as StateId)
+            .collect()
     }
 
     /// Set the start state (thread-safe)
@@ -410,10 +320,9 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
+        self.with_state(state, |s| {
             s.set_final(weight, self.final_versions.fetch_add(1, Ordering::AcqRel));
-        }
+        });
     }
 
     /// Delete the final weight for a state (thread-safe)
@@ -422,10 +331,7 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
-            s.delete_final();
-        }
+        self.with_state(state, ConcurrentState::delete_final);
     }
 
     /// Add an arc to a state (thread-safe)
@@ -434,10 +340,9 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
+        self.with_state(state, |s| {
             s.edit_arcs(&self.total_arcs, |arcs| arcs.push(arc));
-        }
+        });
     }
 
     /// Add multiple arcs at once (more efficient for batch operations)
@@ -446,10 +351,9 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
+        self.with_state(state, |s| {
             s.edit_arcs(&self.total_arcs, |state_arcs| state_arcs.extend(arcs));
-        }
+        });
     }
 
     /// Clear all arcs from a state (thread-safe)
@@ -458,10 +362,9 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
+        self.with_state(state, |s| {
             s.edit_arcs(&self.total_arcs, Vec::clear);
-        }
+        });
     }
 
     /// Get the total number of arcs in the FST
@@ -471,47 +374,33 @@ impl<W: Semiring> ConcurrentFst<W> {
 
     /// Check if a state is final (thread-safe)
     pub fn is_final(&self, state: StateId) -> bool {
-        let states = self.states.read().unwrap();
-        states
-            .get(state as usize)
-            .map(|s| s.is_final())
+        self.with_state(state, ConcurrentState::is_final)
             .unwrap_or(false)
     }
 
     /// Get final weight (returns owned copy for thread safety)
     pub fn get_final_weight(&self, state: StateId) -> Option<W> {
-        let states = self.states.read().unwrap();
-        states
-            .get(state as usize)
-            .and_then(|s| s.get_final_weight())
+        self.with_state(state, ConcurrentState::get_final_weight)
+            .flatten()
     }
 
     /// Get arcs from a state (returns owned copy for thread safety)
     pub fn get_arcs(&self, state: StateId) -> Vec<Arc<W>> {
-        let states = self.states.read().unwrap();
-        states
-            .get(state as usize)
-            .map(|s| s.get_arcs())
+        self.with_state(state, ConcurrentState::get_arcs)
             .unwrap_or_default()
     }
 
-    /// Execute a function with read access to state data
-    ///
-    /// This allows efficient access without copying when the callback
-    /// processes data immediately.
-    #[cfg(test)]
+    /// Executes a callback while the directory containing the state is pinned.
     fn with_state<R, F>(&self, state: StateId, f: F) -> Option<R>
     where
         F: FnOnce(&ConcurrentState<W>) -> R,
     {
-        let states = self.states.read().unwrap();
-        states.get(state as usize).map(|s| f(s))
+        self.states.with(|states| states.get(state as usize).map(f))
     }
 
     /// Iterate over all states (returns state IDs)
     pub fn states(&self) -> impl Iterator<Item = StateId> + use<W> {
-        let num = self.num_states.load(Ordering::Acquire);
-        0..num as StateId
+        0..self.num_states() as StateId
     }
 
     /// Create a snapshot of the FST for consistent iteration
@@ -523,16 +412,15 @@ impl<W: Semiring> ConcurrentFst<W> {
             .mutations
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _pin = self.epoch.pin();
-        let states = self.states.read().unwrap();
-
-        let snapshot_states: Vec<SnapshotState<W>> = states
-            .iter()
-            .map(|s| SnapshotState {
-                final_weight: s.get_final_weight(),
-                arcs: s.get_arcs(),
-            })
-            .collect();
+        let snapshot_states = self.states.with(|states| {
+            states
+                .iter()
+                .map(|s| SnapshotState {
+                    final_weight: s.get_final_weight(),
+                    arcs: s.get_arcs(),
+                })
+                .collect()
+        });
 
         ConcurrentFstSnapshot {
             start: self.start.load(Ordering::Acquire),
@@ -540,82 +428,74 @@ impl<W: Semiring> ConcurrentFst<W> {
         }
     }
 
-    /// Compact the FST by removing unreachable states
+    /// Removes unreachable states and renumbers the remaining ones.
     ///
-    /// Note: This operation temporarily blocks all writers.
+    /// This operation temporarily blocks writers. Use a
+    /// [`snapshot()`](Self::snapshot) to traverse one graph version while
+    /// compaction is possible.
     pub fn compact(&self) {
         let _mutation = self
             .mutations
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut states = self.states.write().unwrap();
         let start = self.start.load(Ordering::Acquire);
+        let Some((next, new_start, total)) = self.states.with(|states| {
+            let len = states.len();
+            if start as usize >= len {
+                return None;
+            }
+            let mut reachable = vec![false; len];
+            reachable[start as usize] = true;
+            let mut queue = std::collections::VecDeque::from([start]);
 
-        if start == NO_STATE_ID || states.is_empty() {
+            while let Some(state) = queue.pop_front() {
+                for arc in states.get(state as usize)?.get_arcs() {
+                    let reached = reachable.get_mut(arc.nextstate as usize)?;
+                    if !*reached {
+                        *reached = true;
+                        queue.push_back(arc.nextstate);
+                    }
+                }
+            }
+
+            let mut old_to_new = vec![NO_STATE_ID; len];
+            let mut kept = 0;
+            for (old, &reached) in reachable.iter().enumerate() {
+                if reached {
+                    old_to_new[old] = kept;
+                    kept += 1;
+                }
+            }
+
+            let mut next = Vec::with_capacity(kept as usize);
+            let mut total = 0;
+            for (old, state) in states.iter().enumerate() {
+                if reachable[old] {
+                    let arcs = state.get_arcs();
+                    let new_state = ConcurrentState::with_capacity(arcs.len());
+                    if let Some(weight) = state.get_final_weight() {
+                        let version = self.final_versions.fetch_add(1, Ordering::AcqRel);
+                        new_state.set_final(weight, version);
+                    }
+
+                    total += arcs.len();
+                    for mut arc in arcs {
+                        arc.nextstate = old_to_new[arc.nextstate as usize];
+                        new_state.add_arc(arc);
+                    }
+
+                    next.push(new_state);
+                }
+            }
+
+            Some((next, old_to_new[start as usize], total))
+        }) else {
             return;
-        }
+        };
 
-        // Find reachable states using BFS
-        let mut reachable = vec![false; states.len()];
-        let mut queue = std::collections::VecDeque::new();
-
-        reachable[start as usize] = true;
-        queue.push_back(start);
-
-        while let Some(state) = queue.pop_front() {
-            let arcs = states[state as usize].get_arcs();
-            for arc in arcs {
-                if !reachable[arc.nextstate as usize] {
-                    reachable[arc.nextstate as usize] = true;
-                    queue.push_back(arc.nextstate);
-                }
-            }
-        }
-
-        // Create mapping from old to new state IDs
-        let mut old_to_new: Vec<StateId> = vec![NO_STATE_ID; states.len()];
-        let mut new_id = 0;
-        for (old_id, &is_reachable) in reachable.iter().enumerate() {
-            if is_reachable {
-                old_to_new[old_id] = new_id;
-                new_id += 1;
-            }
-        }
-
-        // Create new state list with remapped arc targets
-        let mut new_states = Vec::with_capacity(new_id as usize);
-        let mut new_total_arcs = 0;
-
-        for (old_id, state) in states.drain(..).enumerate() {
-            if reachable[old_id] {
-                // Remap arc targets
-                let mut arcs = state.get_arcs();
-                for arc in &mut arcs {
-                    arc.nextstate = old_to_new[arc.nextstate as usize];
-                }
-
-                let new_state = ConcurrentState::with_capacity(arcs.len());
-                if let Some(w) = state.get_final_weight() {
-                    new_state.set_final(w, self.final_versions.fetch_add(1, Ordering::AcqRel));
-                }
-                for arc in arcs {
-                    new_state.add_arc(arc);
-                }
-                new_total_arcs += new_state.num_arcs();
-
-                new_states.push(Box::new(new_state));
-            }
-        }
-
-        // Update state
-        *states = new_states;
-        self.num_states.store(states.len(), Ordering::Release);
-        self.total_arcs.store(new_total_arcs, Ordering::Release);
-        self.start
-            .store(old_to_new[start as usize], Ordering::Release);
-
-        // Advance epoch to allow memory reclamation
-        self.epoch.advance();
+        self.states.replace(next.into_iter());
+        self.total_arcs.store(total, Ordering::Release);
+        self.start.store(new_start, Ordering::Release);
     }
 }
 
@@ -631,17 +511,13 @@ impl<W: Semiring> Clone for ConcurrentFst<W> {
             .mutations
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let states = self.states.read().unwrap();
-        let cloned_states: Vec<Box<ConcurrentState<W>>> =
-            states.iter().map(|s| Box::new((**s).clone())).collect();
+        let cloned_states: Vec<_> = self.states.with(|states| states.iter().cloned().collect());
 
         Self {
             start: AtomicU32::new(self.start.load(Ordering::Acquire)),
             mutations: RwLock::new(()),
-            states: RwLock::new(cloned_states),
-            num_states: AtomicUsize::new(self.num_states.load(Ordering::Acquire)),
+            states: StateTable::with_states(cloned_states.into_iter()),
             total_arcs: AtomicUsize::new(self.total_arcs.load(Ordering::Acquire)),
-            epoch: EpochGuard::new(),
             properties: RwLock::new(*self.properties.read().unwrap()),
             symbols: self.symbols.clone(),
             final_versions: AtomicU64::new(self.final_versions.load(Ordering::Acquire)),
@@ -653,16 +529,12 @@ impl<W: Semiring> Clone for ConcurrentFst<W> {
 impl<W: Semiring> std::fmt::Debug for ConcurrentFst<W> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConcurrentFst")
-            .field("num_states", &self.num_states.load(Ordering::Acquire))
+            .field("num_states", &self.num_states())
             .field("total_arcs", &self.total_arcs.load(Ordering::Acquire))
             .field("start", &self.start.load(Ordering::Acquire))
             .finish()
     }
 }
-
-// Thread-safe trait implementations
-unsafe impl<W: Semiring + Send> Send for ConcurrentFst<W> {}
-unsafe impl<W: Semiring + Send + Sync> Sync for ConcurrentFst<W> {}
 
 /// Iterator over arcs from a concurrent FST state
 #[derive(Debug)]
@@ -729,23 +601,17 @@ impl<W: Semiring> Fst<W> for ConcurrentFst<W> {
     /// `&mut self`. [`get_final_weight`](ConcurrentFst::get_final_weight)
     /// returns an owned copy without holding one.
     fn final_weight(&self, state: StateId) -> Option<&W> {
-        let (version, weight) = {
-            let states = self.states.read().unwrap();
-            states.get(state as usize)?.versioned_final_weight()
-        };
+        let (version, weight) = self.with_state(state, ConcurrentState::versioned_final_weight)?;
         let weight = weight?;
         Some(self.held.hold(state, version, || weight))
     }
 
     fn num_states(&self) -> usize {
-        self.num_states.load(Ordering::Acquire)
+        self.states.with(directory::Directory::len)
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
-        let states = self.states.read().unwrap();
-        states
-            .get(state as usize)
-            .map(|s| s.num_arcs())
+        self.with_state(state, ConcurrentState::num_arcs)
             .unwrap_or(0)
     }
 
@@ -782,36 +648,29 @@ impl<W: Semiring> MutableFst<W> for ConcurrentFst<W> {
     }
 
     fn delete_arc(&mut self, state: StateId, arc_idx: usize) {
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
+        self.with_state(state, |s| {
             s.edit_arcs(&self.total_arcs, |arcs| {
                 if arc_idx < arcs.len() {
                     arcs.remove(arc_idx);
                 }
             });
-        }
+        });
     }
 
     fn reserve_states(&mut self, n: usize) {
-        let mut states = self.states.write().unwrap();
-        states.reserve(n);
+        self.states.reserve(n);
     }
 
     fn reserve_arcs(&mut self, state: StateId, n: usize) {
-        let states = self.states.read().unwrap();
-        if let Some(s) = states.get(state as usize) {
-            let mut arcs = s.arcs.write().unwrap();
-            arcs.reserve(n);
-        }
+        self.with_state(state, |s| s.arcs.write().unwrap().reserve(n));
     }
 
     fn clear(&mut self) {
-        let mut states = self.states.write().unwrap();
-        states.clear();
+        let old_states = self.states.take();
         self.start.store(NO_STATE_ID, Ordering::Release);
-        self.num_states.store(0, Ordering::Release);
         self.total_arcs.store(0, Ordering::Release);
         self.held.release();
+        drop(old_states);
     }
 
     fn set_input_symbols(&mut self, table: Option<std::sync::Arc<crate::utils::SymbolTable>>) {

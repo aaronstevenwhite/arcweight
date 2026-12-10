@@ -35,7 +35,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KNOWN = ROOT / "ci" / "miri-stacked-borrows-known.txt"
 # the modules that contain `unsafe`; `main` refuses to run when the source disagrees
-MODULES = ("optimization::simd_ops", "fst::csr_fst", "fst::concurrent_fst", "fst::held", "io::rkyv_format")
+MODULES = (
+    "optimization::simd_ops",
+    "fst::csr_fst",
+    "fst::concurrent_fst::directory",
+    "fst::held",
+    "io::rkyv_format",
+)
 STRICT = "-Zmiri-strict-provenance"
 STACKED_BORROWS = "tag does not exist in the borrow stack"
 
@@ -145,7 +151,9 @@ def main() -> int:
     if unsafe_modules() != set(MODULES):
         raise SystemExit(f"MODULES {sorted(MODULES)} differ from the modules with `unsafe` code {sorted(unsafe_modules())}")
     tests = known()
-    modules = "test(/^(" + "|".join(re.escape(m) for m in MODULES) + ")::/)"
+    # Also exercise the public ConcurrentFst operations that use its unsafe directory.
+    tested_modules = (*MODULES, "fst::concurrent_fst::tests")
+    modules = "test(/^(" + "|".join(re.escape(m) for m in tested_modules) + ")::/)"
     problems = []
     if miri(target, f"{STRICT} -Zmiri-tree-borrows", modules).returncode != 0:
         problems.append("Tree Borrows: a test failed")

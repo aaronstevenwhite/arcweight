@@ -27,7 +27,12 @@
 //! zero, which turns the matched operand's epsilon arcs into failure arcs.
 //! Where OpenFst would loop forever (a cycle of failure arcs) or reports an
 //! error (two failure arcs at one state, the other operand writing the
-//! special label), composition returns [`Error::Precondition`].
+//! special label), composition returns [`Error::Precondition`]. One result
+//! differs: with a phi label of 0, the composition filter sees failure arcs
+//! as arcs that lead to a label, not as epsilon moves, so the other
+//! operand's epsilon moves are kept at a state whose only arcs are failure
+//! arcs; OpenFst's sequence filter counts them as epsilon moves of the left
+//! operand and can lose those paths.
 //!
 //! # References
 //!
@@ -224,7 +229,7 @@ impl Special {
     }
 
     /// Returns the shared-tape label of an arc of the matched operand.
-    fn key<W: Semiring>(&self, a: &Arc<W>) -> Label {
+    pub(crate) fn key<W: Semiring>(&self, a: &Arc<W>) -> Label {
         match self.side {
             MatchSide::Right => a.ilabel,
             MatchSide::Left => a.olabel,

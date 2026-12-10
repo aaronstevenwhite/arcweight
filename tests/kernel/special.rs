@@ -151,34 +151,44 @@ fn expand<W: OSemiring>(m: &OMachine<W>, sp: &SpecialMatcher) -> OMachine<W> {
 /// The relation of composing `t1` with `t2` with the special label, by
 /// expansion.
 fn expected<W: Bridge>(t1: &Spec, t2: &Spec, sp: &SpecialMatcher) -> Relation<W::O> {
-    let (m1, m2) = (
-        machines::spec_oracle::<W>(t1),
-        machines::spec_oracle::<W>(t2),
-    );
+    expected_of(
+        &machines::spec_oracle::<W>(t1),
+        &machines::spec_oracle::<W>(t2),
+        sp,
+    )
+}
+
+/// The relation of composing `m1` with `m2` with the special label, by
+/// expansion; both machines are acyclic apart from special self-loops.
+fn expected_of<W: OSemiring>(
+    m1: &OMachine<W>,
+    m2: &OMachine<W>,
+    sp: &SpecialMatcher,
+) -> Relation<W> {
     // The expanded machine's only cycles are self-loops that read a label of
     // the shared tape, whose length the other machine bounds.
     match sp.side {
         MatchSide::Right => {
-            let r1 = oracle::relation(&m1, t1.num_states);
+            let r1 = oracle::relation(m1, m1.num_states);
             let bound = r1.keys().map(|(_, y)| y.len()).max().unwrap_or(0);
-            let e = expand(&m2, sp);
+            let e = expand(m2, sp);
             let r2 = oracle::relation_bounded(
                 &e,
                 bound,
                 usize::MAX,
-                4 * (bound + 1) * (t2.num_states + 1),
+                4 * (bound + 1) * (m2.num_states + 1),
             );
             oracle::compose_relations(&r1, &r2)
         }
         MatchSide::Left => {
-            let r2 = oracle::relation(&m2, t2.num_states);
+            let r2 = oracle::relation(m2, m2.num_states);
             let bound = r2.keys().map(|(y, _)| y.len()).max().unwrap_or(0);
-            let e = expand(&m1, sp);
+            let e = expand(m1, sp);
             let r1 = oracle::relation_bounded(
                 &e,
                 usize::MAX,
                 bound,
-                4 * (bound + 1) * (t1.num_states + 1),
+                4 * (bound + 1) * (m1.num_states + 1),
             );
             oracle::compose_relations(&r1, &r2)
         }
@@ -701,4 +711,267 @@ fn special_arcs_on_the_left_operand() {
         (rel[&(vec![1, 2], vec![1, 2])].0 - 3.75).abs() < 1e-9,
         "{rel:?}"
     );
+}
+
+/// One case of `tests/golden/openfst_special.txt`.
+#[derive(Debug, Default)]
+struct GoldenCase {
+    id: usize,
+    special: Option<SpecialMatcher>,
+    machines: Vec<VectorFst<LogWeight>>,
+    states: usize,
+    error: bool,
+    result: Option<OMachine<oracle::Real>>,
+}
+
+const GOLDEN: &str = include_str!("../golden/openfst_special.txt");
+
+fn parse_golden() -> Vec<GoldenCase> {
+    let mut cases = Vec::new();
+    let mut cur = GoldenCase::default();
+    for line in GOLDEN.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let n = |i: usize| f[i].parse::<usize>().unwrap();
+        let w = |i: usize| f[i].parse::<f64>().unwrap();
+        match f[0] {
+            "case" => {
+                let kind = match (f[2], f[6]) {
+                    ("sigma", _) => SpecialKind::Sigma,
+                    ("rho", _) => SpecialKind::Rho,
+                    ("phi", loops) => SpecialKind::Phi {
+                        self_loops: loops == "1",
+                    },
+                    (other, _) => panic!("unknown kind {other}"),
+                };
+                let side = if f[4] == "right" {
+                    MatchSide::Right
+                } else {
+                    MatchSide::Left
+                };
+                let rewrite = match f[5] {
+                    "auto" => RewriteMode::Auto,
+                    "always" => RewriteMode::Always,
+                    _ => RewriteMode::Never,
+                };
+                cur.id = n(1);
+                cur.special = Some(SpecialMatcher {
+                    kind,
+                    label: n(3) as u32,
+                    side,
+                    rewrite,
+                });
+            }
+            "machine" => {
+                let mut m = VectorFst::<LogWeight>::new();
+                for _ in 0..n(2) {
+                    m.add_state();
+                }
+                m.set_start(n(3) as StateId);
+                cur.machines.push(m);
+            }
+            "final" => {
+                let m = cur.machines.last_mut().unwrap();
+                m.set_final(n(1) as StateId, LogWeight::new(w(2)));
+            }
+            "arc" => {
+                let m = cur.machines.last_mut().unwrap();
+                m.add_arc(
+                    n(1) as StateId,
+                    Arc::new(
+                        n(2) as u32,
+                        n(3) as u32,
+                        LogWeight::new(w(4)),
+                        n(5) as StateId,
+                    ),
+                );
+            }
+            "result" => {
+                cur.states = n(1);
+                cur.error = f[3] == "1";
+                let start: i64 = f[2].parse().unwrap();
+                cur.result = Some(OMachine {
+                    num_states: n(1),
+                    start: (start >= 0).then_some(start as usize),
+                    finals: vec![None; n(1)],
+                    arcs: Vec::new(),
+                });
+            }
+            "rfinal" => {
+                let r = cur.result.as_mut().unwrap();
+                r.finals[n(1)] = Some(oracle::Real((-w(2)).exp()));
+            }
+            "rarc" => {
+                let r = cur.result.as_mut().unwrap();
+                r.arcs.push(OArc {
+                    src: n(1),
+                    ilabel: n(2) as u32,
+                    olabel: n(3) as u32,
+                    weight: oracle::Real((-w(4)).exp()),
+                    dst: n(5),
+                });
+            }
+            "end" => cases.push(std::mem::take(&mut cur)),
+            other => panic!("unknown golden record {other}"),
+        }
+    }
+    cases
+}
+
+/// Composition with every special kind, on both operands, in every rewrite
+/// mode, gives OpenFst's machine on the 1000 cases of the golden file: the
+/// same number of states and arcs and the same weighted relation, final
+/// weights through failure arcs included, and the provenance product equals
+/// every composed weight. The exception is a phi label of 0 on the left
+/// operand, where OpenFst's sequence filter counts failure arcs as epsilon
+/// moves: there the expansion oracle decides, OpenFst's relation must lie
+/// within it, and the number of cases where OpenFst loses paths is
+/// recorded (none of these 100 cases; the hand-built case in
+/// `failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter` is one).
+/// Coverage: at least 300 cases have a nonempty relation and at least 36
+/// take a final weight through a failure arc (410 and 48 when the file was
+/// generated).
+#[test]
+fn special_labels_match_openfst() {
+    let cases = parse_golden();
+    assert_eq!(cases.len(), 1000);
+    let (mut nonempty, mut failure_finals) = (0, 0);
+    let (mut phi_epsilon_left, mut openfst_lost) = (0, 0);
+    for case in &cases {
+        let sp = case.special.unwrap();
+        assert!(!case.error, "case {}: OpenFst reported an error", case.id);
+        let (a, b) = (&case.machines[0], &case.machines[1]);
+        let (c, prov): (VectorFst<LogWeight>, _) =
+            compose_with_provenance(a, b, SequenceFilter::default(), &options(sp))
+                .unwrap_or_else(|e| panic!("case {}: {e}", case.id));
+        let theirs = case.result.as_ref().unwrap();
+        let ours = machines::to_oracle::<LogWeight, _>(&c);
+        let (r1, r2) = (
+            oracle::relation(&ours, ours.num_states.max(1)),
+            oracle::relation(theirs, theirs.num_states.max(1)),
+        );
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-4 * a.abs().max(b.abs()).max(1.0);
+        if sp.label == 0 && sp.side == MatchSide::Left {
+            // OpenFst's sequence filter counts the left machine's failure
+            // arcs as epsilon moves (it reads the machine, not the
+            // matcher), so it may lose the paths on which the right
+            // machine's epsilon move comes before a failure (see
+            // `failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter`)
+            // and numbers filter states differently. Here the expansion
+            // oracle decides, and OpenFst's relation must be part of it.
+            let m1 = machines::to_oracle::<LogWeight, _>(a);
+            let m2 = machines::to_oracle::<LogWeight, _>(b);
+            let want = expected_of(&m1, &m2, &sp);
+            if let Some(d) = diff_relations(&want, &r1) {
+                panic!("case {} {sp:?}: {d}", case.id);
+            }
+            for (k, v) in &r2 {
+                let w = r1.get(k).map_or(0.0, |w| w.0);
+                assert!(
+                    v.0 <= w + 1e-4 * w.max(1.0),
+                    "case {} {sp:?}: {k:?}: OpenFst {} exceeds {w}",
+                    case.id,
+                    v.0
+                );
+            }
+            if r1.len() != r2.len() || r1.iter().any(|(k, w)| !close(w.0, r2[k].0)) {
+                openfst_lost += 1;
+            }
+            phi_epsilon_left += 1;
+            continue;
+        }
+        let arcs = theirs.arcs.len();
+        assert_eq!(
+            (c.num_states(), c.num_arcs_total()),
+            (case.states, arcs),
+            "case {} {sp:?}: sizes differ from OpenFst",
+            case.id
+        );
+        assert_eq!(
+            r1.keys().collect::<Vec<_>>(),
+            r2.keys().collect::<Vec<_>>(),
+            "case {} {sp:?}: relation supports differ",
+            case.id
+        );
+        for (k, w) in &r1 {
+            let v = r2[k].0;
+            assert!(
+                close(w.0, v),
+                "case {} {sp:?}: {k:?}: {} vs OpenFst {v}",
+                case.id,
+                w.0
+            );
+        }
+        if !r1.is_empty() {
+            nonempty += 1;
+        }
+        check_laws::<LogWeight, _, _>(&[a, b], &c, &prov)
+            .unwrap_or_else(|e| panic!("case {}: {e}", case.id));
+        let leaf = if sp.side == MatchSide::Right { 1 } else { 0 };
+        if (0..c.num_states() as StateId).any(|s| !prov.final_arc_sources(s, leaf).is_empty()) {
+            failure_finals += 1;
+        }
+    }
+    assert_eq!((phi_epsilon_left, openfst_lost), (100, 0));
+    assert!(
+        nonempty >= 300,
+        "only {nonempty} cases have a nonempty relation"
+    );
+    assert!(
+        failure_finals >= 36,
+        "only {failure_finals} cases follow a failure arc to a final weight"
+    );
+}
+
+/// Under a phi label of 0 the matched operand's epsilon arcs are failure
+/// arcs, not epsilon moves, so a filter must not count them as epsilon
+/// moves: a left state whose only arc is a failure arc still lets the right
+/// machine's epsilon move come first (sequence filter), and mirrored for the
+/// right operand (alternative sequence filter). Relation: `a` to `x a`.
+/// OpenFst's `PhiMatcher` with the sequence filter returns the empty
+/// machine on the first case (checked with `tests/golden/openfst_special.cc`),
+/// because its filter reads the left machine's epsilon count, failure arcs
+/// included.
+#[test]
+fn failure_arcs_on_epsilon_are_not_epsilon_moves_to_the_filter() {
+    let tropical = |v: f32| TropicalWeight::new(v);
+    let mut failing = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        failing.add_state();
+    }
+    failing.set_start(0);
+    failing.set_final(2, TropicalWeight::one());
+    failing.add_arc(0, Arc::new(0, 0, tropical(0.5), 1));
+    failing.add_arc(1, Arc::new(1, 1, tropical(1.0), 2));
+    let mut epsilon_first = VectorFst::<TropicalWeight>::new();
+    for _ in 0..3 {
+        epsilon_first.add_state();
+    }
+    epsilon_first.set_start(0);
+    epsilon_first.set_final(2, TropicalWeight::one());
+    epsilon_first.add_arc(0, Arc::new(0, 5, tropical(2.0), 1));
+    epsilon_first.add_arc(1, Arc::new(1, 1, tropical(4.0), 2));
+    let left = options(SpecialMatcher::phi(0).on(MatchSide::Left));
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&failing, &epsilon_first, SequenceFilter::default(), &left).unwrap();
+    let rel = relation_of::<TropicalWeight, _>(&c);
+    assert_eq!(rel.keys().collect::<Vec<_>>(), vec![&(vec![1], vec![5, 1])]);
+    assert!(
+        (rel[&(vec![1], vec![5, 1])].0 - 7.5).abs() < 1e-9,
+        "{rel:?}"
+    );
+    // The mirror image: the failure arc on the right machine's input, the
+    // epsilon move on the left machine's output, alternative sequencing.
+    let mirror_left: VectorFst<TropicalWeight> =
+        arcweight::algorithms::invert(&epsilon_first).unwrap();
+    let mirror_right: VectorFst<TropicalWeight> = arcweight::algorithms::invert(&failing).unwrap();
+    let right = options(SpecialMatcher::phi(0));
+    let c: VectorFst<TropicalWeight> = compose_with(
+        &mirror_left,
+        &mirror_right,
+        AltSequenceFilter::default(),
+        &right,
+    )
+    .unwrap();
+    let rel = relation_of::<TropicalWeight, _>(&c);
+    assert_eq!(rel.keys().collect::<Vec<_>>(), vec![&(vec![5, 1], vec![1])]);
 }

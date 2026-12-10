@@ -8,6 +8,7 @@ use crate::fst::{Label, StateId};
 use crate::semiring::Semiring;
 use crate::{Error, Result};
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 
 /// How composition finds the right machine's arcs whose input label equals
 /// a given label.
@@ -739,18 +740,44 @@ where
         MatchSide::Right => failure_final(right, s2, f2.clone(), sp, kind, algorithm)?,
         MatchSide::Left => failure_final(left, s1, f1.clone(), sp, kind, algorithm)?,
     };
+    // The filter sees the moves. Under a phi label of 0 the matched
+    // operand's epsilon arcs are failure arcs: not epsilon moves, but arcs
+    // that lead to matches that read a label. The view shows them with the
+    // label `Label::MAX` on the shared tape, so a filter that counts
+    // epsilon moves (the sequencing filters) neither counts them nor takes
+    // a state whose only arcs are failure arcs for a dead end.
+    let moves: Cow<'_, [Arc<W>]> = if sp.epsilon_fails() {
+        Cow::Owned(
+            lookup
+                .arcs
+                .iter()
+                .map(|a| {
+                    let mut v = a.clone();
+                    if sp.key(a) == 0 {
+                        match sp.side {
+                            MatchSide::Right => v.ilabel = Label::MAX,
+                            MatchSide::Left => v.olabel = Label::MAX,
+                        }
+                    }
+                    v
+                })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(&lookup.arcs)
+    };
     let (e1, e2, arcs1, arcs2): (Option<W>, Option<W>, &[Arc<W>], &[Arc<W>]) = if on_right {
         (
             f1,
             matched_final.as_ref().map(|m| m.0.clone()),
             &other,
-            &lookup.arcs,
+            &moves,
         )
     } else {
         (
             matched_final.as_ref().map(|m| m.0.clone()),
             f2,
-            &lookup.arcs,
+            &moves,
             &other,
         )
     };

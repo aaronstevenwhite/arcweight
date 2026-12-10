@@ -180,6 +180,15 @@ pub trait ComposeFilter<W: Semiring> {
     fn pending_label(&self) -> Option<Label> {
         None
     }
+
+    /// Returns whether the filter stays exact when one operand carries
+    /// special (sigma, rho, or phi) arcs, whose labels stand for other
+    /// labels. A filter that reads the operands' labels ahead of the
+    /// matcher returns `false`, and composition with a special label then
+    /// refuses it. The default is `true`.
+    fn admits_special_matching(&self) -> bool {
+        true
+    }
 }
 
 fn count_output_epsilons<W: Semiring>(arcs: &[Arc<W>]) -> usize {
@@ -510,5 +519,9 @@ where
 
     fn pending_label(&self) -> Option<Label> {
         self.inner.pending_label()
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        self.inner.admits_special_matching()
     }
 }

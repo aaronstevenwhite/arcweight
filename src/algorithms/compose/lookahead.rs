@@ -260,6 +260,10 @@ impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for LookaheadFilter<F> {
     fn pending_label(&self) -> Option<Label> {
         self.inner.pending_label()
     }
+
+    fn admits_special_matching(&self) -> bool {
+        false
+    }
 }
 
 /// A lookahead filter that also pushes weights toward the start state.
@@ -392,6 +396,10 @@ where
 
     fn pending_label(&self) -> Option<Label> {
         self.inner.pending_label()
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        self.inner.admits_special_matching()
     }
 }
 
@@ -577,5 +585,9 @@ impl<W: Semiring, F: ComposeFilter<W>> ComposeFilter<W> for PushLabelsFilter<W, 
 
     fn pending_label(&self) -> Option<Label> {
         self.owed.map(|(label, _)| label)
+    }
+
+    fn admits_special_matching(&self) -> bool {
+        false
     }
 }

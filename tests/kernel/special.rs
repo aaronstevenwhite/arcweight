@@ -1,0 +1,704 @@
+//! Composition with sigma, rho, and phi (failure) labels.
+//!
+//! The oracle expands the special arcs of the matched machine into plain
+//! arcs over the alphabet the other machine can write (a sigma arc becomes
+//! one arc per label; a rho arc one arc per label its state does not read;
+//! a phi arc, for each such label, the arcs found by following failure arcs,
+//! with their weights multiplied in, and a final weight for a state that is
+//! not final). The expansion shares no code with the library, and composing
+//! the expanded machine plainly must give the relation of composing with the
+//! special label. Every special kind, both operands, every rewrite mode, and
+//! the three exact filters are drawn at random, in the counting, log, and
+//! tropical semirings, with provenance checked on the eager, on-demand, and
+//! nested constructions.
+
+use crate::machines::{self, Bridge, GenParams, Spec, acyclic_spec};
+use crate::oracle::{self, OArc, OMachine, OSemiring, Relation, diff_relations};
+use crate::provenance::check_laws;
+use arcweight::algorithms::compose::{
+    AltSequenceFilter, ArcRef, ComposeFilter, ComposeOptions, LazyCompose, Leaf, LookaheadFilter,
+    MatchFilter, MatchSide, MatcherKind, PushLabelsFilter, RewriteMode, SequenceFilter,
+    SpecialKind, SpecialMatcher, compose_parallel, compose_with, compose_with_provenance,
+};
+use arcweight::prelude::*;
+use proptest::prelude::*;
+
+type TestResult = std::result::Result<(), String>;
+
+/// The special label of the random cases (phi also uses 0).
+const SPECIAL: u32 = 4;
+/// The labels the other machine writes on the shared tape.
+const ALPHABET: [u32; 3] = [1, 2, 3];
+
+fn invert<W: Clone>(m: &OMachine<W>) -> OMachine<W> {
+    let mut r = m.clone();
+    for a in &mut r.arcs {
+        std::mem::swap(&mut a.ilabel, &mut a.olabel);
+    }
+    r
+}
+
+fn reachable<W>(m: &OMachine<W>) -> Vec<bool> {
+    let mut seen = vec![false; m.num_states];
+    let Some(s) = m.start else {
+        return seen;
+    };
+    let mut stack = vec![s];
+    seen[s] = true;
+    while let Some(q) = stack.pop() {
+        for a in m.arcs.iter().filter(|a| a.src == q) {
+            if !seen[a.dst] {
+                seen[a.dst] = true;
+                stack.push(a.dst);
+            }
+        }
+    }
+    seen
+}
+
+/// Expands the special arcs of `m` (reading the shared tape on its input
+/// for the right operand, on its output for the left one).
+fn expand<W: OSemiring>(m: &OMachine<W>, sp: &SpecialMatcher) -> OMachine<W> {
+    let left = sp.side == MatchSide::Left;
+    let m = if left { invert(m) } else { m.clone() };
+    let seen = reachable(&m);
+    let rewrite_both = match sp.rewrite {
+        RewriteMode::Always => true,
+        RewriteMode::Never => false,
+        RewriteMode::Auto => m
+            .arcs
+            .iter()
+            .filter(|a| seen[a.src])
+            .all(|a| a.ilabel == a.olabel),
+    };
+    let rw = |o: u32, l: u32| if rewrite_both && o == sp.label { l } else { o };
+    let special = |a: &OArc<W>| a.ilabel == sp.label;
+    let at = |q: usize| m.arcs.iter().filter(move |a| a.src == q);
+    let explicit = |q: usize, l: u32| at(q).filter(move |a| a.ilabel == l);
+    let mut out = OMachine {
+        num_states: m.num_states,
+        start: m.start,
+        finals: m.finals.clone(),
+        arcs: m.arcs.iter().filter(|a| !special(a)).cloned().collect(),
+    };
+    let mut push = |src: usize, ilabel: u32, olabel: u32, weight: W, dst: usize| {
+        out.arcs.push(OArc {
+            src,
+            ilabel,
+            olabel,
+            weight,
+            dst,
+        })
+    };
+    for q in 0..m.num_states {
+        for &l in &ALPHABET {
+            let read = explicit(q, l).next().is_some();
+            match sp.kind {
+                SpecialKind::Sigma => {
+                    for a in at(q).filter(|a| special(a)) {
+                        push(q, l, rw(a.olabel, l), a.weight.clone(), a.dst);
+                    }
+                }
+                SpecialKind::Rho if !read => {
+                    for a in at(q).filter(|a| special(a)) {
+                        push(q, l, rw(a.olabel, l), a.weight.clone(), a.dst);
+                    }
+                }
+                SpecialKind::Phi { self_loops } if !read => {
+                    let (mut t, mut w) = (q, W::one());
+                    while let Some(a) = at(t).find(|a| special(a)) {
+                        if a.dst == t {
+                            assert!(self_loops, "generated a failure self-loop");
+                            push(q, l, rw(a.olabel, l), w.times(&a.weight), t);
+                            break;
+                        }
+                        w = w.times(&a.weight);
+                        t = a.dst;
+                        if explicit(t, l).next().is_some() {
+                            for e in explicit(t, l) {
+                                push(q, l, e.olabel, w.times(&e.weight), e.dst);
+                            }
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let SpecialKind::Phi { .. } = sp.kind {
+        for q in 0..m.num_states {
+            if m.finals[q].is_some() {
+                continue;
+            }
+            let (mut t, mut w) = (q, W::one());
+            while let Some(a) = at(t).find(|a| special(a)) {
+                if a.dst == t {
+                    break;
+                }
+                w = w.times(&a.weight);
+                t = a.dst;
+                if let Some(f) = &m.finals[t] {
+                    out.finals[q] = Some(w.times(f));
+                    break;
+                }
+            }
+        }
+    }
+    if left { invert(&out) } else { out }
+}
+
+/// The relation of composing `t1` with `t2` with the special label, by
+/// expansion.
+fn expected<W: Bridge>(t1: &Spec, t2: &Spec, sp: &SpecialMatcher) -> Relation<W::O> {
+    let (m1, m2) = (
+        machines::spec_oracle::<W>(t1),
+        machines::spec_oracle::<W>(t2),
+    );
+    // The expanded machine's only cycles are self-loops that read a label of
+    // the shared tape, whose length the other machine bounds.
+    match sp.side {
+        MatchSide::Right => {
+            let r1 = oracle::relation(&m1, t1.num_states);
+            let bound = r1.keys().map(|(_, y)| y.len()).max().unwrap_or(0);
+            let e = expand(&m2, sp);
+            let r2 = oracle::relation_bounded(
+                &e,
+                bound,
+                usize::MAX,
+                4 * (bound + 1) * (t2.num_states + 1),
+            );
+            oracle::compose_relations(&r1, &r2)
+        }
+        MatchSide::Left => {
+            let r2 = oracle::relation(&m2, t2.num_states);
+            let bound = r2.keys().map(|(y, _)| y.len()).max().unwrap_or(0);
+            let e = expand(&m1, sp);
+            let r1 = oracle::relation_bounded(
+                &e,
+                usize::MAX,
+                bound,
+                4 * (bound + 1) * (t1.num_states + 1),
+            );
+            oracle::compose_relations(&r1, &r2)
+        }
+    }
+}
+
+fn relation_of<W: Bridge, F: Fst<W>>(c: &F) -> Relation<W::O> {
+    let m = machines::to_oracle::<W, F>(c);
+    assert!(
+        !m.is_cyclic(),
+        "composition with an acyclic other machine is cyclic"
+    );
+    oracle::relation(&m, m.num_states.max(1))
+}
+
+fn options(sp: SpecialMatcher) -> ComposeOptions {
+    ComposeOptions {
+        special: Some(sp),
+        ..ComposeOptions::default()
+    }
+}
+
+/// Composes with `filter` and compares with the expansion oracle, then
+/// checks the provenance laws of the eager and on-demand constructions and
+/// that the parallel construction gives the same machine.
+fn check<W: Bridge, F: ComposeFilter<W> + Clone + Send + Sync>(
+    t1: &Spec,
+    t2: &Spec,
+    sp: SpecialMatcher,
+    filter: F,
+    name: &str,
+) -> TestResult
+where
+    F::State: Send + Sync,
+{
+    let (a, b) = (machines::build::<W>(t1), machines::build::<W>(t2));
+    let o = options(sp);
+    let (c, prov): (VectorFst<W>, _) =
+        compose_with_provenance(&a, &b, filter.clone(), &o).map_err(|e| format!("{name}: {e}"))?;
+    let want = expected::<W>(t1, t2, &sp);
+    let got = relation_of::<W, _>(&c);
+    if let Some(d) = diff_relations(&want, &got) {
+        return Err(format!("{name} {sp:?}: {d}\nleft {t1:?}\nright {t2:?}"));
+    }
+    check_laws::<W, _, _>(&[&a, &b], &c, &prov).map_err(|e| format!("{name} eager: {e}"))?;
+    let lazy =
+        LazyCompose::new(Leaf(&a), Leaf(&b), filter.clone(), &o).map_err(|e| e.to_string())?;
+    let (m, p): (VectorFst<W>, _) = lazy.materialize().map_err(|e| e.to_string())?;
+    check_laws::<W, _, _>(&[&a, &b], &m, &p).map_err(|e| format!("{name} lazy: {e}"))?;
+    if m.num_states() != c.num_states() || m.num_arcs_total() != c.num_arcs_total() {
+        return Err(format!("{name}: lazy and eager differ"));
+    }
+    let par: VectorFst<W> = compose_parallel(&a, &b, filter, &o).map_err(|e| e.to_string())?;
+    if par.num_states() != c.num_states() || par.num_arcs_total() != c.num_arcs_total() {
+        return Err(format!("{name}: parallel and eager differ"));
+    }
+    Ok(())
+}
+
+fn check_all<W: Bridge>(t1: &Spec, t2: &Spec, sp: SpecialMatcher) -> TestResult {
+    check::<W, _>(t1, t2, sp, SequenceFilter::default(), "sequence")?;
+    check::<W, _>(t1, t2, sp, AltSequenceFilter::default(), "alt-sequence")?;
+    check::<W, _>(t1, t2, sp, MatchFilter::default(), "match")
+}
+
+/// Machines with special arcs, reading the shared tape on the input: a
+/// random acyclic machine plus special arcs forward or to their own state,
+/// at most one per state for phi (epsilon arcs too when the phi label is
+/// 0), optionally an acceptor.
+fn matched_spec(kind: SpecialKind, label: u32) -> impl Strategy<Value = Spec> {
+    let p = GenParams {
+        max_states: 5,
+        max_arcs: 7,
+        max_label: 3,
+        epsilon_percent: 25,
+    };
+    (
+        acyclic_spec(p),
+        prop::collection::vec(
+            (0usize..5, 0u32..=4, 1u8..=3, any::<bool>(), 0usize..5),
+            1..=6,
+        ),
+        prop::bool::weighted(0.25),
+    )
+        .prop_map(move |(mut s, specials, acceptor)| {
+            let n = s.num_states;
+            let phi = matches!(kind, SpecialKind::Phi { .. });
+            let loops = !matches!(kind, SpecialKind::Phi { self_loops: false });
+            let mut has = vec![false; n];
+            if phi && label == 0 {
+                s.arcs.retain(|a| {
+                    if a.1 != 0 {
+                        return true;
+                    }
+                    !std::mem::replace(&mut has[a.0], true)
+                });
+            }
+            for (q, o, c, self_loop, d) in specials {
+                let q = q % n;
+                let dst = if (self_loop && loops) || q + 1 >= n {
+                    if !loops {
+                        continue;
+                    }
+                    q
+                } else {
+                    q + 1 + d % (n - q - 1)
+                };
+                if phi && std::mem::replace(&mut has[q], true) {
+                    continue;
+                }
+                let o = if o == 4 { label } else { o };
+                s.arcs.push((q, label, o, c, dst));
+            }
+            if acceptor { s.acceptor() } else { s }
+        })
+}
+
+fn swap(s: &Spec) -> Spec {
+    let mut r = s.clone();
+    for a in &mut r.arcs {
+        std::mem::swap(&mut a.1, &mut a.2);
+    }
+    r
+}
+
+fn kind_strategy() -> impl Strategy<Value = (SpecialKind, u32)> {
+    prop_oneof![
+        Just((SpecialKind::Sigma, SPECIAL)),
+        Just((SpecialKind::Rho, SPECIAL)),
+        Just((SpecialKind::Phi { self_loops: true }, SPECIAL)),
+        Just((SpecialKind::Phi { self_loops: false }, SPECIAL)),
+        Just((SpecialKind::Phi { self_loops: true }, 0)),
+    ]
+}
+
+/// A random case: the other machine, the matched machine (shared tape on
+/// the input), and the matcher.
+fn case() -> impl Strategy<Value = (Spec, Spec, SpecialMatcher)> {
+    (
+        kind_strategy(),
+        prop_oneof![Just(MatchSide::Right), Just(MatchSide::Left)],
+        prop_oneof![
+            Just(RewriteMode::Auto),
+            Just(RewriteMode::Always),
+            Just(RewriteMode::Never)
+        ],
+    )
+        .prop_flat_map(|((kind, label), side, rewrite)| {
+            let other = acyclic_spec(GenParams {
+                max_states: 5,
+                max_arcs: 7,
+                max_label: 3,
+                epsilon_percent: 30,
+            });
+            let sp = SpecialMatcher {
+                kind,
+                label,
+                side,
+                rewrite,
+            };
+            (other, matched_spec(kind, label), Just(sp))
+        })
+}
+
+/// Orders a case as (left, right).
+fn operands(other: &Spec, matched: &Spec, sp: &SpecialMatcher) -> (Spec, Spec) {
+    match sp.side {
+        MatchSide::Right => (other.clone(), matched.clone()),
+        MatchSide::Left => (swap(matched), swap(other)),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 1024, ..ProptestConfig::default() })]
+
+    /// Every special kind, operand, rewrite mode, and exact filter agrees
+    /// with the expansion oracle, in the counting semiring (every extra or
+    /// missing path shows) and the log and tropical semirings.
+    #[test]
+    fn special_labels_match_the_expansion_oracle((other, matched, sp) in case()) {
+        let (t1, t2) = operands(&other, &matched, &sp);
+        check_all::<IntegerWeight>(&t1, &t2, sp).map_err(TestCaseError::fail)?;
+        check_all::<LogWeight>(&t1, &t2, sp).map_err(TestCaseError::fail)?;
+        check_all::<TropicalWeight>(&t1, &t2, sp).map_err(TestCaseError::fail)?;
+    }
+
+    /// A composition whose matched operand is itself a composition: the
+    /// failure arcs are arcs of the inner composition, and the provenance of
+    /// the outer one reaches through them to the three leaves.
+    #[test]
+    fn special_labels_compose_through_a_nested_operand((other, matched, sp) in case()) {
+        let sp = SpecialMatcher { side: MatchSide::Left, ..sp };
+        // The inner composition copies `matched` (shared tape on its
+        // output) through an identity over every label it writes.
+        let inner_left = swap(&matched);
+        let mut id = Spec::new(1, &[(0, 1)], &[]);
+        for l in 1..=4 {
+            id.arcs.push((0, l, l, 1, 0));
+        }
+        let (a, b, c) = (
+            machines::build::<IntegerWeight>(&inner_left),
+            machines::build::<IntegerWeight>(&id),
+            machines::build::<IntegerWeight>(&swap(&other)),
+        );
+        let inner = LazyCompose::new(
+            Leaf(&a),
+            Leaf(&b),
+            SequenceFilter::default(),
+            &ComposeOptions::default(),
+        ).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let outer = LazyCompose::new(&inner, Leaf(&c), SequenceFilter::default(), &options(sp))
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let (m, p): (VectorFst<IntegerWeight>, _) =
+            outer.materialize().map_err(|e| TestCaseError::fail(e.to_string()))?;
+        check_laws::<IntegerWeight, _, _>(&[&a, &b, &c], &m, &p).map_err(TestCaseError::fail)?;
+        let want = expected::<IntegerWeight>(&inner_left, &swap(&other), &sp);
+        if let Some(d) = diff_relations(&want, &relation_of::<IntegerWeight, _>(&m)) {
+            return Err(TestCaseError::fail(format!("nested {sp:?}: {d}")));
+        }
+    }
+}
+
+/// The random cases exercise what they are for: over 300 fixed-seed cases
+/// (88 and 21 of which did when this test was written), at least 60 have a
+/// composed arc that followed a special arc, and at least 12 take a final
+/// weight through a failure arc.
+#[test]
+fn random_cases_reach_special_arcs() {
+    use proptest::strategy::ValueTree;
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let (mut special, mut finals) = (0, 0);
+    for _ in 0..300 {
+        let (other, matched, sp) = case().new_tree(&mut runner).unwrap().current();
+        let (t1, t2) = operands(&other, &matched, &sp);
+        let (a, b) = (
+            machines::build::<IntegerWeight>(&t1),
+            machines::build::<IntegerWeight>(&t2),
+        );
+        let (c, prov): (VectorFst<IntegerWeight>, _) =
+            compose_with_provenance(&a, &b, SequenceFilter::default(), &options(sp)).unwrap();
+        let (leaf, m) = match sp.side {
+            MatchSide::Right => (1, &b),
+            MatchSide::Left => (0, &a),
+        };
+        // A composed arc reached a special arc when one of the matched
+        // operand's arcs it followed carries the special label on the shared
+        // tape (under a phi label of 0 an epsilon arc is never a move).
+        let reached = (0..c.num_arcs_total()).any(|i| {
+            prov.arc_sources(i, leaf).iter().any(|src| match src {
+                arcweight::algorithms::compose::WeightSource::Arc(r) => {
+                    let arc = &m.arcs_slice(r.state)[r.position as usize];
+                    let key = if leaf == 1 { arc.ilabel } else { arc.olabel };
+                    key == sp.label
+                }
+                _ => false,
+            })
+        });
+        if reached {
+            special += 1;
+        }
+        if (0..c.num_states() as StateId).any(|s| !prov.final_arc_sources(s, leaf).is_empty()) {
+            finals += 1;
+        }
+    }
+    assert!(
+        special >= 60,
+        "only {special} of 300 cases reach a special arc"
+    );
+    assert!(
+        finals >= 12,
+        "only {finals} of 300 cases follow a failure arc to a final weight"
+    );
+}
+
+/// A backoff model in the tropical semiring: state 1 reads `a` and falls
+/// back to state 0 (weight 0.5), which reads `a` and `b` and is final.
+/// State 1 is not final, so its final weight comes through the failure arc.
+fn backoff() -> VectorFst<TropicalWeight> {
+    let mut lm = VectorFst::<TropicalWeight>::new();
+    let (s0, s1) = (lm.add_state(), lm.add_state());
+    lm.set_start(s0);
+    lm.set_final(s0, TropicalWeight::new(0.25));
+    lm.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+    lm.add_arc(s0, Arc::new(2, 2, TropicalWeight::new(2.0), s0));
+    lm.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(3.0), s1));
+    lm.add_arc(s1, Arc::new(SPECIAL, 0, TropicalWeight::new(0.5), s0));
+    lm
+}
+
+fn word(labels: &[u32]) -> VectorFst<TropicalWeight> {
+    let mut w = VectorFst::<TropicalWeight>::new();
+    let mut s = w.add_state();
+    w.set_start(s);
+    for &l in labels {
+        let t = w.add_state();
+        w.add_arc(s, Arc::new(l, l, TropicalWeight::one(), t));
+        s = t;
+    }
+    w.set_final(s, TropicalWeight::one());
+    w
+}
+
+/// The string weights of a backoff model are those of the model written
+/// out by hand, and the provenance of the final weight is the failure arc
+/// and the final state it reaches.
+#[test]
+fn phi_backoff_weights_and_final_provenance() {
+    let lm = backoff();
+    let o = options(SpecialMatcher::phi(SPECIAL));
+    for (input, cost) in [
+        (vec![1], 1.0 + 0.5 + 0.25),
+        (vec![1, 1], 1.0 + 3.0 + 0.5 + 0.25),
+        (vec![1, 2], 1.0 + 0.5 + 2.0 + 0.25),
+        (vec![2, 1, 2], 2.0 + 1.0 + 0.5 + 2.0 + 0.25),
+    ] {
+        let (c, prov): (VectorFst<TropicalWeight>, _) =
+            compose_with_provenance(&word(&input), &lm, SequenceFilter::default(), &o).unwrap();
+        let rel = relation_of::<TropicalWeight, _>(&c);
+        assert_eq!(rel.len(), 1, "{input:?}: {rel:?}");
+        let got = rel[&(input.clone(), input.clone())].0;
+        assert!((got - cost).abs() < 1e-6, "{input:?}: {got} vs {cost}");
+        check_laws::<TropicalWeight, _, _>(&[&word(&input), &lm], &c, &prov).unwrap();
+    }
+    // `a` ends in model state 1, whose final weight is 0.5 (failure arc
+    // 1 of state 1) times 0.25 (state 0's final weight).
+    let (c, prov): (VectorFst<TropicalWeight>, _) =
+        compose_with_provenance(&word(&[1]), &lm, SequenceFilter::default(), &o).unwrap();
+    let end = c.states().find(|&s| c.final_weight(s).is_some()).unwrap();
+    assert_eq!(*c.final_weight(end).unwrap().value(), 0.75);
+    assert_eq!(
+        prov.final_arc_sources(end, 1),
+        &[ArcRef {
+            state: 1,
+            position: 1
+        }]
+    );
+    assert_eq!(prov.final_sources(end, 1), &[0]);
+    let arrays = prov.to_arrays(&[&[0, 1, 1], &[0, 2, 4]]).unwrap();
+    assert_eq!(arrays.final_arc_indices, vec![3]);
+}
+
+/// A phi self-loop (`self_loops`) matches every label its state does not
+/// read, like a rho arc, with the weight of the failure arcs before it.
+#[test]
+fn phi_self_loop_matches_like_rho() {
+    let mut m = VectorFst::<TropicalWeight>::new();
+    let (s0, s1) = (m.add_state(), m.add_state());
+    m.set_start(s1);
+    m.set_final(s0, TropicalWeight::one());
+    m.add_arc(s1, Arc::new(SPECIAL, 0, TropicalWeight::new(0.5), s0));
+    m.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s0));
+    m.add_arc(s0, Arc::new(SPECIAL, SPECIAL, TropicalWeight::new(2.0), s0));
+    let o = options(SpecialMatcher::phi(SPECIAL).with_rewrite(RewriteMode::Always));
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&word(&[3]), &m, SequenceFilter::default(), &o).unwrap();
+    let arcs: Vec<_> = c.arcs(c.start().unwrap()).collect();
+    assert_eq!(arcs.len(), 1);
+    // Rewritten on both labels; weight 0.5 (failure arc) + 2.0 (loop).
+    assert_eq!((arcs[0].ilabel, arcs[0].olabel), (3, 3));
+    assert_eq!(*arcs[0].weight.value(), 2.5);
+    // Without self-loops the loop is a failure cycle.
+    let o = options(SpecialMatcher {
+        kind: SpecialKind::Phi { self_loops: false },
+        ..SpecialMatcher::phi(SPECIAL)
+    });
+    let r: arcweight::Result<VectorFst<TropicalWeight>> =
+        compose_with(&word(&[3]), &m, SequenceFilter::default(), &o);
+    assert!(
+        matches!(r, Err(arcweight::Error::Precondition { .. })),
+        "{r:?}"
+    );
+}
+
+/// A phi label of 0 makes epsilon arcs failure arcs: they are not epsilon
+/// moves, and they are followed only for a label the state does not read.
+#[test]
+fn phi_on_epsilon_makes_epsilon_arcs_failure_arcs() {
+    let mut m = VectorFst::<TropicalWeight>::new();
+    let (s0, s1) = (m.add_state(), m.add_state());
+    m.set_start(s1);
+    m.set_final(s0, TropicalWeight::one());
+    m.add_arc(s1, Arc::new(0, 0, TropicalWeight::new(0.5), s0));
+    m.add_arc(s1, Arc::new(1, 1, TropicalWeight::new(1.0), s0));
+    m.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(7.0), s0));
+    m.add_arc(s0, Arc::new(2, 2, TropicalWeight::new(2.0), s0));
+    let o = options(SpecialMatcher::phi(0));
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&word(&[1]), &m, SequenceFilter::default(), &o).unwrap();
+    // `1` is read at state 1, so the epsilon arc is not taken: one path,
+    // weight 1.0, final through the failure arc (0.5).
+    let rel = relation_of::<TropicalWeight, _>(&c);
+    assert_eq!(rel.len(), 1);
+    assert!((rel[&(vec![1], vec![1])].0 - 1.0).abs() < 1e-9, "{rel:?}");
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&word(&[2]), &m, SequenceFilter::default(), &o).unwrap();
+    let rel = relation_of::<TropicalWeight, _>(&c);
+    assert!((rel[&(vec![2], vec![2])].0 - 2.5).abs() < 1e-9, "{rel:?}");
+}
+
+/// Sigma matches alongside the explicit arcs; rho only without them.
+#[test]
+fn sigma_adds_to_explicit_arcs_and_rho_replaces_them() {
+    let mut m = VectorFst::<TropicalWeight>::new();
+    let (s0, s1) = (m.add_state(), m.add_state());
+    m.set_start(s0);
+    m.set_final(s1, TropicalWeight::one());
+    m.add_arc(s0, Arc::new(1, 1, TropicalWeight::new(1.0), s1));
+    m.add_arc(s0, Arc::new(SPECIAL, SPECIAL, TropicalWeight::new(2.0), s1));
+    for (sp, label, arcs) in [
+        (SpecialMatcher::sigma(SPECIAL), 1, 2),
+        (SpecialMatcher::sigma(SPECIAL), 2, 1),
+        (SpecialMatcher::rho(SPECIAL), 1, 1),
+        (SpecialMatcher::rho(SPECIAL), 2, 1),
+    ] {
+        let c: VectorFst<TropicalWeight> =
+            compose_with(&word(&[label]), &m, SequenceFilter::default(), &options(sp)).unwrap();
+        let got: Vec<_> = c.arcs(c.start().unwrap()).collect();
+        assert_eq!(got.len(), arcs, "{sp:?} on {label}");
+        // `m` is an acceptor, so the automatic rewrite mode rewrites both
+        // labels of a matched special arc.
+        assert!(got.iter().all(|a| a.olabel == label), "{sp:?}: {got:?}");
+    }
+    let o = options(SpecialMatcher::rho(SPECIAL).with_rewrite(RewriteMode::Never));
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&word(&[2]), &m, SequenceFilter::default(), &o).unwrap();
+    assert_eq!(c.arcs(c.start().unwrap()).next().unwrap().olabel, SPECIAL);
+}
+
+/// What composition with a special label refuses, each with
+/// [`arcweight::Error::Precondition`].
+#[test]
+fn special_labels_refuse_what_they_cannot_compose() {
+    let refused = |r: arcweight::Result<VectorFst<TropicalWeight>>| {
+        assert!(
+            matches!(r, Err(arcweight::Error::Precondition { .. })),
+            "{r:?}"
+        );
+    };
+    let lm = backoff();
+    let phi = options(SpecialMatcher::phi(SPECIAL));
+    // Filters that look ahead by label.
+    refused(compose_with(
+        &word(&[1]),
+        &lm,
+        LookaheadFilter::new(SequenceFilter::default()),
+        &phi,
+    ));
+    refused(compose_with(
+        &word(&[1]),
+        &lm,
+        PushLabelsFilter::<TropicalWeight, _>::new(SequenceFilter::default()),
+        &phi,
+    ));
+    // Sigma and rho on epsilon.
+    refused(compose_with(
+        &word(&[1]),
+        &lm,
+        SequenceFilter::default(),
+        &options(SpecialMatcher::sigma(0)),
+    ));
+    refused(compose_with(
+        &word(&[1]),
+        &lm,
+        SequenceFilter::default(),
+        &options(SpecialMatcher::rho(0)),
+    ));
+    // The other machine writing the special label.
+    refused(compose_with(
+        &word(&[SPECIAL]),
+        &lm,
+        SequenceFilter::default(),
+        &phi,
+    ));
+    // Two failure arcs at a state.
+    let mut two = lm.clone();
+    two.add_arc(1, Arc::new(SPECIAL, 0, TropicalWeight::one(), 0));
+    refused(compose_with(
+        &word(&[1, 3]),
+        &two,
+        SequenceFilter::default(),
+        &phi,
+    ));
+    // A cycle of failure arcs.
+    let mut cycle = lm.clone();
+    cycle.add_arc(0, Arc::new(SPECIAL, 0, TropicalWeight::one(), 1));
+    refused(compose_with(
+        &word(&[3]),
+        &cycle,
+        SequenceFilter::default(),
+        &phi,
+    ));
+    // An unsorted state under the sorted matcher.
+    let mut unsorted = VectorFst::<TropicalWeight>::new();
+    let s = unsorted.add_state();
+    unsorted.set_start(s);
+    unsorted.add_arc(s, Arc::new(2, 2, TropicalWeight::one(), s));
+    unsorted.add_arc(s, Arc::new(1, 1, TropicalWeight::one(), s));
+    let o = ComposeOptions {
+        matcher: MatcherKind::Sorted,
+        ..phi
+    };
+    refused(compose_with(
+        &word(&[1]),
+        &unsorted,
+        SequenceFilter::default(),
+        &o,
+    ));
+}
+
+/// The left operand can carry the special arcs on its output labels.
+#[test]
+fn special_arcs_on_the_left_operand() {
+    let lm: VectorFst<TropicalWeight> = arcweight::algorithms::invert(&backoff()).unwrap();
+    let o = options(SpecialMatcher::phi(SPECIAL).on(MatchSide::Left));
+    let c: VectorFst<TropicalWeight> =
+        compose_with(&lm, &word(&[1, 2]), SequenceFilter::default(), &o).unwrap();
+    let rel = relation_of::<TropicalWeight, _>(&c);
+    assert_eq!(rel.len(), 1);
+    assert!(
+        (rel[&(vec![1, 2], vec![1, 2])].0 - 3.75).abs() < 1e-9,
+        "{rel:?}"
+    );
+}

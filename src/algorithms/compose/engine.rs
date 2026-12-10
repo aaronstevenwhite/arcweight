@@ -1,7 +1,8 @@
 //! The product construction shared by eager and on-demand composition.
 
 use super::filter::{ComposeFilter, Move, StateView};
-use super::source::ArcSource;
+use super::source::{ArcRef, ArcSource};
+use super::special::{Lookup, MatchSide, Special, SpecialMatcher, failure_final, special_hits};
 use crate::arc::Arc;
 use crate::fst::{Label, StateId};
 use crate::semiring::Semiring;
@@ -26,6 +27,18 @@ pub enum MatcherKind {
     Sorted,
 }
 
+/// How composition matches: the matcher kind and the special label, if
+/// any.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Matching {
+    pub kind: MatcherKind,
+    pub special: Option<Special>,
+}
+
+/// Arcs of one operand followed through failure arcs: the operand (0 for
+/// left, 1 for right) and its arcs, the failure arcs first.
+pub(crate) type Chain = (u8, Box<[ArcRef]>);
+
 /// The arcs and final weight of one expanded composed state, with the
 /// position of the arc each operand followed (`None` when it stayed).
 #[derive(Debug, Clone)]
@@ -33,6 +46,59 @@ pub(crate) struct Expansion<W: Semiring> {
     pub final_weight: Option<W>,
     pub arcs: Vec<Arc<W>>,
     pub sources: Vec<(Option<u32>, Option<u32>)>,
+    /// For arcs matched through failure arcs, by arc index (ascending): the
+    /// arcs of the matched operand they followed, in place of its position.
+    pub chains: Vec<(u32, Chain)>,
+    /// When the final weight followed failure arcs: those arcs, and the
+    /// final state of the matched operand they reached.
+    pub final_chain: Option<(Chain, StateId)>,
+}
+
+impl<W: Semiring> Expansion<W> {
+    /// Calls `visit(operand, arc)` for every operand arc that arc `i`
+    /// followed, left operand first, from composed state `(s1, s2)`.
+    pub(crate) fn arc_refs(
+        &self,
+        i: usize,
+        (s1, s2): (StateId, StateId),
+        mut visit: impl FnMut(usize, ArcRef) -> Result<()>,
+    ) -> Result<()> {
+        let chain = self
+            .chains
+            .binary_search_by_key(&(i as u32), |c| c.0)
+            .ok()
+            .map(|k| &self.chains[k].1);
+        let (p1, p2) = self.sources[i];
+        for (op, (p, state)) in [(p1, s1), (p2, s2)].into_iter().enumerate() {
+            match chain {
+                Some((o, refs)) if *o as usize == op => {
+                    for &r in refs.iter() {
+                        visit(op, r)?;
+                    }
+                }
+                _ => {
+                    if let Some(position) = p {
+                        visit(op, ArcRef { state, position })?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the operand states whose final weights multiply into the
+    /// final weight of composed state `(s1, s2)`, and the failure arcs
+    /// followed to reach one of them (operand, arcs).
+    pub(crate) fn final_states(
+        &self,
+        (s1, s2): (StateId, StateId),
+    ) -> ([StateId; 2], Option<&Chain>) {
+        match &self.final_chain {
+            Some((c, end)) if c.0 == 0 => ([*end, s2], Some(c)),
+            Some((c, end)) => ([s1, *end], Some(c)),
+            None => ([s1, s2], None),
+        }
+    }
 }
 
 /// The table of composed states: component states and interned filter
@@ -120,7 +186,7 @@ pub(crate) struct Engine<W: Semiring, A, B, F: ComposeFilter<W>> {
     pub left: A,
     pub right: B,
     filter: F,
-    matcher: MatcherKind,
+    matcher: Matching,
     pub table: StateTable<F::State>,
     /// Sorted-by-input-label permutations of unsorted right states.
     index_cache: FxHashMap<StateId, Box<[u32]>>,
@@ -178,7 +244,10 @@ where
             left,
             right,
             filter,
-            matcher,
+            matcher: Matching {
+                kind: matcher,
+                special: None,
+            },
             table,
             index_cache: FxHashMap::default(),
             _weight: std::marker::PhantomData,
@@ -200,6 +269,31 @@ where
     /// The right operand's output symbol table.
     pub fn output_symbols(&self) -> Option<&std::sync::Arc<crate::utils::SymbolTable>> {
         self.right.output_symbols()
+    }
+
+    /// Sets the special label (see
+    /// [`ComposeOptions::special`](super::ComposeOptions::special)), checking
+    /// it against the operand that carries it and the filter.
+    pub fn with_special(mut self, special: Option<SpecialMatcher>) -> Result<Self> {
+        let Some(m) = special else {
+            return Ok(self);
+        };
+        let algorithm = self.table.algorithm;
+        if !self.filter.admits_special_matching() {
+            return Err(Error::Precondition {
+                algorithm,
+                message: "the filter looks ahead in the operands by label, which a special \
+                          (sigma, rho, or phi) label would make unsound; use a sequence, \
+                          alternative-sequence, or match filter"
+                    .into(),
+            });
+        }
+        let sp = match m.side {
+            MatchSide::Right => Special::resolve(&m, &self.right, algorithm)?,
+            MatchSide::Left => Special::resolve(&m, &self.left, algorithm)?,
+        };
+        self.matcher.special = Some(sp);
+        Ok(self)
     }
 
     /// Sets the work budget (see [`ComposeOptions::max_work`](super::ComposeOptions::max_work)).
@@ -259,11 +353,13 @@ where
             final_weight: moves.final_weight,
             arcs: Vec::with_capacity(moves.pending.len()),
             sources: Vec::with_capacity(moves.pending.len()),
+            chains: Vec::new(),
+            final_chain: moves.final_chain,
         };
         for p in moves.pending {
-            let t = self.table.find_or_add(p.target.0, p.target.1, p.target.2)?;
-            out.arcs.push(Arc::new(p.ilabel, p.olabel, p.weight, t));
-            out.sources.push(p.sources);
+            let ((t1, t2, fs), rest) = p.split();
+            let t = self.table.find_or_add(t1, t2, fs)?;
+            out.push(rest, t);
         }
         Ok(out)
     }
@@ -279,14 +375,14 @@ where
             final_weight: moves.final_weight,
             arcs: Vec::with_capacity(moves.pending.len()),
             sources: Vec::with_capacity(moves.pending.len()),
+            chains: Vec::new(),
+            final_chain: moves.final_chain,
         };
         let mut dropped = false;
         for p in moves.pending {
-            match self.table.find_or_add(p.target.0, p.target.1, p.target.2) {
-                Ok(t) => {
-                    out.arcs.push(Arc::new(p.ilabel, p.olabel, p.weight, t));
-                    out.sources.push(p.sources);
-                }
+            let ((t1, t2, fs), rest) = p.split();
+            match self.table.find_or_add(t1, t2, fs) {
+                Ok(t) => out.push(rest, t),
                 Err(Error::BudgetExceeded { .. }) => dropped = true,
                 Err(e) => return Err(e),
             }
@@ -316,8 +412,52 @@ where
 
     /// Returns the filter, matcher, and operands, for computing moves
     /// outside the engine.
-    pub(crate) fn parts(&self) -> (&A, &B, &F, MatcherKind) {
+    pub(crate) fn parts(&self) -> (&A, &B, &F, Matching) {
         (&self.left, &self.right, &self.filter, self.matcher)
+    }
+}
+
+impl<W: Semiring> Expansion<W> {
+    /// Appends the arc of an admitted move, `p` without its target, whose
+    /// target state is `t`.
+    fn push(&mut self, p: Admitted<W>, t: StateId) {
+        let Admitted {
+            ilabel,
+            olabel,
+            weight,
+            sources,
+            chain,
+        } = p;
+        if let Some(c) = chain {
+            self.chains.push((self.arcs.len() as u32, c));
+        }
+        self.arcs.push(Arc::new(ilabel, olabel, weight, t));
+        self.sources.push(sources);
+    }
+}
+
+/// An admitted move apart from its target.
+struct Admitted<W> {
+    ilabel: Label,
+    olabel: Label,
+    weight: W,
+    sources: (Option<u32>, Option<u32>),
+    chain: Option<Chain>,
+}
+
+impl<W, FS> Pending<W, FS> {
+    /// Splits the move into its target and the rest.
+    fn split(self) -> ((StateId, StateId, FS), Admitted<W>) {
+        (
+            self.target,
+            Admitted {
+                ilabel: self.ilabel,
+                olabel: self.olabel,
+                weight: self.weight,
+                sources: self.sources,
+                chain: self.chain,
+            },
+        )
     }
 }
 
@@ -329,12 +469,14 @@ pub(crate) struct Pending<W, FS> {
     weight: W,
     target: (StateId, StateId, FS),
     sources: (Option<u32>, Option<u32>),
+    chain: Option<Chain>,
 }
 
 /// The admitted moves and final weight of one composed state.
 #[derive(Debug, Clone)]
 pub(crate) struct Moves<W, FS> {
     final_weight: Option<W>,
+    final_chain: Option<(Chain, StateId)>,
     pending: Vec<Pending<W, FS>>,
     /// Moves offered to the filter, admitted or not.
     examined: usize,
@@ -347,7 +489,7 @@ pub(crate) fn compute_moves<W, A, B, F>(
     left: &A,
     right: &B,
     filter: &mut F,
-    matcher: MatcherKind,
+    matching: Matching,
     index_cache: Option<&mut FxHashMap<StateId, Box<[u32]>>>,
     (s1, s2): (StateId, StateId),
     fs: &F::State,
@@ -358,6 +500,10 @@ where
     B: ArcSource<W>,
     F: ComposeFilter<W>,
 {
+    if let Some(sp) = matching.special {
+        return compute_special_moves(left, right, filter, matching.kind, &sp, (s1, s2), fs);
+    }
+    let matcher = matching.kind;
     let arcs1 = left.arcs(s1)?;
     let arcs2 = right.arcs(s2)?;
     let f1 = left.final_weight(s1)?;
@@ -432,6 +578,7 @@ where
                     weight: w,
                     target: (a1.nextstate, s2, nfs),
                     sources: (Some(p1 as u32), None),
+                    chain: None,
                 });
             }
             // Pushes: the right arcs whose input label the filter pushes for
@@ -454,6 +601,7 @@ where
                             weight: w,
                             target: (a1.nextstate, a2.nextstate, nfs),
                             sources: (Some(p1 as u32), Some(p2 as u32)),
+                            chain: None,
                         });
                     }
                     k += 1;
@@ -469,6 +617,7 @@ where
                     weight: w,
                     target: (a1.nextstate, s2, nfs),
                     sources: (Some(p1 as u32), None),
+                    chain: None,
                 });
             }
         }
@@ -490,6 +639,7 @@ where
                     weight: w,
                     target: (a1.nextstate, a2.nextstate, nfs),
                     sources: (Some(p1 as u32), Some(p2 as u32)),
+                    chain: None,
                 });
             }
             k += 1;
@@ -506,12 +656,14 @@ where
                     weight: w,
                     target: (s1, a2.nextstate, nfs),
                     sources: (None, Some(p2 as u32)),
+                    chain: None,
                 });
             }
         }
     }
     Ok(Moves {
         final_weight,
+        final_chain: None,
         pending,
         examined,
     })
@@ -528,4 +680,258 @@ fn partition_point(n: usize, pred: impl Fn(usize) -> bool) -> usize {
         }
     }
     lo
+}
+
+/// Offers one move to the filter and keeps it when admitted.
+#[allow(clippy::too_many_arguments)]
+fn offer<W: Semiring, F: ComposeFilter<W>>(
+    filter: &mut F,
+    pending: &mut Vec<Pending<W, F::State>>,
+    examined: &mut usize,
+    mv: Move<'_, W>,
+    mut weight: W,
+    (ilabel, olabel): (Label, Label),
+    (t1, t2): (StateId, StateId),
+    sources: (Option<u32>, Option<u32>),
+    chain: Option<Chain>,
+) {
+    *examined += 1;
+    if let Some(nfs) = filter.filter_move(&mv, &mut weight) {
+        pending.push(Pending {
+            ilabel,
+            olabel,
+            weight,
+            target: (t1, t2, nfs),
+            sources,
+            chain,
+        });
+    }
+}
+
+/// Computes the moves of composed state `(s1, s2)` when one operand carries
+/// special arcs (see [`special`](super::special)): the other operand's arcs
+/// are looked up in the matched operand by shared-tape label, as OpenFst
+/// does with a required matcher.
+fn compute_special_moves<W, A, B, F>(
+    left: &A,
+    right: &B,
+    filter: &mut F,
+    kind: MatcherKind,
+    sp: &Special,
+    (s1, s2): (StateId, StateId),
+    fs: &F::State,
+) -> Result<Moves<W, F::State>>
+where
+    W: Semiring,
+    A: ArcSource<W>,
+    B: ArcSource<W>,
+    F: ComposeFilter<W>,
+{
+    let algorithm = "composition with a special label";
+    let on_right = sp.side == MatchSide::Right;
+    let f1 = left.final_weight(s1)?;
+    let f2 = right.final_weight(s2)?;
+    let (lookup, other) = match sp.side {
+        MatchSide::Right => (Lookup::new(right, s2, sp, kind, algorithm)?, left.arcs(s1)?),
+        MatchSide::Left => (Lookup::new(left, s1, sp, kind, algorithm)?, right.arcs(s2)?),
+    };
+    let matched_final = match sp.side {
+        MatchSide::Right => failure_final(right, s2, f2.clone(), sp, kind, algorithm)?,
+        MatchSide::Left => failure_final(left, s1, f1.clone(), sp, kind, algorithm)?,
+    };
+    let (e1, e2, arcs1, arcs2): (Option<W>, Option<W>, &[Arc<W>], &[Arc<W>]) = if on_right {
+        (
+            f1,
+            matched_final.as_ref().map(|m| m.0.clone()),
+            &other,
+            &lookup.arcs,
+        )
+    } else {
+        (
+            matched_final.as_ref().map(|m| m.0.clone()),
+            f2,
+            &lookup.arcs,
+            &other,
+        )
+    };
+    let view = StateView {
+        left_state: s1,
+        right_state: s2,
+        left_arcs: arcs1,
+        right_arcs: arcs2,
+        left_final: e1.as_ref(),
+        right_final: e2.as_ref(),
+    };
+    filter.set_state(&view, fs);
+    let (final_weight, final_chain) = match (&e1, &e2) {
+        (Some(w1), Some(w2)) => {
+            let mut w = w1.times(w2);
+            filter.filter_final(&mut w);
+            if Semiring::is_zero(&w) {
+                (None, None)
+            } else {
+                let op = if on_right { 1 } else { 0 };
+                let chain = matched_final
+                    .filter(|m| !m.1.is_empty())
+                    .map(|(_, c, end)| ((op, c.into_boxed_slice()), end));
+                (Some(w), chain)
+            }
+        }
+        _ => (None, None),
+    };
+
+    let mut pending = Vec::new();
+    let mut examined = 0usize;
+    let op = if on_right { 1u8 } else { 0u8 };
+    // The other operand stays: the matched operand's epsilon moves, unless
+    // its epsilon arcs are failure arcs.
+    if !sp.epsilon_fails() {
+        for p in lookup.find(sp, 0) {
+            let a = &lookup.arcs[p];
+            let (mv, labels, target, sources) = if on_right {
+                (
+                    Move::Right(a),
+                    (0, a.olabel),
+                    (s1, a.nextstate),
+                    (None, Some(p as u32)),
+                )
+            } else {
+                (
+                    Move::Left(a),
+                    (a.ilabel, 0),
+                    (a.nextstate, s2),
+                    (Some(p as u32), None),
+                )
+            };
+            let w = a.weight.clone();
+            offer(
+                filter,
+                &mut pending,
+                &mut examined,
+                mv,
+                w,
+                labels,
+                target,
+                sources,
+                None,
+            );
+        }
+    }
+    for (po, ao) in other.iter().enumerate() {
+        let po = po as u32;
+        let l = if on_right { ao.olabel } else { ao.ilabel };
+        if l == 0 {
+            // The matched operand stays.
+            let (mv, labels, target, sources) = if on_right {
+                (
+                    Move::Left(ao),
+                    (ao.ilabel, 0),
+                    (ao.nextstate, s2),
+                    (Some(po), None),
+                )
+            } else {
+                (
+                    Move::Right(ao),
+                    (0, ao.olabel),
+                    (s1, ao.nextstate),
+                    (None, Some(po)),
+                )
+            };
+            let w = ao.weight.clone();
+            offer(
+                filter,
+                &mut pending,
+                &mut examined,
+                mv,
+                w,
+                labels,
+                target,
+                sources,
+                None,
+            );
+            if sp.epsilon_fails() {
+                continue;
+            }
+        } else if l == sp.label {
+            let (which, tape, s) = if on_right {
+                ("left", "writes", s1)
+            } else {
+                ("right", "reads", s2)
+            };
+            return Err(Error::Precondition {
+                algorithm,
+                message: format!(
+                    "arc {po} of {which} machine state {s} {tape} the special label {l}, \
+                     which only the matched operand may carry"
+                ),
+            });
+        }
+        let mut matched = |am: &Arc<W>, pm: Option<u32>, chain: Option<Box<[ArcRef]>>| {
+            let chain = chain.map(|c| (op, c));
+            if on_right {
+                let mv = Move::Match {
+                    left: ao,
+                    right: am,
+                };
+                let w = ao.weight.times(&am.weight);
+                let labels = (ao.ilabel, am.olabel);
+                let target = (ao.nextstate, am.nextstate);
+                offer(
+                    filter,
+                    &mut pending,
+                    &mut examined,
+                    mv,
+                    w,
+                    labels,
+                    target,
+                    (Some(po), pm),
+                    chain,
+                );
+            } else {
+                let mv = Move::Match {
+                    left: am,
+                    right: ao,
+                };
+                let w = am.weight.times(&ao.weight);
+                let labels = (am.ilabel, ao.olabel);
+                let target = (am.nextstate, ao.nextstate);
+                offer(
+                    filter,
+                    &mut pending,
+                    &mut examined,
+                    mv,
+                    w,
+                    labels,
+                    target,
+                    (pm, Some(po)),
+                    chain,
+                );
+            }
+        };
+        let mut explicit = false;
+        for pm in lookup.find(sp, l) {
+            explicit = true;
+            matched(&lookup.arcs[pm], Some(pm as u32), None);
+        }
+        if l != 0 {
+            let hits = match sp.side {
+                MatchSide::Right => {
+                    special_hits(right, &lookup, s2, sp, l, explicit, kind, algorithm)?
+                }
+                MatchSide::Left => {
+                    special_hits(left, &lookup, s1, sp, l, explicit, kind, algorithm)?
+                }
+            };
+            for h in hits {
+                let chain = (!h.chain.is_empty()).then(|| h.chain.into_boxed_slice());
+                matched(&h.arc, h.at, chain);
+            }
+        }
+    }
+    Ok(Moves {
+        final_weight,
+        final_chain,
+        pending,
+        examined,
+    })
 }

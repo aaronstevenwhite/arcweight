@@ -128,7 +128,8 @@ where
             "on-demand composition",
             options.check_symbols,
         )?
-        .with_max_work(options.max_work);
+        .with_max_work(options.max_work)
+        .with_special(options.special)?;
         let reweights = engine.reweights();
         let symbols = [
             engine.input_symbols().cloned(),
@@ -230,6 +231,7 @@ where
     let mut filters = Vec::with_capacity(n);
     let mut refs = Vec::new();
     let mut finals = Vec::new();
+    let mut final_arcs = Vec::new();
     let mut i = 0;
     while i < order.len() {
         let q = order[i];
@@ -238,10 +240,12 @@ where
         leaves.clear();
         filters.clear();
         finals.clear();
+        final_arcs.clear();
         source.leaf_states(q, &mut leaves)?;
         source.filter_states(q, &mut filters)?;
         source.final_leaves(q, &mut |l, f| finals.push((l, f)))?;
-        prov.push_state(&leaves, &filters, &mut finals);
+        source.final_arc_leaves(q, &mut |l, r| final_arcs.push((l, r)))?;
+        prov.push_state_with_final_arcs(&leaves, &filters, &mut finals, &mut final_arcs);
         if let Some(w) = source.final_weight(q)? {
             out.set_final(s, w);
         }
@@ -323,16 +327,45 @@ where
     }
 
     fn final_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, StateId)) -> Result<()> {
-        if self.expansion(state)?.final_weight.is_none() {
+        let e = self.expansion(state)?;
+        if e.final_weight.is_none() {
             return Ok(());
         }
         let (s1, s2, _) = self.tuple(state)?;
+        let ([q1, q2], _) = e.final_states((s1, s2));
         let engine = self.lock();
-        engine.left.final_leaves(s1, visit)?;
+        engine.left.final_leaves(q1, visit)?;
         let offset = self.left_leaves;
         engine
             .right
-            .final_leaves(s2, &mut |l, q| visit(l + offset, q))
+            .final_leaves(q2, &mut |l, q| visit(l + offset, q))
+    }
+
+    fn final_arc_leaves(&self, state: StateId, visit: &mut dyn FnMut(usize, ArcRef)) -> Result<()> {
+        let e = self.expansion(state)?;
+        if e.final_weight.is_none() {
+            return Ok(());
+        }
+        let (s1, s2, _) = self.tuple(state)?;
+        let ([q1, q2], chain) = e.final_states((s1, s2));
+        let offset = self.left_leaves;
+        let engine = self.lock();
+        if let Some((0, arcs)) = chain {
+            for r in arcs.iter() {
+                engine.left.arc_leaves(r.state, r.position, visit)?;
+            }
+        }
+        engine.left.final_arc_leaves(q1, visit)?;
+        if let Some((1, arcs)) = chain {
+            for r in arcs.iter() {
+                engine
+                    .right
+                    .arc_leaves(r.state, r.position, &mut |l, a| visit(l + offset, a))?;
+            }
+        }
+        engine
+            .right
+            .final_arc_leaves(q2, &mut |l, a| visit(l + offset, a))
     }
 
     fn arc_leaves(
@@ -343,19 +376,21 @@ where
     ) -> Result<()> {
         let (s1, s2, _) = self.tuple(state)?;
         let e = self.expansion(state)?;
-        let (p1, p2) = *e.sources.get(position as usize).ok_or_else(|| {
-            Error::InvalidOperation(format!("composed state {state} has no arc {position}"))
-        })?;
+        if position as usize >= e.sources.len() {
+            return Err(Error::InvalidOperation(format!(
+                "composed state {state} has no arc {position}"
+            )));
+        }
         let engine = self.lock();
-        if let Some(p1) = p1 {
-            engine.left.arc_leaves(s1, p1, visit)?;
-        }
-        if let Some(p2) = p2 {
-            let offset = self.left_leaves;
-            engine
-                .right
-                .arc_leaves(s2, p2, &mut |l, r| visit(l + offset, r))?;
-        }
-        Ok(())
+        let offset = self.left_leaves;
+        e.arc_refs(position as usize, (s1, s2), |op, r| {
+            if op == 0 {
+                engine.left.arc_leaves(r.state, r.position, visit)
+            } else {
+                engine
+                    .right
+                    .arc_leaves(r.state, r.position, &mut |l, a| visit(l + offset, a))
+            }
+        })
     }
 }

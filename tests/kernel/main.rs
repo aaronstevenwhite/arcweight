@@ -27,5 +27,6 @@ mod plan;
 mod search;
 mod semiring_laws;
 mod simd;
+mod special;
 mod structure;
 mod symbols;

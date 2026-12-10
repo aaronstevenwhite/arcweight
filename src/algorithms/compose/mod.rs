@@ -18,6 +18,7 @@
 //! | --- | --- |
 //! | Compose two machines with the default filter | [`compose`] |
 //! | Choose a filter, matcher, or state budget | [`compose_with`], [`ComposeOptions`] |
+//! | Match sigma, rho, or phi (failure) arcs | [`ComposeOptions::special`], [`SpecialMatcher`] |
 //! | Record where every state and arc came from | [`compose_with_provenance`], [`Provenance`] |
 //! | Expand states only when read | [`LazyCompose`] |
 //! | Intersect two acceptors | [`intersect`] |
@@ -82,6 +83,7 @@ pub mod lookahead;
 mod parallel;
 mod provenance;
 mod source;
+pub mod special;
 
 pub use chain::{ComposeChain, compose_chain, compose_chain_materialize};
 pub use engine::MatcherKind;
@@ -94,6 +96,7 @@ pub use lookahead::{LookaheadFilter, PushLabelsFilter, PushWeightsFilter};
 pub use parallel::compose_parallel;
 pub use provenance::{Provenance, ProvenanceArrays, WeightSource};
 pub use source::{ArcRef, ArcSource, Leaf};
+pub use special::{MatchSide, RewriteMode, SpecialKind, SpecialMatcher};
 
 use crate::fst::{Fst, MutableFst};
 use crate::semiring::Semiring;
@@ -123,16 +126,23 @@ pub struct ComposeOptions {
     /// by label numbers alone, which is the explicit way to compose machines
     /// whose tables differ.
     pub check_symbols: bool,
+    /// A special label on one operand: sigma, rho, or phi (failure) arcs
+    /// (see [`special`]), or `None` for none. Default `None`. The lookahead,
+    /// push-weights, and push-labels filters are refused with a special
+    /// label.
+    pub special: Option<SpecialMatcher>,
 }
 
 impl Default for ComposeOptions {
-    /// Returns the automatic matcher, no budgets, and symbol tables checked.
+    /// Returns the automatic matcher, no budgets, symbol tables checked, and
+    /// no special label.
     fn default() -> Self {
         ComposeOptions {
             matcher: MatcherKind::default(),
             max_states: None,
             max_work: None,
             check_symbols: true,
+            special: None,
         }
     }
 }
@@ -196,6 +206,7 @@ where
     let mut s = 0usize;
     let mut refs = Vec::new();
     let mut finals = Vec::new();
+    let mut final_arcs = Vec::new();
     while s < engine.num_states() {
         let e = engine.expand(s as u32)?;
         while out.num_states() < engine.num_states() {
@@ -204,30 +215,21 @@ where
         if let Some(prov) = provenance.as_deref_mut() {
             let (s1, s2, fi) = engine.table.tuples[s];
             finals.clear();
+            final_arcs.clear();
             if e.final_weight.is_some() {
-                finals.extend([(0, s1), (1, s2)]);
+                let ([q1, q2], chain) = e.final_states((s1, s2));
+                finals.extend([(0, q1), (1, q2)]);
+                if let Some((op, arcs)) = chain {
+                    final_arcs.extend(arcs.iter().map(|&r| (*op as usize, r)));
+                }
             }
-            prov.push_state(&[s1, s2], &[fi], &mut finals);
-            for &(p1, p2) in &e.sources {
+            prov.push_state_with_final_arcs(&[s1, s2], &[fi], &mut finals, &mut final_arcs);
+            for i in 0..e.arcs.len() {
                 refs.clear();
-                if let Some(position) = p1 {
-                    refs.push((
-                        0,
-                        WeightSource::Arc(ArcRef {
-                            state: s1,
-                            position,
-                        }),
-                    ));
-                }
-                if let Some(position) = p2 {
-                    refs.push((
-                        1,
-                        WeightSource::Arc(ArcRef {
-                            state: s2,
-                            position,
-                        }),
-                    ));
-                }
+                e.arc_refs(i, (s1, s2), |op, r| {
+                    refs.push((op, WeightSource::Arc(r)));
+                    Ok(())
+                })?;
                 prov.push_arc(&mut refs);
             }
         }
@@ -394,7 +396,8 @@ where
         "composition",
         options.check_symbols,
     )?
-    .with_max_work(options.max_work);
+    .with_max_work(options.max_work)
+    .with_special(options.special)?;
     run_eager(engine, None)
 }
 
@@ -469,7 +472,8 @@ where
         "composition",
         options.check_symbols,
     )?
-    .with_max_work(options.max_work);
+    .with_max_work(options.max_work)
+    .with_special(options.special)?;
     let mut prov = Provenance::new(2, 1);
     let m = run_eager(engine, Some(&mut prov))?;
     Ok((m, prov))
@@ -504,7 +508,8 @@ where
         "composition",
         options.check_symbols,
     )?
-    .with_max_work(options.max_work);
+    .with_max_work(options.max_work)
+    .with_special(options.special)?;
     let mut prov = Provenance::new(2, 1);
     let (m, stats) = run_eager_counted(engine, Some(&mut prov))?;
     Ok((m, prov, stats))

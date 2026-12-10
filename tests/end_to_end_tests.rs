@@ -294,6 +294,7 @@ fn test_connect_prune_operations() {
         state_threshold: None,
         npath: None,
         delta: 0.0,
+        ..PruneConfig::default()
     };
 
     let pruned: VectorFst<TropicalWeight> = prune(&weighted_fst, config).unwrap();

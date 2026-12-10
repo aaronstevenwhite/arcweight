@@ -454,6 +454,36 @@ def test_prune_counts_states_when_reached():
     assert relation(both) == {((1, 2), (1, 2)): 2.0}
     assert aw.prune(fst, nstate=0).num_states == 0
     assert aw.prune(fst).num_states == 4
+    # the four best states by best path through them are s0, s1, s3 (cost 2) and s2 (10)
+    best = aw.prune(fst, nstate=3, state_order="best")
+    assert relation(best) == {((1, 2), (1, 2)): 2.0}
+
+
+def test_prune_prefixes_and_ceilings():
+    # a best path s0 -> s1 -> s2 of cost 2, s1 also final with weight 100, and a dead end
+    # s0 -> s3 of cost 5
+    fst = aw.Fst()
+    fst.add_states(4)
+    fst.start = 0
+    fst.add_arc(0, 1, 1, 1.0, 1)
+    fst.add_arc(1, 2, 2, 1.0, 2)
+    fst.add_arc(0, 3, 3, 5.0, 3)
+    fst.set_final(1, 100.0)
+    fst.set_final(2)
+    # prefix ceilings: 6 keeps the dead end and the final weight 100; 4 removes s3
+    kept = aw.prune(fst, 6.0, measure="prefixes", reference="absolute")
+    assert kept.num_states == 4
+    assert float(kept.final_weight(1)) == 100.0
+    assert aw.prune(fst, 4.0, measure="prefixes", reference="absolute").num_states == 3
+    # under the default measure the dead end lies on no path
+    assert aw.prune(fst, 1000.0).num_states == 3
+    # a path ceiling of 50 removes the final weight 100 (cost 101), which a beam of 50
+    # above the best (limit 52) also does, while a ceiling of 1 keeps nothing
+    ceiling = aw.prune(fst, 50.0, reference="absolute")
+    assert relation(ceiling) == {((1, 2), (1, 2)): 2.0}
+    assert aw.prune(fst, 1.0, reference="absolute").num_states == 0
+    with pytest.raises(ValueError, match="unknown prune measure"):
+        aw.prune(fst, measure="suffixes")  # pyright: ignore[reportArgumentType]
 
 
 def test_closure_plus_keeps_the_empty_string():

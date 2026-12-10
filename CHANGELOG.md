@@ -362,12 +362,22 @@ lists every renamed or replaced Rust and Python item.
   bit. The strongly connected components and the propagation graph are built in flat
   arrays, with no allocation per state.
 
-- **Breaking** `PruneConfig` is generic over the weight (`PruneConfig<W>`), as OpenFst's
-  `PruneOptions`: `weight_threshold: Option<W>` is a weight multiplied by the best path
-  weight (`None` prunes nothing by weight), `delta` defaults to `PRUNE_DELTA` (OpenFst's
-  `kDelta`), and `use_forward_backward` is gone, since weight pruning now keeps exactly
-  what lies on a path within the threshold of the best one. Python: `prune(fst,
-  threshold=None, *, nstate=None, delta=1/1024)`.
+- **Breaking** `PruneConfig` is generic over the weight (`PruneConfig<W>`), and its
+  defaults are OpenFst's `PruneOptions`: `weight_threshold: Option<W>` is a weight
+  multiplied by the best path weight (`None` prunes nothing by weight), and `delta`
+  defaults to `PRUNE_DELTA` (OpenFst's `kDelta`). The boolean `use_forward_backward` is
+  replaced by three options, each a definition of its own: `measure: PruneMeasure`
+  (`Paths`, the best complete path through an arc, or `Prefixes`, the best prefix ending
+  with it, which keeps dead ends and final weights and needs no final state), `reference:
+  PruneReference` (`BestPath`, a beam, or `Absolute`, a ceiling), and `state_order:
+  PruneStateOrder` (`Reached`, the first states reached best first, or `Best`, the states
+  of best measure). Without the flag, pruning was the prefix ceiling (`Prefixes`,
+  `Absolute`); with it, the path ceiling intersected with the beam of the same threshold,
+  which pruning twice (`Absolute`, then `BestPath`) gives; its state threshold kept the
+  states of best path (`Best`). `npath` is refused with `Error::InvalidOperation` naming
+  the n-best path search it needs, where it kept every accessible state. Python:
+  `prune(fst, threshold=None, *, nstate=None, delta=1/1024, measure="paths",
+  reference="best_path", state_order="reached")`.
 
 ### Removed
 
@@ -404,12 +414,14 @@ lists every renamed or replaced Rust and Python item.
   The provenance law now holds exactly in floating point. Composed weights change in their
   last bits where an operand on the right is a composition, or a phi chain is followed on
   the right.
-- `prune` follows OpenFst's `Prune`: the threshold applies to the best path through
-  each arc and final weight, relative to the best path of the machine (it applied to
-  the cost of reaching an arc's source, as an absolute bound); states are explored best
+- `prune` follows OpenFst's `Prune` by default: the threshold applies to the best path
+  through each arc and final weight, relative to the best path of the machine; states are explored best
   first in OpenFst's heap order, a state threshold counts states when they are first
   reached, and weights compare in the semiring's natural order (they compared as
-  numbers, which reverses the order of the max semiring).
+  numbers, which reverses the order of the max semiring). Every mode computes its
+  distances to convergence (forward distances stopped after as many queue pops as
+  states, short of the distance on a cycle), and the states kept by `state_order: Best`
+  keep their order (they were numbered in hash order).
 
 ## [0.3.0] - 2026-01-31
 

@@ -20,25 +20,71 @@
 //!
 //! [`shortest_distance_with`]: crate::algorithms::shortest_distance_with
 
-use crate::Result;
 use crate::algorithms::distance::{Direction, ShortestDistanceOptions, shortest_distance_with};
 use crate::arc::Arc;
-use crate::fst::{Fst, MutableFst, StateId};
+use crate::fst::{Fst, MutableFst, StateId, VectorFst};
 use crate::semiring::{NaturallyOrderedSemiring, Semiring};
-use rustc_hash::FxHashMap;
+use crate::{Error, Result};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
 
 /// OpenFst's `kDelta`, the default convergence tolerance of pruning's
 /// reverse shortest distance.
 pub const PRUNE_DELTA: f64 = 1.0 / 1024.0;
 
-/// Options of [`prune`], as OpenFst's `PruneOptions`.
+/// What a weight threshold is compared with: the best complete path
+/// through an arc or final weight, or the best prefix ending with an arc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PruneMeasure {
+    /// The best complete path through an arc $`q \to r`$ of weight $`w`$,
+    /// $`\alpha(q) \otimes w \otimes d(r)`$, and through a final weight
+    /// $`\rho(q)`$, $`\alpha(q) \otimes \rho(q)`$. A state that reaches no
+    /// final state lies on no complete path, so a weight threshold removes
+    /// it. OpenFst's `Prune`.
+    #[default]
+    Paths,
+    /// The best prefix ending with an arc, $`\alpha(q) \otimes w`$. Final
+    /// weights are never removed, states that reach no final state are kept,
+    /// and with [`PruneReference::Absolute`] the final weights are not read
+    /// at all, so a machine that is still being built (or that has no final
+    /// state yet) can be pruned by the cost of its prefixes.
+    Prefixes,
+}
+
+/// What a weight threshold $`t`$ is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PruneReference {
+    /// The limit is $`d(s) \otimes t`$, the weight of the best complete path
+    /// times $`t`$: a tropical $`t`$ is a beam above the best cost. A machine
+    /// with no complete path gives the empty machine. OpenFst's `Prune`.
+    #[default]
+    BestPath,
+    /// The limit is $`t`$ itself: a tropical $`t`$ is a cost ceiling.
+    Absolute,
+}
+
+/// Which states a state threshold $`n`$ keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PruneStateOrder {
+    /// The first $`n`$ states reached in the best-first exploration, a
+    /// state being counted when it is first reached. OpenFst's `Prune`.
+    #[default]
+    Reached,
+    /// The start state and the $`n - 1`$ other states with the best
+    /// [measure](PruneMeasure) in the machine left by the weight threshold:
+    /// $`\alpha(q) \otimes d(q)`$, the best complete path through $`q`$, for
+    /// [`PruneMeasure::Paths`], and $`\alpha(q)`$ for
+    /// [`PruneMeasure::Prefixes`]. Ties go to the lower state number, and a
+    /// state of measure zero is never kept. The arcs between kept states are
+    /// kept.
+    Best,
+}
+
+/// Options of [`prune`]. The defaults are OpenFst's `PruneOptions`.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use arcweight::algorithms::PruneConfig;
+/// use arcweight::algorithms::{PruneConfig, PruneMeasure, PruneReference};
 /// use arcweight::semiring::TropicalWeight;
 ///
 /// // keep what lies within a cost of 5 of the best path
@@ -51,26 +97,42 @@ pub const PRUNE_DELTA: f64 = 1.0 / 1024.0;
 ///     state_threshold: Some(100),
 ///     ..Default::default()
 /// };
-/// # let _ = (beam, states);
+/// // keep the prefixes of cost at most 12
+/// let ceiling = PruneConfig {
+///     weight_threshold: Some(TropicalWeight::new(12.0)),
+///     measure: PruneMeasure::Prefixes,
+///     reference: PruneReference::Absolute,
+///     ..Default::default()
+/// };
+/// # let _ = (beam, states, ceiling);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct PruneConfig<W> {
-    /// The weight threshold $`t`$: an arc or final weight whose best path is
-    /// worse than $`d(s) \otimes t`$ is removed, $`d(s)`$ being the best path
-    /// weight of the machine. `None` (the default) removes nothing by weight,
-    /// as OpenFst's default threshold `Weight::Zero()`.
+    /// The weight threshold $`t`$: an arc or final weight whose
+    /// [measure](PruneMeasure) is worse than the [limit](PruneReference) is
+    /// removed. `None` (the default) removes nothing by weight, as OpenFst's
+    /// default threshold `Weight::Zero()`.
     pub weight_threshold: Option<W>,
-    /// The largest number of states explored, in best-first order; the others
-    /// are removed. `None` (the default) is no limit. `Some(0)` gives the
-    /// empty machine.
+    /// The largest number of states kept, chosen by
+    /// [`state_order`](Self::state_order). `None` (the default) is no
+    /// limit. `Some(0)` gives the empty machine.
     pub state_threshold: Option<usize>,
-    /// Keeps the states reached by the `n` best prefixes of each state, and
-    /// ignores the two thresholds.
+    /// Keeps the arcs and states of the `n` best paths. Refused: see
+    /// [`prune`].
     pub npath: Option<usize>,
-    /// The convergence tolerance of the reverse shortest distance
+    /// The convergence tolerance of the shortest distances
     /// ([`ShortestDistanceOptions::delta`]). Default [`PRUNE_DELTA`], as
     /// OpenFst's.
     pub delta: f64,
+    /// What the weight threshold is compared with. Default
+    /// [`PruneMeasure::Paths`].
+    pub measure: PruneMeasure,
+    /// What the weight threshold is relative to. Default
+    /// [`PruneReference::BestPath`].
+    pub reference: PruneReference,
+    /// Which states the state threshold keeps. Default
+    /// [`PruneStateOrder::Reached`].
+    pub state_order: PruneStateOrder,
 }
 
 impl<W> Default for PruneConfig<W> {
@@ -80,48 +142,21 @@ impl<W> Default for PruneConfig<W> {
             state_threshold: None,
             npath: None,
             delta: PRUNE_DELTA,
+            measure: PruneMeasure::Paths,
+            reference: PruneReference::BestPath,
+            state_order: PruneStateOrder::Reached,
         }
     }
 }
 
-/// State with priority for heap operations
-#[derive(Debug, Clone)]
-struct PriorityState<W> {
-    state: StateId,
-    weight: W,
-}
-
-impl<W: PartialOrd> PartialEq for PriorityState<W> {
-    fn eq(&self, other: &Self) -> bool {
-        self.weight == other.weight
-    }
-}
-
-impl<W: PartialOrd> Eq for PriorityState<W> {}
-
-impl<W: PartialOrd> Ord for PriorityState<W> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse order for min-heap behavior
-        other
-            .weight
-            .partial_cmp(&self.weight)
-            .unwrap_or(Ordering::Equal)
-    }
-}
-
-impl<W: PartialOrd> PartialOrd for PriorityState<W> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// Prunes a machine as OpenFst's `Prune`.
+/// Prunes a machine: by default exactly as OpenFst's `Prune`.
 ///
-/// It follows OpenFst's `Prune` (`fst/prune.h`) step for step. With
-/// $`d(q)`$ the reverse shortest distance of state $`q`$ (the best weight of
-/// a path from $`q`$ to a final state, final weight included) and $`s`$ the
-/// start state, the limit is $`d(s) \otimes t`$ for the weight threshold
-/// $`t`$. States are explored best first from the start state by the weight
+/// With the default options it follows OpenFst's `Prune` (`fst/prune.h`)
+/// step for step. With $`d(q)`$ the reverse shortest distance of state
+/// $`q`$ (the best weight of a path from $`q`$ to a final state, final
+/// weight included) and $`s`$ the start state, the limit is
+/// $`d(s) \otimes t`$ for the weight threshold $`t`$. States are explored
+/// best first from the start state by the weight
 /// $`\alpha(q) \otimes d(q)`$ of the best path through them found so far,
 /// where $`\alpha(q)`$ is the best weight from the start state along the arcs
 /// kept so far. An arc $`q \to r`$ of weight $`w`$ is removed when
@@ -130,6 +165,14 @@ impl<W: PartialOrd> PartialOrd for PriorityState<W> {
 /// threshold $`n`$, only the first $`n`$ states reached are explored. States
 /// never explored are removed with their arcs, and the others keep their
 /// order and their arcs' order.
+///
+/// Three options change the definition, each documented on its type:
+/// [`PruneMeasure::Prefixes`] compares $`\alpha(q) \otimes w`$ (exploring by
+/// $`\alpha(q)`$) and never removes a final weight;
+/// [`PruneReference::Absolute`] takes $`t`$ itself as the limit; and
+/// [`PruneStateOrder::Best`] keeps the states of best measure instead of the
+/// first reached. Pruning twice, once with an absolute limit and once
+/// relative to the best path, keeps what lies within both.
 ///
 /// "Worse" is the natural order of the semiring
 /// ([`NaturallyOrderedSemiring::natural_cmp`]), so a tropical threshold $`t`$
@@ -143,9 +186,12 @@ impl<W: PartialOrd> PartialOrd for PriorityState<W> {
 ///
 /// # Errors
 ///
-/// Returns the error of the reverse shortest distance: [`Error::Precondition`]
-/// when a cyclic component diverges (a negative tropical cycle) or exceeds
-/// its relaxation budget.
+/// Returns the error of a shortest distance: [`Error::Precondition`] when a
+/// cyclic component diverges (a negative tropical cycle) or exceeds its
+/// relaxation budget. Refuses [`PruneConfig::npath`] with
+/// [`Error::InvalidOperation`]: keeping the `n` best paths is computed from
+/// the n-best path search, which this build does not include, and pruning
+/// does not return the machine unpruned in its place.
 ///
 /// # Examples
 ///
@@ -173,6 +219,7 @@ impl<W: PartialOrd> PartialOrd for PriorityState<W> {
 /// ```
 ///
 /// [`Error::Precondition`]: crate::Error::Precondition
+/// [`Error::InvalidOperation`]: crate::Error::InvalidOperation
 /// [`NaturallyOrderedSemiring::natural_cmp`]: crate::semiring::NaturallyOrderedSemiring::natural_cmp
 pub fn prune<W, F, M>(fst: &F, config: PruneConfig<W>) -> Result<M>
 where
@@ -180,10 +227,24 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    let result = match config.npath {
-        Some(npath) if fst.start().is_some() => prune_nbest_paths(fst, npath),
-        Some(_) => Ok(M::default()),
-        None => prune_as_openfst(fst, &config),
+    if config.npath.is_some() {
+        return Err(Error::InvalidOperation(
+            "prune: npath keeps the arcs of the n best paths, which is computed from the n-best \
+             path search (algorithms::nbest); this build does not include it, so npath is \
+             refused rather than returning the machine unpruned"
+                .into(),
+        ));
+    }
+    let result = match (config.state_threshold, config.state_order) {
+        (Some(n), PruneStateOrder::Best) if n > 0 => prune_best_first::<W, F, VectorFst<W>>(
+            fst,
+            &PruneConfig {
+                state_threshold: None,
+                ..config.clone()
+            },
+        )
+        .and_then(|by_weight| keep_best_states(&by_weight, n, &config)),
+        _ => prune_best_first(fst, &config),
     };
     crate::utils::with_symbols(fst, result)
 }
@@ -295,8 +356,22 @@ impl StateHeap {
     }
 }
 
-/// OpenFst's `Prune` on a copy: the weight and state thresholds.
-fn prune_as_openfst<W, F, M>(fst: &F, config: &PruneConfig<W>) -> Result<M>
+/// The reverse shortest distances, with the tolerance of `config`.
+fn reverse_distances<W: Semiring, F: Fst<W>>(fst: &F, config: &PruneConfig<W>) -> Result<Vec<W>> {
+    shortest_distance_with(
+        fst,
+        &ShortestDistanceOptions {
+            direction: Direction::Reverse,
+            delta: config.delta,
+            ..ShortestDistanceOptions::default()
+        },
+    )
+}
+
+/// OpenFst's `Prune` on a copy, under the measure and reference of
+/// `config`: the weight threshold, and the state threshold counted when
+/// states are reached.
+fn prune_best_first<W, F, M>(fst: &F, config: &PruneConfig<W>) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
     F: Fst<W>,
@@ -306,22 +381,31 @@ where
     let Some(start) = fst.start() else {
         return Ok(M::default());
     };
-    let fdistance = shortest_distance_with(
-        fst,
-        &ShortestDistanceOptions {
-            direction: Direction::Reverse,
-            delta: config.delta,
-            ..ShortestDistanceOptions::default()
-        },
-    )?;
-    let start_distance = &fdistance[start as usize];
-    if config.state_threshold == Some(0) || Semiring::is_zero(start_distance) {
+    if config.state_threshold == Some(0) {
         return Ok(M::default());
     }
-    let limit = match &config.weight_threshold {
-        Some(t) => start_distance.times(t),
-        None => W::zero(),
+    let paths = config.measure == PruneMeasure::Paths;
+    let needs_reverse = paths || config.reference == PruneReference::BestPath;
+    let reverse = if needs_reverse {
+        reverse_distances(fst, config)?
+    } else {
+        Vec::new()
     };
+    // the factor d(r) of the measure: one for prefixes
+    let fdistance = if paths {
+        reverse.clone()
+    } else {
+        vec![W::one(); n]
+    };
+    if config.reference == PruneReference::BestPath && Semiring::is_zero(&reverse[start as usize]) {
+        return Ok(M::default());
+    }
+    let limit = match (&config.weight_threshold, config.reference) {
+        (Some(t), PruneReference::BestPath) => reverse[start as usize].times(t),
+        (Some(t), PruneReference::Absolute) => t.clone(),
+        (None, _) => W::zero(),
+    };
+    let start_distance = &fdistance[start as usize];
     let mut idistance = vec![W::zero(); n];
     let mut visited = vec![false; n];
     let mut enqueued: Vec<Option<usize>> = vec![None; n];
@@ -357,7 +441,7 @@ where
             .final_weight(s as StateId)
             .cloned()
             .unwrap_or_else(W::zero);
-        if less(&limit, &idistance[s].times(&rho)) {
+        if paths && less(&limit, &idistance[s].times(&rho)) {
             final_pruned[s] = true;
         }
         for (i, arc) in fst.arcs(s as StateId).enumerate() {
@@ -423,115 +507,73 @@ where
     Ok(result)
 }
 
-/// Prune keeping only n-best paths
-fn prune_nbest_paths<W, F, M>(fst: &F, npath: usize) -> Result<M>
+/// Keeps the start state and the `n - 1` other states of best measure of
+/// `fst` ([`PruneStateOrder::Best`]), in their order, with the arcs between
+/// them and their final weights.
+fn keep_best_states<W, M>(fst: &VectorFst<W>, n: usize, config: &PruneConfig<W>) -> Result<M>
 where
     W: NaturallyOrderedSemiring,
-    F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    if npath == 0 {
+    let Some(start) = fst.start() else {
         return Ok(M::default());
-    }
-
-    let start = fst
-        .start()
-        .ok_or_else(|| crate::Error::Algorithm("FST has no start state".into()))?;
-
-    // Find n-best paths using priority queue
-    let mut heap = BinaryHeap::new();
-    let mut best_weights: FxHashMap<StateId, Vec<W>> = FxHashMap::default();
-
-    // Initialize with start state
-    heap.push(PriorityState {
-        state: start,
-        weight: W::one(),
+    };
+    let forward = shortest_distance_with(
+        fst,
+        &ShortestDistanceOptions {
+            direction: Direction::Forward,
+            delta: config.delta,
+            ..ShortestDistanceOptions::default()
+        },
+    )?;
+    let measure: Vec<W> = match config.measure {
+        PruneMeasure::Paths => {
+            let reverse = reverse_distances(fst, config)?;
+            forward
+                .iter()
+                .zip(&reverse)
+                .map(|(a, d)| a.times(d))
+                .collect()
+        }
+        PruneMeasure::Prefixes => forward,
+    };
+    let mut ranked: Vec<StateId> = (0..fst.num_states() as StateId)
+        .filter(|&q| q != start && !Semiring::is_zero(&measure[q as usize]))
+        .collect();
+    ranked.sort_by(|&x, &y| {
+        measure[x as usize]
+            .natural_cmp(&measure[y as usize])
+            .then(x.cmp(&y))
     });
-    best_weights.insert(start, vec![W::one()]);
-
-    // Process states in best-first order
-    while let Some(PriorityState { state, weight }) = heap.pop() {
-        // Check if this is a final state
-        if let Some(final_weight) = fst.final_weight(state) {
-            let _total = weight.times(final_weight);
-            // Track as a complete path
-        }
-
-        // Explore outgoing arcs
-        for arc in fst.arcs(state) {
-            let new_weight = weight.times(&arc.weight);
-
-            // Update best weights for next state
-            let weights = best_weights.entry(arc.nextstate).or_default();
-
-            // Keep only n-best weights
-            if weights.len() < npath {
-                weights.push(new_weight.clone());
-                weights.sort();
-                if weights.len() > npath {
-                    weights.truncate(npath);
-                }
-
-                heap.push(PriorityState {
-                    state: arc.nextstate,
-                    weight: new_weight,
-                });
-            } else if weights.last().is_some_and(|w| new_weight < *w) {
-                // Replace worst weight if this is better
-                weights[npath - 1] = new_weight.clone();
-                weights.sort();
-
-                heap.push(PriorityState {
-                    state: arc.nextstate,
-                    weight: new_weight,
-                });
-            }
-        }
+    let mut keep = vec![false; fst.num_states()];
+    keep[start as usize] = true;
+    for &q in ranked.iter().take(n - 1) {
+        keep[q as usize] = true;
     }
-
-    // Build result FST with selected paths
-    build_nbest_fst(fst, &best_weights)
-}
-
-/// Build FST from n-best paths
-fn build_nbest_fst<W, F, M>(fst: &F, best_weights: &FxHashMap<StateId, Vec<W>>) -> Result<M>
-where
-    W: NaturallyOrderedSemiring,
-    F: Fst<W>,
-    M: MutableFst<W> + Default,
-{
     let mut result = M::default();
-    let mut state_map = FxHashMap::default();
-
-    // Create states that appear in best paths
-    for &state in best_weights.keys() {
-        let new_state = result.add_state();
-        state_map.insert(state, new_state);
-
-        if let Some(weight) = fst.final_weight(state) {
-            result.set_final(new_state, weight.clone());
+    let mut renumber = vec![None; fst.num_states()];
+    for (q, &k) in keep.iter().enumerate() {
+        if k {
+            renumber[q] = Some(result.add_state());
         }
     }
-
-    // Set start state
-    if let Some(start) = fst.start() {
-        if let Some(&new_start) = state_map.get(&start) {
-            result.set_start(new_start);
-        }
+    if let Some(s) = renumber[start as usize] {
+        result.set_start(s);
     }
-
-    // Copy arcs that participate in best paths
-    for (&state, &new_state) in &state_map {
-        for arc in fst.arcs(state) {
-            if let Some(&new_nextstate) = state_map.get(&arc.nextstate) {
+    for (q, nq) in renumber.iter().enumerate() {
+        let Some(nq) = *nq else { continue };
+        if let Some(w) = fst.final_weight(q as StateId) {
+            result.set_final(nq, w.clone());
+        }
+        for arc in fst.arcs(q as StateId) {
+            if let Some(next) = renumber[arc.nextstate as usize] {
                 result.add_arc(
-                    new_state,
-                    Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), new_nextstate),
+                    nq,
+                    Arc::new(arc.ilabel, arc.olabel, arc.weight.clone(), next),
                 );
             }
         }
     }
-
     Ok(result)
 }
 
@@ -619,6 +661,9 @@ mod tests {
         assert_eq!(config.state_threshold, None);
         assert_eq!(config.npath, None);
         assert_eq!(config.delta, 1.0 / 1024.0);
+        assert_eq!(config.measure, PruneMeasure::Paths);
+        assert_eq!(config.reference, PruneReference::BestPath);
+        assert_eq!(config.state_order, PruneStateOrder::Reached);
     }
 
     #[test]
@@ -628,11 +673,17 @@ mod tests {
             state_threshold: Some(100),
             npath: Some(10),
             delta: 1e-8,
+            measure: PruneMeasure::Prefixes,
+            reference: PruneReference::Absolute,
+            state_order: PruneStateOrder::Best,
         };
         assert_eq!(config.weight_threshold, Some(T::new(5.0)));
         assert_eq!(config.state_threshold, Some(100));
         assert_eq!(config.npath, Some(10));
         assert_eq!(config.delta, 1e-8);
+        assert_eq!(config.measure, PruneMeasure::Prefixes);
+        assert_eq!(config.reference, PruneReference::Absolute);
+        assert_eq!(config.state_order, PruneStateOrder::Best);
     }
 
     #[test]
@@ -736,46 +787,173 @@ mod tests {
     }
 
     #[test]
-    fn test_prune_nbest() {
-        let mut fst = VectorFst::<T>::new();
-        let s0 = fst.add_state();
-        let s1 = fst.add_state();
-        let s2 = fst.add_state();
-        let s3 = fst.add_state();
-
-        fst.set_start(s0);
-        fst.set_final(s3, T::one());
-
-        // Multiple paths with different costs
-        fst.add_arc(s0, Arc::new(1, 1, T::new(1.0), s1));
-        fst.add_arc(s1, Arc::new(2, 2, T::new(0.5), s3));
-
-        fst.add_arc(s0, Arc::new(3, 3, T::new(2.0), s2));
-        fst.add_arc(s2, Arc::new(4, 4, T::new(0.5), s3));
-
+    fn test_prune_refuses_npath_rather_than_returning_the_input() {
+        // two paths of costs 1.5 and 2.5: keeping the best one needs the
+        // n-best search, so npath is refused, naming it
+        let fst = machine(
+            4,
+            &[(3, 0.0)],
+            &[
+                (0, 1, 1.0, 1),
+                (1, 2, 0.5, 3),
+                (0, 3, 2.0, 2),
+                (2, 4, 0.5, 3),
+            ],
+        );
         let config = PruneConfig {
             npath: Some(1),
             ..Default::default()
         };
-        let pruned: VectorFst<T> = prune(&fst, config).unwrap();
+        let err = prune::<_, _, VectorFst<T>>(&fst, config).unwrap_err();
+        assert!(matches!(err, Error::InvalidOperation(_)));
+        assert!(err.to_string().contains("n-best path search"), "{err}");
+    }
 
-        assert!(pruned.start().is_some());
-        assert!(pruned.num_states() > 0);
+    /// A best path s0 -> s1 -> s2 of cost 2 (s1 also final with weight 100)
+    /// and a dead end s0 -> s3 of cost 5.
+    fn dead_end() -> VectorFst<T> {
+        machine(
+            4,
+            &[(1, 100.0), (2, 0.0)],
+            &[(0, 1, 1.0, 1), (1, 2, 1.0, 2), (0, 3, 5.0, 3)],
+        )
+    }
+
+    fn prefixes(t: f32) -> PruneConfig<T> {
+        PruneConfig {
+            weight_threshold: Some(T::new(t)),
+            measure: PruneMeasure::Prefixes,
+            reference: PruneReference::Absolute,
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn test_priority_state() {
-        let ps1 = PriorityState {
-            state: 0,
-            weight: T::new(1.0),
-        };
-        let ps2 = PriorityState {
-            state: 1,
-            weight: T::new(2.0),
-        };
+    fn test_prefixes_keep_dead_ends_and_final_weights_within_the_limit() {
+        // prefix costs 1, 2 and 5: a ceiling of 6 keeps them all, the dead
+        // end included, and s1's final weight (100) is not a prefix
+        assert_eq!(pruned(&dead_end(), prefixes(6.0)), shape(&dead_end()));
+        // under the default measure the dead end lies on no path
+        let expected = (
+            Some(0),
+            vec![
+                (None, vec![(1, 1.0, 1)]),
+                (Some(100.0), vec![(2, 1.0, 2)]),
+                (Some(0.0), vec![]),
+            ],
+        );
+        assert_eq!(pruned(&dead_end(), by_weight(1000.0)), expected);
+    }
 
-        // ps1 should have higher priority (lower weight)
-        assert!(ps1 > ps2);
+    #[test]
+    fn test_prefixes_remove_the_arcs_above_the_ceiling() {
+        // a ceiling of 4 removes the cost-5 prefix and s3 with it
+        let expected = (
+            Some(0),
+            vec![
+                (None, vec![(1, 1.0, 1)]),
+                (Some(100.0), vec![(2, 1.0, 2)]),
+                (Some(0.0), vec![]),
+            ],
+        );
+        assert_eq!(pruned(&dead_end(), prefixes(4.0)), expected);
+        // a ceiling below the empty prefix (cost 0) keeps nothing
+        let out: VectorFst<T> = prune(&dead_end(), prefixes(-1.0)).unwrap();
+        assert_eq!(out.num_states(), 0);
+    }
+
+    #[test]
+    fn test_prefixes_need_no_final_state() {
+        // a machine with no final state yet: an absolute prefix ceiling still
+        // prunes it, where the best path is undefined
+        let fst = machine(3, &[], &[(0, 1, 1.0, 1), (0, 2, 3.0, 2)]);
+        let expected = (Some(0), vec![(None, vec![(1, 1.0, 1)]), (None, vec![])]);
+        assert_eq!(pruned(&fst, prefixes(2.0)), expected);
+        let relative = PruneConfig {
+            reference: PruneReference::BestPath,
+            ..prefixes(2.0)
+        };
+        assert_eq!(pruned(&fst, relative).1.len(), 0);
+    }
+
+    #[test]
+    fn test_absolute_paths_are_a_cost_ceiling() {
+        // paths of costs 1 and 3: a ceiling of 2 keeps the first, while a
+        // beam of 2 above the best (limit 3) keeps both
+        let fst = machine(2, &[(1, 0.0)], &[(0, 1, 1.0, 1), (0, 2, 3.0, 1)]);
+        let ceiling = PruneConfig {
+            reference: PruneReference::Absolute,
+            ..by_weight(2.0)
+        };
+        let expected = (
+            Some(0),
+            vec![(None, vec![(1, 1.0, 1)]), (Some(0.0), vec![])],
+        );
+        assert_eq!(pruned(&fst, ceiling.clone()), expected);
+        assert_eq!(pruned(&fst, by_weight(2.0)), shape(&fst));
+        // a ceiling below the best path keeps nothing
+        let below = PruneConfig {
+            weight_threshold: Some(T::new(0.5)),
+            ..ceiling
+        };
+        assert_eq!(pruned(&fst, below).1.len(), 0);
+    }
+
+    #[test]
+    fn test_best_state_order_keeps_the_states_of_best_paths() {
+        // best paths through s0, s1 and s3 cost 2, through s2 10: the best
+        // three are s0, s1 and s3, where the first three reached are s0, s1
+        // and s2 (test_state_threshold_counts_states_when_reached)
+        let fst = machine(
+            4,
+            &[(3, 0.0)],
+            &[
+                (0, 1, 1.0, 1),
+                (1, 2, 1.0, 3),
+                (0, 3, 5.0, 2),
+                (2, 4, 5.0, 3),
+            ],
+        );
+        let best = |n, measure| PruneConfig {
+            state_threshold: Some(n),
+            state_order: PruneStateOrder::Best,
+            measure,
+            ..Default::default()
+        };
+        let expected = (
+            Some(0),
+            vec![
+                (None, vec![(1, 1.0, 1)]),
+                (None, vec![(2, 1.0, 2)]),
+                (Some(0.0), vec![]),
+            ],
+        );
+        assert_eq!(pruned(&fst, best(3, PruneMeasure::Paths)), expected);
+        // by prefixes s1 (1) and s3 (2) come before s2 (5)
+        assert_eq!(pruned(&fst, best(3, PruneMeasure::Prefixes)), expected);
+        let expected = (Some(0), vec![(None, vec![(1, 1.0, 1)]), (None, vec![])]);
+        assert_eq!(pruned(&fst, best(2, PruneMeasure::Prefixes)), expected);
+        assert_eq!(pruned(&fst, best(0, PruneMeasure::Paths)).1.len(), 0);
+    }
+
+    #[test]
+    fn test_pruning_twice_keeps_what_lies_within_both_limits() {
+        // costs 1, 3 and 6: a ceiling of 5 and a beam of 1 above the best
+        // keep only the cost-1 path; each alone keeps more
+        let fst = machine(
+            2,
+            &[(1, 0.0)],
+            &[(0, 1, 1.0, 1), (0, 2, 3.0, 1), (0, 3, 6.0, 1)],
+        );
+        let ceiling = PruneConfig {
+            reference: PruneReference::Absolute,
+            ..by_weight(5.0)
+        };
+        let once: VectorFst<T> = prune(&fst, ceiling).unwrap();
+        assert_eq!(once.num_arcs(0), 2);
+        let twice: VectorFst<T> = prune(&once, by_weight(1.0)).unwrap();
+        let labels: Vec<_> = twice.arcs(0).map(|a| a.ilabel).collect();
+        assert_eq!(labels, vec![1]);
     }
 
     /// The chain's first `k` states with their arcs between them and no final

@@ -25,7 +25,7 @@ Python API	`function project_output`	replaced	project	`project(fst, "output")`
 Python API	`function synchronize`	changed	synchronize	`synchronize(fst)`
 Python API	`function push_weights`	changed	push_weights	`push_weights(fst)`
 Python API	`function push_labels`	changed	push_labels	`push_labels(fst)`
-Python API	`function prune`	changed	prune	`prune(fst, threshold, nstate=, delta=)`, OpenFst's `Prune` (threshold above the best path weight, state threshold)
+Python API	`function prune`	changed	prune	`prune(fst, threshold, nstate=, delta=, measure=, reference=, state_order=)`, OpenFst's `Prune` by default (threshold above the best path weight, state threshold); `measure="prefixes", reference="absolute"` is the prefix ceiling `prune(fst, threshold)` computed
 Python API	`function state_sort`	changed	state_sort	`state_sort(fst, order)`
 Python API	`function topsort`	changed	topsort	`topsort(fst)`; `topsort_with_provenance`
 Python API	`function weight_convert`	changed	weight_convert	`weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold

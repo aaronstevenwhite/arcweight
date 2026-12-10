@@ -204,7 +204,7 @@ also marked in `CHANGELOG.md`.
 
 ### src/algorithms/prune.rs
 
-- `struct PruneConfig`: generic over the weight, `PruneConfig<W>`, as OpenFst's `PruneOptions`: `weight_threshold: Option<W>` is the threshold weight times the best path weight (was an absolute `f64` on prefix costs), `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath`; `use_forward_backward` is gone because weight pruning is forward-backward pruning.
+- `struct PruneConfig`: generic over the weight, `PruneConfig<W>`, defaults as OpenFst's `PruneOptions`: `weight_threshold: Option<W>`, `state_threshold`, `delta` (default `PRUNE_DELTA`, OpenFst's `kDelta`), `npath` (refused with `InvalidOperation` until the n-best search lands; it kept every accessible state); `use_forward_backward` is replaced by `measure: PruneMeasure` (`Paths` | `Prefixes`), `reference: PruneReference` (`BestPath` | `Absolute`) and `state_order: PruneStateOrder` (`Reached` | `Best`): its false branch was `Prefixes` + `Absolute`, its true branch `Paths` + `Absolute` intersected with `Paths` + `BestPath` at the same threshold (two prunes), and its state threshold `Best`.
 - `fn prune`: same name; OpenFst's `Prune` step for step (reverse shortest distance, best-first exploration in OpenFst's heap order, state threshold counted when a state is reached, natural order of the semiring).
 
 ### src/algorithms/push.rs
@@ -344,7 +344,7 @@ also marked in `CHANGELOG.md`.
 - `function synchronize`: `synchronize(fst)`.
 - `function push_weights`: `push_weights(fst)`.
 - `function push_labels`: `push_labels(fst)`.
-- `function prune`: `prune(fst, threshold, nstate=, delta=)`, OpenFst's `Prune` (threshold above the best path weight, state threshold).
+- `function prune`: `prune(fst, threshold, nstate=, delta=, measure=, reference=, state_order=)`, OpenFst's `Prune` by default (threshold above the best path weight, state threshold); `measure="prefixes", reference="absolute"` is the prefix ceiling `prune(fst, threshold)` computed.
 - `function state_sort`: `state_sort(fst, order)`.
 - `function topsort`: `topsort(fst)`; `topsort_with_provenance`.
 - `function weight_convert`: `weight_convert(fst, func, semiring)` (any callable; covers identity/negate/double/abs; a callable that raises stops the conversion, the Rust `try_weight_convert`); `convert_semiring(fst, semiring)` for the conversions that keep each weight's value, refusing what the target cannot hold.

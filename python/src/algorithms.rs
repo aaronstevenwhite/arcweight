@@ -6,7 +6,10 @@
 //! definitions, preconditions and complexity of each algorithm are those of the Rust
 //! function it calls (linked from each docstring).
 
-use arcweight::algorithms::{ArcSortType, PruneConfig, RandGenConfig, ShortestPathConfig};
+use arcweight::algorithms::{
+    ArcSortType, PruneConfig, PruneMeasure, PruneReference, PruneStateOrder, RandGenConfig,
+    ShortestPathConfig,
+};
 use arcweight::prelude::{Fst, Result, Semiring, VectorFst};
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
@@ -694,14 +697,15 @@ pub fn shortest_distance_f64<'py>(
     Ok(PyArray1::from_vec(py, d).into_any())
 }
 
-/// Returns the machine pruned as OpenFst's ``Prune``.
+/// Returns the machine pruned, by default exactly as OpenFst's ``Prune``.
 ///
-/// Calls ``arcweight::algorithms::prune``. With ``d`` the best path weight, an arc or
-/// final weight whose best path is worse than ``d`` times ``threshold`` is removed (in
-/// the tropical semiring: whose best path costs more than ``threshold`` above the best);
-/// states are explored best first, and with ``nstate`` only the first ``nstate``
-/// states reached are kept. The surviving states keep their order, and their arcs
-/// theirs.
+/// Calls ``arcweight::algorithms::prune``. By default, with ``d`` the best path weight,
+/// an arc or final weight whose best path is worse than ``d`` times ``threshold`` is
+/// removed (in the tropical semiring: whose best path costs more than ``threshold``
+/// above the best); states are explored best first, and with ``nstate`` only the first
+/// ``nstate`` states reached are kept. The surviving states keep their order, and their
+/// arcs theirs. ``measure``, ``reference`` and ``state_order`` change the definition as
+/// the library's ``PruneMeasure``, ``PruneReference`` and ``PruneStateOrder`` document.
 ///
 /// Parameters
 /// ----------
@@ -713,8 +717,17 @@ pub fn shortest_distance_f64<'py>(
 ///     The largest number of states kept. ``None`` is no limit; ``0`` gives the empty
 ///     machine.
 /// delta : float, default 1/1024
-///     The convergence tolerance of the reverse shortest distance, as OpenFst's
-///     ``kDelta``.
+///     The convergence tolerance of the shortest distances, as OpenFst's ``kDelta``.
+/// measure : {"paths", "prefixes"}, default "paths"
+///     What ``threshold`` is compared with: the best complete path through an arc or
+///     final weight (OpenFst), or the best prefix ending with an arc, in which case final
+///     weights are never removed and states that reach no final state are kept.
+/// reference : {"best_path", "absolute"}, default "best_path"
+///     What ``threshold`` is relative to: the best path weight (OpenFst: a beam), or
+///     nothing (a ceiling).
+/// state_order : {"reached", "best"}, default "reached"
+///     Which states ``nstate`` keeps: the first reached in best-first order (OpenFst),
+///     or the start state and the others of best measure, ties to the lower state.
 ///
 /// Returns
 /// -------
@@ -727,20 +740,66 @@ pub fn shortest_distance_f64<'py>(
 ///     If the semiring is not supported (tropical, min and max are; real has no natural
 ///     order in the library, so no best path to prune against).
 /// InvalidMachineError
-///     If the reverse shortest distance diverges (a negative tropical cycle).
+///     If a shortest distance diverges (a negative tropical cycle).
+/// ValueError
+///     If ``measure``, ``reference`` or ``state_order`` is unknown.
 #[pyfunction]
-#[pyo3(signature = (fst, threshold = None, *, nstate = None, delta = arcweight::algorithms::PRUNE_DELTA))]
+#[pyo3(signature = (fst, threshold = None, *, nstate = None, delta = arcweight::algorithms::PRUNE_DELTA, measure = "paths", reference = "best_path", state_order = "reached"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the keyword arguments of a Python function"
+)]
 pub fn prune(
     py: Python<'_>,
     fst: &PyFst,
     threshold: Option<f32>,
     nstate: Option<usize>,
     delta: f64,
+    measure: &str,
+    reference: &str,
+    state_order: &str,
 ) -> PyResult<PyFst> {
+    let modes = PruneModes {
+        measure: match measure {
+            "paths" => PruneMeasure::Paths,
+            "prefixes" => PruneMeasure::Prefixes,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown prune measure {other:?}; expected \"paths\" or \"prefixes\""
+                )));
+            }
+        },
+        reference: match reference {
+            "best_path" => PruneReference::BestPath,
+            "absolute" => PruneReference::Absolute,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown prune reference {other:?}; expected \"best_path\" or \"absolute\""
+                )));
+            }
+        },
+        state_order: match state_order {
+            "reached" => PruneStateOrder::Reached,
+            "best" => PruneStateOrder::Best,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown prune state order {other:?}; expected \"reached\" or \"best\""
+                )));
+            }
+        },
+    };
     unary(py, fst, |m| {
-        map_machine!(m, f => prune_typed(f, threshold, nstate, delta),
+        map_machine!(m, f => prune_typed(f, threshold, nstate, delta, modes),
             [Tropical, Min, Max], "prune", "a naturally ordered semiring with real-valued weights")
     })
+}
+
+/// The three choices of definition of ``prune``.
+#[derive(Clone, Copy)]
+struct PruneModes {
+    measure: PruneMeasure,
+    reference: PruneReference,
+    state_order: PruneStateOrder,
 }
 
 /// ``prune`` over a semiring whose weights are ``f32`` values.
@@ -749,6 +808,7 @@ fn prune_typed<W>(
     threshold: Option<f32>,
     nstate: Option<usize>,
     delta: f64,
+    modes: PruneModes,
 ) -> Result<VectorFst<W>>
 where
     W: arcweight::semiring::NaturallyOrderedSemiring<Value = f32>,
@@ -758,6 +818,9 @@ where
         state_threshold: nstate,
         npath: None,
         delta,
+        measure: modes.measure,
+        reference: modes.reference,
+        state_order: modes.state_order,
     };
     arcweight::algorithms::prune(fst, config)
 }

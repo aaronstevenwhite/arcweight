@@ -1,10 +1,10 @@
 # Publishing a release
 
 A release publishes one version of the `arcweight` crate to crates.io and of the
-`arcweight` Python package (fourteen wheels and an sdist) to PyPI. It is driven by a tag:
-pushing `vX.Y.Z` runs `.github/workflows/release.yml`, which verifies, builds, tests and
-publishes. No registry token is stored anywhere: both registries trust the workflow
-through OpenID Connect (trusted publishing).
+`arcweight` Python package (fourteen wheels and an sdist) to PyPI. Push a version tag
+such as `vX.Y.Z` on a commit in `main` to start `.github/workflows/release.yml`. The
+workflow verifies the tagged commit and tests the artifacts before it publishes.
+Both registries authenticate the workflow through OpenID Connect (trusted publishing).
 
 ## One-time configuration
 
@@ -30,8 +30,8 @@ through OpenID Connect (trusted publishing).
 1. **Settings, Environments**: create `crates-io` and `pypi`. For each, under
    *Deployment branches and tags*, allow only tags matching `v*`; optionally add the
    owner as a required reviewer, so that a release waits for a click before publishing.
-2. **Settings, Secrets and variables, Actions**: delete `CRATES_IO_TOKEN` and
-   `PYPI_API_TOKEN` (no workflow reads them).
+2. After the first trusted release succeeds, remove the legacy `CRATES_IO_TOKEN`
+   and `PYPI_API_TOKEN` secrets under **Settings, Secrets and variables, Actions**.
 3. **Settings, Actions, General**: *Workflow permissions* "Read repository contents";
    the workflows request any further permission per job.
 4. **Settings, Branches** (or a ruleset) for `main`: require the status check
@@ -59,11 +59,15 @@ Tools: `git-cliff` 2.14 and `cargo-release` 1.1 (or `just`, which wraps them).
    workspace version (the only place a version is written; the Python package and its
    `__version__` derive from it), commits "Releases X.Y.Z.", and creates the tag
    `vX.Y.Z` locally. It refuses if `CHANGELOG.md` has no `## [X.Y.Z] - date` section.
-4. Push the commit, then the tag: `git push origin main`, `git push origin vX.Y.Z`.
+4. Push the release commit to `main` and wait for its CI to pass, then push the
+   tag with `git push origin vX.Y.Z`. The tag must point to the release commit on
+   `main`. If a merge rewrites the commit, create the local tag at the merged
+   release commit before pushing it.
 5. The release workflow then runs, in order, and stops at the first failure:
-   - `verify`: the tag names the workspace version; the changelog has the section;
-     `cargo semver-checks` against the newest crates.io release; the full test suite and
-     doctests; `cargo package` (the crate builds from its packaged sources).
+   - `verify` checks that the tagged commit is in `main`, the tag names the workspace
+     version, and the changelog has a section for that version. It runs
+     `cargo semver-checks` against the newest crates.io release, the full test suite
+     and doctests, and `cargo package` to build the crate from its packaged sources.
    - `wheels` (seven jobs) and `sdist`: per platform, an abi3 wheel for CPython 3.11 and
      later (3.14 included) and a `cp314t` wheel for free-threaded CPython 3.14, on Linux
      manylinux 2.28 and musllinux 1.2 (x86_64, aarch64), macOS (arm64, x86_64), Windows

@@ -1,8 +1,9 @@
 # Release: build, verify and publish one version of ArcWeight to crates.io and PyPI.
 #
-# Triggered by pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) that names the version in the
-# workspace manifest. Run it by hand (workflow_dispatch) to build and smoke-test every
-# artifact without publishing anything. The procedure is in PUBLISHING.md.
+# Triggered by pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) that points to a commit on
+# main and names the version in the workspace manifest. Run it by hand
+# (workflow_dispatch) to build and smoke-test every artifact without publishing anything.
+# The procedure is in PUBLISHING.md.
 #
 # Publishing uses trusted publishing (OIDC) on both registries: no registry token is
 # stored in this repository. The `crates-io` and `pypi` environments gate the two
@@ -35,7 +36,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require the tagged commit to be on main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::A release tag must point to a commit on main."
+            exit 1
+          fi
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - id: version
@@ -175,7 +184,7 @@ jobs:
 
   publish-crate:
     name: Publish to crates.io
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [verify, wheels, sdist]
     runs-on: ubuntu-24.04
     environment:
@@ -199,7 +208,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [verify, publish-crate]
     runs-on: ubuntu-24.04
     environment:
@@ -227,7 +236,7 @@ jobs:
 
   github-release:
     name: GitHub release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [verify, publish-crate, publish-pypi]
     runs-on: ubuntu-24.04
     permissions:

@@ -5,9 +5,8 @@ oracle's semiring operations, which are defined independently of the library, in
 canonical order of the core crate's ``Provenance``: leaf by leaf from left to right, and
 within a leaf in the order the row lists them (an arc's sources in path order; a final
 weight's final arcs, then its final weights), each factor times the product of those
-before it. Composition multiplies in the same order, so the law holds exactly; the tests'
-weights are small integers and powers of two, whose products every semiring's dtype holds
-exactly.
+before it. Composition multiplies in the same order, so the law holds exactly, with no
+tolerance, in floating point.
 """
 
 from __future__ import annotations

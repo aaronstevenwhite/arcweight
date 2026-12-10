@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 
 import arcweight as aw
 from laws import check_factors
+from oracle import SEMIRINGS as OPS
 from oracle import assert_same_relation, compose_relations, relation
 from strategies import SEMIRINGS, machines
 
@@ -66,6 +67,40 @@ def test_compose_chain_matches_nested_composition(triple):
     assert_same_relation(s, relation(out, 30), expected)
     assert prov.num_leaves == 3
     check_factors(out, prov, [a, b, c])
+
+
+@pytest.mark.parametrize("semiring", ["log", "probability", "real"])
+def test_composed_weights_multiply_in_the_canonical_order(semiring):
+    # products whose grouping shows in the last bit: composition folds the factors from
+    # the left, leaf by leaf, as the provenance law reads them, and not from the right
+    ops = OPS[semiring]
+    arc_weights, final_weights = (0.1, 0.2, 0.7), (0.7, 0.2, 0.1)
+    leaves = []
+    for w, f in zip(arc_weights, final_weights):
+        leaf = aw.Fst(semiring)
+        leaf.add_states(2)
+        leaf.start = 0
+        leaf.add_arc(0, 1, 1, w, 1)
+        leaf.set_final(1, f)
+        leaves.append(leaf)
+
+    def fold(ws: tuple[float, ...]) -> object:
+        acc = ops.one
+        for w in ws:
+            acc = ops.times(acc, w)
+        return acc
+
+    def right_fold(ws: tuple[float, ...]) -> object:
+        return ops.times(ws[0], ops.times(ws[1], ws[2]))
+
+    assert fold(arc_weights) != right_fold(arc_weights)
+    assert fold(final_weights) != right_fold(final_weights)
+    out, prov = aw.compose_chain(leaves)
+    assert out.start is not None
+    (arc,) = out.arcs(out.start)
+    assert arc.weight == fold(arc_weights)
+    assert out.final_weight(arc.nextstate) == fold(final_weights)
+    check_factors(out, prov, leaves)
 
 
 def test_compose_chain_budget_and_empty_list():

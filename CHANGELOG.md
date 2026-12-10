@@ -163,6 +163,15 @@ lists every renamed or replaced Rust and Python item.
 - `MinimizeOptions` and `minimize_with`. With `parallel`, the two determinizations of
   Brzozowski's minimization run as `determinize_parallel`. The result is the machine
   `minimize` returns for any number of threads.
+- `ThreeWayCompose` and `compose_three`: the 3-way composition of Allauzen and Mohri
+  (CIAA 2008). It matches the outer machines' arcs together against the middle one, so it
+  forms no arc or state of the left pair's composition that the right machine cannot read.
+  The result is the nested composition under the same two filters, with the same states,
+  arcs, weights to the last bit, and provenance. Operands may be compositions, and any
+  epsilon filter can serve at either node.
+- `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
+  `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
+  shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.
 
 ### Changed
 

@@ -144,7 +144,7 @@ proptest! {
 
 /// Builds the machine of `spec` in the log semiring with the weight of its
 /// `k`-th arc or final weight (arcs first, in state order) `0.1 k + 0.0123`.
-fn spread_weights(spec: &Spec) -> VectorFst<LogWeight> {
+pub(crate) fn spread_weights(spec: &Spec) -> VectorFst<LogWeight> {
     let mut f = machines::build::<LogWeight>(spec);
     let mut k = 0u32;
     let mut next = || {

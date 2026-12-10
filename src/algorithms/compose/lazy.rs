@@ -15,19 +15,19 @@ use std::sync::{Mutex, OnceLock};
 /// An append-only table of write-once slots whose references stay valid
 /// while the table lives: slot `i` lives in bucket `floor(log2(i + 1))`,
 /// and bucket `b` holds `2^b` slots allocated on first use and never moved.
-struct SlotTable<T> {
+pub(crate) struct SlotTable<T> {
     buckets: [OnceLock<Box<[OnceLock<T>]>>; 32],
 }
 
 impl<T> SlotTable<T> {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         SlotTable {
             buckets: std::array::from_fn(|_| OnceLock::new()),
         }
     }
 
     /// Returns slot `i`; `i` must be below `u32::MAX`.
-    fn slot(&self, i: u32) -> &OnceLock<T> {
+    pub(crate) fn slot(&self, i: u32) -> &OnceLock<T> {
         let i1 = i as u64 + 1;
         let b = (63 - i1.leading_zeros()) as usize;
         let offset = (i1 - (1u64 << b)) as usize;

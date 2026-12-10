@@ -191,12 +191,132 @@ pub trait ComposeFilter<W: Semiring> {
     }
 }
 
-fn count_output_epsilons<W: Semiring>(arcs: &[Arc<W>]) -> usize {
-    arcs.iter().filter(|a| a.olabel == 0).count()
+/// What one operand state offers on the shared tape, as far as an
+/// [`EpsilonFilter`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EpsilonSummary {
+    /// Some arc has epsilon on the shared tape.
+    pub epsilons: bool,
+    /// Every arc has epsilon on the shared tape and the state is not final
+    /// (so every accepting continuation starts with an epsilon move).
+    pub only_epsilons: bool,
 }
 
-fn count_input_epsilons<W: Semiring>(arcs: &[Arc<W>]) -> usize {
-    arcs.iter().filter(|a| a.ilabel == 0).count()
+impl EpsilonSummary {
+    /// Returns the summary of a left operand state: its arcs `arcs`, read
+    /// on their output labels, and whether it is final.
+    pub fn of_left<W: Semiring>(arcs: &[Arc<W>], is_final: bool) -> Self {
+        Self::of(arcs.iter().map(|a| a.olabel), is_final)
+    }
+
+    /// Returns the summary of a right operand state: its arcs `arcs`, read
+    /// on their input labels, and whether it is final.
+    pub fn of_right<W: Semiring>(arcs: &[Arc<W>], is_final: bool) -> Self {
+        Self::of(arcs.iter().map(|a| a.ilabel), is_final)
+    }
+
+    fn of(labels: impl Iterator<Item = Label>, is_final: bool) -> Self {
+        let (mut epsilons, mut all) = (false, true);
+        for l in labels {
+            epsilons |= l == 0;
+            all &= l == 0;
+        }
+        EpsilonSummary {
+            epsilons,
+            only_epsilons: all && !is_final,
+        }
+    }
+}
+
+/// The kind of a move, which is all an [`EpsilonFilter`] reads of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveKind {
+    /// [`Move::Left`].
+    Left,
+    /// [`Move::Right`].
+    Right,
+    /// [`Move::Match`], on the shared-tape label epsilon or not.
+    Match {
+        /// Whether the matched label is epsilon.
+        epsilon: bool,
+    },
+}
+
+impl MoveKind {
+    /// Returns the kind of `mv`, or `None` for [`Move::Push`] and
+    /// [`Move::Release`], which no epsilon filter admits.
+    pub fn of<W: Semiring>(mv: &Move<'_, W>) -> Option<Self> {
+        match mv {
+            Move::Left(_) => Some(MoveKind::Left),
+            Move::Right(_) => Some(MoveKind::Right),
+            Move::Match { left, .. } => Some(MoveKind::Match {
+                epsilon: left.olabel == 0,
+            }),
+            Move::Push { .. } | Move::Release(_) => None,
+        }
+    }
+}
+
+/// A filter whose decisions at a composed state depend only on the
+/// [`EpsilonSummary`] of each operand state, its own state, and the
+/// [`MoveKind`] of each move: [`SequenceFilter`], [`AltSequenceFilter`],
+/// and [`MatchFilter`].
+///
+/// Such a filter needs no operand arcs, only whether they include shared
+/// epsilons, which lets [three-way composition](super::ThreeWayCompose)
+/// filter the moves of the left and middle machines without forming the
+/// arcs of their composition that the right machine cannot read.
+///
+/// # Laws
+///
+/// The filter's [`ComposeFilter`] implementation agrees with this one:
+/// [`set_state`](ComposeFilter::set_state) is
+/// [`set_summaries`](Self::set_summaries) with the summaries of the view's
+/// operand states, [`filter_move`](ComposeFilter::filter_move) is
+/// [`admit`](Self::admit) of the move's kind and does not rewrite the
+/// weight, and [`Move::Push`] and [`Move::Release`] are rejected.
+pub trait EpsilonFilter: Debug {
+    /// The filter state carried in each composed state.
+    type State: Clone + Eq + Hash + Debug;
+
+    /// Whether [`set_summaries`](Self::set_summaries) reads the left
+    /// summary; a caller may pass the default summary when not.
+    const READS_LEFT: bool;
+
+    /// Whether [`set_summaries`](Self::set_summaries) reads the right
+    /// summary; a caller may pass the default summary when not.
+    const READS_RIGHT: bool;
+
+    /// Returns the filter state of the start state.
+    fn initial(&self) -> Self::State;
+
+    /// Sets the composed state whose moves are admitted next: the summaries
+    /// of its left and right operand states and its filter state.
+    fn set_summaries(&mut self, left: EpsilonSummary, right: EpsilonSummary, state: &Self::State);
+
+    /// Returns the next filter state for a move of kind `kind`, or `None` to
+    /// reject it.
+    fn admit(&self, kind: MoveKind) -> Option<Self::State>;
+}
+
+/// [`ComposeFilter::set_state`] for an [`EpsilonFilter`]: the summaries it
+/// reads, taken from `view`.
+fn set_epsilon_state<W: Semiring, E: EpsilonFilter>(
+    filter: &mut E,
+    view: &StateView<'_, W>,
+    state: &E::State,
+) {
+    let left = if E::READS_LEFT {
+        EpsilonSummary::of_left(view.left_arcs, view.left_final.is_some())
+    } else {
+        EpsilonSummary::default()
+    };
+    let right = if E::READS_RIGHT {
+        EpsilonSummary::of_right(view.right_arcs, view.right_final.is_some())
+    } else {
+        EpsilonSummary::default()
+    };
+    filter.set_summaries(left, right, state);
 }
 
 /// The epsilon-sequencing filter, the default.
@@ -221,23 +341,24 @@ pub struct SequenceFilter {
     state: u8,
 }
 
-impl<W: Semiring> ComposeFilter<W> for SequenceFilter {
+impl EpsilonFilter for SequenceFilter {
     type State = u8;
+    const READS_LEFT: bool = true;
+    const READS_RIGHT: bool = false;
 
-    fn start(&self) -> u8 {
+    fn initial(&self) -> u8 {
         0
     }
 
-    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
-        let eps = count_output_epsilons(view.left_arcs);
-        self.all_eps = eps == view.left_arcs.len() && view.left_final.is_none();
-        self.no_eps = eps == 0;
+    fn set_summaries(&mut self, left: EpsilonSummary, _right: EpsilonSummary, state: &u8) {
+        self.all_eps = left.only_epsilons;
+        self.no_eps = !left.epsilons;
         self.state = *state;
     }
 
-    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
-        match mv {
-            Move::Right(_) => {
+    fn admit(&self, kind: MoveKind) -> Option<u8> {
+        match kind {
+            MoveKind::Right => {
                 if self.all_eps {
                     None
                 } else if self.no_eps {
@@ -246,10 +367,25 @@ impl<W: Semiring> ComposeFilter<W> for SequenceFilter {
                     Some(1)
                 }
             }
-            Move::Left(_) => (self.state == 0).then_some(0),
-            Move::Match { left, .. } => (left.olabel != 0).then_some(0),
-            Move::Push { .. } | Move::Release(_) => None,
+            MoveKind::Left => (self.state == 0).then_some(0),
+            MoveKind::Match { epsilon } => (!epsilon).then_some(0),
         }
+    }
+}
+
+impl<W: Semiring> ComposeFilter<W> for SequenceFilter {
+    type State = u8;
+
+    fn start(&self) -> u8 {
+        self.initial()
+    }
+
+    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
+        set_epsilon_state(self, view, state);
+    }
+
+    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
+        MoveKind::of(mv).and_then(|k| self.admit(k))
     }
 }
 
@@ -262,23 +398,24 @@ pub struct AltSequenceFilter {
     state: u8,
 }
 
-impl<W: Semiring> ComposeFilter<W> for AltSequenceFilter {
+impl EpsilonFilter for AltSequenceFilter {
     type State = u8;
+    const READS_LEFT: bool = false;
+    const READS_RIGHT: bool = true;
 
-    fn start(&self) -> u8 {
+    fn initial(&self) -> u8 {
         0
     }
 
-    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
-        let eps = count_input_epsilons(view.right_arcs);
-        self.all_eps = eps == view.right_arcs.len() && view.right_final.is_none();
-        self.no_eps = eps == 0;
+    fn set_summaries(&mut self, _left: EpsilonSummary, right: EpsilonSummary, state: &u8) {
+        self.all_eps = right.only_epsilons;
+        self.no_eps = !right.epsilons;
         self.state = *state;
     }
 
-    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
-        match mv {
-            Move::Left(_) => {
+    fn admit(&self, kind: MoveKind) -> Option<u8> {
+        match kind {
+            MoveKind::Left => {
                 if self.all_eps {
                     None
                 } else if self.no_eps {
@@ -287,10 +424,25 @@ impl<W: Semiring> ComposeFilter<W> for AltSequenceFilter {
                     Some(1)
                 }
             }
-            Move::Right(_) => (self.state == 0).then_some(0),
-            Move::Match { left, .. } => (left.olabel != 0).then_some(0),
-            Move::Push { .. } | Move::Release(_) => None,
+            MoveKind::Right => (self.state == 0).then_some(0),
+            MoveKind::Match { epsilon } => (!epsilon).then_some(0),
         }
+    }
+}
+
+impl<W: Semiring> ComposeFilter<W> for AltSequenceFilter {
+    type State = u8;
+
+    fn start(&self) -> u8 {
+        self.initial()
+    }
+
+    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
+        set_epsilon_state(self, view, state);
+    }
+
+    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
+        MoveKind::of(mv).and_then(|k| self.admit(k))
     }
 }
 
@@ -312,48 +464,58 @@ pub struct MatchFilter {
     state: u8,
 }
 
-impl<W: Semiring> ComposeFilter<W> for MatchFilter {
+impl EpsilonFilter for MatchFilter {
     type State = u8;
+    const READS_LEFT: bool = true;
+    const READS_RIGHT: bool = true;
 
-    fn start(&self) -> u8 {
+    fn initial(&self) -> u8 {
         0
     }
 
-    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
-        let e1 = count_output_epsilons(view.left_arcs);
-        let e2 = count_input_epsilons(view.right_arcs);
-        self.all_eps1 = e1 == view.left_arcs.len() && view.left_final.is_none();
-        self.no_eps1 = e1 == 0;
-        self.all_eps2 = e2 == view.right_arcs.len() && view.right_final.is_none();
-        self.no_eps2 = e2 == 0;
+    fn set_summaries(&mut self, left: EpsilonSummary, right: EpsilonSummary, state: &u8) {
+        self.all_eps1 = left.only_epsilons;
+        self.no_eps1 = !left.epsilons;
+        self.all_eps2 = right.only_epsilons;
+        self.no_eps2 = !right.epsilons;
         self.state = *state;
     }
 
-    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
-        match mv {
-            Move::Left(_) => match self.state {
+    fn admit(&self, kind: MoveKind) -> Option<u8> {
+        match kind {
+            MoveKind::Left => match self.state {
                 0 if self.no_eps2 => Some(0),
                 0 if self.all_eps2 => None,
                 0 => Some(1),
                 1 => Some(1),
                 _ => None,
             },
-            Move::Right(_) => match self.state {
+            MoveKind::Right => match self.state {
                 0 if self.no_eps1 => Some(0),
                 0 if self.all_eps1 => None,
                 0 => Some(2),
                 2 => Some(2),
                 _ => None,
             },
-            Move::Match { left, .. } => {
-                if left.olabel == 0 {
-                    (self.state == 0).then_some(0)
-                } else {
-                    Some(0)
-                }
-            }
-            Move::Push { .. } | Move::Release(_) => None,
+            MoveKind::Match { epsilon: true } => (self.state == 0).then_some(0),
+            MoveKind::Match { epsilon: false } => Some(0),
         }
+    }
+}
+
+impl<W: Semiring> ComposeFilter<W> for MatchFilter {
+    type State = u8;
+
+    fn start(&self) -> u8 {
+        self.initial()
+    }
+
+    fn set_state(&mut self, view: &StateView<'_, W>, state: &u8) {
+        set_epsilon_state(self, view, state);
+    }
+
+    fn filter_move(&mut self, mv: &Move<'_, W>, _weight: &mut W) -> Option<u8> {
+        MoveKind::of(mv).and_then(|k| self.admit(k))
     }
 }
 

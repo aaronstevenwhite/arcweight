@@ -7,9 +7,10 @@
 //!
 //! # Failure Transition Semantics
 //!
-//! This implementation uses true Aho-Corasick semantics where failure transitions are
-//! only traversed when no matching arc exists for a given input label. This preserves
-//! the exact language of the underlying FST: $`L(\text{FailureFst}) = L(\text{inner FST})`$.
+//! [`FailureFst::arcs_matching`] uses conditional failure: a state with
+//! matching arcs for the requested label shadows every later state in the
+//! failure chain. [`Fst::arcs`] exposes the arcs of every distinct state in
+//! the chain, including shadowed arcs. Final weights come from the local state.
 //!
 //! # Algorithm
 //!
@@ -19,15 +20,16 @@
 //! 2. Otherwise, let $`s' = \text{failure}(s)`$ and repeat from step 1 with $`s'`$
 //! 3. If failure chain is exhausted with no match, no transition exists
 //!
-//! This conditional semantics ensures deterministic matching while allowing significant
-//! state sharing for prefix/suffix-closed languages.
+//! All arcs at the first matching state are kept, including different outputs
+//! for one input label. The caller selects fallback states that implement the
+//! intended relation.
 //!
 //! # Complexity
 //!
 //! - **Space**: $`O(V)`$ additional storage for failure map
 //! - **Arc lookup with `arcs_matching`**: $`O(d \cdot h)`$ where $`d`$ is average out-degree
 //!   and $`h`$ is failure chain height
-//! - **Arc iteration with `arcs`**: Returns all arcs from state plus failure chain
+//! - **Arc iteration with `arcs`**: Visits each state in the chain once
 //!
 //! # Examples
 //!
@@ -48,6 +50,7 @@
 //!
 //! // Query arcs matching specific label (uses failure semantics)
 //! let matching: Vec<_> = failure_fst.arcs_matching(s1, 1).collect();
+//! assert_eq!(matching, [Arc::new(1, 1, TropicalWeight::one(), s1)]);
 //! ```
 //!
 //! # References
@@ -68,10 +71,9 @@ use std::collections::{HashMap, HashSet};
 
 /// FST wrapper with Aho-Corasick style failure transitions.
 ///
-/// This wrapper adds failure transition support to an existing FST, enabling
-/// compact representation of large automata through state sharing. Failure
-/// transitions are followed only when no matching arc exists at the current
-/// state, preserving the language of the underlying FST.
+/// [`arcs_matching`](Self::arcs_matching) looks up an input label through
+/// conditional failure. [`Fst::arcs`] visits all arcs exposed along the
+/// failure chain, including shadowed arcs.
 ///
 /// # Type Parameters
 ///
@@ -89,30 +91,23 @@ pub struct FailureFst<F: Fst<W>, W: Semiring> {
     _phantom: std::marker::PhantomData<W>,
 }
 
-/// Iterator over arcs from a state, including arcs from failure states
+/// Visits all arcs of a state and its distinct fallback states in chain order.
 ///
-/// This iterator implements true Aho-Corasick semantics: it returns all arcs
-/// from the current state, then arcs from failure states (for backward compatibility
-/// with the `arcs()` method). For conditional failure semantics, use `arcs_matching()`.
+/// [`FailureFst::arcs_matching`] selects the first state with a requested label.
 pub struct FailureArcIterator<'a, W: Semiring, F: Fst<W>> {
     inner: &'a F,
-    _failure_map: &'a HashMap<StateId, StateId>, // Used in new() to build failure_chain
     current_state: StateId,
     inner_arcs: <F as Fst<W>>::ArcIter<'a>,
     failure_chain: Vec<StateId>, // States to visit via failure transitions
-    _visited_failures: HashSet<StateId>, // Used in new() to detect cycles
     failure_arcs: Option<<F as Fst<W>>::ArcIter<'a>>,
     failure_state_idx: usize,
 }
 
-/// Iterator over arcs matching a specific input label with Aho-Corasick semantics
+/// Visits every arc with the requested label at the first state that has any.
 ///
-/// Returns arcs from the current state first. If no matching arc is found,
-/// follows failure transitions until a match is found or the failure chain is exhausted.
+/// The search starts at the requested state and follows each fallback at most once.
 pub struct FailureMatchingArcIterator<'a, W: Semiring, F: Fst<W>> {
     inner: &'a F,
-    #[allow(dead_code)] // Used indirectly through failure_chain built in new()
-    failure_map: &'a HashMap<StateId, StateId>,
     current_state: StateId,
     target_ilabel: Label,
     inner_arcs: <F as Fst<W>>::ArcIter<'a>,
@@ -143,30 +138,30 @@ impl<'a, W: Semiring, F: Fst<W>> std::fmt::Debug for FailureArcIterator<'a, W, F
     }
 }
 
-impl<'a, W: Semiring, F: Fst<W>> FailureArcIterator<'a, W, F> {
-    fn new(inner: &'a F, failure_map: &'a HashMap<StateId, StateId>, state: StateId) -> Self {
-        let inner_arcs = inner.arcs(state);
-        let mut failure_chain = Vec::new();
-        let mut visited = HashSet::new();
-
-        // Build failure chain starting from this state
-        let mut current = state;
-        while let Some(&failure_state) = failure_map.get(&current) {
-            if visited.contains(&failure_state) {
-                break; // Cycle detected
-            }
-            visited.insert(failure_state);
-            failure_chain.push(failure_state);
-            current = failure_state;
+/// The fallback states in search order, stopping before any repeated state.
+fn failure_chain(failure_map: &HashMap<StateId, StateId>, state: StateId) -> Vec<StateId> {
+    let mut chain = Vec::new();
+    let mut current = state;
+    let mut visited = HashSet::new();
+    while let Some(&fallback) = failure_map.get(&current) {
+        if fallback == state || !visited.insert(fallback) {
+            break;
         }
 
+        chain.push(fallback);
+        current = fallback;
+    }
+
+    chain
+}
+
+impl<'a, W: Semiring, F: Fst<W>> FailureArcIterator<'a, W, F> {
+    fn new(inner: &'a F, failure_map: &'a HashMap<StateId, StateId>, state: StateId) -> Self {
         Self {
             inner,
-            _failure_map: failure_map,
             current_state: state,
-            inner_arcs,
-            failure_chain,
-            _visited_failures: visited,
+            inner_arcs: inner.arcs(state),
+            failure_chain: failure_chain(failure_map, state),
             failure_arcs: None,
             failure_state_idx: 0,
         }
@@ -225,28 +220,12 @@ impl<'a, W: Semiring, F: Fst<W>> FailureMatchingArcIterator<'a, W, F> {
         state: StateId,
         target_ilabel: Label,
     ) -> Self {
-        let inner_arcs = inner.arcs(state);
-        let mut failure_chain = Vec::new();
-        let mut visited = HashSet::new();
-
-        // Build failure chain starting from this state
-        let mut current = state;
-        while let Some(&failure_state) = failure_map.get(&current) {
-            if visited.contains(&failure_state) {
-                break; // Cycle detected
-            }
-            visited.insert(failure_state);
-            failure_chain.push(failure_state);
-            current = failure_state;
-        }
-
         Self {
             inner,
-            failure_map,
             current_state: state,
             target_ilabel,
-            inner_arcs,
-            failure_chain,
+            inner_arcs: inner.arcs(state),
+            failure_chain: failure_chain(failure_map, state),
             failure_state_idx: 0,
             found_match: false,
         }
@@ -257,37 +236,20 @@ impl<'a, W: Semiring, F: Fst<W>> Iterator for FailureMatchingArcIterator<'a, W, 
     type Item = Arc<W>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // First, check arcs from current state
-        for arc in self.inner_arcs.by_ref() {
-            if arc.ilabel == self.target_ilabel {
+        loop {
+            if let Some(arc) = self.inner_arcs.find(|arc| arc.ilabel == self.target_ilabel) {
                 self.found_match = true;
                 return Some(arc);
             }
-        }
 
-        // If we found a match in current state, we're done (Aho-Corasick semantics)
-        if self.found_match {
-            return None;
-        }
-
-        // No match in current state - follow failure chain
-        while self.failure_state_idx < self.failure_chain.len() {
-            let failure_state = self.failure_chain[self.failure_state_idx];
-            let failure_arcs = self.inner.arcs(failure_state);
-
-            // Look for matching arc in this failure state
-            for arc in failure_arcs {
-                if arc.ilabel == self.target_ilabel {
-                    self.found_match = true;
-                    return Some(arc);
-                }
+            if self.found_match {
+                return None;
             }
 
-            // No match in this failure state, try next
+            let &fallback = self.failure_chain.get(self.failure_state_idx)?;
             self.failure_state_idx += 1;
+            self.inner_arcs = self.inner.arcs(fallback);
         }
-
-        None
     }
 }
 
@@ -311,12 +273,10 @@ impl<F: Fst<W>, W: Semiring> FailureFst<F, W> {
         self.failure_map.get(&state).copied()
     }
 
-    /// Get arcs matching a specific input label with Aho-Corasick semantics
+    /// Returns arcs matching `ilabel` at the first state with a match.
     ///
-    /// This method implements true Aho-Corasick conditional failure transitions:
-    /// 1. First checks for arcs in the current state matching `ilabel`
-    /// 2. If no match found, follows failure chain until a match is found
-    /// 3. Returns only matching arcs, preserving exact language semantics
+    /// The search starts at `state` and visits subsequent fallback states
+    /// in order. A cycle ends the search before a state is visited again.
     ///
     /// # Examples
     ///
@@ -335,7 +295,7 @@ impl<F: Fst<W>, W: Semiring> FailureFst<F, W> {
     ///
     /// // Get arcs matching input label 1 from state s1
     /// let matching: Vec<_> = failure_fst.arcs_matching(s1, 1).collect();
-    /// // Will find arc from s0 (via failure transition) if s1 has no arc with ilabel=1
+    /// assert_eq!(matching, [Arc::new(1, 1, TropicalWeight::one(), s1)]);
     /// ```
     pub fn arcs_matching(
         &self,
@@ -369,22 +329,11 @@ impl<F: Fst<W>, W: Semiring> Fst<W> for FailureFst<F, W> {
     }
 
     fn num_arcs(&self, state: StateId) -> usize {
-        // Count includes arcs from failure states
-        // This is an approximation - actual count may vary due to deduplication
-        let mut count = self.inner.num_arcs(state);
-        let mut visited = HashSet::new();
-        let mut current = state;
-
-        while let Some(&failure_state) = self.failure_map.get(&current) {
-            if visited.contains(&failure_state) {
-                break; // Cycle detected
-            }
-            visited.insert(failure_state);
-            count += self.inner.num_arcs(failure_state);
-            current = failure_state;
-        }
-
-        count
+        self.inner.num_arcs(state)
+            + failure_chain(&self.failure_map, state)
+                .into_iter()
+                .map(|fallback| self.inner.num_arcs(fallback))
+                .sum::<usize>()
     }
 
     fn num_states(&self) -> usize {

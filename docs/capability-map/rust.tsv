@@ -199,7 +199,7 @@ src/fst/failure_fst.rs	`struct FailureMatchingArcIterator`	changed	FailureMatchi
 src/fst/failure_fst.rs	`fn new`	unchanged	new	same name
 src/fst/failure_fst.rs	`fn set_failure`	unchanged	set_failure	same name
 src/fst/failure_fst.rs	`fn failure_state`	unchanged	failure_state	same name
-src/fst/failure_fst.rs	`fn arcs_matching`	unchanged	arcs_matching	same name
+src/fst/failure_fst.rs	`fn arcs_matching`	changed	arcs_matching	same name; visits each fallback once and yields all matching arcs from the first state with a match
 src/fst/lazy_compose_fst.rs	`struct LazyComposeFst`	replaced	LazyCompose	redundant with `algorithms::compose::LazyCompose` (on-demand expansion with cache, budget, provenance; exact filters)
 src/fst/lazy_compose_fst.rs	`fn new`	unchanged	new	same name
 src/fst/lazy_compose_fst.rs	`fn num_computed_states`	replaced	num_discovered	redundant with `LazyCompose::num_discovered`

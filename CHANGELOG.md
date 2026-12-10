@@ -528,6 +528,8 @@ lists every renamed or replaced Rust and Python item.
 
 ### Fixed
 
+- `FailureFst::arcs_matching` yields every matching arc at the first fallback
+  state with a match. Full arc traversal visits each state in a failure cycle once.
 - `StreamingShortestPath` settles each reachable state once and keeps its
   queue when a caller raises the state limit. The search tracks state IDs
   sparsely, supporting on-demand machines with no known state count.

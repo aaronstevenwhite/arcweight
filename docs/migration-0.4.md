@@ -75,6 +75,7 @@ also marked in `CHANGELOG.md`.
 
 - `struct FailureArcIterator`: same name, now re-exported at `fst::FailureArcIterator`.
 - `struct FailureMatchingArcIterator`: same name, now re-exported at `fst::FailureMatchingArcIterator`.
+- `fn arcs_matching`: same name; visits each fallback once and yields all matching arcs from the first state with a match.
 
 ### src/fst/lazy_compose_fst.rs
 

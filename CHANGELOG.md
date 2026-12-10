@@ -176,6 +176,15 @@ lists every renamed or replaced Rust and Python item.
 - `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
   `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
   shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.
+- Differential tests against OpenFst (`tests/golden/openfst_algorithms.txt`, written through
+  pynini) for `determinize`, `minimize`, `minimize_hopcroft` (unweighted), `push` (weights and labels),
+  `remove_epsilons`, `prune`, `connect`, `topsort`, the rational operations, arc sorting,
+  `arc_sum`, `arc_unique`, shortest distances, `synchronize`, `intersect`, `difference`,
+  `reweight` and `encode`, in the tropical and log semirings. Each compares at the
+  strongest level that holds: the same machine; the same machine up to state numbering
+  or arc order, where OpenFst numbers or orders differently; or the same relation, where
+  the constructions differ. Tropical weights compare exactly; log weights within `1e-9`
+  relative, or within OpenFst's quantization of subset weights for `determinize`.
 
 ### Changed
 

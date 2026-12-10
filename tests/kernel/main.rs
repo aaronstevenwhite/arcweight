@@ -22,6 +22,7 @@ mod interchange;
 mod lookahead;
 mod multitape;
 mod observed;
+mod openfst_algorithms;
 mod parallel;
 mod plan;
 mod search;

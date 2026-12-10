@@ -445,16 +445,16 @@ fn distances<W: Semiring, F: Fst<W>>(
     };
     // the states of each component, in flat arrays and increasing order
     let mut member_start = vec![0usize; k + 1];
-    for q in 0..n {
-        member_start[order_of(comps.component[q]) + 1] += 1;
+    for &cq in &comps.component {
+        member_start[order_of(cq) + 1] += 1;
     }
     for c in 0..k {
         member_start[c + 1] += member_start[c];
     }
     let mut fill = member_start.clone();
     let mut member_list = vec![0usize; n];
-    for q in 0..n {
-        let c = order_of(comps.component[q]);
+    for (q, &cq) in comps.component.iter().enumerate() {
+        let c = order_of(cq);
         member_list[fill[c]] = q;
         fill[c] += 1;
     }

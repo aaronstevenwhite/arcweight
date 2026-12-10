@@ -98,14 +98,27 @@ impl Default for NBestOptions {
 /// best one, so a state may be reached by many prefixes and there is no limit
 /// on how often it is taken.
 ///
-/// *Termination.* Along any infinite branch of prefixes the bound tends to
-/// the weight of the strings beneath the branch's limit, which is the
-/// semiring zero when the total weight $`\bigoplus_x A(x)`$ is finite: the
-/// bounds of the prefixes of each length sum to the weight of the strings at
-/// least that long, which vanishes. So only finitely many prefixes ever have
-/// a bound at least as good as the `n`-th string's weight, and the search
-/// stops after them. That number can be very large (a near-uniform
-/// distribution over long strings); [`NBestOptions::max_work`] bounds it.
+/// *Termination.* The search takes only entries at least as good as the
+/// `n`-th string's weight, those of equal priority in the order they were
+/// queued, so it stops when the prefixes at least as good as that weight
+/// are finitely many, which they are in two cases.
+///
+/// - When ⊕ is selective, as in the tropical semiring, a prefix's bound is
+///   the weight of its best completion, so a prefix strictly better than the
+///   `n`-th string is a prefix of one of the fewer than `n` strings strictly
+///   better than it.
+/// - When the total weight $`\bigoplus_x A(x)`$ is finite, as the log and
+///   probability semirings require of a machine whose distances exist, the
+///   bounds of the prefixes of length $`L`$ sum to the weight of the strings
+///   at least $`L`$ long, which vanishes as $`L`$ grows. Along any infinite
+///   branch of prefixes the bound thus tends to the semiring zero, and past
+///   some length every bound is worse than the `n`-th string's weight.
+///
+/// Neither case needs $`A`$ to be determinizable: the search expands only
+/// the subsets of the prefixes it takes, and a prefix from which no final
+/// state is reachable has bound zero and is never queued. The number of
+/// prefixes taken can still be very large (a near-uniform distribution over
+/// long strings); [`NBestOptions::max_work`] bounds it.
 ///
 /// The ranking is exact when the distances are: with
 /// [`DistanceMethod::Exact`] (the default), or any method in the tropical

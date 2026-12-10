@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
   `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
   shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.
+- `n_best_strings` and `NBestOptions`: the n best distinct strings of either tape, cyclic
+  machines and epsilons included, each with the ⊕ of its paths, so by best path in the
+  tropical semiring and by total mass in the log and probability semirings. The machine is
+  determinized on demand under a best-first search bounded by distances to the final
+  states (Mohri and Riley, ICSLP 2002); `max_work` bounds the search.
+- `RankedSemiring`: a total order in which a sum is at least as good as its summands,
+  implemented by the tropical, log and probability weights.
 
 ### Changed
 

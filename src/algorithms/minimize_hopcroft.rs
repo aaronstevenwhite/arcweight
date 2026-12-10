@@ -113,9 +113,10 @@ pub(crate) const MINIMIZE_DELTA: f64 = 1e-6;
 /// rounding in the pushing does not keep equivalent states apart. The
 /// distance tolerance of the pushing is the same $`10^{-6}`$; both are
 /// OpenFst's `kShortestDelta`, as its `Minimize` uses them. The total
-/// weight $`d(s)`$ of the start state $`s`$ is put back on the start of the
-/// result: on its arcs and final weight, or, when an arc enters the start
-/// state, on an epsilon arc from a new start state.
+/// weight $`d(s)`$ of the start state $`s`$ is put back into every path of
+/// the result: on the arcs and final weight of its start state, or, when an
+/// arc enters the start state, on every final weight, which keeps the
+/// machine minimal (OpenFst adds a new start state there instead).
 ///
 /// Arcs are compared by both labels and weight, so a transducer is
 /// minimized as the acceptor of its (input, output, weight) triples, as
@@ -203,9 +204,7 @@ where
         };
         let (partition, block_of) = coarsest_partition(&pushed, |w: &W| w.quantize(MINIMIZE_DELTA));
         let mut result: M = build_minimized_fst(&pushed, &partition, &block_of)?;
-        if let Some(start) = result.start() {
-            place_start_weight(&mut result, start, total);
-        }
+        put_initial_weight(&mut result, total);
         Ok(result)
     })();
     crate::utils::with_symbols(fst, result)
@@ -274,6 +273,32 @@ where
         build_minimized_fst(fst, &partition, &block_of)
     })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// Multiplies `weight`, an initial weight, into every path of the
+/// minimal machine `m` without adding a state where that can be done: on
+/// the arcs and final weight of the start state when no arc enters it;
+/// otherwise, in a commutative semiring, on every final weight (each
+/// accepted path ends in exactly one); otherwise on an epsilon arc from a
+/// new start state. Scaling every final weight by the same weight keeps
+/// the machine minimal, where a new start state would not.
+pub(crate) fn put_initial_weight<W: Semiring, M: MutableFst<W>>(m: &mut M, weight: W) {
+    let Some(start) = m.start() else {
+        return;
+    };
+    if weight == W::one() {
+        return;
+    }
+    let entered = m.states().any(|q| m.arcs(q).any(|a| a.nextstate == start));
+    if entered && W::properties().commutative {
+        for q in 0..m.num_states() as StateId {
+            if let Some(f) = m.final_weight(q).cloned() {
+                m.set_final(q, weight.times(&f));
+            }
+        }
+    } else {
+        place_start_weight(m, start, weight);
+    }
 }
 
 /// Trims `fst` and pushes its weights toward the start state for

@@ -109,6 +109,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The provenance law now holds exactly in floating point. Composed weights change in their
   last bits where an operand on the right is a composition, or a phi chain is followed on
   the right.
+- `minimize` and `minimize_with` determinize each reversed machine from the weighted
+  subset of its initial states, as Brzozowski's construction requires, rather than from a
+  new start state with epsilon arcs to them. A minimal machine that re-enters its start
+  state is now found (the machine of `a*` has one state, where two were returned).
+  Subsets are identified after rounding their weights to a grid of step `1e-6`
+  (`Semiring::quantize`), the tolerance `minimize_hopcroft` uses, so log-semiring states
+  whose weights differ only by rounding are merged. The initial weight of the minimal
+  machine goes on the arcs and final weight of its start state, or, when an arc enters the
+  start state, on every final weight (commutative semirings), which needs no new start
+  state; `minimize_hopcroft` and `minimize_parallel` place the total weight of their pushed
+  start state the same way. Both minimizations return as many states.
 - `isomorphic` compares the parts of the two machines reached from their start states, as
   OpenFst's `Isomorphic` does, so a machine with unreached states is isomorphic to itself.
   Arcs that share labels and weight are paired by a search over their targets' images, and

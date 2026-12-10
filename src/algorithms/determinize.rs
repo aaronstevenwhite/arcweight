@@ -100,7 +100,7 @@ use crate::semiring::{DivisibleSemiring, Semiring};
 use crate::{Error, Result};
 use core::hash::Hash;
 use rustc_hash::FxHashMap;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Weighted subset (determinization state)
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +255,154 @@ where
     out.sort_unstable_by_key(|t| t.0);
     let final_weight = (!Semiring::is_zero(&final_weight)).then_some(final_weight);
     (final_weight, out)
+}
+
+impl<W: Semiring> WeightedSubset<W> {
+    /// The normalized subset of the states `initial` with their initial
+    /// weights (summed where a state repeats), and the residual of the
+    /// normalization; `None` when every weight is zero.
+    pub(crate) fn initial(initial: impl IntoIterator<Item = (StateId, W)>) -> Option<(Self, W)>
+    where
+        W: DivisibleSemiring + Ord,
+    {
+        let mut subset = Self::new();
+        for (q, w) in initial {
+            subset.insert(q, w);
+        }
+        let residual = subset.normalize()?;
+        Some((subset, residual))
+    }
+
+    /// The subset with its weights rounded to the grid of step `delta`
+    /// ([`Semiring::quantize`]): the key under which subsets that differ only
+    /// by rounding are the same state.
+    pub(crate) fn quantized(&self, delta: f64) -> Self {
+        Self {
+            states: self
+                .states
+                .iter()
+                .map(|(&q, w)| (q, w.quantize(delta)))
+                .collect(),
+        }
+    }
+}
+
+/// Determinizes `fst` from the weighted initial subset `initial` (states
+/// with their initial weights, summed where a state repeats), as Mohri's
+/// weighted subset construction does for a machine with initial weights.
+///
+/// Returns the deterministic machine, whose start state is the normalized
+/// initial subset, and the residual of the normalization, the initial
+/// weight of that machine; or `None` when every initial weight is zero.
+/// With `delta`, subsets are identified after rounding their weights to the
+/// grid of step `delta` ([`Semiring::quantize`]), as OpenFst's
+/// determinization compares them within its delta; each state is expanded
+/// from the first subset that reached it in breadth-first order, which the
+/// sequential and the parallel forms share. States are numbered in the
+/// order a depth-first expansion discovers them, as [`determinize`] numbers
+/// them.
+pub(crate) fn determinize_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Option<(M, W)>
+where
+    W: DivisibleSemiring + Hash + Eq + Ord,
+    F: Fst<W>,
+    M: MutableFst<W> + Default,
+{
+    let (start_subset, residual) = WeightedSubset::initial(initial)?;
+    let key = |s: &WeightedSubset<W>| match delta {
+        Some(d) => s.quantized(d),
+        None => s.clone(),
+    };
+    // exact subsets are expanded depth first, which numbers the states as
+    // `determinize` does; quantized ones breadth first, as the parallel form
+    // expands them, so that both expand the same subset of those identified
+    // after quantization, and then renumbered depth first
+    let mut result = M::default();
+    let mut subset_map = FxHashMap::default();
+    let start_new = result.add_state();
+    result.set_start(start_new);
+    subset_map.insert(key(&start_subset), start_new);
+    let mut queue = VecDeque::from([(start_subset, start_new)]);
+    let next = |queue: &mut VecDeque<_>| match delta {
+        Some(_) => queue.pop_front(),
+        None => queue.pop_back(),
+    };
+    while let Some((subset, current_state)) = next(&mut queue) {
+        let (final_weight, transitions) = expand_subset(fst, &subset);
+        if let Some(w) = final_weight {
+            result.set_final(current_state, w);
+        }
+        for ((ilabel, olabel), next_subset, norm_weight) in transitions {
+            let k = key(&next_subset);
+            let next_state = match subset_map.get(&k) {
+                Some(&state) => state,
+                None => {
+                    let state = result.add_state();
+                    subset_map.insert(k, state);
+                    queue.push_back((next_subset, state));
+                    state
+                }
+            };
+            result.add_arc(
+                current_state,
+                Arc::new(ilabel, olabel, norm_weight, next_state),
+            );
+        }
+    }
+    let result = match delta {
+        Some(_) => numbered_as_determinize(&result),
+        None => result,
+    };
+    Some((result, residual))
+}
+
+/// Returns `m`, a machine built by the subset construction in breadth-first
+/// level order, with its states numbered as the sequential
+/// [`determinize`](crate::algorithms::determinize()) numbers them: in the
+/// order a depth-first expansion discovers them, popping the most recently
+/// discovered state and discovering a state's targets in arc order. Both
+/// constructions give every state its arcs in the same order (the order of
+/// the subset step's label pairs), so this is the sequential machine, state
+/// for state.
+pub(crate) fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m: &M) -> M {
+    let mut out = M::default();
+    let Some(start) = m.start() else {
+        return out;
+    };
+    let mut id = vec![StateId::MAX; m.num_states()];
+    let mut order = vec![start];
+    id[start as usize] = 0;
+    let mut stack = vec![start];
+    while let Some(p) = stack.pop() {
+        for a in m.arcs(p) {
+            let t = a.nextstate as usize;
+            if id[t] == StateId::MAX {
+                id[t] = order.len() as StateId;
+                order.push(a.nextstate);
+                stack.push(a.nextstate);
+            }
+        }
+    }
+    for _ in 0..order.len() {
+        out.add_state();
+    }
+    out.set_start(0);
+    for (i, &p) in order.iter().enumerate() {
+        let q = i as StateId;
+        if let Some(w) = m.final_weight(p) {
+            out.set_final(q, w.clone());
+        }
+        for a in m.arcs(p) {
+            out.add_arc(
+                q,
+                Arc::new(a.ilabel, a.olabel, a.weight, id[a.nextstate as usize]),
+            );
+        }
+    }
+    out
 }
 
 /// Determinize a weighted FST using subset construction
@@ -415,43 +563,8 @@ where
         let start = fst
             .start()
             .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-
-        let mut result = M::default();
-        let mut subset_map = FxHashMap::default();
-        let mut queue = Vec::new();
-
-        // create initial subset
-        let start_subset = WeightedSubset::start(start);
-
-        // create start state
-        let start_new = result.add_state();
-        result.set_start(start_new);
-        subset_map.insert(start_subset.clone(), start_new);
-        queue.push((start_subset, start_new));
-
-        // process subsets
-        while let Some((subset, current_state)) = queue.pop() {
-            let (final_weight, transitions) = expand_subset(fst, &subset);
-            if let Some(w) = final_weight {
-                result.set_final(current_state, w);
-            }
-            for ((ilabel, olabel), next_subset, norm_weight) in transitions {
-                let next_state = match subset_map.get(&next_subset) {
-                    Some(&state) => state,
-                    None => {
-                        let state = result.add_state();
-                        subset_map.insert(next_subset.clone(), state);
-                        queue.push((next_subset, state));
-                        state
-                    }
-                };
-                result.add_arc(
-                    current_state,
-                    Arc::new(ilabel, olabel, norm_weight, next_state),
-                );
-            }
-        }
-
+        let (result, _) = determinize_from(fst, [(start, W::one())], None)
+            .expect("the initial weight one is not zero");
         Ok(result)
     })();
     crate::utils::with_symbols(fst, result)

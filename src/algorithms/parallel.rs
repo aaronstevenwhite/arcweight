@@ -783,97 +783,80 @@ where
         reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
     )]
     let result = (|| -> Result<M> {
-        use crate::algorithms::determinize::{WeightedSubset, expand_subset};
-
         let start = fst
             .start()
             .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-
-        let mut result = M::default();
-        let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
-        let start_subset = WeightedSubset::start(start);
-        let start_new = result.add_state();
-        result.set_start(start_new);
-        ids.insert(start_subset.clone(), start_new);
-        let mut frontier = vec![(start_subset, start_new)];
-
-        while !frontier.is_empty() {
-            // the expansions are pure: compute the level in parallel, then
-            // number the new subsets in level order on this thread.
-            let expansions: Vec<_> = frontier
-                .par_iter()
-                .map(|(subset, _)| expand_subset(fst, subset))
-                .collect();
-            let mut next = Vec::new();
-            for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
-                if let Some(w) = final_weight {
-                    result.set_final(*state, w);
-                }
-                for ((ilabel, olabel), subset, weight) in transitions {
-                    let target = match ids.get(&subset) {
-                        Some(&t) => t,
-                        None => {
-                            let t = result.add_state();
-                            ids.insert(subset.clone(), t);
-                            next.push((subset, t));
-                            t
-                        }
-                    };
-                    result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
-                }
-            }
-            frontier = next;
-        }
-        Ok(numbered_as_determinize(&result))
+        let (result, _) = determinize_parallel_from(fst, [(start, W::one())], None)
+            .expect("the initial weight one is not zero");
+        Ok(result)
     })();
     crate::utils::with_symbols(fst, result)
 }
 
-/// Returns `m`, a machine built by the subset construction in breadth-first
-/// level order, with its states numbered as the sequential
-/// [`determinize`](crate::algorithms::determinize()) numbers them: in the
-/// order a depth-first expansion discovers them, popping the most recently
-/// discovered state and discovering a state's targets in arc order. Both
-/// constructions give every state its arcs in the same order (the order of
-/// the subset step's label pairs), so this is the sequential machine, state
-/// for state.
+/// The parallel form of
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from):
+/// determinizes `fst` from the weighted initial subset `initial`, expanding
+/// each breadth-first level of subsets in parallel, with subsets identified
+/// after quantizing by `delta` when given. Returns the machine numbered as
+/// the sequential form numbers it, and the initial weight, or `None` when
+/// every initial weight is zero.
 #[cfg(feature = "parallel")]
-fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m: &M) -> M {
-    let mut out = M::default();
-    let Some(start) = m.start() else {
-        return out;
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Option<(M, W)>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    use crate::algorithms::determinize::{WeightedSubset, expand_subset};
+
+    let (start_subset, residual) = WeightedSubset::initial(initial)?;
+    let key = |s: &WeightedSubset<W>| match delta {
+        Some(d) => s.quantized(d),
+        None => s.clone(),
     };
-    let mut id = vec![StateId::MAX; m.num_states()];
-    let mut order = vec![start];
-    id[start as usize] = 0;
-    let mut stack = vec![start];
-    while let Some(p) = stack.pop() {
-        for a in m.arcs(p) {
-            let t = a.nextstate as usize;
-            if id[t] == StateId::MAX {
-                id[t] = order.len() as StateId;
-                order.push(a.nextstate);
-                stack.push(a.nextstate);
+    let mut result = M::default();
+    let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
+    let start_new = result.add_state();
+    result.set_start(start_new);
+    ids.insert(key(&start_subset), start_new);
+    let mut frontier = vec![(start_subset, start_new)];
+
+    while !frontier.is_empty() {
+        // the expansions are pure: compute the level in parallel, then
+        // number the new subsets in level order on this thread.
+        let expansions: Vec<_> = frontier
+            .par_iter()
+            .map(|(subset, _)| expand_subset(fst, subset))
+            .collect();
+        let mut next = Vec::new();
+        for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
+            if let Some(w) = final_weight {
+                result.set_final(*state, w);
+            }
+            for ((ilabel, olabel), subset, weight) in transitions {
+                let k = key(&subset);
+                let target = match ids.get(&k) {
+                    Some(&t) => t,
+                    None => {
+                        let t = result.add_state();
+                        ids.insert(k, t);
+                        next.push((subset, t));
+                        t
+                    }
+                };
+                result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
             }
         }
+        frontier = next;
     }
-    for _ in 0..order.len() {
-        out.add_state();
-    }
-    out.set_start(0);
-    for (i, &p) in order.iter().enumerate() {
-        let q = i as StateId;
-        if let Some(w) = m.final_weight(p) {
-            out.set_final(q, w.clone());
-        }
-        for a in m.arcs(p) {
-            out.add_arc(
-                q,
-                Arc::new(a.ilabel, a.olabel, a.weight, id[a.nextstate as usize]),
-            );
-        }
-    }
-    out
+    Some((
+        crate::algorithms::determinize::numbered_as_determinize(&result),
+        residual,
+    ))
 }
 
 /// Non-parallel fallback for determinize_parallel
@@ -890,6 +873,22 @@ where
     )]
     let result = (|| -> Result<M> { crate::algorithms::determinize(fst) })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from),
+/// without the `parallel` feature.
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Option<(M, W)>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    crate::algorithms::determinize::determinize_from(fst, initial, delta)
 }
 
 /// Minimizes a deterministic weighted machine as
@@ -931,9 +930,7 @@ where
         };
         let delta = crate::algorithms::minimize_hopcroft::MINIMIZE_DELTA;
         let mut result: M = refine_parallel(&pushed, |w: &W| w.quantize(delta));
-        if let Some(start) = result.start() {
-            crate::algorithms::push::place_start_weight(&mut result, start, total);
-        }
+        crate::algorithms::minimize_hopcroft::put_initial_weight(&mut result, total);
         Ok(result)
     })();
     crate::utils::with_symbols(fst, result)

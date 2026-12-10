@@ -266,20 +266,14 @@ fn all_states_distinguishable(m: &VectorFst<BooleanWeight>) -> bool {
 }
 
 /// Minimizes the determinized epsilon-free acceptor of `spec` with Hopcroft's
-/// refinement, sequential and parallel, and requires the same weighted
-/// relation and no more states than Brzozowski's [`minimize`]: as many on
-/// acyclic machines, and at most one fewer on cyclic ones, where the
-/// minimal machine re-enters its start state and Brzozowski's construction,
-/// which starts its second determinization from a new state, keeps the
-/// start state apart. Without `exact` (log weights, whose sums round), only
-/// no more states: Brzozowski's construction compares weights exactly and
-/// keeps apart states whose weights differ in the last bits, which the
-/// quantized comparison merges. With `boolean`, every two states of the
-/// result must also be told apart by some string, which certifies it
-/// minimal.
+/// refinement, sequential and parallel, and requires as many states as
+/// Brzozowski's [`minimize`], sequential and parallel, and the same weighted
+/// relation: weight pushing makes the partition refinement minimal, and
+/// both compare weights quantized to the same grid. With `boolean`, every
+/// two states of the result must also be told apart by some string, which
+/// certifies it minimal independently.
 fn check_hopcroft_is_minimal<W>(
     spec: &machines::Spec,
-    exact: bool,
     boolean: Option<fn(&VectorFst<W>) -> bool>,
 ) -> std::result::Result<(), TestCaseError>
 where
@@ -293,18 +287,23 @@ where
         + Send
         + Sync,
 {
+    use arcweight::algorithms::{MinimizeOptions, minimize_with};
     let e = |e: arcweight::Error| TestCaseError::fail(e.to_string());
     let f = machines::build::<W>(&spec.acceptor());
     // Brzozowski's construction removes epsilons, where the partition
     // refinement reads them as a label: compare on epsilon-free machines
     let f: VectorFst<W> = remove_epsilons(&f).map_err(e)?;
     let d: VectorFst<W> = determinize(&f).map_err(e)?;
-    let brzozowski: VectorFst<W> = minimize(&d).map_err(e)?;
     // the strings of up to 6 labels: on deterministic epsilon-free machines
     // these are the paths of up to 6 arcs, also on cyclic ones
     let strings = |m: &VectorFst<W>| oracle::relation(&machines::to_oracle::<W, _>(m), 6);
     let expected = strings(&d);
+    let brzozowski: VectorFst<W> = minimize(&d).map_err(e)?;
+    let parallel_brzozowski: VectorFst<W> =
+        minimize_with(&d, &MinimizeOptions { parallel: true }).map_err(e)?;
     for (what, m) in [
+        ("minimize", brzozowski.clone()),
+        ("minimize_with parallel", parallel_brzozowski),
         (
             "minimize_hopcroft",
             minimize_hopcroft::<_, _, VectorFst<W>>(&d).map_err(e)?,
@@ -314,27 +313,18 @@ where
             minimize_parallel::<_, _, VectorFst<W>>(&d).map_err(e)?,
         ),
     ] {
-        let start_entered = |f: &VectorFst<W>| {
-            f.start()
-                .is_some_and(|s| f.states().any(|q| f.arcs(q).any(|a| a.nextstate == s)))
-        };
-        let (h, b) = (m.num_states(), brzozowski.num_states());
-        prop_assert!(
-            h == b
-                || (h + 1 == b && start_entered(&m) && !start_entered(&brzozowski))
-                || (!exact && h < b),
-            "{}: {:?} against {:?}",
+        prop_assert_eq!(
+            m.num_states(),
+            brzozowski.num_states(),
+            "{}: {:?} against minimize {:?}",
             what,
             m,
             brzozowski
         );
-        if exact && !start_entered(&m) {
-            prop_assert_eq!(h, b, "{}", what);
-        }
+        same(what, &expected, &strings(&m))?;
         if let Some(distinguishable) = boolean {
             prop_assert!(distinguishable(&m), "{}: not minimal: {:?}", what, m);
         }
-        same(what, &expected, &strings(&m))?;
     }
     Ok(())
 }
@@ -343,21 +333,20 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     /// Hopcroft's minimization has as many states as Brzozowski's on
-    /// determinized weighted acceptors, acyclic in the tropical semiring and
-    /// acyclic or cyclic in the Boolean semiring (up to the start state
-    /// Brzozowski's construction keeps apart), and no more in the log
-    /// semiring; every two of its states are told apart in the Boolean
-    /// semiring, and it keeps the relation.
+    /// determinized weighted acceptors, acyclic in the tropical and log
+    /// semirings and acyclic or cyclic in the Boolean semiring; every two
+    /// states of either are told apart in the Boolean semiring, and both
+    /// keep the relation.
     #[test]
     fn hopcroft_minimization_has_as_many_states_as_brzozowski(
         acyclic in acyclic_spec(GenParams { max_states: 7, max_arcs: 14, ..GenParams::default() }),
         cyclic in cyclic_spec(GenParams { max_states: 6, max_arcs: 12, ..GenParams::default() }),
     ) {
-        check_hopcroft_is_minimal::<TropicalWeight>(&acyclic, true, None)?;
-        check_hopcroft_is_minimal::<LogWeight>(&acyclic, false, None)?;
+        check_hopcroft_is_minimal::<TropicalWeight>(&acyclic, None)?;
+        check_hopcroft_is_minimal::<LogWeight>(&acyclic, None)?;
         let certify = Some(all_states_distinguishable as fn(&VectorFst<BooleanWeight>) -> bool);
-        check_hopcroft_is_minimal::<BooleanWeight>(&acyclic, true, certify)?;
-        check_hopcroft_is_minimal::<BooleanWeight>(&cyclic, true, certify)?;
+        check_hopcroft_is_minimal::<BooleanWeight>(&acyclic, certify)?;
+        check_hopcroft_is_minimal::<BooleanWeight>(&cyclic, certify)?;
     }
 
     /// The parallel minimization is the sequential one, state for state and

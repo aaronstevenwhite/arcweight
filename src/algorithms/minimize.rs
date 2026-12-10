@@ -29,15 +29,27 @@
 //! minimize(A) = det(rev(det(rev(A))))
 //! ```
 //!
-//! 1. **Reverse:** Swap initial/final states, reverse all arcs
-//! 2. **Determinize:** Merge states with identical suffix languages
-//! 3. **Reverse:** Swap initial/final states again
-//! 4. **Determinize:** Merge states with identical prefix languages
-//! 5. **Connect:** Remove unreachable and non-coaccessible states
+//! 1. **Remove epsilons**
+//! 2. **Reverse:** reverse all arcs; the final states, with their final
+//!    weights, become the initial states with initial weights
+//! 3. **Determinize** from that weighted initial subset
+//! 4. **Reverse** again, the determinized machine's initial weight becoming a
+//!    final weight
+//! 5. **Determinize** from the weighted subset of its initial states
+//! 6. **Connect:** Remove unreachable and non-coaccessible states
 //!
-//! The key insight is that determinization of a reversed automaton merges
-//! states that are equivalent with respect to suffix languages, and the
-//! double application achieves canonical minimization.
+//! Determinizing a reversed machine merges the states with the same
+//! reversed future, so the second determinization gives the minimal
+//! deterministic machine (Bonchi et al. 2014 prove it for weighted
+//! automata over a field, where the result is minimal; over the tropical
+//! and log semirings the weighted subset construction plays the same role
+//! where it terminates). The determinizations start from the subset of all
+//! initial states, not from a new state with epsilon arcs to them, so the
+//! start subset can recur and the start state is merged with a state it is
+//! equivalent to. Subsets are identified after rounding their weights to a
+//! grid of step $`10^{-6}`$ ([`Semiring::quantize`](crate::semiring::Semiring::quantize)),
+//! the tolerance [`minimize_hopcroft`] uses, so that the two minimizations
+//! agree on which weights are equal.
 //!
 //! # Alternative: Hopcroft's Algorithm
 //!
@@ -81,14 +93,22 @@
 //!     Automata*, M. Droste, W. Kuich, and H. Vogler, Eds. Springer, 213-254.
 //!     <https://doi.org/10.1007/978-3-642-01492-5_6>
 //!
-//! \[3\] Watson, B. W. 1995. *Taxonomies and Toolkits of Regular Language Algorithms*.
+//! \[3\] Bonchi, F., Bonsangue, M. M., Hansen, H. H., Panangaden, P., Rutten, J. J. M. M.,
+//!     and Silva, A. 2014. Algebra-coalgebra duality in Brzozowski's minimization
+//!     algorithm. *ACM Transactions on Computational Logic* 15(1), 1-29.
+//!     <https://doi.org/10.1145/2490818>
+//!
+//! \[4\] Watson, B. W. 1995. *Taxonomies and Toolkits of Regular Language Algorithms*.
 //!     Ph.D. thesis, Eindhoven University of Technology.
 //!
 //! [`minimize_hopcroft`]: crate::algorithms::minimize_hopcroft()
 
 use crate::Result;
-use crate::algorithms::{connect, determinize, remove_epsilons, reverse};
-use crate::fst::{Fst, MutableFst};
+use crate::algorithms::determinize::determinize_from;
+use crate::algorithms::minimize_hopcroft::{MINIMIZE_DELTA, put_initial_weight};
+use crate::algorithms::{connect, remove_epsilons};
+use crate::arc::Arc;
+use crate::fst::{Fst, MutableFst, StateId, VectorFst};
 use crate::semiring::DivisibleSemiring;
 use core::hash::Hash;
 
@@ -116,15 +136,28 @@ use core::hash::Hash;
 ///
 /// # Algorithm
 ///
-/// Brzozowski's minimization (1962):
-/// 1. **Reverse:** Swap initial and final states, reverse all arcs
-/// 2. **Determinize:** Merge states with identical suffixes
-/// 3. **Reverse:** Swap initial and final states again
-/// 4. **Determinize:** Merge states with identical prefixes
-/// 5. **Connect:** Remove unreachable and non-coaccessible states
+/// Brzozowski's minimization (1962), $`\det(\mathrm{rev}(\det(\mathrm{rev}(A))))`$:
+/// 1. **Remove epsilons**
+/// 2. **Reverse:** reverse every arc; each final state, with its final weight,
+///    becomes an initial state with that initial weight
+/// 3. **Determinize** from the weighted subset of those initial states
+/// 4. **Reverse** again: the determinized machine's initial weight (the
+///    residual of normalizing its start subset) becomes a final weight
+/// 5. **Determinize** from the weighted subset of the new initial states
+/// 6. **Connect:** Remove unreachable and non-coaccessible states
 ///
-/// **Key insight:** Double reversal + determinization merges all equivalent states,
-/// producing the unique minimal automaton.
+/// The determinizations start from the subset of all initial states, as the
+/// construction requires, so the start subset can recur: a minimal machine
+/// that re-enters its start state (such as the one for $`a^*`$) is found.
+/// The initial weight of the result is put into every path: on the arcs and
+/// final weight of its start state, or, when an arc enters the start state,
+/// on every final weight in a commutative semiring (and on an epsilon arc
+/// from a new start state in another). Subsets are
+/// identified after rounding their weights to a grid of step $`10^{-6}`$
+/// ([`Semiring::quantize`](crate::semiring::Semiring::quantize)), as OpenFst's
+/// determinization compares them within its delta and as
+/// [`minimize_hopcroft`] compares weights, so that the two minimizations
+/// return as many states.
 ///
 /// # Performance Notes
 ///
@@ -255,7 +288,12 @@ use core::hash::Hash;
 /// \[1\] Brzozowski, J. A. 1962. Canonical regular expressions and minimal state
 ///     graphs for definite events. *Mathematical Theory of Automata* 12, 529-561.
 ///
-/// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
+/// \[2\] Bonchi, F., Bonsangue, M. M., Hansen, H. H., Panangaden, P., Rutten, J. J. M. M.,
+///     and Silva, A. 2014. Algebra-coalgebra duality in Brzozowski's minimization
+///     algorithm. *ACM Transactions on Computational Logic* 15(1), 1-29.
+///     <https://doi.org/10.1145/2490818>
+///
+/// \[3\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
 ///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
 ///
 /// # See Also
@@ -282,7 +320,7 @@ where
     F: Fst<W>,
     M: MutableFst<W> + Default,
 {
-    brzozowski(fst, |m: &M| determinize(m))
+    brzozowski(fst, determinize_from)
 }
 
 /// Options of [`minimize_with`].
@@ -298,12 +336,11 @@ pub struct MinimizeOptions {
 
 /// Minimizes `fst` as [`minimize`] does, under `options`.
 ///
-/// Brzozowski's construction has six steps: reverse, remove epsilons,
-/// determinize, reverse, remove epsilons, determinize, and then a trim
-/// ([`connect`]). With [`MinimizeOptions::parallel`], the two
-/// determinizations, which dominate the cost, expand each breadth-first
-/// level of subsets in parallel; the reversals, the epsilon removals, and
-/// the trim are linear in the size of their input and run on the calling
+/// Brzozowski's construction has six steps: remove epsilons, reverse,
+/// determinize, reverse, determinize, and then a trim ([`connect`]). With
+/// [`MinimizeOptions::parallel`], the two determinizations, which dominate
+/// the cost, expand each breadth-first level of subsets in parallel; the
+/// epsilon removal, the reversals, and the trim run on the calling
 /// thread. Without the `parallel` feature the determinizations run
 /// sequentially, with the same result.
 ///
@@ -353,16 +390,20 @@ where
     M: MutableFst<W> + Default + Send + Sync,
 {
     if options.parallel {
-        brzozowski(fst, |m: &M| {
-            crate::algorithms::parallel::determinize_parallel(m)
-        })
+        brzozowski(fst, crate::algorithms::parallel::determinize_parallel_from)
     } else {
         minimize(fst)
     }
 }
 
+/// A determinization from a weighted initial subset with subsets
+/// identified after quantizing by a delta: the machine and its initial
+/// weight, or `None` when every initial weight is zero.
+type DeterminizeFrom<W> =
+    fn(&VectorFst<W>, Vec<(StateId, W)>, Option<f64>) -> Option<(VectorFst<W>, W)>;
+
 /// Brzozowski's construction with `det` as the determinization.
-fn brzozowski<W, F, M>(fst: &F, det: impl Fn(&M) -> Result<M>) -> Result<M>
+fn brzozowski<W, F, M>(fst: &F, det: DeterminizeFrom<W>) -> Result<M>
 where
     W: DivisibleSemiring + Hash + Eq + Ord + crate::semiring::Reversible<Reverse = W>,
     F: Fst<W>,
@@ -373,19 +414,56 @@ where
         reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
     )]
     let result = (|| -> Result<M> {
-        // reversal adds a start state with epsilon arcs to the old final
-        // states; determinization treats epsilon as a symbol, so those arcs are
-        // removed before each determinization (Brzozowski's construction is on
-        // epsilon-free reversed machines)
-        let rev1: M = reverse(fst)?;
-        let rev1: M = remove_epsilons(&rev1)?;
-        let det1: M = det(&rev1)?;
-        let rev2: M = reverse(&det1)?;
-        let rev2: M = remove_epsilons(&rev2)?;
-        let det2: M = det(&rev2)?;
-        connect(&det2)
+        let delta = Some(MINIMIZE_DELTA);
+        let a: VectorFst<W> = remove_epsilons(fst)?;
+        let Some(start) = a.start() else {
+            return Ok(M::default());
+        };
+        let (r1, i1) = reversed(&a, start, W::one());
+        let Some((d1, l1)) = det(&r1, i1, delta) else {
+            return Ok(M::default());
+        };
+        let s1 = d1
+            .start()
+            .expect("a determinized machine has a start state");
+        let (r2, i2) = reversed(&d1, s1, l1);
+        let Some((mut d2, l2)) = det(&r2, i2, delta) else {
+            return Ok(M::default());
+        };
+        put_initial_weight(&mut d2, l2);
+        connect(&d2)
     })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// The reverse of `m` with the initial state `start` of initial weight
+/// `weight`: every arc reversed, with its weight reversed; `start` the only
+/// final state, with `weight` reversed as its final weight; and the
+/// initial states of the reverse, each final state of `m` with its final
+/// weight reversed. No state is added, so a determinization can start from
+/// the subset of the initial states.
+fn reversed<W>(m: &VectorFst<W>, start: StateId, weight: W) -> (VectorFst<W>, Vec<(StateId, W)>)
+where
+    W: crate::semiring::Reversible<Reverse = W>,
+{
+    let mut r = VectorFst::<W>::new();
+    for _ in 0..m.num_states() {
+        r.add_state();
+    }
+    let mut initial = Vec::new();
+    for q in m.states() {
+        if let Some(f) = m.final_weight(q) {
+            initial.push((q, f.reverse()));
+        }
+        for a in m.arcs(q) {
+            r.add_arc(
+                a.nextstate,
+                Arc::new(a.ilabel, a.olabel, a.weight.reverse(), q),
+            );
+        }
+    }
+    r.set_final(start, weight.reverse());
+    (r, initial)
 }
 
 #[cfg(test)]
@@ -472,5 +550,52 @@ mod tests {
         // Minimization may change state count but should preserve structure
         assert!(minimized.num_states() > 0);
         assert!(minimized.start().is_some());
+    }
+
+    /// The machine of `1*` re-enters its start state: one state, where a
+    /// determinization from a new start state keeps the start apart.
+    #[test]
+    fn a_minimal_machine_that_re_enters_its_start_state() {
+        let mut f = VectorFst::<BooleanWeight>::new();
+        let (p, q) = (f.add_state(), f.add_state());
+        f.set_start(p);
+        f.set_final(p, BooleanWeight::one());
+        f.set_final(q, BooleanWeight::one());
+        f.add_arc(p, Arc::new(1, 1, BooleanWeight::one(), q));
+        f.add_arc(q, Arc::new(1, 1, BooleanWeight::one(), q));
+        let m: VectorFst<BooleanWeight> = minimize(&f).unwrap();
+        assert_eq!(m.num_states(), 1);
+        let s = m.start().unwrap();
+        assert!(m.final_weight(s).is_some());
+        assert_eq!(m.arcs(s).map(|a| a.nextstate).collect::<Vec<_>>(), vec![s]);
+    }
+
+    /// The weighted machine of `(1/2)*` with final weight 3 at every state:
+    /// one looping state carries the relation. Pushed, the start state has
+    /// total weight 3 and an arc enters it, so the 3 goes on the final
+    /// weight rather than on a new start state. Hopcroft's minimization
+    /// gives the same machine.
+    #[test]
+    fn the_initial_weight_of_a_re_entered_start_state() {
+        let w = TropicalWeight::new;
+        let mut f = VectorFst::<TropicalWeight>::new();
+        let (p, q) = (f.add_state(), f.add_state());
+        f.set_start(p);
+        f.set_final(p, w(3.0));
+        f.set_final(q, w(3.0));
+        f.add_arc(p, Arc::new(1, 1, w(2.0), q));
+        f.add_arc(q, Arc::new(1, 1, w(2.0), q));
+        let m: VectorFst<TropicalWeight> = minimize(&f).unwrap();
+        let h: VectorFst<TropicalWeight> = crate::algorithms::minimize_hopcroft(&f).unwrap();
+        for x in [&m, &h] {
+            assert_eq!(x.num_states(), 1);
+            let s = x.start().unwrap();
+            assert_eq!(x.final_weight(s), Some(&w(3.0)));
+            let a: Vec<_> = x.arcs(s).collect();
+            assert_eq!(
+                (a.len(), a[0].ilabel, a[0].weight, a[0].nextstate),
+                (1, 1, w(2.0), s)
+            );
+        }
     }
 }

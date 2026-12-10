@@ -534,6 +534,10 @@ impl Semiring for RealWeight {
     fn approx_eq(&self, other: &Self, epsilon: f64) -> bool {
         (*self.0 - *other.0).abs() < epsilon
     }
+
+    fn quantize(&self, delta: f64) -> Self {
+        Self::new(super::quantize_value(*self.0, delta))
+    }
 }
 
 impl DivisibleSemiring for RealWeight {

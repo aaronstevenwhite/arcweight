@@ -215,6 +215,15 @@ lists every renamed or replaced Rust and Python item.
   or orders differently; or the same relation, where the constructions differ. Tropical
   weights compare exactly; log weights within `1e-9` relative, or within OpenFst's
   quantization of subset weights for `determinize`.
+- `merge_equivalent_states` and `parallel::merge_equivalent_states_parallel`: the
+  coarsest partition refinement of a machine with its weights as they stand, for every
+  semiring with `Eq + Hash`. The result is minimal on deterministic machines whose weights
+  are already pushed.
+- `Semiring::quantize`, rounding real-valued weights to a grid as OpenFst's `Quantize`
+  does (tropical, log, probability, real and product weights; the default returns the
+  weight unchanged).
+- `BooleanWeight` implements `DivisibleSemiring`: `a / true = a`, and division by `false`
+  is undefined.
 - `isomorphic_with` and `IsomorphicOptions`: isomorphism with a work budget
   (`max_work`), exceeded with `Error::WorkBudgetExceeded`.
 
@@ -400,6 +409,13 @@ lists every renamed or replaced Rust and Python item.
 - The workspace has one version, in `[workspace.package]`; `Cargo.lock` is committed.
 - Releases are tag-driven and publish to crates.io and PyPI by trusted publishing
   (`PUBLISHING.md`); a failed upload fails the release.
+- **Breaking** `minimize_hopcroft` and `parallel::minimize_parallel` require a
+  `DivisibleSemiring` (with `Eq + Hash`). They trim the machine and push its weights toward
+  the start state before the refinement, then compare weights quantized to a grid of step `1e-6`
+  (OpenFst's `kShortestDelta`, as its `Minimize` uses it). On deterministic weighted
+  acceptors they return as many states as `minimize`. For semirings without division
+  (integer, min-max and string weights), use `merge_equivalent_states`, the refinement
+  without pushing.
 - **Breaking** The interchange schema is version 2 (`SCHEMA_VERSION`).
   `ProvenanceArrays` gains `final_arc_offsets` (CSR rows by state and leaf) and
   `final_arc_indices`. An output final weight is the product, leaf by leaf, of the leaf's
@@ -480,6 +496,17 @@ lists every renamed or replaced Rust and Python item.
   distances to convergence (forward distances stopped after as many queue pops as
   states, short of the distance on a cycle), and the states kept by `state_order: Best`
   keep their order (they were numbered in hash order).
+- `minimize` and `minimize_with` determinize each reversed machine from the weighted
+  subset of its initial states, as Brzozowski's construction requires, rather than from a
+  new start state with epsilon arcs to them. A minimal machine that re-enters its start
+  state is now found (the machine of `a*` has one state, where two were returned).
+  Subsets are identified after rounding their weights to a grid of step `1e-6`
+  (`Semiring::quantize`), the tolerance `minimize_hopcroft` uses, so log-semiring states
+  whose weights differ only by rounding are merged. The initial weight of the minimal
+  machine goes on the arcs and final weight of its start state, or, when an arc enters the
+  start state, on every final weight (commutative semirings), which needs no new start
+  state; `minimize_hopcroft` and `minimize_parallel` place the total weight of their pushed
+  start state the same way. Both minimizations return as many states.
 - `isomorphic` compares the parts of the two machines reached from their start states, as
   OpenFst's `Isomorphic` does, so a machine with unreached states is isomorphic to itself.
   Arcs that share labels and weight are paired by a search over their targets' images, and

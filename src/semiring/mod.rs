@@ -205,6 +205,18 @@ pub use string::StringWeight;
 pub use traits::*;
 pub use tropical::{Tropical64Weight, TropicalWeight};
 
+/// Rounds `v` to the grid of step `delta`, $`\lfloor v / \delta + 1/2
+/// \rfloor \delta`$, keeping infinities and NaN, as OpenFst's
+/// `FloatWeight::Quantize`; [`Semiring::quantize`] of the real-valued
+/// weights.
+pub(crate) fn quantize_value(v: f64, delta: f64) -> f64 {
+    if v.is_finite() {
+        (v / delta + 0.5).floor() * delta
+    } else {
+        v
+    }
+}
+
 /// Normalizes the infinity spellings that the weights' `Display` impls write
 /// (`∞`, `-∞`) and that OpenFst writes (`Infinity`, `-Infinity`) to a form
 /// that the standard float parsers accept.

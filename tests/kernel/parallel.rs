@@ -8,7 +8,8 @@
 use crate::machines::{self, Bridge, GenParams, acyclic_spec, cyclic_spec};
 use crate::oracle::{self, OSemiring, Relation, diff_relations};
 use arcweight::algorithms::parallel::{
-    collect_arcs_parallel, determinize_parallel, map_weights_parallel, parallel_state_map,
+    collect_arcs_parallel, determinize_parallel, map_weights_parallel, minimize_parallel,
+    parallel_state_map,
 };
 use arcweight::prelude::*;
 use proptest::prelude::*;
@@ -221,8 +222,132 @@ where
     )
 }
 
+/// Whether every two states of the deterministic Boolean machine `m` are
+/// told apart by some string: the pairs that one string leads to a final
+/// and a non-final state (a missing arc leads to a dead state), closed
+/// backward under the arcs, are all the pairs.
+fn all_states_distinguishable(m: &VectorFst<BooleanWeight>) -> bool {
+    let n = m.num_states();
+    let dead = n;
+    let next = |q: usize, l: u32| -> usize {
+        if q == dead {
+            return dead;
+        }
+        m.arcs(q as StateId)
+            .find(|a| a.ilabel == l)
+            .map_or(dead, |a| a.nextstate as usize)
+    };
+    let fin = |q: usize| q != dead && m.final_weight(q as StateId).is_some();
+    let labels: std::collections::BTreeSet<u32> = m
+        .states()
+        .flat_map(|q| m.arcs(q).map(|a| a.ilabel))
+        .collect();
+    let mut apart = vec![vec![false; n + 1]; n + 1];
+    for p in 0..=n {
+        for q in 0..=n {
+            apart[p][q] = fin(p) != fin(q);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for p in 0..=n {
+            for q in 0..=n {
+                if !apart[p][q] && labels.iter().any(|&l| apart[next(p, l)][next(q, l)]) {
+                    apart[p][q] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (0..n).all(|p| (0..n).all(|q| p == q || apart[p][q]))
+}
+
+/// Minimizes the determinized epsilon-free acceptor of `spec` with Hopcroft's
+/// refinement, sequential and parallel, and requires as many states as
+/// Brzozowski's [`minimize`], sequential and parallel, and the same weighted
+/// relation: weight pushing makes the partition refinement minimal, and
+/// both compare weights quantized to the same grid. With `boolean`, every
+/// two states of the result must also be told apart by some string, which
+/// certifies it minimal independently.
+fn check_hopcroft_is_minimal<W>(
+    spec: &machines::Spec,
+    boolean: Option<fn(&VectorFst<W>) -> bool>,
+) -> std::result::Result<(), TestCaseError>
+where
+    W: Bridge
+        + DivisibleSemiring
+        + std::hash::Hash
+        + Eq
+        + Ord
+        + arcweight::semiring::Reversible<Reverse = W>
+        + StarSemiring
+        + Send
+        + Sync,
+{
+    use arcweight::algorithms::{MinimizeOptions, minimize_with};
+    let e = |e: arcweight::Error| TestCaseError::fail(e.to_string());
+    let f = machines::build::<W>(&spec.acceptor());
+    // Brzozowski's construction removes epsilons, where the partition
+    // refinement reads them as a label: compare on epsilon-free machines
+    let f: VectorFst<W> = remove_epsilons(&f).map_err(e)?;
+    let d: VectorFst<W> = determinize(&f).map_err(e)?;
+    // the strings of up to 6 labels: on deterministic epsilon-free machines
+    // these are the paths of up to 6 arcs, also on cyclic ones
+    let strings = |m: &VectorFst<W>| oracle::relation(&machines::to_oracle::<W, _>(m), 6);
+    let expected = strings(&d);
+    let brzozowski: VectorFst<W> = minimize(&d).map_err(e)?;
+    let parallel_brzozowski: VectorFst<W> =
+        minimize_with(&d, &MinimizeOptions { parallel: true }).map_err(e)?;
+    for (what, m) in [
+        ("minimize", brzozowski.clone()),
+        ("minimize_with parallel", parallel_brzozowski),
+        (
+            "minimize_hopcroft",
+            minimize_hopcroft::<_, _, VectorFst<W>>(&d).map_err(e)?,
+        ),
+        (
+            "minimize_parallel",
+            minimize_parallel::<_, _, VectorFst<W>>(&d).map_err(e)?,
+        ),
+    ] {
+        prop_assert_eq!(
+            m.num_states(),
+            brzozowski.num_states(),
+            "{}: {:?} against minimize {:?}",
+            what,
+            m,
+            brzozowski
+        );
+        same(what, &expected, &strings(&m))?;
+        if let Some(distinguishable) = boolean {
+            prop_assert!(distinguishable(&m), "{}: not minimal: {:?}", what, m);
+        }
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// Hopcroft's minimization has as many states as Brzozowski's on
+    /// determinized weighted acceptors, acyclic in the tropical and log
+    /// semirings and acyclic or cyclic in the Boolean semiring; every two
+    /// states of either are told apart in the Boolean semiring, and both
+    /// keep the relation.
+    #[test]
+    fn hopcroft_minimization_has_as_many_states_as_brzozowski(
+        acyclic in acyclic_spec(GenParams { max_states: 7, max_arcs: 14, ..GenParams::default() }),
+        cyclic in cyclic_spec(GenParams { max_states: 6, max_arcs: 12, ..GenParams::default() }),
+    ) {
+        check_hopcroft_is_minimal::<TropicalWeight>(&acyclic, None)?;
+        check_hopcroft_is_minimal::<LogWeight>(&acyclic, None)?;
+        let certify = Some(all_states_distinguishable as fn(&VectorFst<BooleanWeight>) -> bool);
+        check_hopcroft_is_minimal::<BooleanWeight>(&acyclic, certify)?;
+        check_hopcroft_is_minimal::<BooleanWeight>(&cyclic, certify)?;
+    }
 
     /// The parallel minimization is the sequential one, state for state and
     /// weight for weight, on random weighted acyclic machines (epsilons and
@@ -364,6 +489,30 @@ fn parallel_minimize_matches_openfst() {
                 dst: n(5),
             }),
             "end" => {
+                // Hopcroft's minimization of the determinized machine has
+                // OpenFst's size as well
+                let d: VectorFst<TropicalWeight> = determinize(&f).unwrap();
+                for (what, m) in [
+                    (
+                        "minimize_hopcroft",
+                        minimize_hopcroft::<_, _, VectorFst<_>>(&d).unwrap(),
+                    ),
+                    (
+                        "minimize_parallel",
+                        minimize_parallel::<_, _, VectorFst<_>>(&d).unwrap(),
+                    ),
+                ] {
+                    assert_eq!(
+                        (m.num_states(), m.num_arcs_total()),
+                        (theirs.num_states, theirs.arcs.len()),
+                        "case {id}: {what} sizes differ from OpenFst"
+                    );
+                    let other = oracle::relation(&theirs, theirs.num_states.max(1));
+                    if let Some(d) = diff_relations(&other, &rel::<TropicalWeight, _>(&m).unwrap())
+                    {
+                        panic!("case {id}: {what}: {d}");
+                    }
+                }
                 let ours: VectorFst<TropicalWeight> =
                     minimize_with(&f, &MinimizeOptions { parallel: true }).unwrap();
                 assert_eq!(

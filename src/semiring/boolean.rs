@@ -288,6 +288,15 @@ impl Semiring for BooleanWeight {
     }
 }
 
+/// Division in the Boolean semiring: `a / true = a`, the only `x` with
+/// `x ∧ true = a`. Division by `false`, the zero, is undefined and returns
+/// `None`, as division by zero is in every divisible semiring.
+impl DivisibleSemiring for BooleanWeight {
+    fn divide(&self, other: &Self) -> Option<Self> {
+        other.0.then_some(*self)
+    }
+}
+
 impl NaturallyOrderedSemiring for BooleanWeight {
     // true (one) is the better weight: true or false = true.
     fn natural_cmp(&self, other: &Self) -> core::cmp::Ordering {

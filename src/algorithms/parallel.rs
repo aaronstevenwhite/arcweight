@@ -28,7 +28,8 @@
 //! - [`shortest_distance_parallel`] - Parallel shortest distance with Bellman-Ford
 //! - [`delta_stepping_shortest_distance`] - Delta-stepping parallel shortest paths
 //! - [`determinize_parallel`] - Parallel subset construction with work-stealing
-//! - [`minimize_parallel`] - Parallel partition refinement for minimization
+//! - [`minimize_parallel`] - Parallel partition refinement for minimization, after weight pushing
+//! - [`merge_equivalent_states_parallel`] - Parallel partition refinement with the weights as they stand
 //!
 //! # Complexity
 //!
@@ -782,97 +783,80 @@ where
         reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
     )]
     let result = (|| -> Result<M> {
-        use crate::algorithms::determinize::{WeightedSubset, expand_subset};
-
         let start = fst
             .start()
             .ok_or_else(|| Error::Algorithm("FST has no start state".into()))?;
-
-        let mut result = M::default();
-        let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
-        let start_subset = WeightedSubset::start(start);
-        let start_new = result.add_state();
-        result.set_start(start_new);
-        ids.insert(start_subset.clone(), start_new);
-        let mut frontier = vec![(start_subset, start_new)];
-
-        while !frontier.is_empty() {
-            // the expansions are pure: compute the level in parallel, then
-            // number the new subsets in level order on this thread.
-            let expansions: Vec<_> = frontier
-                .par_iter()
-                .map(|(subset, _)| expand_subset(fst, subset))
-                .collect();
-            let mut next = Vec::new();
-            for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
-                if let Some(w) = final_weight {
-                    result.set_final(*state, w);
-                }
-                for ((ilabel, olabel), subset, weight) in transitions {
-                    let target = match ids.get(&subset) {
-                        Some(&t) => t,
-                        None => {
-                            let t = result.add_state();
-                            ids.insert(subset.clone(), t);
-                            next.push((subset, t));
-                            t
-                        }
-                    };
-                    result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
-                }
-            }
-            frontier = next;
-        }
-        Ok(numbered_as_determinize(&result))
+        let (result, _) = determinize_parallel_from(fst, [(start, W::one())], None)
+            .expect("the initial weight one is not zero");
+        Ok(result)
     })();
     crate::utils::with_symbols(fst, result)
 }
 
-/// Returns `m`, a machine built by the subset construction in breadth-first
-/// level order, with its states numbered as the sequential
-/// [`determinize`](crate::algorithms::determinize()) numbers them: in the
-/// order a depth-first expansion discovers them, popping the most recently
-/// discovered state and discovering a state's targets in arc order. Both
-/// constructions give every state its arcs in the same order (the order of
-/// the subset step's label pairs), so this is the sequential machine, state
-/// for state.
+/// The parallel form of
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from):
+/// determinizes `fst` from the weighted initial subset `initial`, expanding
+/// each breadth-first level of subsets in parallel, with subsets identified
+/// after quantizing by `delta` when given. Returns the machine numbered as
+/// the sequential form numbers it, and the initial weight, or `None` when
+/// every initial weight is zero.
 #[cfg(feature = "parallel")]
-fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m: &M) -> M {
-    let mut out = M::default();
-    let Some(start) = m.start() else {
-        return out;
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Option<(M, W)>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    use crate::algorithms::determinize::{WeightedSubset, expand_subset};
+
+    let (start_subset, residual) = WeightedSubset::initial(initial)?;
+    let key = |s: &WeightedSubset<W>| match delta {
+        Some(d) => s.quantized(d),
+        None => s.clone(),
     };
-    let mut id = vec![StateId::MAX; m.num_states()];
-    let mut order = vec![start];
-    id[start as usize] = 0;
-    let mut stack = vec![start];
-    while let Some(p) = stack.pop() {
-        for a in m.arcs(p) {
-            let t = a.nextstate as usize;
-            if id[t] == StateId::MAX {
-                id[t] = order.len() as StateId;
-                order.push(a.nextstate);
-                stack.push(a.nextstate);
+    let mut result = M::default();
+    let mut ids: FxHashMap<WeightedSubset<W>, StateId> = FxHashMap::default();
+    let start_new = result.add_state();
+    result.set_start(start_new);
+    ids.insert(key(&start_subset), start_new);
+    let mut frontier = vec![(start_subset, start_new)];
+
+    while !frontier.is_empty() {
+        // the expansions are pure: compute the level in parallel, then
+        // number the new subsets in level order on this thread.
+        let expansions: Vec<_> = frontier
+            .par_iter()
+            .map(|(subset, _)| expand_subset(fst, subset))
+            .collect();
+        let mut next = Vec::new();
+        for ((_, state), (final_weight, transitions)) in frontier.iter().zip(expansions) {
+            if let Some(w) = final_weight {
+                result.set_final(*state, w);
+            }
+            for ((ilabel, olabel), subset, weight) in transitions {
+                let k = key(&subset);
+                let target = match ids.get(&k) {
+                    Some(&t) => t,
+                    None => {
+                        let t = result.add_state();
+                        ids.insert(k, t);
+                        next.push((subset, t));
+                        t
+                    }
+                };
+                result.add_arc(*state, Arc::new(ilabel, olabel, weight, target));
             }
         }
+        frontier = next;
     }
-    for _ in 0..order.len() {
-        out.add_state();
-    }
-    out.set_start(0);
-    for (i, &p) in order.iter().enumerate() {
-        let q = i as StateId;
-        if let Some(w) = m.final_weight(p) {
-            out.set_final(q, w.clone());
-        }
-        for a in m.arcs(p) {
-            out.add_arc(
-                q,
-                Arc::new(a.ilabel, a.olabel, a.weight, id[a.nextstate as usize]),
-            );
-        }
-    }
-    out
+    Some((
+        crate::algorithms::determinize::numbered_as_determinize(&result),
+        residual,
+    ))
 }
 
 /// Non-parallel fallback for determinize_parallel
@@ -891,19 +875,81 @@ where
     crate::utils::with_symbols(fst, result)
 }
 
-/// Merges the equivalent states of a deterministic machine by partition
-/// refinement, computing each round in parallel.
+/// [`determinize_from`](crate::algorithms::determinize::determinize_from),
+/// without the `parallel` feature.
+#[cfg(not(feature = "parallel"))]
+pub(crate) fn determinize_parallel_from<W, F, M>(
+    fst: &F,
+    initial: impl IntoIterator<Item = (StateId, W)>,
+    delta: Option<f64>,
+) -> Option<(M, W)>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Ord + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    crate::algorithms::determinize::determinize_from(fst, initial, delta)
+}
+
+/// Minimizes a deterministic weighted machine as
+/// [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft) does, computing
+/// each round of the partition refinement in parallel.
+///
+/// The machine is trimmed and its weights pushed toward the start state, and
+/// weights are compared after rounding to a grid of step $`10^{-6}`$, as in
+/// `minimize_hopcroft`; the refinement is that of
+/// [`merge_equivalent_states_parallel`]. The partition reached is the one
+/// `minimize_hopcroft` reaches, so the two results have the same number of
+/// states, and for a deterministic acceptor that number is minimal.
+///
+/// # Complexity
+///
+/// The pushing as for `minimize_hopcroft`, then $`O(r (n + m))`$ work for
+/// `r` rounds (at most `n`), `n` states and `m` arcs, spread over the rayon
+/// pool within each round.
+///
+/// # Errors
+///
+/// As for [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft).
+#[cfg(feature = "parallel")]
+pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
+where
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    #[allow(
+        clippy::redundant_closure_call,
+        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
+    )]
+    let result = (|| -> Result<M> {
+        let Some((pushed, total)) =
+            crate::algorithms::minimize_hopcroft::push_for_minimization(fst, "minimize_parallel")?
+        else {
+            return Ok(M::default());
+        };
+        let delta = crate::algorithms::minimize_hopcroft::MINIMIZE_DELTA;
+        let mut result: M = refine_parallel(&pushed, |w: &W| w.quantize(delta));
+        crate::algorithms::minimize_hopcroft::put_initial_weight(&mut result, total);
+        Ok(result)
+    })();
+    crate::utils::with_symbols(fst, result)
+}
+
+/// Merges the equivalent states of a machine with its weights as they
+/// stand, as
+/// [`merge_equivalent_states`](crate::algorithms::merge_equivalent_states)
+/// does, computing each round of the partition refinement in parallel.
 ///
 /// Two states are equivalent when they have the same final weight and, for
-/// each input label, arcs with the same output label and weight into
-/// equivalent states. The rounds of Moore's refinement compute every state's
-/// signature (its block, final weight, and arcs with target blocks) in
-/// parallel and number the signatures in state order, so the result is the
-/// same for any number of threads. The partition reached is the coarsest,
-/// the one [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft)
-/// computes; arcs and weights are compared as they are (no weight pushing),
-/// so for a minimal weighted machine push weights first, or use
-/// [`minimize`](crate::algorithms::minimize()).
+/// each arc, an arc with the same labels and weight into an equivalent
+/// state; weights are compared exactly. The rounds of Moore's refinement
+/// compute every state's signature (its block, final weight, and arcs with
+/// target blocks) in parallel and number the signatures in state order, so
+/// the result is the same for any number of threads. The partition reached
+/// is the coarsest, the one `merge_equivalent_states` computes. The result
+/// is minimal only for a deterministic machine with pushed weights; for
+/// minimization use [`minimize_parallel`].
 ///
 /// # Complexity
 ///
@@ -913,134 +959,148 @@ where
 /// # Errors
 ///
 /// None at present; the `Result` is kept for the shared signature with the
-/// other minimizations.
+/// minimizations.
 #[cfg(feature = "parallel")]
-pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
+pub fn merge_equivalent_states_parallel<W, F, M>(fst: &F) -> Result<M>
 where
     W: Semiring + std::hash::Hash + Eq + Send + Sync,
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
-    #[allow(
-        clippy::redundant_closure_call,
-        reason = "the closure gives the body's early returns one exit, where the result receives its symbol tables"
-    )]
-    let result = (|| -> Result<M> {
-        use std::hash::Hasher;
-
-        // Moore's partition refinement: two states stay in one block while they
-        // agree on their final weight and on the multiset of (input label,
-        // output label, weight, target block) of their arcs. each round computes
-        // every state's signature in parallel and numbers the signatures in
-        // state order, so the result does not depend on the thread count. the
-        // partition reached is the coarsest one, as Hopcroft's algorithm finds.
-        let n = fst.num_states();
-        let mut result = M::default();
-        if n == 0 {
-            return Ok(result);
-        }
-        let hash_of = |w: &W| {
-            let mut h = rustc_hash::FxHasher::default();
-            w.hash(&mut h);
-            h.finish()
-        };
-        let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
-            .into_par_iter()
-            .map(|q| fst.arcs(q).collect())
-            .collect();
-
-        let mut block: Vec<usize> = {
-            let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
-            (0..n as StateId)
-                .map(|q| {
-                    let l = ids.len();
-                    *ids.entry(fst.final_weight(q)).or_insert(l)
-                })
-                .collect()
-        };
-        let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
-        loop {
-            type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
-            let sigs: Vec<Sig<'_, W>> = (0..n)
-                .into_par_iter()
-                .map(|q| {
-                    let mut v: Vec<_> = arcs[q]
-                        .iter()
-                        .map(|a| {
-                            (
-                                a.ilabel,
-                                a.olabel,
-                                hash_of(&a.weight),
-                                block[a.nextstate as usize],
-                                &a.weight,
-                            )
-                        })
-                        .collect();
-                    v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
-                    (block[q], v)
-                })
-                .collect();
-            let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
-            let next: Vec<usize> = sigs
-                .iter()
-                .map(|sg| {
-                    let l = ids.len();
-                    *ids.entry(sg).or_insert(l)
-                })
-                .collect();
-            let count = ids.len();
-            drop(ids);
-            block = next;
-            if count == num_blocks {
-                break;
-            }
-            num_blocks = count;
-        }
-
-        // one state per block, with a representative's final weight and arcs.
-        let mut rep = vec![None; num_blocks];
-        for (q, &b) in block.iter().enumerate() {
-            if rep[b].is_none() {
-                rep[b] = Some(q as StateId);
-            }
-        }
-        for _ in 0..num_blocks {
-            result.add_state();
-        }
-        if let Some(start) = fst.start() {
-            result.set_start(block[start as usize] as StateId);
-        }
-        for (b, r) in rep.iter().enumerate() {
-            let r = r.expect("every block has a state");
-            if let Some(w) = fst.final_weight(r) {
-                result.set_final(b as StateId, w.clone());
-            }
-            for a in &arcs[r as usize] {
-                result.add_arc(
-                    b as StateId,
-                    Arc::new(
-                        a.ilabel,
-                        a.olabel,
-                        a.weight.clone(),
-                        block[a.nextstate as usize] as StateId,
-                    ),
-                );
-            }
-        }
-        Ok(result)
-    })();
-    crate::utils::with_symbols(fst, result)
+    crate::utils::with_symbols(fst, Ok(refine_parallel(fst, W::clone)))
 }
 
-/// Minimizes a deterministic machine by partition refinement, without the
-/// `parallel` feature: the sequential partition refinement
-/// [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft), with the same
-/// bounds as the parallel form so that code compiles with and without the
-/// feature.
+/// Moore's partition refinement in parallel rounds: two states stay in one
+/// block while they agree on `key` of their final weight and on the
+/// multiset of (input label, output label, `key` of the weight, target
+/// block) of their arcs. Each round computes every state's signature in
+/// parallel and numbers the signatures in state order, so the result does
+/// not depend on the thread count. The partition reached is the coarsest
+/// one, as Hopcroft's algorithm finds. The result has one state per block,
+/// with a representative's final weight and arcs.
+#[cfg(feature = "parallel")]
+fn refine_parallel<W, F, M>(fst: &F, key: impl Fn(&W) -> W + Sync) -> M
+where
+    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    use std::hash::Hasher;
+
+    let n = fst.num_states();
+    let mut result = M::default();
+    if n == 0 {
+        return result;
+    }
+    let hash_of = |w: &W| {
+        let mut h = rustc_hash::FxHasher::default();
+        w.hash(&mut h);
+        h.finish()
+    };
+    let arcs: Vec<Vec<Arc<W>>> = (0..n as StateId)
+        .into_par_iter()
+        .map(|q| fst.arcs(q).collect())
+        .collect();
+
+    // the weights as compared: `key` of each arc's and final weight
+    let keys: Vec<Vec<W>> = arcs
+        .par_iter()
+        .map(|a| a.iter().map(|a| key(&a.weight)).collect())
+        .collect();
+    let finals: Vec<Option<W>> = (0..n as StateId)
+        .map(|q| fst.final_weight(q).map(&key))
+        .collect();
+    let mut block: Vec<usize> = {
+        let mut ids: FxHashMap<Option<&W>, usize> = FxHashMap::default();
+        finals
+            .iter()
+            .map(|f| {
+                let l = ids.len();
+                *ids.entry(f.as_ref()).or_insert(l)
+            })
+            .collect()
+    };
+    let mut num_blocks = block.iter().max().map_or(0, |m| m + 1);
+    loop {
+        type Sig<'a, W> = (usize, Vec<(u32, u32, u64, usize, &'a W)>);
+        let sigs: Vec<Sig<'_, W>> = (0..n)
+            .into_par_iter()
+            .map(|q| {
+                let mut v: Vec<_> = arcs[q]
+                    .iter()
+                    .zip(&keys[q])
+                    .map(|(a, k)| {
+                        (
+                            a.ilabel,
+                            a.olabel,
+                            hash_of(k),
+                            block[a.nextstate as usize],
+                            k,
+                        )
+                    })
+                    .collect();
+                v.sort_by_key(|x| (x.0, x.1, x.2, x.3));
+                (block[q], v)
+            })
+            .collect();
+        let mut ids: FxHashMap<&Sig<'_, W>, usize> = FxHashMap::default();
+        let next: Vec<usize> = sigs
+            .iter()
+            .map(|sg| {
+                let l = ids.len();
+                *ids.entry(sg).or_insert(l)
+            })
+            .collect();
+        let count = ids.len();
+        drop(ids);
+        block = next;
+        if count == num_blocks {
+            break;
+        }
+        num_blocks = count;
+    }
+
+    // one state per block, with a representative's final weight and arcs.
+    let mut rep = vec![None; num_blocks];
+    for (q, &b) in block.iter().enumerate() {
+        if rep[b].is_none() {
+            rep[b] = Some(q as StateId);
+        }
+    }
+    for _ in 0..num_blocks {
+        result.add_state();
+    }
+    if let Some(start) = fst.start() {
+        result.set_start(block[start as usize] as StateId);
+    }
+    for (b, r) in rep.iter().enumerate() {
+        let r = r.expect("every block has a state");
+        if let Some(w) = fst.final_weight(r) {
+            result.set_final(b as StateId, w.clone());
+        }
+        for a in &arcs[r as usize] {
+            result.add_arc(
+                b as StateId,
+                Arc::new(
+                    a.ilabel,
+                    a.olabel,
+                    a.weight.clone(),
+                    block[a.nextstate as usize] as StateId,
+                ),
+            );
+        }
+    }
+    result
+}
+
+/// Minimizes a deterministic weighted machine, without the `parallel`
+/// feature: [`minimize_hopcroft`](crate::algorithms::minimize_hopcroft), with
+/// the same bounds as the parallel form so that code compiles with and
+/// without the feature.
 #[cfg(not(feature = "parallel"))]
 pub fn minimize_parallel<W, F, M>(fst: &F) -> Result<M>
 where
-    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    W: crate::semiring::DivisibleSemiring + std::hash::Hash + Eq + Send + Sync,
     F: Fst<W> + Sync,
     M: MutableFst<W> + Default + Send,
 {
@@ -1050,6 +1110,21 @@ where
     )]
     let result = (|| -> Result<M> { crate::algorithms::minimize_hopcroft(fst) })();
     crate::utils::with_symbols(fst, result)
+}
+
+/// Merges the equivalent states of a machine with its weights as they
+/// stand, without the `parallel` feature:
+/// [`merge_equivalent_states`](crate::algorithms::merge_equivalent_states),
+/// with the same bounds as the parallel form so that code compiles with and
+/// without the feature.
+#[cfg(not(feature = "parallel"))]
+pub fn merge_equivalent_states_parallel<W, F, M>(fst: &F) -> Result<M>
+where
+    W: Semiring + std::hash::Hash + Eq + Send + Sync,
+    F: Fst<W> + Sync,
+    M: MutableFst<W> + Default + Send,
+{
+    crate::algorithms::merge_equivalent_states(fst)
 }
 
 #[cfg(test)]

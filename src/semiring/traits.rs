@@ -304,6 +304,16 @@ pub trait Semiring:
         self == other
     }
 
+    /// Returns the weight rounded to a grid of step `delta`, as OpenFst's
+    /// `Quantize`: each real value `v` becomes $`\lfloor v / \delta + 1/2
+    /// \rfloor \delta`$, and infinities are kept. Weights that differ by
+    /// floating-point rounding then compare equal, unless they lie on either
+    /// side of a rounding boundary. The default returns the weight
+    /// unchanged, which is right for weights without real values.
+    fn quantize(&self, _delta: f64) -> Self {
+        self.clone()
+    }
+
     /// Returns the closure (Kleene star) of the weight,
     /// $`a^* = \bigoplus_{n \ge 0} a^n`$, when it is known to exist.
     ///
@@ -490,7 +500,8 @@ impl Default for SemiringProperties {
 /// - [`TropicalWeight`] implements this trait (division is subtraction)
 /// - [`LogWeight`] implements this trait (division is subtraction in log space)
 /// - [`ProbabilityWeight`] implements this trait (standard division)
-/// - [`BooleanWeight`] does NOT implement this (division not meaningful)
+/// - [`BooleanWeight`] implements this trait (`a / true = a`; division by
+///   `false`, the zero, is undefined)
 ///
 /// # References
 ///

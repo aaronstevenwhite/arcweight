@@ -25,14 +25,31 @@
 //!
 //! # Semiring Requirements
 //!
-//! Requires [`DivisibleSemiring`] for weight normalization during subset construction:
+//! The weights form a [`DivisibleSemiring`] with left division and a total
+//! order. Each subset is normalized by a residual, divided out of its weights
+//! on the left (see [`determinize`] for the rule):
 //!
-//! | Semiring | Supported | Notes |
-//! |----------|-----------|-------|
-//! | [`TropicalWeight`] | Yes | Natural division |
-//! | [`LogWeight`] | Yes | Division in log space |
-//! | [`ProbabilityWeight`] | No | Not weakly left divisible |
-//! | [`BooleanWeight`] | No | No natural division |
+//! | Semiring | Residual of a subset |
+//! |----------|----------------------|
+//! | [`TropicalWeight`], [`LogWeight`], [`ProbabilityWeight`], [`BooleanWeight`] | the sum of its weights |
+//! | [`GallicWeight`] over a zero-sum-free semiring | the sum of its weights |
+//! | [`RealWeight`] | its least non-zero weight |
+//!
+//! A residual that does not left-divide a weight of its subset is an error,
+//! [`Error::Precondition`](crate::Error::Precondition).
+//!
+//! # Termination and the twins property
+//!
+//! The construction ends when the normalized subsets it reaches are finitely
+//! many. Every acyclic machine meets this, and so does every machine over a
+//! semiring with finitely many weights, such as the Boolean one. A cyclic
+//! tropical machine meets it when it has the twins property \[1, 3\]: when two
+//! states are reached by one input and each has a cycle reading one string,
+//! the two cycles weigh the same. Without it (a state with a cycle reading
+//! `a` at cost 1 and a state with one reading `a` at cost 2, both reached by
+//! `a`) the residual weights of the subsets grow without bound, and
+//! determinization does not end. The property is not tested first, and
+//! epsilon removal can break it in a machine that had it.
 //!
 //! # Algorithm
 //!
@@ -42,14 +59,20 @@
 //! 2. **Expand:** For each subset $`S`$:
 //!    - Group arcs by $`(\text{ilabel}, \text{olabel})`$
 //!    - For each label pair, compute destination subset
-//!    - **Normalize:** Divide all weights by minimum to bound growth
-//!    - Create arc with normalization weight
+//!    - **Normalize:** Divide the weights on the left by the subset's residual
+//!    - Create arc with the residual as its weight
 //! 3. **Terminate:** When all subsets processed
 //!
 //! # Transducer Support
 //!
-//! Unlike acceptor determinization, this implementation groups by
-//! $`(\text{ilabel}, \text{olabel})`$ pairs, preserving output labels correctly.
+//! Arcs are grouped by $`(\text{ilabel}, \text{olabel})`$ pairs, so a
+//! transducer is determinized as an acceptor over label pairs. Its relation is
+//! kept whether or not it is functional, and the result has at most one arc
+//! per label pair at each state; it is deterministic on its input tape only
+//! when no two arcs of a subset read one input label with different outputs.
+//! To determinize a functional transducer on its input tape, carry its output
+//! strings in [`GallicWeight`]s over left Gallic weights, whose residuals
+//! always divide on a functional machine.
 //!
 //! # Example
 //!
@@ -93,6 +116,8 @@
 //! [`LogWeight`]: crate::semiring::LogWeight
 //! [`ProbabilityWeight`]: crate::semiring::ProbabilityWeight
 //! [`BooleanWeight`]: crate::semiring::BooleanWeight
+//! [`RealWeight`]: crate::semiring::RealWeight
+//! [`GallicWeight`]: crate::semiring::gallic::GallicWeight
 
 use crate::arc::Arc;
 use crate::fst::{Fst, Label, MutableFst, StateId};
@@ -423,8 +448,15 @@ pub(crate) fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m
 /// weighted language. Ensures each state has at most one outgoing arc per input label,
 /// combining paths via semiring addition (⊕) and preserving weights through normalization.
 ///
-/// Requires [`DivisibleSemiring`] for weight normalization during subset construction.
-/// Compatible with [`TropicalWeight`] and [`LogWeight`].
+/// Requires [`DivisibleSemiring`] with left division for weight normalization
+/// during subset construction.
+///
+/// On a cyclic machine it ends only when the normalized subsets are finitely
+/// many: always over finitely many weights (Boolean), and over tropical
+/// weights when the machine has the twins property \[1, 3\]; it does not
+/// test the property. A transducer is determinized over label pairs: the
+/// result keeps its relation, functional or not, and has at most one arc per
+/// label pair at each state.
 ///
 /// # Complexity
 ///
@@ -445,7 +477,7 @@ pub(crate) fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m
 ///    - Compute final weight: w_f = ⊕_{s ∈ subset} w_s ⊗ final_weight(s)
 ///    - Group arcs by input label: for each label ℓ
 ///      * Compute destination subset: {(next_s, w_s ⊗ arc.weight) | arc with label ℓ}
-///      * Normalize: divide all weights by min weight in subset
+///      * Normalize: divide all weights on the left by the subset's residual
 ///      * Create/lookup state for normalized subset
 ///      * Add arc with label ℓ and normalization weight
 /// 3. Return deterministic FST with same weighted language
@@ -566,6 +598,9 @@ pub(crate) fn numbered_as_determinize<W: Semiring, M: MutableFst<W> + Default>(m
 /// \[2\] Mohri, M. 2009. Weighted automata algorithms. In *Handbook of Weighted
 ///     Automata*, Springer, 213-254. <https://doi.org/10.1007/978-3-642-01492-5_6>
 ///
+/// \[3\] Allauzen, C. and Mohri, M. 2003. Efficient algorithms for testing the twins
+///     property. *Journal of Automata, Languages and Combinatorics* 8, 2, 117-144.
+///
 /// # See Also
 ///
 /// - [`minimize`] - Reduce deterministic FST size (often applied after determinization)
@@ -603,6 +638,39 @@ mod tests {
     use super::*;
     use crate::prelude::*;
     use num_traits::One;
+
+    /// The distinct normalized subsets met reading `a` again and again
+    /// (at most 40) from a start state with `a`-arcs of cost zero to `p` and
+    /// `q`, where `p` has an `a`-cycle of cost 1 and `q` one of cost
+    /// `second`.
+    fn subsets_reading_a(second: f32) -> usize {
+        let mut f = VectorFst::<TropicalWeight>::new();
+        let (s, p, q) = (f.add_state(), f.add_state(), f.add_state());
+        f.set_start(s);
+        f.set_final(p, TropicalWeight::one());
+        f.set_final(q, TropicalWeight::one());
+        f.add_arc(s, Arc::new(1, 1, TropicalWeight::one(), p));
+        f.add_arc(s, Arc::new(1, 1, TropicalWeight::one(), q));
+        f.add_arc(p, Arc::new(1, 1, TropicalWeight::new(1.0), p));
+        f.add_arc(q, Arc::new(1, 1, TropicalWeight::new(second), q));
+        let mut seen = std::collections::HashSet::new();
+        let mut subset = WeightedSubset::start(s);
+        while seen.len() < 40 && seen.insert(subset.clone()) {
+            let (_, next) = expand_subset(&f, &subset).unwrap();
+            subset = next.into_iter().next().expect("an arc reads a").1;
+        }
+        seen.len()
+    }
+
+    /// With the twins property (both cycles cost 1) the subsets close after
+    /// one step, `{s}` and `{p: 0, q: 0}`; without it (costs 1 and 2) the
+    /// subset after `n` steps is `{p: 0, q: n - 1}`, a new one each time,
+    /// and the construction would not end.
+    #[test]
+    fn subsets_close_exactly_with_the_twins_property() {
+        assert_eq!(subsets_reading_a(1.0), 2);
+        assert_eq!(subsets_reading_a(2.0), 40);
+    }
 
     #[test]
     fn test_determinize_simple() {

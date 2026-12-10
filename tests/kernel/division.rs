@@ -171,6 +171,56 @@ fn a_failed_division_in_determinization_is_an_error() {
     }
 }
 
+/// The same subset over left Gallic weights: its sum, the longest common
+/// prefix (empty) at the least weight, left-divides both weights, where its
+/// least weight `[7]/1` would divide neither `[8]`. Determinization keeps
+/// the relation and puts the sum on the arc.
+#[test]
+fn a_left_gallic_subset_is_normalized_by_its_sum() {
+    let mut f = VectorFst::<Gallic<LeftGallic>>::new();
+    let (s, p, q) = (f.add_state(), f.add_state(), f.add_state());
+    f.set_start(s);
+    f.set_final(p, Gallic::one());
+    f.set_final(q, Gallic::one());
+    f.add_arc(s, Arc::new(1, 1, g(&[7], 1.0), p));
+    f.add_arc(s, Arc::new(1, 1, g(&[8], 2.0), q));
+    let d: VectorFst<_> = determinize(&f).unwrap();
+    same_relation(&f, &d, 2).unwrap();
+    let arcs: Vec<_> = d.arcs(d.start().unwrap()).collect();
+    assert_eq!(arcs.len(), 1);
+    assert_eq!(arcs[0].weight, g::<LeftGallic>(&[], 1.0));
+}
+
+/// In the probability and log semirings, which are zero-sum-free, a subset
+/// is normalized by the sum of its weights, not its least or best one: the
+/// arc into `{p, q}` carries the whole mass of the two paths.
+#[test]
+fn probability_and_log_subsets_are_normalized_by_their_sum() {
+    fn two_paths<W: DivisibleSemiring + Ord + std::hash::Hash + Eq>(x: W, y: W) -> W {
+        let mut f = VectorFst::<W>::new();
+        let (s, p, q) = (f.add_state(), f.add_state(), f.add_state());
+        f.set_start(s);
+        f.set_final(p, W::one());
+        f.set_final(q, W::one());
+        f.add_arc(s, Arc::new(1, 1, x, p));
+        f.add_arc(s, Arc::new(1, 1, y, q));
+        let d: VectorFst<W> = determinize(&f).unwrap();
+        let arcs: Vec<_> = d.arcs(d.start().unwrap()).collect();
+        assert_eq!(arcs.len(), 1);
+        let q = arcs[0].nextstate;
+        let fw = d.final_weight(q).expect("the subset is final");
+        assert!(
+            fw.approx_eq(&W::one(), 1e-12),
+            "the subset's weights sum to one: {fw:?}"
+        );
+        arcs[0].weight.clone()
+    }
+    let (x, y) = (ProbabilityWeight::new(0.25), ProbabilityWeight::new(0.5));
+    assert_eq!(two_paths(x, y), ProbabilityWeight::new(0.75));
+    let (x, y) = (LogWeight::new(1.0), LogWeight::new(2.0));
+    assert_eq!(two_paths(x, y), x.plus(&y));
+}
+
 /// The machine on which a right division dropped every arc labelled 2:
 /// `minimize` now keeps the relation, with left division by the subset's
 /// sum, for every string of up to five labels.

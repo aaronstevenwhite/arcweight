@@ -118,7 +118,7 @@ mod gallic {
     use proptest::test_runner::TestCaseError;
     use std::collections::BTreeMap;
 
-    type R = std::result::Result<(), TestCaseError>;
+    pub(super) type R = std::result::Result<(), TestCaseError>;
 
     fn string() -> impl Strategy<Value = Vec<Label>> {
         prop::collection::vec(1u32..3, 0..4)
@@ -157,7 +157,7 @@ mod gallic {
     /// identity zero, product associative with identity one, zero
     /// annihilating on both sides (as an equal value, not only a zero
     /// weight), and the operators equal to the methods.
-    fn common<G: Semiring>(a: &G, b: &G, c: &G) -> R {
+    pub(super) fn common<G: Semiring>(a: &G, b: &G, c: &G) -> R {
         let (z, o) = (G::zero(), G::one());
         prop_assert_eq!(a.plus(b).plus(c), a.plus(&b.plus(c)));
         prop_assert_eq!(a.plus(b), b.plus(a));
@@ -179,12 +179,12 @@ mod gallic {
         Ok(())
     }
 
-    fn left_distributive<G: Semiring>(a: &G, b: &G, c: &G) -> R {
+    pub(super) fn left_distributive<G: Semiring>(a: &G, b: &G, c: &G) -> R {
         prop_assert_eq!(c.times(&a.plus(b)), c.times(a).plus(&c.times(b)));
         Ok(())
     }
 
-    fn right_distributive<G: Semiring>(a: &G, b: &G, c: &G) -> R {
+    pub(super) fn right_distributive<G: Semiring>(a: &G, b: &G, c: &G) -> R {
         prop_assert_eq!(a.plus(b).times(c), a.times(c).plus(&b.times(c)));
         Ok(())
     }
@@ -886,4 +886,117 @@ fn declared_zero_sum_freeness_matches_a_search() {
         signed,
         |l: &[u32], w| UnionGallicWeight::singleton(l.to_vec(), w)
     );
+}
+
+// === Product and lexicographic weights: the laws, by property tests ===
+//
+// A product weight sums and multiplies componentwise; a lexicographic weight
+// multiplies componentwise and sums by taking the better weight in the order
+// of its first component, then its second. Components are small integers,
+// exact in every component semiring used, so every comparison is exact.
+
+mod composite {
+    use super::gallic::{R, common, left_distributive, right_distributive};
+    use arcweight::prelude::*;
+    use proptest::prelude::*;
+
+    fn trop() -> impl Strategy<Value = TropicalWeight> {
+        prop_oneof![
+            6 => (0u8..5).prop_map(|x| TropicalWeight::new(f32::from(x))),
+            1 => Just(TropicalWeight::zero()),
+        ]
+    }
+
+    fn prob() -> impl Strategy<Value = ProbabilityWeight> {
+        (0u8..4).prop_map(|x| ProbabilityWeight::new(f64::from(x)))
+    }
+
+    fn int() -> impl Strategy<Value = IntegerWeight> {
+        (0i64..4).prop_map(IntegerWeight::new)
+    }
+
+    fn boolean() -> impl Strategy<Value = BooleanWeight> {
+        any::<bool>().prop_map(BooleanWeight::new)
+    }
+
+    /// Requires the declared commutativity, idempotence and selectivity
+    /// (`path`) of `G` to hold on `a` and `b`.
+    fn declared<G: Semiring>(a: &G, b: &G) -> R {
+        let p = G::properties();
+        if p.commutative {
+            prop_assert_eq!(a.times(b), b.times(a), "declared commutative");
+        }
+        if p.idempotent {
+            prop_assert_eq!(a.plus(a), a.clone(), "declared idempotent");
+        }
+        if p.path {
+            let s = a.plus(b);
+            prop_assert!(
+                s == *a || s == *b,
+                "declared selective: {:?} + {:?} = {:?}",
+                a,
+                b,
+                s
+            );
+        }
+        Ok(())
+    }
+
+    fn semiring<G: Semiring>(a: &G, b: &G, c: &G) -> R {
+        common(a, b, c)?;
+        left_distributive(a, b, c)?;
+        right_distributive(a, b, c)?;
+        declared(a, b)
+    }
+
+    type Lex = LexicographicWeight<TropicalWeight, TropicalWeight>;
+
+    /// A lexicographic weight: zero, or a pair of finite costs (a pair with
+    /// one zero component is not a weight of the semiring, as in OpenFst).
+    fn lex() -> impl Strategy<Value = Lex> {
+        prop_oneof![
+            6 => (0u8..4, 0u8..4).prop_map(|(x, y)| Lex::new(
+                TropicalWeight::new(f32::from(x)),
+                TropicalWeight::new(f32::from(y))
+            )),
+            1 => Just(Lex::zero()),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+        /// Products of tropical and probability, integer and Boolean, and a
+        /// nested product: the semiring laws, both distributive laws, and the
+        /// declared properties.
+        #[test]
+        fn product_weights_are_semirings(
+            (t, p) in (prop::collection::vec(trop(), 3), prop::collection::vec(prob(), 3)),
+            (i, b) in (prop::collection::vec(int(), 3), prop::collection::vec(boolean(), 3)),
+        ) {
+            let tp: Vec<_> = (0..3).map(|k| ProductWeight::new(t[k], p[k])).collect();
+            semiring(&tp[0], &tp[1], &tp[2])?;
+            let ib: Vec<_> = (0..3).map(|k| ProductWeight::new(i[k], b[k])).collect();
+            semiring(&ib[0], &ib[1], &ib[2])?;
+            let nested: Vec<_> = (0..3)
+                .map(|k| ProductWeight::new(t[k], ProductWeight::new(i[k], b[k])))
+                .collect();
+            semiring(&nested[0], &nested[1], &nested[2])?;
+            // componentwise, the sum and product are the components'
+            let (x, y) = (&tp[0], &tp[1]);
+            prop_assert_eq!(x.plus(y), ProductWeight::new(t[0].plus(&t[1]), p[0].plus(&p[1])));
+            prop_assert_eq!(x.times(y), ProductWeight::new(t[0].times(&t[1]), p[0].times(&p[1])));
+        }
+
+        /// Lexicographic tropical pairs: the semiring laws, both distributive
+        /// laws, the declared properties (commutative, idempotent,
+        /// selective), and the sum as the better pair in lexicographic order.
+        #[test]
+        fn lexicographic_weights_are_semirings(a in lex(), b in lex(), c in lex()) {
+            semiring(&a, &b, &c)?;
+            let key = |w: &Lex| (*w.w1.value(), *w.w2.value());
+            let better = if key(&a) <= key(&b) { a.clone() } else { b.clone() };
+            prop_assert_eq!(a.plus(&b), better);
+        }
+    }
 }

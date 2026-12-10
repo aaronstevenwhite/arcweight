@@ -67,9 +67,9 @@ also marked in `CHANGELOG.md`.
 - `struct CsrFst`: same name; stores symbol tables; new `with_symbols`.
 - `struct CsrArcIterator`: same name, now re-exported at `fst::CsrArcIterator`.
 - `mod simd`: crate private, as in 0.3.0 (never reachable from outside the crate); its functions now serve the public arc search below (Aaron's decision 2, ``), beside a `scalar` module with the same results on every platform.
-- `fn find_arcs_by_ilabel_avx2`: same name, crate private; behind `CsrFst::find_arcs` on x86_64 with AVX2.
-- `fn min_weight_avx2`: renamed `first_min_avx2`, crate private; returns the position of the first least cost that is not NaN (the minimum is the cost there), so the semiring sum is exact bit for bit (0.3.0's form could return a NaN cost, since `MINPS` keeps its second operand when either is NaN, and left open which of `-0` and `+0` wins a tie); behind `CsrFst::best_arc` and `arc_weight_sum`.
-- `fn sum_weights_avx2`: renamed `tropical_product_avx2`, crate private; the sum of costs with the tropical zero annihilating at every step (0.3.0's form gave NaN for `+inf` beside `-inf`), in a fixed association that the scalar form shares; behind `CsrFst::arc_weight_product`.
+- `fn find_arcs_by_ilabel_avx2`: crate private; same name; behind `CsrFst::find_arcs` on x86_64 with AVX2.
+- `fn min_weight_avx2`: crate private; renamed `first_min_avx2`; returns the position of the first least cost that is not NaN (the minimum is the cost there), so the semiring sum is exact bit for bit (0.3.0's form could return a NaN cost, since `MINPS` keeps its second operand when either is NaN, and left open which of `-0` and `+0` wins a tie); behind `CsrFst::best_arc` and `arc_weight_sum`.
+- `fn sum_weights_avx2`: crate private; renamed `tropical_product_avx2`; the sum of costs with the tropical zero annihilating at every step (0.3.0's form gave NaN for `+inf` beside `-inf`), in a fixed association that the scalar form shares; behind `CsrFst::arc_weight_product`.
 
 ### src/fst/failure_fst.rs
 

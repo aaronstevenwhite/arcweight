@@ -1466,3 +1466,19 @@ fn n_shortest_strings_match_openfst() {
         assert_eq!(ours, theirs, "{}: input {input:?}", c.label());
     }
 }
+
+/// Isomorphism agrees with OpenFst's on random pairs, half of them
+/// isomorphic by construction: both compare the parts of the machines
+/// reached from their start states.
+#[test]
+fn isomorphic_matches_openfst() {
+    let mut isomorphic_pairs = 0;
+    for c in cases("isomorphic") {
+        let a = tropical(c.machine("in"));
+        let b = tropical(c.machine("in2"));
+        let ours = arcweight::algorithms::isomorphic(&a, &b).expect("isomorphic");
+        assert_eq!(ours, c.flags["isomorphic"] == 1, "{}", c.label());
+        isomorphic_pairs += usize::from(ours);
+    }
+    assert!(isomorphic_pairs >= 20, "only {isomorphic_pairs} pairs are isomorphic");
+}

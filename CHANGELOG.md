@@ -175,7 +175,13 @@ lists every renamed or replaced Rust and Python item.
   forms no arc or state of the left pair's composition that the right machine cannot read.
   The result is the nested composition under the same two filters, with the same states,
   arcs, weights to the last bit, and provenance. Operands may be compositions, and any
-  epsilon filter can serve at either node.
+  epsilon filter can serve at either node. Sigma, rho, and phi labels are matched at either
+  node and on either side (`ComposeOptions::special` for both nodes,
+  `ThreeWayCompose::with_specials` for each), with the nested composition's results and
+  refusals. A special label on the middle machine's output is matched laterally: the composed
+  arcs of the left and middle machines are formed by the labels the right machine reads, and
+  a right machine state whose special and failure arcs read finitely many labels is matched
+  on those alone.
 - `EpsilonFilter`, `EpsilonSummary` and `MoveKind`: the decisions of `SequenceFilter`,
   `AltSequenceFilter` and `MatchFilter`, read from whether each operand state offers
   shared epsilons. Their `ComposeFilter` implementations call these, with unchanged results.
@@ -203,6 +209,8 @@ lists every renamed or replaced Rust and Python item.
   or orders differently; or the same relation, where the constructions differ. Tropical
   weights compare exactly; log weights within `1e-9` relative, or within OpenFst's
   quantization of subset weights for `determinize`.
+- `isomorphic_with` and `IsomorphicOptions`: isomorphism with a work budget
+  (`max_work`), exceeded with `Error::WorkBudgetExceeded`.
 
 ### Changed
 
@@ -459,6 +467,12 @@ lists every renamed or replaced Rust and Python item.
   distances to convergence (forward distances stopped after as many queue pops as
   states, short of the distance on a cycle), and the states kept by `state_order: Best`
   keep their order (they were numbered in hash order).
+- `isomorphic` compares the parts of the two machines reached from their start states, as
+  OpenFst's `Isomorphic` does, so a machine with unreached states is isomorphic to itself.
+  Arcs that share labels and weight are paired by a search over their targets' images, and
+  the state map is a bijection, so isomorphic machines with such arcs are recognized under
+  any numbering and a map that merges two states is not accepted. A machine whose arcs
+  leaving each state differ in labels or weight is decided without backtracking.
 
 ## [0.3.0] - 2026-01-31
 

@@ -90,7 +90,7 @@
 //! - [`structure::components()`] - Strongly connected components and condensation
 //! - [`partition()`] - Partition states into equivalence classes
 //! - [`weight_convert()`] - Convert between semiring types
-//! - [`isomorphic()`] - Test FST structural equivalence
+//! - [`isomorphic()`], [`isomorphic_with()`] - Test FST structural equivalence
 //!
 //! # Symbol tables
 //!
@@ -233,7 +233,7 @@ pub use decode::{decode_linear_fst, decode_linear_fst_input, decode_linear_fst_o
 pub use determinize::determinize;
 pub use difference::difference;
 pub use encode::{EncodeTable, decode, encode};
-pub use isomorphic::isomorphic;
+pub use isomorphic::{IsomorphicOptions, isomorphic, isomorphic_with};
 pub use minimize::{MinimizeOptions, minimize, minimize_with};
 pub use minimize_hopcroft::minimize_hopcroft;
 pub use nbest::{NBestOptions, n_best_strings};
